@@ -2154,6 +2154,10 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
 #if G6_MVFG
         mvfg_init(device, allocator); /* motion-vector frame generation (mvfg.inc), the default unless /data/ps5-fg-lsfg */
 #endif
+#if G6_VR
+        vr_stereo_init(device, allocator); /* step 2's eye pairs (vr.inc), from mvfg's images */
+        vr_start(); /* the PSVR2 output (vr.inc), idle until /data/ps5-fg-vr */
+#endif
 #ifdef G6_HAS_MENU
         menu_alloc_vma(allocator); /* the in-game menu's canvas + pictures (menu.inc), from the driver's pool */
 #endif

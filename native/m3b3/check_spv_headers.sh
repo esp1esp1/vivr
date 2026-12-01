@@ -23,4 +23,5 @@ check() { # <LABEL> <header> <generator> <source>...
 
 check MVFG mvfg_spv.h gen_mvfg_spv_h.sh mvfg.comp
 check MVVIEW mvview_spv.h gen_mvview_spv_h.sh mvview.comp mvcalib.comp
+check VRSTEREO vrstereo_spv.h gen_vrstereo_spv_h.sh vrstereo.comp
 exit $fail

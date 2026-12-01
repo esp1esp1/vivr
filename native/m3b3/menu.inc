@@ -323,7 +323,8 @@ static void menu_write_switches(void)
  * the PS Patch System may also patch ShellCore for it; IsOutputSupported's answer shows that. ---- */
 extern "C" int32_t sceVideoOutIsOutputSupported(int32_t handle, uint32_t request, const void *, const void *,
                                                 const void *);
-extern "C" int32_t sceVideoOutConfigureOutput(int32_t handle, uint32_t request, const void *, const void *, const void *);
+/* the mode is 64-bit (vr.inc passes the VR port's 0x2000c / 0x2000f through the same declaration) */
+extern "C" int32_t sceVideoOutConfigureOutput(int32_t handle, uint64_t mode, const void *, const void *, const void *);
 #define MENU_OUT_120HZ 15u
 static int32_t g_hz_handle = -1;
 static uint64_t g_hz_remeasure_t = 0;

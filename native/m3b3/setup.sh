@@ -75,6 +75,9 @@ fi
 if [ "$G6_MVFG" = 1 ]; then
   python3 "$M3/patch_lsfg_mvfg.py"
 fi
+# 2b9. G6_VR (default on with G6_MVFG=1, which needs the inline 40->120 loop): the PSVR2 output (vr.inc + its eye-pair
+#      pass vrstereo.comp, VR-DESIGN.md), idle until /data/ps5-fg-vr exists
+if [ "$G6_MVFG" = 1 ]; then G6_VR=${G6_VR:-1}; else G6_VR=0; fi
 # 2c. A/B (G6_FRAMES_DEVICE_LOCAL=1): the frame images go back to device-local, as PS5SX2 has them
 if [ "${G6_FRAMES_DEVICE_LOCAL:-0}" = 1 ]; then
   python3 "$M3/patch_lsfg_frames_devlocal.py"
@@ -106,7 +109,10 @@ echo "#define G6_MULTIGEN $G6_MULTIGEN" >> /tmp/g6_build_config.h
 echo "#define G6_LSFG_QUALITY $G6_LSFG_QUALITY" >> /tmp/g6_build_config.h
 echo "#define G6_MVVIEW $G6_MVVIEW" >> /tmp/g6_build_config.h
 echo "#define G6_MVFG $G6_MVFG" >> /tmp/g6_build_config.h
+echo "#define G6_VR $G6_VR" >> /tmp/g6_build_config.h
 cp "$M3/mvfg.inc" /tmp/mvfg.inc           # motion-vector frame generation (included only with G6_MVFG=1)
+cp "$M3/vr.inc" /tmp/vr.inc               # the PSVR2 output (included only with G6_VR=1)
+cp "$M3/vrstereo_spv.h" /tmp/vrstereo_spv.h # its eye-pair pass (gen_vrstereo_spv_h.sh from vrstereo.comp)
 cp "$M3/menu.inc" /tmp/menu.inc           # the in-game menu (included by the inline loop)
 cp "$M3/menu_draw.h" /tmp/menu_draw.h     # its look + compositing (no console code; menu_preview.py runs it on a PC)
 cp "$M3/menu_font.h" /tmp/menu_font.h     # its text (gen_menu_font.py from DejaVu Sans)
@@ -124,6 +130,13 @@ mvview_want=$({ tr -d '\r' < "$M3/mvview.comp"; tr -d '\r' < "$M3/mvcalib.comp";
 mvview_have=$(sed -n 's/^#define MVVIEW_SRC_HASH "\([0-9a-f]*\)".*/\1/p' "$M3/mvview_spv.h")
 if [ "$mvview_have" != "$mvview_want" ]; then
   echo "FAIL: mvview_spv.h is stale (built from mvview.comp + mvcalib.comp ${mvview_have:-unknown}, the tree has $mvview_want): run native/m3b3/gen_mvview_spv_h.sh" >&2
+  exit 1
+fi
+# and for vrstereo_spv.h (vr.inc's eye-pair pass)
+vrstereo_want=$(tr -d '\r' < "$M3/vrstereo.comp" | (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-16)
+vrstereo_have=$(sed -n 's/^#define VRSTEREO_SRC_HASH "\([0-9a-f]*\)".*/\1/p' "$M3/vrstereo_spv.h")
+if [ "$vrstereo_have" != "$vrstereo_want" ]; then
+  echo "FAIL: vrstereo_spv.h is stale (built from vrstereo.comp ${vrstereo_have:-unknown}, the tree has $vrstereo_want): run native/m3b3/gen_vrstereo_spv_h.sh" >&2
   exit 1
 fi
 cp "$M3/lsfg_hdr.inc" /tmp/lsfg_hdr.inc   # LSFG with 10-bit display buffers (opt-in, included with mvfg.inc)

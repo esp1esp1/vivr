@@ -1,0 +1,432 @@
+#version 450
+// vrstereo.comp - the PSVR2 eye pair from one 4K frame and its depth (VR-DESIGN.md step 2; vr.inc records it in the
+// motion-vector generator's block, after its resolves). gen_vrstereo_spv_h.sh -> vrstereo_spv.h.
+//
+// Output: one texture per eye pair, 4992x2160 RGBA8 words, linear: a black guard band, the left eye's 1920 columns, a
+// band, the right eye's, a band; at slot pc.slot of the eye buffer. The bands are written once, by the CPU (vr.inc
+// vr_stereo_init); the pass covers the eye images. Each eye image covers the headset's whole field
+// of view (its own tangents, passed to Hmd2 with the frame) from the head pose the pair is submitted with. The game is
+// a 16:9 window fixed in the room, |tan_x| <= tw in its own frame: each eye pixel's ray, turned into the window's
+// frame (pc.rot), lands on it or misses (black). Hmd2 then corrects only the head's motion until the display.
+// Parallel cameras: a point at depth z moves by d = k / z eye pixels between the eyes (k = the window's focal length
+// in eye pixels x the baseline; an eye pixel is half a 4K pixel), half each way, so infinity stays put.
+// Backward warp: an eye pixel e shows the frame pixel p with p = e + s * d(p) / 2 (s = -1 left, +1 right): the nearest
+// surface that lands there (below). The minimap / compass boxes, while up, stay at zero disparity.
+// Depth is reversed-Z (metres = near / d, 0 = sky) at render resolution: the generator's level 0 at time t (holes
+// filled from the background) for a generated frame, its dilated snapshot of the real frame for the real one.
+//
+// Per eye pixel, the nearest surface that lands on it (console 2026-12-01: a bare fixed-point iteration left every
+// foreground object's edge strip in place, a second copy of it "sticking out to the side" in each eye):
+//  1. four fixed-point steps from the pixel straight behind e; if they settle, that surface's pixel is shown;
+//  2. if they cycle (an edge between two surfaces), the farther one's pixel is shown if it lands here, else nothing
+//  3. a surface nearer than that may still land here from the side the picture moves away from (a pole's shifted
+//     copy): a first phase, one thread per depth texel, marks every window cell (eye px x 4K row, per eye) each
+//     texel lands on with its disparity (the larger wins), and the warp finds it in one read; a third phase clears
+//     the marks. An eye pixel that resolves outside the frame is black: the window's edge sits at the depth it shows
+//     (a thin outline at the far distance, wider where something near touches the edge).
+// The first phase also writes each texel's disparity into dmap, which the warp reads (one load per step, where its
+// steadied depth took two dependent ones and the arithmetic: the A/B on console 2026-12-02 put steadying at 0.8 ms
+// of a 5.5 ms block, the three pairs 2.85 ms).
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+const uint SRC_W = 3840u, SRC_H = 2160u; // the source 4K frame; the eye geometry (eye_w, eye_h, guard, tex_w) is in pc
+
+layout(push_constant) uniform PC
+{
+    uint seq;     // the block (HUD answer freshness)
+    uint slot;    // which eye texture of the buffer
+    uint rw, rh;  // active render size (the depth's)
+    float sx, sy; // 4K px per render px
+    float near_z; // metres
+    float k;      // eye px x metres: disparity = k / z
+    float cap;    // largest disparity, eye px
+    uint flags;   // bit 0: the frame holds packed 2:10:10:10 words (HDR output); bit 1: HUD boxes on; bit 2: the eye
+                  // layer is 2:10:10:10 UNORM (else 8:8:8:8); bit 3: holes mirror the background (else blur it);
+                  // bit 4: the frame read Catmull-Rom (else bilinear); bits 8-15: the eye images' gamma - 1,
+                  // hundredths (0 = as the game shows it); bits 16-23: lens matching, hundredths (0 = rectilinear);
+                  // bits 24-31: the window's edges fade to black over this many tenths of a degree
+    uint phase;   // 0: mark where each depth texel lands; 1: the eye pair
+    float tw;     // the window's half-width tangent (16:9)
+    float out_l, in_l, out_r, in_r, top, bottom; // the headset's tangents per eye: temple, nose, up, down
+    float rot[9]; // the head's frame to the window's, rows (x right, y up, -z ahead)
+    float sharp;  // contrast-adaptive sharpening, 0 = off .. 1
+    float white;  // HDR output: the nits shown as the headset's white
+    uint stab;    // bit 0: B's depth steadied over frames (mvfg.comp PASS 1) is in stabz
+    float tg;     // this pair's content time (1 = the real frame)
+    uint eye_geom; // packed: bits 0-9 eye_w/32, 10-19 eye_h/8, 20-29 guard/32 (tex_w = 2*eye_w + 3*guard)
+} pc;
+// the eye geometry, unpacked from pc.eye_geom (the source frame stays SRC_W x SRC_H)
+uint ew() { return (pc.eye_geom & 0x3ffu) * 32u; }         // per-eye width
+uint eh() { return ((pc.eye_geom >> 10) & 0x3ffu) * 8u; }  // eye height
+uint gw() { return ((pc.eye_geom >> 20) & 0x3ffu) * 32u; } // guard band
+uint tw_tex() { return 2u * ew() + 3u * gw(); }            // texture width
+// an eye pixel's word in the layer's format: Hmd2's panel buffer is 2:10:10:10, so 10 bits a channel band less in
+// gradients (skies, dusk)
+uint eye_px(vec4 c)
+{
+    if ((pc.flags & 4u) == 0u)
+        return packUnorm4x8(c);
+    const uvec3 q = uvec3(round(clamp(c.rgb, 0.0, 1.0) * 1023.0));
+    return q.r | (q.g << 10u) | (q.b << 20u) | (3u << 30u);
+}
+// black in either format (the guard bands' 0xc0000000 is black in both)
+uint black_px() { return (pc.flags & 4u) != 0u ? 0xc0000000u : 0xff000000u; }
+
+layout(set = 0, binding = 0) uniform sampler2D src;                 // the frame, 3840x2176 tiled
+layout(set = 0, binding = 1, rgba16f) uniform readonly image2D dep; // .z = reversed-Z depth, .w = valid
+layout(std430, set = 0, binding = 2) writeonly buffer Eye { uint w[]; } eye;
+layout(std430, set = 0, binding = 3) readonly buffer Tags { uint tag[4]; } tags;
+layout(std430, set = 0, binding = 4) buffer Land { uint v[]; } land; // phase 0's marks: 2 x eye_w x eye_h, float bits
+layout(set = 0, binding = 5, r32f) uniform readonly image2D stabz;
+layout(set = 0, binding = 6, r32f) uniform image2D dmap; // phase 0: each depth texel's disparity (eye px), for phase 1
+
+const uint HUD_MAP = 1u, HUD_COMPASS = 2u;
+bool on_minimap(vec2 q) { return distance(q, clamp(q, vec2(94.0, 1797.0), vec2(638.0, 2075.0))) <= 32.5; }
+bool on_compass(vec2 q) { return q.x >= 1320.0 && q.x < 2520.0 && q.y >= 30.0 && q.y < 170.0; }
+
+// the reversed-Z depth at render texel r (0: none). Steadied (pc.stab): the real frame's is B's steadied depth there;
+// a generated frame's is that of B's texel the scatter moved here ((1 - t) x its motion, which dep.xy holds), so all
+// three frames of a block keep the same steadied edges
+float depth_at(ivec2 r)
+{
+    const vec4 v = imageLoad(dep, r);
+    if (v.w < 0.5 || v.z <= 0.0)
+        return 0.0;
+    if ((pc.stab & 1u) == 0u)
+        return v.z;
+    const ivec2 b = pc.tg >= 1.0 ? r
+                                 : clamp(ivec2(floor(vec2(r) + 0.5 - (1.0 - pc.tg) * v.xy)), ivec2(0),
+                                         ivec2(int(pc.rw) - 1, int(pc.rh) - 1));
+    return imageLoad(stabz, b).x;
+}
+
+// the disparity in eye pixels of depth texel r (0: none)
+float texel_disparity(ivec2 r)
+{
+    const float z = depth_at(r);
+    return z > 0.0 ? min(pc.k * z / pc.near_z, pc.cap) : 0.0; // k / z, z = near / d
+}
+// the depth texel under the frame's 4K position q
+ivec2 texel_at(vec2 q) { return clamp(ivec2(q / vec2(pc.sx, pc.sy)), ivec2(0), ivec2(int(pc.rw) - 1, int(pc.rh) - 1)); }
+// phase 1: the disparity of the frame at 4K position q, from phase 0's map
+float disparity(vec2 q) { return imageLoad(dmap, texel_at(q)).x; }
+// HDR output: the frame image holds the game's packed 2:10:10:10 words in its R8G8B8A8 bytes (mvfg.inc), which a
+// sampler would read as rainbow colours. The bytes go back into the word and its three 10-bit channels come out.
+// Filtering packed bytes would be garbage, so the 2:1 downsample's bilinear sample is four unpacked texels.
+vec4 fetch(ivec2 p)
+{
+    const ivec2 q = clamp(p, ivec2(0), ivec2(int(SRC_W) - 1, int(SRC_H) - 1));
+    const vec4 b = texelFetch(src, q, 0);
+    if ((pc.flags & 1u) == 0u)
+        return b;
+    const uvec4 u = uvec4(b * 255.0 + 0.5);
+    const uint w = u.r | (u.g << 8u) | (u.b << 16u) | (u.a << 24u);
+    return vec4(float(w & 1023u), float((w >> 10u) & 1023u), float((w >> 20u) & 1023u), float(w >> 30u) * 341.0) / 1023.0;
+}
+
+// the frame at 4K position q, bilinear (the packed 10-bit words unpacked first)
+vec4 frame_at(vec2 q)
+{
+    if ((pc.flags & 1u) == 0u)
+        return textureLod(src, q / vec2(textureSize(src, 0)), 0.0);
+    const vec2 g = q - 0.5;
+    const ivec2 i = ivec2(floor(g));
+    const vec2 f = g - vec2(i);
+    const vec4 c00 = fetch(i), c10 = fetch(i + ivec2(1, 0));
+    const vec4 c01 = fetch(i + ivec2(0, 1)), c11 = fetch(i + ivec2(1, 1));
+    return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}
+
+// the frame at 4K position q through a Catmull-Rom filter, 9 bilinear taps (the weights of each pair folded into one
+// tap between them); clamped, as the filter overshoots at edges
+vec4 catmull_rom(vec2 q)
+{
+    const vec2 size = vec2(textureSize(src, 0));
+    const vec2 p = q - 0.5;
+    const vec2 tc = floor(p) + 0.5, f = p - floor(p);
+    const vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    const vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    const vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    const vec2 w3 = f * f * (-0.5 + 0.5 * f);
+    const vec2 w12 = w1 + w2;
+    const vec2 a = (tc - 1.0) / size, b = (tc + w2 / w12) / size, d = (tc + 2.0) / size;
+    vec4 r = (textureLod(src, vec2(a.x, a.y), 0.0) * w0.x + textureLod(src, vec2(b.x, a.y), 0.0) * w12.x +
+              textureLod(src, vec2(d.x, a.y), 0.0) * w3.x) * w0.y;
+    r += (textureLod(src, vec2(a.x, b.y), 0.0) * w0.x + textureLod(src, vec2(b.x, b.y), 0.0) * w12.x +
+          textureLod(src, vec2(d.x, b.y), 0.0) * w3.x) * w12.y;
+    r += (textureLod(src, vec2(a.x, d.y), 0.0) * w0.x + textureLod(src, vec2(b.x, d.y), 0.0) * w12.x +
+          textureLod(src, vec2(d.x, d.y), 0.0) * w3.x) * w3.y;
+    return clamp(r, 0.0, 1.0);
+}
+
+// the frame at q for an eye pixel spanning spp frame px. Where it spans many (lens matching squeezes the edges) the
+// mean of 4 bilinear taps over its footprint, as one tap would shimmer; else Catmull-Rom (bit 4): bilinear blurred the
+// frame once more before Hmd2's own resampling, and lens matching enlarges the middle
+vec4 frame_fine(vec2 q, vec2 spp)
+{
+    if (max(spp.x, spp.y) > 1.5)
+    {
+        const vec2 d = 0.25 * spp;
+        return 0.25 * (frame_at(q - d) + frame_at(q + vec2(d.x, -d.y)) + frame_at(q + vec2(-d.x, d.y)) + frame_at(q + d));
+    }
+    return (pc.flags & 17u) == 16u ? catmull_rom(q) : frame_at(q); // HDR words are unpacked by hand: bilinear
+}
+
+// lens-matched eye images (vr.inc vr_warp_fill, Hmd2's lookup tables): stored position w (0..1 along an axis) -> the
+// rectilinear one, and the rectilinear positions one stored one spans; lo, hi = the axis's edge tangents, s strength
+float warp_u(float w, float lo, float hi, float s)
+{
+    const float t0 = atan(lo), t1 = atan(hi);
+    return mix(w, (tan(-t0 + w * (t0 + t1)) + lo) / (lo + hi), s);
+}
+float warp_du(float w, float lo, float hi, float s)
+{
+    const float t0 = atan(lo), t1 = atan(hi), t = tan(-t0 + w * (t0 + t1));
+    return mix(1.0, (t0 + t1) * (1.0 + t * t) / (lo + hi), s);
+}
+
+// HDR output: the frame holds BT.2020 colours in PQ (SMPTE ST 2084) code values, the headset's layer is SDR (the SDR
+// output's bytes show right as they are). Passed through, PQ read as SDR gamma: grey blacks, flat contrast and pale
+// colours ("washed out", console 2026-12-01). So: PQ to nits, pc.white nits = white, BT.2020 to BT.709, the
+// highlights rolled off above 0.75 (the brightest channel, hue kept), then the sRGB curve.
+vec3 hdr_to_sdr(vec3 e)
+{
+    const float m1 = 0.1593017578125, m2 = 78.84375, c1 = 0.8359375, c2 = 18.8515625, c3 = 18.6875;
+    const vec3 p = pow(clamp(e, 0.0, 1.0), vec3(1.0 / m2));
+    vec3 l = 10000.0 / pc.white * pow(max(p - c1, 0.0) / (c2 - c3 * p), vec3(1.0 / m1));
+    l = max(mat3(1.6605, -0.1246, -0.0182, -0.5876, 1.1329, -0.1006, -0.0728, -0.0083, 1.1187) * l, 0.0);
+    const float m = max(l.r, max(l.g, l.b));
+    if (m > 0.75)
+        l *= (0.75 + 0.25 * (m - 0.75) / (0.25 + (m - 0.75))) / m;
+    return mix(12.92 * l, 1.055 * pow(l, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), l));
+}
+
+// the window cell of eye e (window eye px x 4K row) in the marks
+uint land_index(int e, int col, int row) { return uint(row) * 2u * ew() + uint(e) * ew() + uint(col); }
+
+// phase 0: the depth texel (r.x, r.y) covers 4K pixels [x0, x0 + sx) x [y0, y0 + sy): window eye px [x0 / 2, ...) and
+// rows [y0, ...); each eye sees it moved by half its disparity, away from the nose: left eye +, right eye -
+void splat()
+{
+    const ivec2 r = ivec2(gl_GlobalInvocationID.xy);
+    if (r.x >= int(pc.rw) || r.y >= int(pc.rh))
+        return;
+    const float d = texel_disparity(r);
+    imageStore(dmap, r, vec4(d));
+    if (d < 1.0)
+        return; // no depth (the sky), or it lands within its own footprint
+    const uint bits = floatBitsToUint(d); // non-negative floats order as their bits
+    const vec2 f0 = vec2(r) * vec2(pc.sx, pc.sy), f1 = f0 + vec2(pc.sx, pc.sy);
+    const float s2e = float(ew()) / float(SRC_W);  // source x -> eye col
+    const float e2s = float(SRC_W) / float(ew());  // eye col -> source x
+    const float sy2e = float(eh()) / float(SRC_H); // source row -> eye row
+    for (int e = 0; e < 2; e++)
+    {
+        const float sh = e == 0 ? 0.5 * d : -0.5 * d;
+        // only over something farther: where the frame at its landing spot is as near, the warp's own steps find it
+        // (most of the frame, whose atomics were most of this pass)
+        if (texel_disparity(texel_at(vec2((f0.x + f1.x) * 0.5 + e2s * sh, (f0.y + f1.y) * 0.5))) >= d - 0.5)
+            continue;
+        const vec2 a = vec2(f0.x * s2e + sh, f0.y * sy2e), b = vec2(f1.x * s2e + sh, f1.y * sy2e) - 0.001;
+        for (int col = int(floor(a.x)); col <= int(floor(b.x)); col++)
+            for (int row = int(floor(a.y)); row <= int(floor(b.y)); row++)
+                if (col >= 0 && col < int(ew()) && row >= 0 && row < int(eh()))
+                    atomicMax(land.v[land_index(e, col, row)], bits);
+    }
+}
+
+void main()
+{
+    if (pc.phase == 0u)
+    {
+        splat();
+        return;
+    }
+    const uvec2 o = gl_GlobalInvocationID.xy;
+    if (pc.phase == 2u)
+    { // the marks start from nothing for the next frame
+        if (o.x < 2u * ew() && o.y < eh())
+            land.v[o.y * 2u * ew() + o.x] = 0u;
+        return;
+    }
+    // the eye images, without the bands: the left eye's pixel x is at x + GUARD in the texture, the right eye's at
+    // x + 2 GUARD. Hmd2 samples an eye's rectangle with the whole texture's bounds: past the image's edge it reads on
+    // into the neighbour's half (console 2026-12-01: the other eye's picture "on the side"), so the bands are black
+    if (o.x >= 2u * ew() || o.y >= eh())
+        return;
+    const int e = o.x < ew() ? 0 : 1;
+    const uint ox = o.x - uint(e) * ew();
+    const uint word = o.y * tw_tex() + uint(e + 1) * gw() + o.x;
+    const uint SLOT_WORDS = tw_tex() * eh();
+    const float e2s = float(SRC_W) / float(ew());  // eye col -> source x
+    const float s2e = float(ew()) / float(SRC_W);  // source x -> eye col
+    const float sy2e = float(eh()) / float(SRC_H); // source row -> eye row (land)
+    const float s = e == 0 ? -1.0 : 1.0;
+    // this eye pixel's ray in the head's frame: the image spans [-left, right] x [top, -bottom] in tangents, the left
+    // eye's left edge its temple, the right eye's its nose. Lens matching stores pixel w at rectilinear position wu
+    // (Hmd2 looks it up in the tables), and one stored pixel spans wfp rectilinear ones
+    const float left_t = e == 0 ? pc.out_l : pc.in_r, right_t = e == 0 ? pc.in_l : pc.out_r;
+    const float ws = float((pc.flags >> 16u) & 0xffu) * 0.01;
+    const vec2 w0 = vec2((float(ox) + 0.5) / float(ew()), (float(o.y) + 0.5) / float(eh()));
+    const vec2 wu = ws > 0.0 ? vec2(warp_u(w0.x, left_t, right_t, ws), warp_u(w0.y, pc.top, pc.bottom, ws)) : w0;
+    const vec2 wfp = ws > 0.0 ? vec2(warp_du(w0.x, left_t, right_t, ws), warp_du(w0.y, pc.top, pc.bottom, ws)) : vec2(1.0);
+    const vec3 ray = vec3(-left_t + wu.x * (left_t + right_t), pc.top - wu.y * (pc.top + pc.bottom), -1.0);
+    const vec3 wr = vec3(dot(vec3(pc.rot[0], pc.rot[1], pc.rot[2]), ray), dot(vec3(pc.rot[3], pc.rot[4], pc.rot[5]), ray),
+                         dot(vec3(pc.rot[6], pc.rot[7], pc.rot[8]), ray));
+    const float th = pc.tw * 0.5625;
+    const vec2 t = vec2(wr.x, -wr.y) / max(-wr.z, 1e-6); // the window's tangents, y down
+    if (wr.z > -1e-4 || abs(t.x) >= pc.tw || abs(t.y) >= th)
+    {
+        eye.w[pc.slot * SLOT_WORDS + word] = black_px(); // beside the window, or behind
+        return;
+    }
+    // the window's edges fade to black over the last (flags bits 24-31) tenths of a degree: an edge is where GTA's
+    // camera looked some frames ago, and a hard one swimming against the head's motion catches the eye
+    const float fade = radians(float(pc.flags >> 24u) * 0.1);
+    const float edge = fade > 0.0 ? smoothstep(0.0, fade, atan(pc.tw) - atan(abs(t.x))) *
+                                        smoothstep(0.0, fade, atan(th) - atan(abs(t.y)))
+                                  : 1.0;
+    // where this eye pixel looks into the window with no disparity: eye px (half 4K px) and 4K rows
+    const vec2 f = (t / vec2(pc.tw, th) + 1.0) * 0.5 * vec2(float(SRC_W), float(SRC_H));
+    const float ex = f.x * s2e;
+    const float y = f.y;
+    // the mark phase 0 left in this window cell (none = 0)
+    const float landed = uintBitsToFloat(land.v[land_index(e, min(int(ex), int(ew()) - 1), min(int(y * sy2e), int(eh()) - 1))]);
+    const uint hud = tags.tag[3];
+    const bool fresh = (pc.flags & 2u) != 0u && (hud >> 2) == (pc.seq & 0x3fffffffu);
+    const vec2 q0 = vec2(ex * e2s, y);
+    const bool hud_box = fresh && (((hud & HUD_MAP) != 0u && on_minimap(q0)) || ((hud & HUD_COMPASS) != 0u && on_compass(q0)));
+    float mm = ex;     // where the eye pixel looks into the frame (eye px)
+    float shown = 0.0; // the disparity of the surface shown there
+    float hole = 0.0, hole_cut = 0.0; // a hole: the direction into the farther surface (eye px), the edge's disparity
+    float hole_d = 0.0;               // how far behind the edge the farther surface's own (hidden) pixel is, eye px
+    if (!hud_box)
+    {
+        // 1. fixed-point steps: m = e + s * d(m) / 2 until two steps in a row agree (none where there is no depth:
+        //    the sky stays put)
+        const float pd = disparity(vec2(ex * e2s, y));
+        if (pd > 0.0)
+        {
+            // two fixed-point steps settle within a surface; two more only where they did not (an edge)
+            float pm = ex, pdm = pd, dm = pd;
+            for (int i = 0; i < 2 || (i < 4 && abs(dm - pdm) > 0.5); ++i)
+            {
+                pm = mm;
+                pdm = dm;
+                mm = ex + s * 0.5 * dm;
+                dm = disparity(vec2(mm * e2s, y));
+            }
+            if (abs(dm - pdm) <= 0.5)
+                shown = dm;
+            else
+            {
+                // 2. an edge between two surfaces: the farther one's own pixel if it lands here; else a hole the nearer
+                //    surface uncovered (no pixel of the frame belongs here), and the farther surface's pixel nearest
+                //    the edge stretches over it - found by halving the span between the two last steps, which sit
+                //    either side of the edge. The farther step itself (console 2026-12-02 capture: a strip of background
+                //    copied from the nearer surface's disparity away) showed as a "transparent clone" beside every
+                //    near object, left of it in the left eye and right of it in the right.
+                const float far_d = min(dm, pdm), cut = 0.5 * (far_d + max(dm, pdm));
+                const float pf = ex + s * 0.5 * far_d;
+                shown = far_d;
+                if (abs(disparity(vec2(pf * e2s, y)) - far_d) <= 0.5)
+                    mm = pf;
+                else
+                {
+                    float a = dm < pdm ? mm : pm, b = dm < pdm ? pm : mm; // the farther surface's side, the nearer's
+                    for (int i = 0; i < 6; ++i)
+                    {
+                        const float c = 0.5 * (a + b);
+                        if (disparity(vec2(c * e2s, y)) > cut)
+                            b = c;
+                        else
+                            a = c;
+                    }
+                    mm = a;
+                    hole = a > b ? 1.0 : -1.0;
+                    hole_cut = cut;
+                    hole_d = abs(pf - a);
+                }
+            }
+        }
+        // 3. a nearer surface landing here from the side the picture moves away from: phase 0 marked it
+        if (landed > shown)
+        {
+            const float pl = ex + s * 0.5 * landed; // where its pixel is, within the pixel it marked
+            if (abs(disparity(vec2(pl * e2s, y)) - landed) <= 2.0)
+            {
+                mm = pl;
+                hole = 0.0;
+            }
+        }
+    }
+    if (mm < 0.0 || mm >= float(ew()))
+    {
+        eye.w[pc.slot * SLOT_WORDS + word] = black_px(); // the frame's edge, at the depth it shows: black
+        return;
+    }
+    const vec2 q = vec2(mm * e2s, y);
+    vec4 c;
+    if (hole != 0.0 && (pc.flags & 8u) != 0u)
+    {
+        // a hole, mirrored: the farther surface's pixel as far on the open side of the edge as its own pixel lies
+        // hidden behind it (2 px out: the edge's own pixels carry the nearer surface's anti-aliased colour), so the
+        // band carries on the background's texture - neighbouring hole pixels take neighbouring columns - where the
+        // blur below read as a "transparent border" (console 2026-12-05). Onto a nearer surface: the edge's pixel.
+        const vec2 qm = vec2((mm + hole * (hole_d + 2.0)) * e2s, y);
+        c = disparity(qm) <= hole_cut ? frame_at(qm) : frame_at(q);
+    }
+    else if (hole != 0.0)
+    {
+        // a hole: the farther surface beside the edge, averaged over a patch of it (columns 2 .. 14 eye px into it,
+        // rows +-12), so the stretch reads as an out-of-focus band rather than one streak per row (console
+        // 2026-12-02: "distracting"). The game jitters its projection for its anti-aliasing (P20/P21 +-0.5 render px
+        // a frame, the depth's edges with it, not the colour's): a narrow patch tied to the edge took other columns
+        // each frame and the band "jiggled"; the wide one moves ~1/14 of that. Samples on the nearer surface are
+        // left out; no sharpening.
+        const float cols[4] = float[4](2.0, 5.0, 9.0, 14.0), rows[4] = float[4](-12.0, -4.0, 4.0, 12.0);
+        vec4 sum = vec4(0.0);
+        float n = 0.0;
+        for (int j = 0; j < 4; ++j)
+            for (int i = 0; i < 4; ++i)
+            {
+                const vec2 qs = vec2((mm + hole * cols[i]) * e2s, y + rows[j]);
+                if (disparity(qs) <= hole_cut)
+                {
+                    sum += frame_at(qs);
+                    n += 1.0;
+                }
+            }
+        c = n > 0.0 ? sum / n : frame_at(q);
+    }
+    else
+    {
+        // the frame px one stored eye pixel spans here: the window's middle's, times the lens matching's stretch
+        const vec2 spp = wfp * vec2(float(SRC_W) / (2.0 * pc.tw) / (float(ew()) / (left_t + right_t)),
+                                    float(SRC_H) / (2.0 * th) / (float(eh()) / (pc.top + pc.bottom)));
+        c = frame_fine(q, spp);
+        if (pc.sharp > 0.0)
+        {
+            // AMD's contrast-adaptive sharpening (FidelityFX CAS, its light form): the neighbours one eye pixel away
+            // in the frame, weighted by the room the local contrast leaves
+            const vec2 step = max(vec2(1.0), spp);
+            const vec3 n = frame_at(q - vec2(0.0, step.y)).rgb, so = frame_at(q + vec2(0.0, step.y)).rgb;
+            const vec3 we = frame_at(q - vec2(step.x, 0.0)).rgb, ea = frame_at(q + vec2(step.x, 0.0)).rgb;
+            const vec3 mn = min(c.rgb, min(min(n, so), min(we, ea)));
+            const vec3 mx = max(c.rgb, max(max(n, so), max(we, ea)));
+            const vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-5)), 0.0, 1.0));
+            const vec3 wgt = amp * (-1.0 / mix(8.0, 5.0, clamp(pc.sharp, 0.0, 1.0)));
+            c.rgb = clamp((c.rgb + (n + so + we + ea) * wgt) / (1.0 + 4.0 * wgt), 0.0, 1.0);
+        }
+    }
+    if ((pc.flags & 1u) != 0u)
+        c.rgb = hdr_to_sdr(c.rgb);
+    // GTA's SDR dusk and interiors are very dark in the headset (console 2026-12-05: "really hard to see in the darker
+    // spaces"): a gamma above 1 raises the darks and keeps black and white
+    const uint lift = (pc.flags >> 8u) & 0xffu;
+    if (lift != 0u)
+        c.rgb = pow(max(c.rgb, vec3(0.0)), vec3(1.0 / (1.0 + float(lift) * 0.01)));
+    c.rgb *= edge;
+    eye.w[pc.slot * SLOT_WORDS + word] = eye_px(c);
+}
