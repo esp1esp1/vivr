@@ -108,6 +108,27 @@ static bool g_cmd_ring_ok = false;
 static volatile bool g_cmd_ring_on = true;
 static uint64_t g_cmd_ring_switches = 0;
 
+/* the stages of a block, for vr.inc's GPU clock stamps (while /data/ps5-fg-vr-timing exists): the dispatches recorded
+ * into the block so far, and blk_stage where each stage ends (the generator's passes, a second round, an eye pair) */
+enum blk_kind : uint8_t
+{
+    BLK_START,
+    BLK_SNAP,
+    BLK_PREP,
+    BLK_SCATTER,
+    BLK_PYRAMIDS,
+    BLK_RESOLVES,
+    BLK_EXTRA,
+    BLK_PAIR,
+    BLK_KINDS
+};
+static uint32_t g_blk_dispatches = 0;
+#if G6_VR
+static void blk_stage(blk_kind kind); /* vr.inc */
+#else
+static inline void blk_stage(blk_kind) {}
+#endif
+
 #if G6_MVVIEW
 #include "mvview.inc" /* the motion-vector view (item 45): the game's motion/depth read through its own descriptors */
 #endif
@@ -876,6 +897,8 @@ static void present_frame_job(const frame_job &j)
                 g_vr_blk_ns_n++;
                 g_vr_blk_ns_max = ns > g_vr_blk_ns_max ? ns : g_vr_blk_ns_max;
             }
+            if (reached)
+                vr_prof_read(j.seq);
 #endif
             if (TSC_NS(m0, tsc()) > 30000000ull)
                 EV("%llu ms: chain %llu took %llu ms to reach its marker (reached %d)\n", (unsigned long long)ev_ms(),
@@ -1068,6 +1091,7 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
         g_fg_stab_on = vr && g_vr_steady < 1.0f; /* the eye pairs' depth, steadied over frames (mvfg.comp PASS 1) */
         g_fg_stab_new = g_vr_steady;
         g_fg_stab_hold = g_vr_hold;
+        vr_prof_begin(seq, vr && g_vr_timing_on); /* this block's GPU clock stamps, while the timing flag exists */
 #elif G6_MVFG
         const float t0 = gens == 2u ? 1.0f / 3.0f : 0.5f, t1 = 2.0f / 3.0f;
 #endif
@@ -1106,6 +1130,7 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
                     fr = vr_record_pair(cmd, target, 0, plan.t[i]);
                 else
                     continue;
+                blk_stage(BLK_PAIR);
                 if (vr_n++ == 0)
                     vr_first = fr;
             }
@@ -1122,8 +1147,11 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
 #endif
         if (vkEndCommandBuffer(cmd) == VK_SUCCESS)
         {
-            const uint32_t n = ps5vk_ps5_build_inline(cmd, s.buf, INLINE_MAX_WORDS, (const void *)g_copy_flag,
-                                                       (uint32_t)seq, (uint32_t *)g_chain_marker, (uint32_t)seq);
+            uint32_t n = ps5vk_ps5_build_inline(cmd, s.buf, INLINE_MAX_WORDS, (const void *)g_copy_flag,
+                                                 (uint32_t)seq, (uint32_t *)g_chain_marker, (uint32_t)seq);
+#if G6_VR
+            n = vr_prof_insert(seq, s.buf, n, INLINE_MAX_WORDS);
+#endif
             if (n != 0)
             {
                 s.seq = seq;

@@ -634,6 +634,7 @@ static void fg_dispatch(VkCommandBuffer cmd, int pass, VkDescriptorSet set, cons
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_fg_playout[pass], 0, 1, &set, 0, nullptr);
     vkCmdPushConstants(cmd, g_fg_playout[pass], VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
     vkCmdDispatch(cmd, (w + 7u) / 8u, (h + 7u) / 8u, 1);
+    g_blk_dispatches++;
 }
 
 /* flip intervals against the game's frame time (mvfg_record): blocks, summed |difference| in us against this block's
@@ -750,6 +751,7 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     g_fg_cut_blocks += cut;
     pc.stale = (stale ? 1u : 0u) | (cut ? 2u : 0u);
     fg_dispatch(cmd, 0, g_fg_set_snap, pc, FG_RW, FG_RH); /* frame seq+1's motion + depth into its slot */
+    blk_stage(BLK_SNAP);
     const bool can = g_fg_last_seq == seq - 1 && count >= 1;
     g_fg_last_seq = seq;
     g_fg_blocks++;
@@ -767,8 +769,10 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         g_fg_stab_fresh += !hist;
     }
     fg_dispatch(cmd, 1, g_fg_set_prep, pc, FG_RW, FG_RH);
+    blk_stage(BLK_PREP);
     fg_dispatch(cmd, 2, g_fg_set_scatter, pc, FG_RW, FG_RH);
     fg_dispatch(cmd, 3, g_fg_set_scatter2, pc, FG_RW, FG_RH);
+    blk_stage(BLK_SCATTER);
     for (uint32_t h = 0; h < gens; h++)
     {
         for (int l = 0; l < FG_LEVELS; l++)
@@ -776,6 +780,7 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         for (int l = FG_LEVELS - 1; l >= 0; l--)
             fg_dispatch(cmd, 5, g_fg_set_up[h][l], pc, g_fg_lvl_w[l], g_fg_lvl_h[l]);
     }
+    blk_stage(BLK_PYRAMIDS);
     /* pass 7: one invocation on the first resolve's set (its frames A and B) -> tags.tag[3] for both resolves */
     if (pc.hud_mask & 1u)
     {
@@ -794,6 +799,7 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         pc.half_ = g;
         fg_dispatch(cmd, 6, g_fg_set_resolve[count % 3][g][target & 1], pc, FG_OW, FG_OH);
     }
+    blk_stage(BLK_RESOLVES);
     g_fg_round.seq = seq;
     g_fg_round.count = count;
     g_fg_round.pc = pc;
@@ -823,6 +829,7 @@ static bool mvfg_record_extra(VkCommandBuffer cmd, uint64_t seq, uint32_t target
     pc.t = t;
     pc.half_ = 0;
     fg_dispatch(cmd, 6, g_fg_set_resolve[g_fg_round.count % 3][0][target & 1], pc, FG_OW, FG_OH);
+    blk_stage(BLK_EXTRA);
     g_fg_extra_rounds++;
     return true;
 }

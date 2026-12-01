@@ -22,6 +22,24 @@ the game's own field of view; console-verified. Next: step 3, the game camera fo
   - The loader is upstream's one-launch payload: it installs the camera hook before the module load, then stays
     while the game runs to serve the PSVR2 gate, and restores `SceSysAvControl` when the game closes. Flags and logs
     are `/data/ps5-fg-vr*` and `/data/ps5-vr.txt`.
+  - **First console run (2026-12-01):** with the PS Patch System, tgovr and VI-Patch's "First person FOV (VR 70)" the
+    game started and showed in 3D (upstream's own build crashed at start-up in that setup). The eye images got their
+    full 1.40 (2688×3024; the old tree's last session fell back to 1.35 for lack of memory), and #92's generated
+    frames look sharper in the headset. But busy views ran out of GPU: GTA's frame, our block and Hmd2 overran the
+    33.3 ms frame, the GPU wait per block sat at ~30 ms and the headset got 25–45 new frames a second, with 22.7 Hmd2
+    catch-ups a second (58% of seconds; the old tree's last 25 min: 1.9, 9%). Our block measured ~9.2 ms against the
+    old tree's 7.15. It is a tipping point: `/data/ps5-fg-test-noresolve` (the 4K resolves only copy) took 1.4 ms off
+    the block, and within 12 s the same view ran at 90/90 with no catch-ups.
+  - **Stage profiler:** while `/data/ps5-fg-vr-timing` exists each VR block carries the GPU clock between its stages
+    (vr.inc `vr_prof_*`: the driver's timestamp packet inserted into the built words behind the stage's last
+    dispatch, only when the words parse and the dispatch count matches) and the VR log gets a `stages:` line a
+    second. First run, ms a block: snap 0.11, prep 0.55–0.63, scatter 0.65–0.86, pyramids (2 × 9 levels) 0.5–0.6,
+    pass 7 + 2 resolves 2.3–3.0, **3 eye pairs 4.0–4.6**; the same in busy and quiet views (the load that varies is
+    GTA's). Next: about 2 ms back without a visible change first (phase 2's clear of the marks writes 65 MB a pair),
+    then the eye scale or the sharpening (read live) if still needed.
+  - **Stick pitch with the head turned rolls the view:** the head's rotation is applied inside the game camera's
+    frame (`vr_cam_entry`, unchanged from the old tree), so with the head 90° aside the stick pitches about the
+    viewing axis. To do: apply the stick's pitch relative to the head's view.
 
 ## 1. Goal
 

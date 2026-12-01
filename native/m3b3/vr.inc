@@ -1292,6 +1292,7 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
     pc.phase = 2;
     vkCmdPushConstants(cmd, g_vr_st_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
     vkCmdDispatch(cmd, (2u * g_vr_eye_w) / 8u, g_vr_eye_h / 8u, 1);
+    g_blk_dispatches += 3u; /* the three above (blk_stage's count) */
     return frame;
 }
 
@@ -1839,6 +1840,136 @@ static uint64_t g_vr_tm_disp[256], g_vr_tm_frame[256]; /* by frame & 255: its nu
 static volatile bool g_vr_timing_on = false;
 static volatile uint32_t g_vr_phase_us = VR_BEGIN_PHASE_US;
 
+/* the GPU's own clock in a block (while VR_TIMING_FLAG exists): what each stage of our work costs. The worker notes
+ * where each stage ends (blk_stage: the dispatches recorded by then); once the block is built, the driver's timestamp
+ * packet (ps5vk_query.c ps5vk_timestamp_packet: a RELEASE_MEM at the bottom of the pipe writing the 100 MHz clock,
+ * measured on the console) goes into its words behind each of those dispatches - only when the words parse as whole
+ * type-3 packets holding as many dispatches as were recorded, else the block runs as built. The present thread reads
+ * the clocks once the block's marker is in (vr_prof_read) and sums each stage's time for the timing line */
+#define VR_PROF_MAX 16u
+#define VR_PROF_RING 4u
+#define VR_PROF_OFF 0x1000u /* the clocks in the frame label's page (0x4000 bytes; label, copy flag, marker below 0x100) */
+struct vr_prof_plan
+{
+    uint64_t seq; /* the block whose words hold the stamps, once they do */
+    uint32_t n;
+    uint8_t kind[VR_PROF_MAX];
+    uint32_t cut[VR_PROF_MAX]; /* the dispatches recorded when the stage ended */
+};
+static vr_prof_plan g_vr_prof[VR_PROF_RING] = {};
+static vr_prof_plan *g_vr_prof_cur = nullptr; /* the block being recorded, when it is stamped */
+static uint64_t g_vr_prof_ticks[BLK_KINDS] = {}, g_vr_prof_n[BLK_KINDS] = {}; /* BLK_START: first stamp to last */
+static uint64_t g_vr_prof_blocks = 0, g_vr_prof_unstamped = 0, g_vr_prof_unread = 0;
+
+static volatile uint64_t *vr_prof_clocks(uint64_t seq)
+{
+    return (volatile uint64_t *)((volatile uint8_t *)g_label + VR_PROF_OFF) + (seq % VR_PROF_RING) * VR_PROF_MAX;
+}
+
+static void vr_prof_begin(uint64_t seq, bool on)
+{
+    g_blk_dispatches = 0;
+    g_vr_prof_cur = nullptr;
+    if (!on)
+        return;
+    vr_prof_plan &p = g_vr_prof[seq % VR_PROF_RING];
+    __atomic_store_n(&p.seq, ~0ull, __ATOMIC_RELEASE);
+    p.n = 0;
+    g_vr_prof_cur = &p;
+    blk_stage(BLK_START);
+}
+
+static void blk_stage(blk_kind kind)
+{
+    vr_prof_plan *const p = g_vr_prof_cur;
+    if (!p || p->n >= VR_PROF_MAX)
+        return;
+    p->kind[p->n] = kind;
+    p->cut[p->n] = g_blk_dispatches;
+    p->n++;
+}
+
+/* block seq's built words (n of max): the clock packets in, each behind the dispatch that ends its stage (BLK_START:
+ * behind the first packet, the wait for the module's copy of the game's frame); the new word count */
+static uint32_t vr_prof_insert(uint64_t seq, uint32_t *buf, uint32_t n, uint32_t max)
+{
+    vr_prof_plan *const pp = g_vr_prof_cur;
+    g_vr_prof_cur = nullptr;
+    if (!pp || n == 0)
+        return n;
+    vr_prof_plan &p = *pp;
+    uint32_t at[VR_PROF_MAX];
+    uint32_t i = 0, d = 0, k = 0;
+    bool ok = true;
+    while (ok && i < n)
+    {
+        const uint32_t h = buf[i];
+        const uint32_t op = (h >> 8) & 0xffu;
+        const uint32_t len = h == 0xffff1000u ? 1u : ((h >> 16) & 0x3fffu) + 2u; /* the one-word NOP, else count + 2 */
+        /* type 3 only, and no COND_EXEC (0x22): it counts the words after it */
+        ok = (h >> 30) == 3u && op != 0x22u && len <= n - i;
+        if (!ok)
+            break;
+        i += len;
+        d += op == 0x15u; /* DISPATCH_DIRECT */
+        if (op == 0x15u || d == 0u)
+            while (k < p.n && p.cut[k] == d)
+                at[k++] = i;
+    }
+    if (!ok || i != n || d != g_blk_dispatches || k != p.n || n + 8u * p.n > max)
+    {
+        g_vr_prof_unstamped++;
+        return n;
+    }
+    volatile uint64_t *const clk = vr_prof_clocks(seq);
+    for (uint32_t s = 0; s < p.n; s++)
+        clk[s] = 0;
+    ps5vk_flush_cpu_cache((const void *)clk, p.n * sizeof(uint64_t));
+    uint32_t end = n;
+    for (uint32_t s = p.n; s-- > 0;)
+    {
+        memmove(buf + at[s] + 8u * (s + 1u), buf + at[s], (size_t)(end - at[s]) * sizeof(uint32_t));
+        const uint64_t a = (uint64_t)(uintptr_t)(clk + s);
+        uint32_t *const w = buf + at[s] + 8u * s;
+        w[0] = 0xc0064900u; /* RELEASE_MEM, 8 words */
+        w[1] = 0x0030c528u; /* BOTTOM_OF_PIPE_TS, event index 5, the completion marker's cache actions */
+        w[2] = 0x63000000u; /* to memory, after the write is confirmed: the timestamp */
+        w[3] = (uint32_t)a;
+        w[4] = (uint32_t)(a >> 32);
+        w[5] = w[6] = w[7] = 0u;
+        end = at[s];
+    }
+    __atomic_store_n(&p.seq, seq, __ATOMIC_RELEASE);
+    return n + 8u * p.n;
+}
+
+/* the present thread, once block seq's marker is in: its stages' times into the sums */
+static void vr_prof_read(uint64_t seq)
+{
+    vr_prof_plan &p = g_vr_prof[seq % VR_PROF_RING];
+    if (__atomic_load_n(&p.seq, __ATOMIC_ACQUIRE) != seq || p.n < 2u)
+        return;
+    volatile uint64_t *const clk = vr_prof_clocks(seq);
+    ps5vk_flush_cpu_cache((const void *)clk, p.n * sizeof(uint64_t));
+    uint64_t t[VR_PROF_MAX];
+    for (uint32_t s = 0; s < p.n; s++)
+    {
+        t[s] = clk[s];
+        if (t[s] == 0 || (s && t[s] < t[s - 1]))
+        {
+            g_vr_prof_unread++;
+            return;
+        }
+    }
+    for (uint32_t s = 1; s < p.n; s++)
+    {
+        g_vr_prof_ticks[p.kind[s]] += t[s] - t[s - 1];
+        g_vr_prof_n[p.kind[s]]++;
+    }
+    g_vr_prof_ticks[BLK_START] += t[p.n - 1] - t[0];
+    g_vr_prof_blocks++;
+}
+
 static void vr_timing_sample(void)
 {
     static int64_t s_last = -1;
@@ -1903,6 +2034,26 @@ static void vr_timing_log(void)
         s_n = n;
         s_all = all;
         g_vr_blk_ns_max = 0;
+    }
+    {
+        /* the GPU clock stamps (vr_prof_*): each stage's mean time a stamped block, and how often it ran in one */
+        static uint64_t s_t[BLK_KINDS] = {}, s_n[BLK_KINDS] = {}, s_b = 0;
+        const uint64_t b = g_vr_prof_blocks, nb = b - s_b;
+        double ms[BLK_KINDS], per[BLK_KINDS];
+        for (uint32_t k = 0; k < BLK_KINDS; k++)
+        {
+            ms[k] = nb ? (double)(g_vr_prof_ticks[k] - s_t[k]) * 1e-5 / (double)nb : 0.0; /* 100 MHz: 1e-5 ms a tick */
+            per[k] = nb ? (double)(g_vr_prof_n[k] - s_n[k]) / (double)nb : 0.0;
+            s_t[k] = g_vr_prof_ticks[k];
+            s_n[k] = g_vr_prof_n[k];
+        }
+        s_b = b;
+        flog(VR_LOG, "stages (GPU clock, ms a block, %llu blocks; unstamped %llu, unread %llu in all): snap %.2f prep %.2f "
+             "scatter %.2f pyramids %.2f resolves %.2f | second rounds %.2f (%.2f a block) | eye pairs %.2f (%.2f a "
+             "block) | first to last stamp %.2f\n",
+             (unsigned long long)nb, (unsigned long long)g_vr_prof_unstamped, (unsigned long long)g_vr_prof_unread,
+             ms[BLK_SNAP], ms[BLK_PREP], ms[BLK_SCATTER], ms[BLK_PYRAMIDS], ms[BLK_RESOLVES], ms[BLK_EXTRA],
+             per[BLK_EXTRA], ms[BLK_PAIR], per[BLK_PAIR], ms[BLK_START]);
     }
     flog(VR_LOG, "vr thread: prediction to flip max %.2f ms (SetParam %.2f, SubmitFlip %.2f), over 3 ms %llu | woke "
          "late > 2 ms %u (max %.2f ms), BeginFrame held > 2 ms %u (max %.2f ms)\n",
