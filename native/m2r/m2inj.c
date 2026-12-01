@@ -31,9 +31,8 @@
 #define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
 #define VA_REG_STUB 0x8f678e0u
 #define VA_REG_GOT 0xa3eaa28u
-#define VA_CAVE 0x8f6a000u
-#define VA_CAVE_END 0x8f6c000u
-#define VA_DATA 0xe7c6000u
+#define VA_CAVE REG_VA_CAVE
+#define VA_DATA REG_VA_SHARED
 #define VA_EBOOT_END 0xe7c8000u
 #define BUF_BYTES 33423360ULL
 /* NBUF = how many of OUR buffers we append to the game's 2 (total registered = 2 + NBUF). 4 is the
@@ -358,7 +357,7 @@ static int try_install(pid_t pid, uintptr_t *data_out) {
         return 0;
     }
 
-    static uint8_t blob[VA_CAVE_END - VA_CAVE];
+    static uint8_t blob[REG_BLOB_MAX];
     memcpy(blob, reghook_blob, reghook_blob_len);
     int nph = 0;
     for (unsigned i = 0; i + 8 <= reghook_blob_len; i++) {

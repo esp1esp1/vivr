@@ -42,17 +42,17 @@ int m3b3c_main(void);
 
 #define TITLE_ID "PPSA38500"
 #define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
-#define VA_REG_DATA 0xe7c6000u            /* m2inj's reg_shared */
+#define VA_REG_DATA REG_VA_SHARED         /* m2inj's reg_shared */
 #define VA_APPLY_SLOT (0xa34c4e0u + 13u * 8u)      /* the fallback upscaler's vtable, slot 13 = apply (mvview.inc) */
 #define VA_APPLY_ORIG 0x62eae60u
 #define VA_APPLY_SLOT_PSSR (0xa34c440u + 13u * 8u) /* PSSR upscaler's vtable, slot 13 = apply (mvview.inc) */
 #define VA_APPLY_ORIG_PSSR 0x62e6c60u
-#define VA_STUB 0x8f6af80u                         /* fallback counting stub in the cave's gap after the reghook blob (0x8f6a000 + 3877 bytes; m2r/build.sh checks it ends before here) */
-#define VA_STUB_PSSR 0x8f6afa0u                    /* PSSR counting stub in the cave's gap */
-#define VA_STUB_END 0x8f6b000u                     /* m3b3c's threadblob starts here */
-#define VA_ALLOC_DATA 0xe7c7000u          /* m3b3c's alloc_shared */
+#define VA_STUB ONE_VA_STUB                        /* fallback counting stub, after the threadblob's thread part (m2r/reg_shared.h; m3b2/build-blobs.sh checks the thread part ends before here) */
+#define VA_STUB_PSSR (ONE_VA_STUB + 0x20u)         /* PSSR counting stub */
+#define VA_STUB_END LAYOUT_CODE_B_END              /* VI-Patch's code follows (reg_shared.h) */
+#define VA_ALLOC_DATA ALLOC_VA_SHARED     /* m3b3c's alloc_shared */
 #define VA_EBOOT_END 0xe7c8000u
-#define VA_COUNT (VA_EBOOT_END - 8u)      /* the stub's call counter: the image's last 8 bytes, past both structs */
+#define VA_COUNT ONE_VA_COUNT             /* the stubs' call counter: the last 8 bytes of our data, past both structs */
 #define LOG_PATH "/data/ps5-fg-loader.txt"
 /* the auto-launcher (native/auto) writes AUTOARM_FLAG right before it sends this payload with the game closed: then the
  * launch is awaited with no time limit. ARMED_LOCK holds the pid of the payload that is waiting, so a second one (a
