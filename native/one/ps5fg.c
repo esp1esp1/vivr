@@ -219,8 +219,9 @@ static int wr(pid_t pid, uintptr_t addr, const void *src, size_t n) {
         return 0;
     return -1;
 }
-/* 8-byte pointers the game reads (GOT / vtable slots): written with the game stopped, as m2inj's set_got.
- * If rollback is non-NULL and a later write fails, any earlier writes are restored inside the same stop. */
+/* 8-byte values the game reads (GOT / vtable slots, code immediates): written with the game stopped, as m2inj's
+ * set_got. Returns 0 when every write went in. If rollback is non-NULL and a later write fails, any earlier writes are
+ * restored inside the same stop. */
 static int set_ptrs(pid_t pid, size_t n, const uintptr_t *at, const uint64_t *value, const uint64_t *rollback) {
     const int stopped = (kill(pid, SIGSTOP) == 0);
     if (stopped)
@@ -598,7 +599,8 @@ int main(void) {
         return 1;
     }
     if (m2 == 2) {
-        out("The game check refused it (the \"game check\" and \"code area\" lines above say why): nothing was written.\n"
+        out("The game check refused it (the \"game check\" and \"code area\" lines above say why; on 13.60 with the\n"
+            "game's own eboot, also a site to change that is not as expected): nothing was written.\n"
             "Close the game and send this again after a fresh launch.\nps5-fg: done\n");
         return 1;
     }
@@ -644,6 +646,12 @@ int main(void) {
     return 0;
 #else
     watch_registrations(pid, base, "before the module load");
+    if (rd(pid, base + VA_REG_DATA, &rs, sizeof(rs)) != 0 || !rs.expanded) {
+        out("the game re-registered its display buffers without ours (registrations %lu): frame generation cannot "
+            "show its frames. Close the game and send this again.\nps5-fg: done\n",
+            (unsigned long)rs.seen_calls);
+        return 1;
+    }
     const int r = m3b3c_main();
     watch_registrations(pid, base, "during the module load");
     /* the loader's verdict, in words (its own lines above are marked "module:") */
