@@ -724,7 +724,8 @@ static const struct
     int id;
     const char *path;
 } MVR_ON[] = {{IT_VRFILTER, VR_BILINEAR_FLAG}, {IT_VRGAPS, VR_FILL_BLUR_FLAG}, {IT_VRHEAD, VR_HEAD_FLAG},
-              {IT_VRRAW, VR_HEAD_RAW_FLAG},     {IT_VRGAZE, VR_GAZE_FLAG},      {IT_VRZOOM, VR_AIM_ZOOM_FLAG}};
+              {IT_VRRAW, VR_HEAD_RAW_FLAG},     {IT_VRGAZE, VR_GAZE_FLAG},      {IT_VRZOOM, VR_AIM_ZOOM_FLAG},
+              {IT_VRMOVE, VR_MOVE_HEAD_FLAG}};
 /* Aim follows head: VR_HEAD_AIM_FLAG absent = OFF, "2" (or empty) = AIM, "6" = GUN (vr.inc vr_look_hook) */
 static const char *const MVR_AIM[3] = {nullptr, "2", "6"};
 /* Screen size: VR_FLAG's text while VR is on ("auto" and a scale of the game's field of view) */
@@ -1187,6 +1188,21 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
         d[52] = 0;                        /* ScePadData.touchData.touchNum: no touches */
         g_menu_masked++;
     }
+#if G6_VR
+    else if (g_vr_look_on && !g_vr_move_head && *(volatile float *)(uintptr_t)(GAME_BASE + 0xd8269d0ull) < 0.25f)
+    { /* look mode: the camera's heading carries the head's yaw, and the game moves along the camera - the left stick
+       * turned back by it, so running goes where the body faces (console 2026-12-09: "the movement direction also
+       * follows my head"). On foot only: the camera frame's vehicle blend (+0x60 of 0xd826970, VI-Patch's First person
+       * FOV reads it: 0.2 on foot, read live 2026-12-09; towards 1 in a vehicle) - in a vehicle the left stick steers.
+       * Stick x right, y down, 0x80 centred; the head's yaw + = left */
+        const float h = g_vr_look_yaw, c = cosf(h), s = sinf(h);
+        const float x = (float)d[4] - 128.0f, u = 128.0f - (float)d[5];
+        const float x2 = x * c + u * s, u2 = -x * s + u * c;
+        const auto to_byte = [](float v) { return (uint8_t)(v < 0.0f ? 0.0f : v > 255.0f ? 255.0f : v + 0.5f); };
+        d[4] = to_byte(128.0f + x2);
+        d[5] = to_byte(128.0f - u2);
+    }
+#endif
     return rc;
 }
 

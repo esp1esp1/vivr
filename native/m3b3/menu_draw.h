@@ -87,6 +87,7 @@ enum
     IT_VRGAZE,
     IT_VRAIM,
     IT_VRZOOM,
+    IT_VRMOVE,
     IT_VRHZ, /* the headset's refresh: on the main page while VR is on */
     IT_COUNT
 };
@@ -210,13 +211,15 @@ static const md_item MD_IT[IT_COUNT] = {
     {"⚡", "Head in gen. frames", 2, {"OFF", "ON"},
      "Generated frames follow the head's turn too:\nsmoother turns, more edge artifacts. At once."},
     {"◉", "VR eyes & aim", 0, {}, "Eye-tracked sharpness, the gaze ring, aiming with\nyour head and the aim zoom."},
-    {"◎", "Foveation", 4, {"OFF", "10°", "15°", "20°", "OTHER"},
+    {"◈", "Foveation", 4, {"OFF", "10°", "15°", "20°", "OTHER"},
      "Full sharpness only this far around where you look;\ncheaper beyond. Eye tracking. Applies at once."},
-    {"◯", "Gaze ring", 2, {"OFF", "ON"}, "A green ring where the eye tracker says you look.\nApplies at once."},
-    {"⌖", "Aim follows head", 3, {"OFF", "AIM", "GUN", "OTHER"},
+    {"◉", "Gaze ring", 2, {"OFF", "ON"}, "A green ring where the eye tracker says you look.\nApplies at once."},
+    {"↻", "Aim follows head", 3, {"OFF", "AIM", "GUN", "OTHER"},
      "AIM: shots and crosshair follow your head. GUN: your\nhead turns the game itself, gun and all. At once."},
-    {"⊕", "Aim zoom", 2, {"OFF", "ON"},
+    {"▣", "Aim zoom", 2, {"OFF", "ON"},
      "ON: aiming zooms, the picture grows to fill the screen.\nNeeds First person FOV (VR 70) 2.0. At once."},
+    {"⇥", "Run direction", 2, {"BODY", "HEAD"},
+     "With Aim follows head GUN: run where your body\nfaces, or where you look (on foot). At once."},
     {"↻", "Headset refresh", 2, {"90 HZ", "120 HZ"},
      "120 HZ holds the game at 40 fps: over the GPU budget\nin busy places. At the next VR start (VR off and on)."},
 };
@@ -327,7 +330,7 @@ static void md_build_pages(const md_state &s)
     pic[npic++] = IT_VRSCALE;
     pic[npic++] = IT_VRLENS;
     static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRSIZE, IT_VRHEAD, IT_VRDEAD, IT_VRRAW};
-    static const int EYES[] = {IT_VRFOVEATE, IT_VRGAZE, IT_VRAIM, IT_VRZOOM};
+    static const int EYES[] = {IT_VRFOVEATE, IT_VRGAZE, IT_VRAIM, IT_VRZOOM, IT_VRMOVE};
     md_page_set(4, pic, npic, s);
     md_page_set(5, VR3D, (int)(sizeof(VR3D) / sizeof(VR3D[0])), s);
     md_page_set(6, EYES, (int)(sizeof(EYES) / sizeof(EYES[0])), s);

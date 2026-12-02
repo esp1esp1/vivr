@@ -963,6 +963,125 @@ static void raise_copy_flag(uint64_t seq)
     ps5vk_flush_cpu_cache((const void *)g_copy_flag, 8);
 }
 
+#if G6_VR
+/* the VRS probe (vr.inc VR_VRS_PROBE_FLAG): what the game's command words hold ahead of its label, once - whether its
+ * frames could keep the override set at the end of the frame before. Counted: CLEAR_STATE (0x12: every context
+ * register back to its default, the override with them) and CONTEXT_CONTROL (0x28); direct SET_CONTEXT_REG (0x69)
+ * writes of DB_VRS_OVERRIDE_CNTL (0x19), PA_CL_VRS_CNTL (0x212), DB_RENDER_OVERRIDE2 (0x4, bit 26 FORCE_VRS_RATE_FINE
+ * holds every draw at 1x1); the indirect loads (LOAD_CONTEXT_REG_INDEX 0x9f: tables in the game's memory, the first
+ * ones' words logged for a read with ps5debug), INDIRECT_BUFFER (0x3f) calls, draws and dispatches */
+static void vrs_scan(const agc_cb_head *c, const uint32_t *label)
+{
+    const uint32_t *const b = c->bottom;
+    const uint32_t *w = b;
+    uint64_t pk = 0, clear = 0, cctl = 0, setctx = 0, loadctx = 0, ib = 0, draws = 0, disp = 0;
+    uint64_t w19 = 0, w212 = 0, w4 = 0, w4fine = 0;
+    int64_t first_clear = -1, first_draw = -1, last_clear = -1;
+    uint32_t v19 = 0, v212 = 0, v4 = 0;
+    bool ok = true;
+    uint32_t logged = 0;
+    while (w < label)
+    {
+        const uint32_t h = *w;
+        if (h == 0xffff1000u || (h >> 30) == 2u)
+        { /* the one-word NOP, a type-2 filler */
+            w++;
+            continue;
+        }
+        const uint32_t len = ((h >> 16) & 0x3fffu) + 2u, op = (h >> 8) & 0xffu;
+        if ((h >> 30) != 3u || len > (uint64_t)(label - w))
+        {
+            ok = false;
+            break;
+        }
+        const int64_t at = w - b;
+        pk++;
+        if (op == 0x12u)
+        {
+            clear++;
+            first_clear = first_clear < 0 ? at : first_clear;
+            last_clear = at;
+        }
+        else if (op == 0x28u)
+            cctl++;
+        else if (op == 0x69u)
+        {
+            setctx++;
+            const uint32_t reg = w[1] & 0xffffu;
+            for (uint32_t i = 0; i + 2u < len; i++)
+            {
+                const uint32_t r = reg + i, v = w[2 + i];
+                if (r == 0x19u)
+                    w19++, v19 = v;
+                else if (r == 0x212u)
+                    w212++, v212 = v;
+                else if (r == 0x4u)
+                    w4++, v4 = v, w4fine += (v >> 26) & 1u;
+            }
+        }
+        else if (op == 0x9fu || op == 0x3fu)
+        {
+            op == 0x9fu ? loadctx++ : ib++;
+            if (logged < 6u)
+            {
+                logged++;
+                flog(VR_LOG, "vrs scan: word %lld %s: %08x %08x %08x %08x %08x\n", (long long)at,
+                     op == 0x9fu ? "LOAD_CONTEXT_REG_INDEX" : "INDIRECT_BUFFER", h, len > 1u ? w[1] : 0u,
+                     len > 2u ? w[2] : 0u, len > 3u ? w[3] : 0u, len > 4u ? w[4] : 0u);
+            }
+        }
+        else if (op == 0x24u || op == 0x25u || op == 0x27u || op == 0x2cu || op == 0x2du || op == 0x35u || op == 0x38u)
+        {
+            draws++;
+            first_draw = first_draw < 0 ? at : first_draw;
+        }
+        else if (op == 0x15u || op == 0x16u)
+            disp++;
+        w += len;
+    }
+    flog(VR_LOG,
+         "vrs scan: the game's words before its label %lld (%s at %lld), packets %llu | CLEAR_STATE %llu (first at %lld, "
+         "last %lld), CONTEXT_CONTROL %llu | SET_CONTEXT_REG %llu: 0x19 x%llu (last 0x%x), 0x212 x%llu (last 0x%x), 0x4 "
+         "x%llu (last 0x%x, FORCE_VRS_RATE_FINE in %llu) | LOAD_CONTEXT_REG_INDEX %llu, INDIRECT_BUFFER %llu | draws "
+         "%llu (first at %lld), dispatches %llu\n",
+         (long long)(label - b), ok ? "parsed" : "STOPPED", (long long)(w - b), (unsigned long long)pk,
+         (unsigned long long)clear, (long long)first_clear, (long long)last_clear, (unsigned long long)cctl,
+         (unsigned long long)setctx, (unsigned long long)w19, v19, (unsigned long long)w212, v212,
+         (unsigned long long)w4, v4, (unsigned long long)w4fine, (unsigned long long)loadctx, (unsigned long long)ib,
+         (unsigned long long)draws, (long long)first_draw, (unsigned long long)disp);
+}
+
+/* the VRS probe: DB_VRS_OVERRIDE_CNTL after our block, while the switch wants it and once more (0) when it is gone */
+static uint32_t g_vrs_cur = 0;
+static bool g_vrs_scanned = false;
+static void vrs_append(void *cb, agc_cb_head *c, const uint32_t *label)
+{
+    const uint32_t want = g_vr_vrs_want;
+    if (want != 0u && !g_vrs_scanned)
+    {
+        g_vrs_scanned = true;
+        vrs_scan(c, label);
+    }
+    if (want == 0u && g_vrs_cur == 0u)
+        return;
+    uint32_t *const p = sceAgcCbNop(cb, 3);
+    const int64_t delta = p ? (int64_t)(c->up - p) : -1;
+    if (!p || (delta != 3 && delta != 4))
+    {
+        flog(VR_LOG, "vrs probe: no room for the register write (delta %lld)\n", (long long)delta);
+        return; /* sceAgcCbNop's NOP stays: harmless */
+    }
+    p[0] = 0xc0016900u; /* SET_CONTEXT_REG, 1 register */
+    p[1] = 0x19u;       /* DB_VRS_OVERRIDE_CNTL */
+    p[2] = want;
+    if (delta == 4)
+        p[3] = 0xffff1000u;
+    if (want != g_vrs_cur)
+        flog(VR_LOG, "vrs probe: DB_VRS_OVERRIDE_CNTL 0x%x -> 0x%x at the end of each game frame\n", g_vrs_cur, want);
+    g_vrs_cur = want;
+}
+#endif
+
 /* the hook, on the game's flip thread: frame prev's block after this frame's label (`label` = that packet) */
 static void inline_chain_into(void *cb, const uint32_t *label, uint64_t prev)
 {
@@ -1009,6 +1128,9 @@ static void inline_chain_into(void *cb, const uint32_t *label, uint64_t prev)
         p[s.words] = 0xffff1000u; /* a one-word type-3 NOP for the extra word */
     g_inline_calls++;
     g_inline_words += s.words;
+#if G6_VR
+    vrs_append(cb, c, label);
+#endif
 }
 
 static void inline_counters_append(void)

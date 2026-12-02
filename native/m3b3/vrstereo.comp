@@ -152,7 +152,7 @@ vec4 gaze_at(vec3 ray)
 }
 // foveation (vr.inc vr_gaze_poll; the say header's word 7: x, y tangents, 12 bits each, t x 512 + 2048; bits 24-31
 // the radius in degrees, 0 = off): 1 within that many degrees of where the eyes look, 0 past 4 more. Out there the
-// frame is read bilinear and not sharpened, the expensive part of this pass; the depth warp stays everywhere
+// frame is read bilinear and not sharpened, and main works out one pixel of each 2x2 block (the depth warp: the cost)
 float fovea(vec3 ray)
 {
     const uint w = say.h[7];
@@ -334,30 +334,13 @@ void splat()
     }
 }
 
-void main()
+// eye pixel o's word in the eye images (x: both eyes side by side, without the bands); full: its 2x2 block needs each
+// of its pixels worked out (within the fovea or its blend, under an overlay, on the HUD's box) - else the block's other
+// pixels take this one's (main)
+uint eye_word(uvec2 o, out bool full)
 {
-    const uint phase = pc.phase & 3u;
-    if (phase == 0u)
-    {
-        splat();
-        return;
-    }
-    const uvec2 o = gl_GlobalInvocationID.xy;
-    if (phase == 2u)
-    { // the marks start from nothing (vr.inc: before the tags wrap, and at the start)
-        if (o.x < 2u * ew() && o.y < eh())
-            land.v[o.y * 2u * ew() + o.x] = 0u;
-        return;
-    }
-    // the eye images, without the bands: the left eye's pixel x is at x + GUARD in the texture, the right eye's at
-    // x + 2 GUARD. Hmd2 samples an eye's rectangle with the whole texture's bounds: past the image's edge it reads on
-    // into the neighbour's half (console 2026-12-01: the other eye's picture "on the side"), so the bands are black
-    if (o.x >= 2u * ew() || o.y >= eh())
-        return;
     const int e = o.x < ew() ? 0 : 1;
     const uint ox = o.x - uint(e) * ew();
-    const uint word = o.y * tw_tex() + uint(e + 1) * gw() + o.x;
-    const uint SLOT_WORDS = tw_tex() * eh();
     const float e2s = float(SRC_W) / float(ew());  // eye col -> source x
     const float s2e = float(ew()) / float(SRC_W);  // source x -> eye col
     const float sy2e = float(eh()) / float(SRC_H); // source row -> eye row (land)
@@ -378,9 +361,10 @@ void main()
     const vec2 t = vec2(wr.x, -wr.y) / max(-wr.z, 1e-6); // the window's tangents, y down
     if (wr.z > -1e-4 || abs(t.x) >= pc.tw || abs(t.y) >= th)
     {
-        eye.w[pc.slot * SLOT_WORDS + word] = ov.a > 0.0 ? eye_px(vec4(ov.rgb, 1.0)) : black_px(); // beside, behind
-        return;
+        full = ov.a > 0.0;
+        return ov.a > 0.0 ? eye_px(vec4(ov.rgb, 1.0)) : black_px(); // beside, behind
     }
+    const float fw = fovea(ray);
     // the window's edges fade to black over the last (flags bits 24-31) tenths of a degree: an edge is where GTA's
     // camera looked some frames ago, and a hard one swimming against the head's motion catches the eye
     const float fade = radians(float(pc.flags >> 24u) * 0.1);
@@ -400,6 +384,7 @@ void main()
     const bool fresh = (pc.flags & 2u) != 0u && (hud >> hud_shift) == (pc.seq & (0xffffffffu >> hud_shift));
     const vec2 q0 = vec2(ex * e2s, y);
     const bool hud_box = fresh && (((hud & HUD_MAP) != 0u && on_minimap(q0)) || ((hud & HUD_COMPASS) != 0u && on_compass(q0)));
+    full = fw > 0.0 || ov.a > 0.0 || hud_box;
     float mm = ex;     // where the eye pixel looks into the frame (eye px)
     float shown = 0.0; // the disparity of the surface shown there
     float hole = 0.0, hole_cut = 0.0; // a hole: the direction into the farther surface (eye px), the edge's disparity
@@ -465,10 +450,7 @@ void main()
         }
     }
     if (mm < 0.0 || mm >= float(ew()))
-    {
-        eye.w[pc.slot * SLOT_WORDS + word] = ov.a > 0.0 ? eye_px(vec4(ov.rgb, 1.0)) : black_px(); // the frame's edge
-        return;
-    }
+        return ov.a > 0.0 ? eye_px(vec4(ov.rgb, 1.0)) : black_px(); // the frame's edge
     const vec2 q = vec2(mm * e2s, y);
     vec4 c;
     if (hole != 0.0 && (pc.flags & 8u) != 0u)
@@ -508,7 +490,6 @@ void main()
         // the frame px one stored eye pixel spans here: the window's middle's, times the lens matching's stretch
         const vec2 spp = wfp * vec2(float(SRC_W) / (2.0 * pc.tw) / (float(ew()) / (left_t + right_t)),
                                     float(SRC_H) / (2.0 * th) / (float(eh()) / (pc.top + pc.bottom)));
-        const float fw = fovea(ray);
         c = frame_fine(q, spp, fw);
         if (pc.sharp > 0.0 && fw > 0.0)
         {
@@ -533,5 +514,59 @@ void main()
         c.rgb = pow(max(c.rgb, vec3(0.0)), vec3(1.0 / (1.0 + float(lift) * 0.01)));
     c.rgb *= edge;
     c.rgb = c.rgb * (1.0 - ov.a) + ov.rgb;
-    eye.w[pc.slot * SLOT_WORDS + word] = eye_px(c);
+    return eye_px(c);
+}
+
+// where eye pixel o's word sits: the left eye's pixel x at x + GUARD in the texture, the right eye's at x + 2 GUARD
+uint eye_index(uvec2 o)
+{
+    return o.y * tw_tex() + (o.x < ew() ? 1u : 2u) * gw() + o.x;
+}
+
+void main()
+{
+    const uint phase = pc.phase & 3u;
+    if (phase == 0u)
+    {
+        splat();
+        return;
+    }
+    const uvec2 g = gl_GlobalInvocationID.xy;
+    if (phase == 2u)
+    { // the marks start from nothing (vr.inc: before the tags wrap, and at the start)
+        if (g.x < 2u * ew() && g.y < eh())
+            land.v[g.y * 2u * ew() + g.x] = 0u;
+        return;
+    }
+    // the eye images, without the bands: Hmd2 samples an eye's rectangle with the whole texture's bounds - past the
+    // image's edge it reads on into the neighbour's half (console 2026-12-01: the other eye's picture "on the side"), so
+    // the bands are black
+    const uint base = pc.slot * tw_tex() * eh();
+    if ((say.h[7] >> 24u) == 0u)
+    { // no foveation: a thread an eye pixel
+        if (g.x >= 2u * ew() || g.y >= eh())
+            return;
+        bool full;
+        eye.w[base + eye_index(g)] = eye_word(g, full);
+        return;
+    }
+    // foveated: a thread a 2x2 block (the grid's first quarter; the waves past it end at once). Outside the fovea the
+    // block's first pixel stands for all four - a quarter of the depth warp, the cost of this pass, which stayed whole
+    // everywhere when only the filtering was cheaper out there (console 2026-12-09: 3.0 ms a block with foveation off,
+    // at 15 and at 20 degrees alike; "I don't notice the foveated ring at all")
+    if (g.x >= ew() || g.y >= (eh() + 1u) / 2u)
+        return;
+    const uvec2 o0 = g * 2u;
+    bool full;
+    const uint w0 = eye_word(o0, full);
+    eye.w[base + eye_index(o0)] = w0;
+    full = full || o0.x + 1u == ew(); // a block across the two eyes
+    for (uint j = 1u; j < 4u; j++)
+    {
+        const uvec2 o = o0 + uvec2(j & 1u, j >> 1u);
+        if (o.x >= 2u * ew() || o.y >= eh())
+            continue;
+        bool f;
+        eye.w[base + eye_index(o)] = full ? eye_word(o, f) : w0;
+    }
 }

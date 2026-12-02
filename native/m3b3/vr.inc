@@ -116,6 +116,18 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_VA_FOV_UNZOOMED 0xe7c5fc4u
 static_assert(VR_VA_FOV_UNZOOMED + 4u <= VR_VA_LOOK_SLOT, "the aim zoom's words overlap the look hook's slot");
 static volatile bool g_vr_aim_zoom = false; /* VR_AIM_ZOOM_FLAG */
+/* exists: in look mode (aim mode 6) running goes where the head looks; else where the body faces (the left stick is
+ * turned back by the head's yaw, menu.inc menu_pad_hook). Live */
+#define VR_MOVE_HEAD_FLAG "/data/ps5-fg-vr-move-head"
+static volatile bool g_vr_move_head = false;
+/* the VRS probe (does the PS5 Pro's GPU honour coarse shading for GTA, in Pro mode?): while it exists, a
+ * SET_CONTEXT_REG of DB_VRS_OVERRIDE_CNTL (gfx10.3 context register 0x19: combiner mode bits 0-2, 1 = OVERRIDE; rate
+ * x bits 4-5, y bits 6-7, the block's log2 - Linux gc_10_3_0 headers) goes behind our block in the game's command
+ * buffer, so the game's next frame draws at that rate if the GPU honours it and nothing in the frame resets it; once
+ * removed, 0 (PASSTHRU) once. Its text: 2 (or empty) 2x2, 1 2x1, 3 1x2. The first frame with it logs what the game's
+ * command words hold (loop_label_inline.inc vrs_scan). Live */
+#define VR_VRS_PROBE_FLAG "/data/ps5-fg-vr-vrs-probe"
+static volatile uint32_t g_vr_vrs_want = 0;
 #define VR_QUEUE_FULL ((int32_t)0x8a72001a)
 #define VR_NO_DEVICE ((int32_t)0x8a720007) /* sceHmd2Open: the device fds are -1 (Hmd2 loaded before the headset) */
 #define VO_BUSY ((int32_t)0x80290009)
@@ -1204,6 +1216,9 @@ extern "C" __attribute__((used)) void vr_aim_hook(void)
  * so Hmd2 corrects the roll and the latency */
 #define VR_CAM_TIME_MS (GAME_BASE + 0xe799610ull)
 static uint64_t g_vr_look_calls = 0, g_vr_look_frames = 0;
+/* the head's yaw from the straight-ahead facing (radians, + = left) while look mode runs, else 0: the game's input
+ * thread turns the left stick back by it (menu.inc, VR_MOVE_HEAD_FLAG absent), so running goes where the body faces */
+static volatile float g_vr_look_yaw = 0.0f;
 extern "C" __attribute__((used)) void vr_look_hook(float *helper)
 {
     static bool s_seeded = false;
@@ -1212,10 +1227,14 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
     if (!g_vr_head_on || !g_vr_look_on || !vr_active())
     {
         s_seeded = false;
+        g_vr_look_yaw = 0.0f;
         return;
     }
     g_vr_look_calls++;
     const uint32_t now = *(volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
+    /* the look input stays "active" every frame: with the head still the game's auto-centre (its timers run while
+     * the stick's magnitude is 0) pulled the pitch back to level while running (console 2026-12-09) */
+    helper[0x3c0 / 4] = 1.0f;
     if (s_seeded && now == s_time)
     { /* another camera in this game frame (a blend): the same delta */
         helper[0] += s_d[0];
@@ -1252,10 +1271,9 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
         s_d[1] = pitch - s_last[1];
         helper[0] += s_d[0];
         helper[1] += s_d[1];
-        if (s_d[0] != 0.0f || s_d[1] != 0.0f)
-            helper[0x3c0 / 4] = 1.0f; /* the look input is active: no auto-centring against the head */
     }
     s_last[0] = yaw;
+    g_vr_look_yaw = yaw;
     s_last[1] = pitch;
     s_seeded = true;
     /* the pose this game frame is drawn from: the head's yaw and pitch, no roll */
@@ -3434,6 +3452,11 @@ static bool vr_poll_flag(void)
     g_vr_gaze_dy = vr_read_number(VR_GAZE_DY_FLAG, 0.0f, -15.0f, 15.0f) * 0.017453293f;
     g_vr_foveate_deg = (uint32_t)(vr_read_number(VR_FOVEATE_FLAG, 0.0f, 0.0f, 90.0f) + 0.5f);
     g_vr_aim_zoom = sw_on(VR_AIM_ZOOM_FLAG);
+    g_vr_move_head = sw_on(VR_MOVE_HEAD_FLAG);
+    {
+        const int r = sw_on(VR_VRS_PROBE_FLAG) ? (int)(vr_read_number(VR_VRS_PROBE_FLAG, 2.0f, 1.0f, 3.0f) + 0.5f) : 0;
+        g_vr_vrs_want = r == 0 ? 0u : r == 1 ? 0x11u : r == 3 ? 0x41u : 0x51u; /* OVERRIDE | x << 4 | y << 6 */
+    }
     *(volatile uint32_t *)(uintptr_t)(GAME_BASE + VR_VA_FOV_ZOOM) = g_vr_aim_zoom ? 1u : 0u; /* the FOV patch reads it */
     g_vr_aim_mode = (int)(vr_read_number(VR_HEAD_AIM_FLAG, 2.0f, 1.0f, (float)VR_AIM_MODE_MAX) + 0.5f);
     const uint32_t ph = (uint32_t)vr_read_number(VR_PHASE_FLAG, (float)VR_BEGIN_PHASE_US, 0.0f, 11000.0f);
