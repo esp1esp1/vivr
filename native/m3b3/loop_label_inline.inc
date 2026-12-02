@@ -868,8 +868,10 @@ static void present_frame_job(const frame_job &j)
             uint64_t t_label = 0;
             uint32_t iv = 0; /* its slot in g_vr_blk_iv once the label came */
 #endif
+            bool polled = false; /* the marker was not in at the first look: its end is noticed as it comes */
             while (!(reached = marker_reached(j.seq)))
             {
+                polled = true;
 #if G6_VR
                 if (!t_label && !label_early && label_at())
                 {
@@ -884,7 +886,8 @@ static void present_frame_job(const frame_job &j)
                     break;
                 usleep(100);
             }
-            const uint64_t waited = TSC_NS(m0, tsc());
+            const uint64_t seen = tsc();
+            const uint64_t waited = TSC_NS(m0, seen);
             g_marker_wait_ns += waited;
 #if G6_VR
             g_vr_gpu_wait_ns += waited;
@@ -900,7 +903,7 @@ static void present_frame_job(const frame_job &j)
                 g_vr_blk_ns_max = ns > g_vr_blk_ns_max ? ns : g_vr_blk_ns_max;
             }
             if (reached)
-                vr_prof_read(j.seq);
+                vr_prof_read(j.seq, polled ? seen : 0);
 #endif
             if (TSC_NS(m0, tsc()) > 30000000ull)
                 EV("%llu ms: chain %llu took %llu ms to reach its marker (reached %d)\n", (unsigned long long)ev_ms(),
@@ -1381,6 +1384,9 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
 #endif
 #if G6_MVVIEW
                 mvview_on_flip(n); /* frame n's inputs (its apply ran earlier in this frame), for the calibration */
+#endif
+#if G6_VR
+                vr_note_submit(n); /* the game's own GPU time per frame (vr.inc vr_game_time) */
 #endif
                 __atomic_store_n(&g_flip_seq, n, __ATOMIC_RELEASE);
                 g_hook_calls++;

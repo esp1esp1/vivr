@@ -445,13 +445,18 @@ images at any head angle, scale feels true in first person).
   1440p: over budget, Hmd2's catch-ups add their own GPU work and hold it there. `40 FPS` (frame target 40, cap
   removed) made the bad state worse and, at our 30 fps, most likely ran the game at three-quarters speed (the owner:
   "felt sped up" once it was off). VR's setting: 1296p, `40 FPS` off.
-- **The game's own GPU time (2026-12-08, the club, 1296p).** GTA's frame-time fields (decoded from Eizovoid's FPS
-  counter patch: GPU f32 at `[*0x0E7F1F50 + 0x38]`, CPU f32 at `[*0x0EAB70A8 + 0x18]`, read with ps5debug): GPU 26.4 ms
-  mean (median 25.8, p90 29.7), CPU 26.9 ms mean. With our block's ~7 ms that is the whole 33.3 ms: 1296p sits at the
-  edge, and 1440p's 1.23x pixels go over - the cliff. An in-between resolution (~1368p, 1.11x) is not expected to fit
-  without cutting the game's or our GPU time first [INFERENCE: the field not yet checked against another resolution].
-  `vr_game_time` (the game's span from our GPU stamps and the hand-in time) counted no frame in its first run; its
-  rejection reasons are now logged.
+- **Is the GPU the limit at 1296p? (2026-12-08, the club).** GTA's frame-time fields (decoded from Eizovoid's FPS
+  counter patch: "GPU" f32 at `[*0x0E7F1F50 + 0x38]`, CPU f32 at `[*0x0EAB70A8 + 0x18]`, read with ps5debug) gave
+  "GPU" 26.2-26.5 ms with and without the shadow/reflection cuts below - it is not the GPU's work. `vr_game_time` maps
+  flip_hook's hand-in onto the GPU clock (the GPU clock runs -2312 ppm off 100 MHz against the CPU's, fitted; a fixed
+  offset put the hand-in 45-55 ms late): the hand-in comes 26.4 ms after our block before ends (the "GPU" field's
+  value: the slot less our ~7 ms), and our block starts 0.02-0.06 ms after it. The game sends its frame's GPU work in
+  parts as it records it, and the GPU has finished it by the flip: at 1296p in the club the GPU waits for the game's
+  CPU, not the reverse - there is GPU room, its size not measurable at the flip (a stamp in the game's own buffer at
+  the upscaler, upstream #43's insertion, would split it). The `game:` line now logs how late our block starts after
+  the hand-in, the sign of the GPU being the limit.
+- **GPU cuts for VR (`patches/vr-headroom.xml`, HSgod's sites):** shadow maps 1280, soft-shadow filter low and
+  half-size reflections applied on the console 2026-12-08; their saving not measurable from the flip (above).
 - **Eye pass work groups 32x2 instead of 8x8 (2026-12-08, live A/B, 3 rounds of 25 s):** warp 1.17 vs 1.12 ms a
   pair, block 7.16 vs 7.04 ms - no gain, removed. Coalescing the linear eye buffer's writes is not what bounds the warp.
 - **Start-up (2026-12-08, `startup:` lines):** from module start, LSFG backend (its 76 pipelines) +6.9 s, LSFG's

@@ -2043,8 +2043,81 @@ static uint32_t vr_prof_insert(uint64_t seq, uint32_t *buf, uint32_t n, uint32_t
     return n + 8u * p.n;
 }
 
-/* the present thread, once block seq's marker is in: its stages' times into the sums */
-static void vr_prof_read(uint64_t seq)
+/* is the GPU the limit? (with the stamps above): game frame f's command buffer holds [the game's frame f][its label]
+ * [our block f-1], and flip_hook hands it in. The game sends its frame's work to the GPU in parts as it records it, so
+ * when the GPU has room our block starts right after the hand-in (0.02-0.06 ms at 1296p in the club, console
+ * 2026-12-08); while it is still on the game's frame at the hand-in, our block starts that much later. The game's own
+ * "GPU" frame time field measures neither: it read 26 ms = our block's end to the hand-in, the slot less our ~7 ms,
+ * whatever was cut. The CPU clock goes onto the GPU's 100 MHz clock below. */
+static volatile uint64_t g_vr_sub_tsc[16], g_vr_sub_seq[16]; /* by frame & 15: when its buffer was handed in */
+static uint64_t g_vr_gt_end[8], g_vr_gt_seq[8];              /* by block & 7: its last stamp (ticks) */
+/* the CPU clock onto the GPU's: each window of 256 blocks (~8 s) keeps its least-late sample (tsc when a block's end
+ * was noticed, that block's last GPU stamp); the rate is the slope between the last two windows' (a fixed offset alone
+ * put the hand-in 45-55 ms late, console 2026-12-08), the newest one the anchor */
+struct vr_clk_pt
+{
+    double tsc, gpu; /* tsc ticks, GPU ticks */
+};
+static vr_clk_pt g_vr_clk_best = {0.0, 0.0}, g_vr_clk_a = {0.0, 0.0}, g_vr_clk_b = {0.0, 0.0};
+static double g_vr_clk_best_score = 1e300;
+static double g_vr_clk_rate = 0.0; /* tsc ticks a GPU tick: 0 until two windows are in */
+static uint32_t g_vr_clk_n = 0;
+static uint64_t g_vr_gt_n = 0, g_vr_gt_late = 0, g_vr_gt_skip = 0; /* frames measured, our block > 0.5 ms late, not */
+static double g_vr_gt_lag = 0.0, g_vr_gt_lag_max = 0.0, g_vr_gt_span = 0.0;
+
+/* flip_hook, game frame n's buffer about to go to the GPU */
+static inline void vr_note_submit(uint64_t n)
+{
+    g_vr_sub_tsc[n & 15u] = tsc();
+    __atomic_store_n(&g_vr_sub_seq[n & 15u], n, __ATOMIC_RELEASE);
+}
+
+/* the present thread, block seq read (t0, end: GPU ticks); seen: when its end was noticed (tsc, 0 = not waited for) */
+static void vr_game_time(uint64_t seq, uint64_t t0, uint64_t end, uint64_t seen)
+{
+    if (seen)
+    {
+        /* the least late: the smallest tsc less the GPU time at the current rate (nominal 100 MHz at first) */
+        const double r = g_vr_clk_rate > 0.0 ? g_vr_clk_rate : (double)g_tsc_hz / 1e8;
+        const double score = (double)seen - (double)end * r;
+        if (score < g_vr_clk_best_score)
+        {
+            g_vr_clk_best_score = score;
+            g_vr_clk_best = {(double)seen, (double)end};
+        }
+        if (++g_vr_clk_n >= 256u)
+        {
+            g_vr_clk_a = g_vr_clk_b;
+            g_vr_clk_b = g_vr_clk_best;
+            if (g_vr_clk_a.gpu > 0.0 && g_vr_clk_b.gpu - g_vr_clk_a.gpu > 1e8) /* over 1 s apart */
+                g_vr_clk_rate = (g_vr_clk_b.tsc - g_vr_clk_a.tsc) / (g_vr_clk_b.gpu - g_vr_clk_a.gpu);
+            g_vr_clk_best_score = 1e300;
+            g_vr_clk_n = 0;
+        }
+    }
+    const uint64_t pi = (seq - 1u) & 7u, f = seq + 1u;
+    if (g_vr_clk_rate > 0.0 && g_vr_gt_seq[pi] == seq - 1u &&
+        __atomic_load_n(&g_vr_sub_seq[f & 15u], __ATOMIC_ACQUIRE) == f)
+    {
+        /* all in ns of the GPU clock (10 ns a tick) */
+        const double handed =
+            (g_vr_clk_b.gpu + ((double)g_vr_sub_tsc[f & 15u] - g_vr_clk_b.tsc) / g_vr_clk_rate) * 10.0;
+        const double lag = (double)t0 * 10.0 - handed;               /* the GPU still on the game's frame */
+        const double span = handed - (double)g_vr_gt_end[pi] * 10.0; /* our block before's end to the hand-in */
+        g_vr_gt_n++;
+        g_vr_gt_lag += lag;
+        g_vr_gt_lag_max = lag > g_vr_gt_lag_max ? lag : g_vr_gt_lag_max;
+        g_vr_gt_late += lag > 0.5e6;
+        g_vr_gt_span += span;
+    }
+    else
+        g_vr_gt_skip++;
+    g_vr_gt_end[seq & 7u] = end;
+    g_vr_gt_seq[seq & 7u] = seq;
+}
+
+/* the present thread, once block seq's marker is in: its stages' times into the sums; seen as vr_game_time's */
+static void vr_prof_read(uint64_t seq, uint64_t seen)
 {
     vr_prof_plan &p = g_vr_prof[seq % VR_PROF_RING];
     if (__atomic_load_n(&p.seq, __ATOMIC_ACQUIRE) != seq || p.n < 2u)
@@ -2068,6 +2141,7 @@ static void vr_prof_read(uint64_t seq)
     }
     g_vr_prof_ticks[BLK_START] += t[p.n - 1] - t[0];
     g_vr_prof_blocks++;
+    vr_game_time(seq, t[0], t[p.n - 1], seen);
 }
 
 static void vr_timing_sample(void)
@@ -2154,6 +2228,19 @@ static void vr_timing_log(void)
              (unsigned long long)nb, (unsigned long long)g_vr_prof_unstamped, (unsigned long long)g_vr_prof_unread,
              ms[BLK_SNAP], ms[BLK_PREP], ms[BLK_SCATTER], ms[BLK_PYRAMIDS], ms[BLK_RESOLVES], ms[BLK_EXTRA],
              per[BLK_EXTRA], ms[BLK_MARK], ms[BLK_PAIR], per[BLK_PAIR], ms[BLK_CLEAR], per[BLK_CLEAR], ms[BLK_START]);
+    }
+    {
+        /* vr_game_time: how late our block started after the game handed its frame in (the GPU still on the game's
+         * frame, or on the copy our block waits for), and the CPU's time from our block before to the hand-in */
+        const double n = (double)g_vr_gt_n;
+        flog(VR_LOG, "game: our block started %.2f ms after the hand-in (mean; max %.2f), over 0.5 ms in %llu of %llu "
+             "frames (the GPU still on the game's frame) | hand-in %.2f ms after our block before | not measured %llu | "
+             "GPU clock %+.0f ppm off 100 MHz\n",
+             n ? g_vr_gt_lag / n / 1e6 : 0.0, g_vr_gt_lag_max / 1e6, (unsigned long long)g_vr_gt_late,
+             (unsigned long long)g_vr_gt_n, n ? g_vr_gt_span / n / 1e6 : 0.0, (unsigned long long)g_vr_gt_skip,
+             g_vr_clk_rate > 0.0 ? ((double)g_tsc_hz / 1e8 / g_vr_clk_rate - 1.0) * 1e6 : 0.0);
+        g_vr_gt_n = g_vr_gt_late = g_vr_gt_skip = 0;
+        g_vr_gt_lag = g_vr_gt_lag_max = g_vr_gt_span = 0.0;
     }
     flog(VR_LOG, "vr thread: prediction to flip max %.2f ms (SetParam %.2f, SubmitFlip %.2f), over 3 ms %llu | woke "
          "late > 2 ms %u (max %.2f ms), BeginFrame held > 2 ms %u (max %.2f ms)\n",
@@ -2908,13 +2995,16 @@ static void *vr_thread(void *arg)
                 continue;
             }
             g_vr_state = vr_init();
+            startup_stamp(g_vr_state == VR_READY ? "VR: headset libraries ready" : "VR: headset libraries not ready");
             next_try = tsc() + NS_TO_TSC(5000000000ull);
             if (g_vr_state != VR_READY)
                 continue;
         }
         if (!g_vr_output)
         {
-            if (!vr_output_start())
+            const bool started = vr_output_start();
+            startup_stamp(started ? "VR: headset output started" : "VR: headset output failed");
+            if (!started)
             {
                 g_vr_state = VR_FAILED;
                 vr_counters("output failed");
