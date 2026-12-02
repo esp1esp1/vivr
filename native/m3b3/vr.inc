@@ -107,6 +107,15 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
  * degrees of blend, then bilinear and unsharpened. Absent or 0 = off (everywhere full). Eye tracking runs while it is
  * on (the ring only with VR_GAZE_FLAG); a lost gaze holds ~0.1 s, then the middle of the view. Live */
 #define VR_FOVEATE_FLAG "/data/ps5-fg-vr-foveate"
+/* exists: aiming zooms (VI-Patch's "First person FOV (VR 70)" 2.0 otherwise holds first person at least 70 degrees
+ * tall: no aim zoom), and the window keeps the unzoomed size, so the zoomed picture fills it. That patch reads
+ * VR_VA_FOV_ZOOM (1 = let the zoom through) and leaves its unzoomed field of view (degrees tall; 0 = not first
+ * person) at VR_VA_FOV_UNZOOMED, both game .bss the game leaves alone (reg_shared.h). Live */
+#define VR_AIM_ZOOM_FLAG "/data/ps5-fg-vr-aim-zoom"
+#define VR_VA_FOV_ZOOM 0xe7c5fc0u
+#define VR_VA_FOV_UNZOOMED 0xe7c5fc4u
+static_assert(VR_VA_FOV_UNZOOMED + 4u <= VR_VA_LOOK_SLOT, "the aim zoom's words overlap the look hook's slot");
+static volatile bool g_vr_aim_zoom = false; /* VR_AIM_ZOOM_FLAG */
 #define VR_QUEUE_FULL ((int32_t)0x8a72001a)
 #define VR_NO_DEVICE ((int32_t)0x8a720007) /* sceHmd2Open: the device fds are -1 (Hmd2 loaded before the headset) */
 #define VO_BUSY ((int32_t)0x80290009)
@@ -1621,9 +1630,16 @@ static bool vr_record_begin(uint64_t seq)
     /* `auto`: the window spans the game camera's own field of view, so everything shows at its true angular size
      * (the upscaler's input +0x48, FSR2's vertical field of view, radians; 16:9) */
     float tw = g_vr_tan;
-    if (g_vr_tan_auto && g_fg_block_vfov > 0.2f && g_fg_block_vfov < 3.0f)
+    float vfov = g_fg_block_vfov;
+    if (g_vr_aim_zoom)
+    { /* aiming zooms: the window keeps the unzoomed size (VR_AIM_ZOOM_FLAG), the picture is magnified in it */
+        const float u = *(volatile float *)(uintptr_t)(GAME_BASE + VR_VA_FOV_UNZOOMED) * 0.017453293f;
+        if (u > vfov && u < 3.0f)
+            vfov = u;
+    }
+    if (g_vr_tan_auto && vfov > 0.2f && vfov < 3.0f)
     {
-        tw = fminf(3.0f, tanf(0.5f * g_fg_block_vfov) * (16.0f / 9.0f) * g_vr_tan_scale);
+        tw = fminf(3.0f, tanf(0.5f * vfov) * (16.0f / 9.0f) * g_vr_tan_scale);
         g_vr_tan = tw;
         static float s_logged_tw = 0.0f;
         static uint32_t s_logs = 0;
@@ -1632,7 +1648,7 @@ static bool vr_record_begin(uint64_t seq)
             s_logs++;
             s_logged_tw = tw;
             flog(VR_LOG, "window: auto, the game's field of view %.1f degrees tall -> half-width tangent %.3f (%.0f "
-                 "degrees wide)\n", (double)(g_fg_block_vfov * 57.29578f), (double)tw,
+                 "degrees wide)\n", (double)(vfov * 57.29578f), (double)tw,
                  (double)(2.0f * atanf(tw) * 57.29578f));
         }
     }
@@ -3405,6 +3421,8 @@ static bool vr_poll_flag(void)
     g_vr_gaze_dx = vr_read_number(VR_GAZE_DX_FLAG, 0.0f, -15.0f, 15.0f) * 0.017453293f;
     g_vr_gaze_dy = vr_read_number(VR_GAZE_DY_FLAG, 0.0f, -15.0f, 15.0f) * 0.017453293f;
     g_vr_foveate_deg = (uint32_t)(vr_read_number(VR_FOVEATE_FLAG, 0.0f, 0.0f, 90.0f) + 0.5f);
+    g_vr_aim_zoom = sw_on(VR_AIM_ZOOM_FLAG);
+    *(volatile uint32_t *)(uintptr_t)(GAME_BASE + VR_VA_FOV_ZOOM) = g_vr_aim_zoom ? 1u : 0u; /* the FOV patch reads it */
     g_vr_aim_mode = (int)(vr_read_number(VR_HEAD_AIM_FLAG, 2.0f, 1.0f, (float)VR_AIM_MODE_MAX) + 0.5f);
     const uint32_t ph = (uint32_t)vr_read_number(VR_PHASE_FLAG, (float)VR_BEGIN_PHASE_US, 0.0f, 11000.0f);
     if (ph != g_vr_phase_us)

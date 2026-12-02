@@ -82,6 +82,11 @@ enum
     IT_VRHEAD,
     IT_VRDEAD,
     IT_VRRAW,
+    IT_VREYES,    /* -> the VR eyes & aim page */
+    IT_VRFOVEATE, /* VR eyes & aim */
+    IT_VRGAZE,
+    IT_VRAIM,
+    IT_VRZOOM,
     IT_VRHZ, /* the headset's refresh: on the main page while VR is on */
     IT_COUNT
 };
@@ -133,7 +138,7 @@ enum
     OVL_GAME,  /* bit 1: the game's own FPS counter (next launch) */
     OVL_BOTH
 };
-#define MD_PAGES 6 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head */
+#define MD_PAGES 7 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes & aim */
 #define MD_XML_PAGE 3 /* built at run time (menu.inc); the others from the values (md_build_pages) */
 #define MD_MAX_ITEMS 7 /* rows on a page, at most */
 #define MD_MAX_VALS 16
@@ -204,6 +209,14 @@ static const md_item MD_IT[IT_COUNT] = {
      "How far the head turns before the camera follows:\nsteadier when still. Applies at once."},
     {"⚡", "Head in gen. frames", 2, {"OFF", "ON"},
      "Generated frames follow the head's turn too:\nsmoother turns, more edge artifacts. At once."},
+    {"◉", "VR eyes & aim", 0, {}, "Eye-tracked sharpness, the gaze ring, aiming with\nyour head and the aim zoom."},
+    {"◎", "Foveation", 4, {"OFF", "10°", "15°", "20°", "OTHER"},
+     "Full sharpness only this far around where you look;\ncheaper beyond. Eye tracking. Applies at once."},
+    {"◯", "Gaze ring", 2, {"OFF", "ON"}, "A green ring where the eye tracker says you look.\nApplies at once."},
+    {"⌖", "Aim follows head", 3, {"OFF", "AIM", "GUN", "OTHER"},
+     "AIM: shots and crosshair follow your head. GUN: your\nhead turns the game itself, gun and all. At once."},
+    {"⊕", "Aim zoom", 2, {"OFF", "ON"},
+     "ON: aiming zooms, the picture grows to fill the screen.\nNeeds First person FOV (VR 70) 2.0. At once."},
     {"↻", "Headset refresh", 2, {"90 HZ", "120 HZ"},
      "120 HZ holds the game at 40 fps: over the GPU budget\nin busy places. At the next VR start (VR off and on)."},
 };
@@ -293,7 +306,7 @@ static void md_build_pages(const md_state &s)
     const bool vr = G6_VR && s.v[IT_VR] != 0;
     if (vr) /* no Preset or Mode: their frame rates (40 -> 120) are not for the headset, which holds the game at 30 */
     {
-        static const int MAIN_VR[] = {IT_VR, IT_VRPIC, IT_VR3D, IT_VRHZ, IT_TUNING, IT_PATCHES};
+        static const int MAIN_VR[] = {IT_VR, IT_VRPIC, IT_VR3D, IT_VREYES, IT_VRHZ, IT_TUNING, IT_PATCHES};
         md_page_set(0, MAIN_VR, (int)(sizeof(MAIN_VR) / sizeof(MAIN_VR[0])), s);
     }
     else
@@ -314,8 +327,10 @@ static void md_build_pages(const md_state &s)
     pic[npic++] = IT_VRSCALE;
     pic[npic++] = IT_VRLENS;
     static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRSIZE, IT_VRHEAD, IT_VRDEAD, IT_VRRAW};
+    static const int EYES[] = {IT_VRFOVEATE, IT_VRGAZE, IT_VRAIM, IT_VRZOOM};
     md_page_set(4, pic, npic, s);
     md_page_set(5, VR3D, (int)(sizeof(VR3D) / sizeof(VR3D[0])), s);
+    md_page_set(6, EYES, (int)(sizeof(EYES) / sizeof(EYES[0])), s);
 }
 /* the row an item is on (-1: not on that page now) */
 static inline int md_row_of(int page, int id)
@@ -654,7 +669,8 @@ static void md_render(uint16_t *cv, const md_view &v)
     const float L = MD_L;
     md_text(cv, MF_TITLE, L, MD_INSET + 34, "FRAME GEN", MD_WHITE, 3.f, MD_TITLE_GRAD);
     md_text(cv, MF_SUB, L + 2, MD_INSET + 136,
-            v.page == 5   ? "VR 3D & HEAD"
+            v.page == 6   ? "VR EYES & AIM"
+            : v.page == 5 ? "VR 3D & HEAD"
             : v.page == 4 ? "VR PICTURE"
             : v.page == 3 ? "YOUR XML PATCHES"
             : v.page == 2 ? "GAME PATCHES"

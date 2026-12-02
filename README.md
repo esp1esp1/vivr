@@ -64,6 +64,7 @@ when frame generation loads.
 | `ps5-fg-vr-gaze` | present = eye tracking on: a green ring where you look and a `gaze:` line a second in the VR log | off | yes |
 | `ps5-fg-vr-gaze-dx`, `ps5-fg-vr-gaze-dy` | degrees added to where the eye tracker says you look (right +, up +), -15 .. 15 | 0 | yes |
 | `ps5-fg-vr-foveate` | degrees around where you look that the eye images are drawn at full quality; outside them they are drawn cheaper (bilinear, unsharpened). Turns eye tracking on; `0` = off | off | yes |
+| `ps5-fg-vr-aim-zoom` | present = aiming down sights zooms, and the window keeps its size so the zoomed picture fills it. Without it, VI-Patch's "First person FOV (VR 70)" 2.0 keeps first person at 70° or more: no aim zoom, true size | off | yes |
 | `ps5-fg-vr-eye-scale` | eye image size, 1.0 .. 1.5 (higher is sharper and costs GPU time and memory; steps down to the largest that fits - 1.4 did not) | 1.25 | no |
 | `ps5-fg-vr-sharp` | sharpening, 0 .. 1 | 1.0 | yes |
 | `ps5-fg-vr-gamma` | headset brightness lift, 1 .. 2.5 | 1 | yes |
@@ -80,7 +81,8 @@ when frame generation loads.
   of you, and its main page has the VR rows: VR on / off (Cross only, so a stray left / right never turns it off), the
   headset refresh (90 / 120 Hz, at the next VR start), the **VR picture** page (sharpening, dark-area lift, HDR white,
   filtering, edge fade, eye resolution, lens matching) and the **VR 3D & head** page (3D strength, nearest depth, gaps,
-  screen size, head tracking and its dead zone). They write the files above. Preset and Mode are hidden in VR: their
+  screen size, head tracking and its dead zone) and the **VR eyes & aim** page (foveation, the gaze ring, aim follows
+  head: AIM = mode 2, GUN = mode 6, and aim zoom). They write the files above. Preset and Mode are hidden in VR: their
   40 -> 120 frame rate is not for the headset. With VR off, the VR row is on the Game patches page.
 - **Answers:** L1 + R1 + ✕ = yes, L1 + R1 + ◯ = no. This answers questions shown in the headset; the answers go to
   `/data/ps5-fg-vr-answers.txt`. Both combinations are hidden from the game.
