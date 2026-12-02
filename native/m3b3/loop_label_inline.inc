@@ -1051,12 +1051,21 @@ static void vrs_scan(const agc_cb_head *c, const uint32_t *label)
          (unsigned long long)draws, (long long)first_draw, (unsigned long long)disp);
 }
 
-/* the VRS probe: DB_VRS_OVERRIDE_CNTL after our block, while the switch wants it and once more (0) when it is gone */
+/* the VRS probe: DB_VRS_OVERRIDE_CNTL after our block, while the switch wants it and once more (0) when it is gone.
+ * Ahead of the write, COPY_DATA (0x40: source a register, destination memory, write confirmed) copies the GPU's
+ * live DB_VRS_OVERRIDE_CNTL, DB_RENDER_OVERRIDE2 and PA_CL_VRS_CNTL into the label's page at VRS_RB_OFF: what the
+ * game's frame drew with - our block is compute and sets no context register. 0x51 there = the override lasted
+ * through the frame (so its draws ignored it); 0 = something set it back before them (console 2026-12-09: no change
+ * on the TV, the frame's GPU time 2.4 .. 2.8 ms lower in 3 of 4 windows) */
+#define VRS_RB_OFF 0x2000u
+static const uint32_t VRS_RB_REG[3] = {0x19u, 0x4u, 0x212u};
 static uint32_t g_vrs_cur = 0;
 static bool g_vrs_scanned = false;
+static uint64_t g_vrs_frames = 0;
 static void vrs_append(void *cb, agc_cb_head *c, const uint32_t *label)
 {
     const uint32_t want = g_vr_vrs_want;
+    volatile uint32_t *const rb = (volatile uint32_t *)((volatile uint8_t *)g_label + VRS_RB_OFF);
     if (want != 0u && !g_vrs_scanned)
     {
         g_vrs_scanned = true;
@@ -1064,18 +1073,44 @@ static void vrs_append(void *cb, agc_cb_head *c, const uint32_t *label)
     }
     if (want == 0u && g_vrs_cur == 0u)
         return;
-    uint32_t *const p = sceAgcCbNop(cb, 3);
+    if (g_vrs_cur == 0u)
+    { /* switched on: a mark the copies overwrite */
+        for (uint32_t i = 0; i < 3u; i++)
+            rb[i] = 0xfeedfaceu;
+        ps5vk_flush_cpu_cache((const void *)rb, 12);
+        g_vrs_frames = 0;
+    }
+    else if (++g_vrs_frames % 30u == 0u)
+    { /* what the copies of the frames before read, about once a second */
+        ps5vk_flush_cpu_cache((const void *)rb, 12);
+        flog(VR_LOG, "vrs readback (wrote 0x%x a frame before): DB_VRS_OVERRIDE_CNTL 0x%x, DB_RENDER_OVERRIDE2 0x%x "
+             "(FORCE_VRS_RATE_FINE %u), PA_CL_VRS_CNTL 0x%x\n", g_vrs_cur, rb[0], rb[1], (rb[1] >> 26) & 1u, rb[2]);
+    }
+    const uint32_t n = 3u * 6u + 3u;
+    uint32_t *const p = sceAgcCbNop(cb, n);
     const int64_t delta = p ? (int64_t)(c->up - p) : -1;
-    if (!p || (delta != 3 && delta != 4))
+    if (!p || (delta != (int64_t)n && delta != (int64_t)n + 1))
     {
-        flog(VR_LOG, "vrs probe: no room for the register write (delta %lld)\n", (long long)delta);
+        flog(VR_LOG, "vrs probe: no room for the register words (delta %lld)\n", (long long)delta);
         return; /* sceAgcCbNop's NOP stays: harmless */
     }
-    p[0] = 0xc0016900u; /* SET_CONTEXT_REG, 1 register */
-    p[1] = 0x19u;       /* DB_VRS_OVERRIDE_CNTL */
-    p[2] = want;
-    if (delta == 4)
-        p[3] = 0xffff1000u;
+    uint32_t *w = p;
+    for (uint32_t i = 0; i < 3u; i++)
+    {
+        const uint64_t a = (uint64_t)(uintptr_t)(rb + i);
+        w[0] = 0xc0044000u;           /* COPY_DATA, 6 words */
+        w[1] = 0x00100500u;           /* source a register (0), destination memory (5 << 8), write confirmed (1 << 20) */
+        w[2] = 0xa000u + VRS_RB_REG[i]; /* the context register's dword address */
+        w[3] = 0u;
+        w[4] = (uint32_t)a;
+        w[5] = (uint32_t)(a >> 32);
+        w += 6;
+    }
+    w[0] = 0xc0016900u; /* SET_CONTEXT_REG, 1 register */
+    w[1] = 0x19u;       /* DB_VRS_OVERRIDE_CNTL */
+    w[2] = want;
+    if (delta == (int64_t)n + 1)
+        w[3] = 0xffff1000u;
     if (want != g_vrs_cur)
         flog(VR_LOG, "vrs probe: DB_VRS_OVERRIDE_CNTL 0x%x -> 0x%x at the end of each game frame\n", g_vrs_cur, want);
     g_vrs_cur = want;
