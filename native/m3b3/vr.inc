@@ -1151,12 +1151,14 @@ struct vr_aim_target
     uintptr_t p;     /* the object written last */
     float orig[12], written[12];
     uint64_t turns, reused;
+    uintptr_t pp;              /* VR_6DOF_FLAG: the object whose position vr_cam_move wrote last */
+    float porig[3], pwrit[3]; /* its position before and as written */
 };
 static vr_aim_target g_vr_aim_tg[] = {
-    {0xadb8a30u, 0x180u, 2, 0, {}, {}, 0, 0}, {0xadb8a30u, 0xd40u, 3, 0, {}, {}, 0, 0},
-    {0xadb8a38u, 0x0d0u, 4, 0, {}, {}, 0, 0}, {0xadb8a38u, 0x3b0u, 4, 0, {}, {}, 0, 0},
-    {0xadb8a38u, 0x670u, 4, 0, {}, {}, 0, 0}, {0xadb8a38u, 0x9a0u, 4, 0, {}, {}, 0, 0},
-    {0xadb8a38u, 0xcd0u, 4, 0, {}, {}, 0, 0}, {0xadb8a30u, 0x020u, 5, 0, {}, {}, 0, 0},
+    {0xadb8a30u, 0x180u, 2, 0, {}, {}, 0, 0, 0, {}, {}}, {0xadb8a30u, 0xd40u, 3, 0, {}, {}, 0, 0, 0, {}, {}},
+    {0xadb8a38u, 0x0d0u, 4, 0, {}, {}, 0, 0, 0, {}, {}}, {0xadb8a38u, 0x3b0u, 4, 0, {}, {}, 0, 0, 0, {}, {}},
+    {0xadb8a38u, 0x670u, 4, 0, {}, {}, 0, 0, 0, {}, {}}, {0xadb8a38u, 0x9a0u, 4, 0, {}, {}, 0, 0, 0, {}, {}},
+    {0xadb8a38u, 0xcd0u, 4, 0, {}, {}, 0, 0, 0, {}, {}}, {0xadb8a30u, 0x020u, 5, 0, {}, {}, 0, 0, 0, {}, {}},
 };
 /* one copy's rows, turned by W = sum_k new_k (old_k .) - the published frame's turn. When the game left the rows as we
  * wrote them, the original from then is the base again, so the turn never builds up on itself */
@@ -1322,12 +1324,50 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
 #define VR_6DOF_DEAD 0.01f
 static volatile float g_vr_6dof = 0.0f; /* the scale, 0 = off */
 static float g_vr_6dof_last[3];        /* the offset applied in the last frame (metres, the head's axes), for the log */
+/* the camera system's copies (g_vr_aim_tg) at the drawn camera's position (within a metre of at) move by w too: GTA
+ * draws relative to the camera, and parts of the frame read their camera's position from them - with only the drawn
+ * copy moved, NPCs' hair stayed with the view as the head moved (console 2026-12-09). A copy the game left as written
+ * starts from its position before, so the offset never builds up; at = nullptr puts every one we moved back */
+static void vr_cam_move_copies(const float w[3], const float *at)
+{
+    for (vr_aim_target &t : g_vr_aim_tg)
+    {
+        const uintptr_t p = (uintptr_t)*(volatile uint64_t *)(uintptr_t)(GAME_BASE + t.ptr_va);
+        if (p < 0x100000000ull || p >= 0x80000000000ull)
+            continue;
+        float *const o = (float *)(p + t.off) + 12;
+        float base[3];
+        memcpy(base, o, sizeof(base));
+        const bool ours = p == t.pp && memcmp(base, t.pwrit, sizeof(base)) == 0;
+        if (ours)
+            memcpy(base, t.porig, sizeof(base));
+        if (!at)
+        { /* switched off: ours back */
+            if (ours)
+                memcpy(o, base, sizeof(base));
+            t.pp = 0;
+            continue;
+        }
+        const float dx = base[0] - at[0], dy = base[1] - at[1], dz = base[2] - at[2];
+        if (dx * dx + dy * dy + dz * dz > 1.0f)
+            continue; /* another camera's */
+        float out[3];
+        for (int c = 0; c < 3; c++)
+            out[c] = base[c] + w[c];
+        memcpy(o, out, sizeof(out));
+        t.pp = p;
+        memcpy(t.porig, base, sizeof(base));
+        memcpy(t.pwrit, out, sizeof(out));
+    }
+}
 static void vr_cam_move(uint8_t *frame, vr_pose *head)
 {
     static float s_ref[3], s_hold[3];
     const float k = g_vr_6dof;
     if (k <= 0.0f || (head->pos[0] == 0.0f && head->pos[1] == 0.0f && head->pos[2] == 0.0f)) /* off, or no pose */
     {
+        if (!g_vr_pos_reref)
+            vr_cam_move_copies(nullptr, nullptr);
         g_vr_pos_reref = true;
         return;
     }
@@ -1357,8 +1397,14 @@ static void vr_cam_move(uint8_t *frame, vr_pose *head)
             l[i] *= VR_6DOF_MAX / len;
     memcpy(g_vr_6dof_last, l, sizeof(l));
     float *const f = (float *)frame;
+    float w[3], at[3];
     for (int c = 0; c < 3; c++) /* right x, forward -z, up y */
-        f[12 + c] += l[0] * f[0 + c] - l[2] * f[4 + c] + l[1] * f[8 + c];
+    {
+        w[c] = l[0] * f[0 + c] - l[2] * f[4 + c] + l[1] * f[8 + c];
+        at[c] = f[12 + c];
+        f[12 + c] += w[c];
+    }
+    vr_cam_move_copies(w, at);
 }
 
 /* GTA's thread, in its camera function: frame = its stack copy of the camera frame. Turned here, or (step 3b) read
