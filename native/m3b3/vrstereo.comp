@@ -10,7 +10,8 @@
 // frame (pc.rot), lands on it or misses (black). Hmd2 then corrects only the head's motion until the display.
 // Parallel cameras: a point at depth z moves by d = k / z eye pixels between the eyes (k = the window's focal length
 // in eye pixels x the baseline; an eye pixel is half a 4K pixel), half each way, so infinity stays put.
-// Backward warp: an eye pixel e shows the frame pixel p with p = e + s * d(p) / 2 (s = -1 left, +1 right): the nearest
+// Backward warp: an eye pixel e shows the frame pixel p with p = e + s * d(p) / 2 along the eyes' baseline (s = -1 left,
+// +1 right; baseline(): level unless the head is rolled): the nearest
 // surface that lands there (below). The minimap / compass boxes, while up, stay at zero disparity.
 // Depth is reversed-Z (metres = near / d, 0 = sky) at render resolution: the generator's level 0 at time t (holes
 // filled from the background) for a generated frame, its dilated snapshot of the real frame for the real one.
@@ -59,7 +60,7 @@ layout(push_constant) uniform PC
     float rot[9]; // the head's frame to the window's, rows (x right, y up, -z ahead)
     float sharp;  // contrast-adaptive sharpening, 0 = off .. 1
     float white;  // HDR output: the nits shown as the headset's white
-    uint stab;    // bit 0: B's depth steadied over frames (mvfg.comp PASS 1) is in stabz
+    uint stab;    // bit 0: B's depth steadied over frames (mvfg.comp PASS 1) is in stabz; bits 16-31: baseline()'s roll
     float tg;     // this pair's content time (1 = the real frame)
     uint eye_geom; // packed: bits 0-9 eye_w/32, 10-19 eye_h/8, 20-29 guard/32 (tex_w = 2*eye_w + 3*guard)
 } pc;
@@ -300,8 +301,17 @@ vec3 hdr_to_sdr(vec3 e)
 
 // the window cell of eye e (window eye px x 4K row) in the marks
 uint land_index(int e, int col, int row) { return uint(row) * 2u * ew() + uint(e) * ew() + uint(col); }
+// the eyes' baseline in the window's image (x right, y down rows): the head's roll about the view from the window to
+// when the pair shows (vr.inc vr_record_begin; signed, pi/32768ths, + = tilted left, in pc.stab's top half). Hmd2 turns
+// the window's image by that roll to the head, so a tilted head's eyes sit along a tilted line in it; a level baseline
+// put the two eyes' views side by side across them
+vec2 baseline()
+{
+    const float a = float(int(pc.stab) >> 16) * (3.14159265 / 32768.0);
+    return vec2(cos(a), -sin(a));
+}
 // phase 0: the depth texel (r.x, r.y) covers 4K pixels [x0, x0 + sx) x [y0, y0 + sy): window eye px [x0 / 2, ...) and
-// rows [y0, ...); each eye sees it moved by -s / 2 times its disparity: away from the nose
+// rows [y0, ...); each eye sees it moved by -s / 2 times its disparity along the baseline: away from the nose
 void splat()
 {
     const ivec2 r = ivec2(gl_GlobalInvocationID.xy);
@@ -314,20 +324,20 @@ void splat()
     // the pair's tag above the disparity, which is truncated (never above the texel's own, so a mark of the surface the
     // warp settles on does not count as nearer); within one tag the larger disparity wins
     const uint bits = (pc.phase & 0xffff0000u) | min(uint(d * 128.0), 0xffffu);
+    if (d < 1.0)
+        return; // it lands within its own footprint
     const vec2 f0 = vec2(r) * vec2(pc.sx, pc.sy), f1 = f0 + vec2(pc.sx, pc.sy);
-    const float s2e = float(ew()) / float(SRC_W);  // source x -> eye col
-    const float e2s = float(SRC_W) / float(ew());  // eye col -> source x
-    const float sy2e = float(eh()) / float(SRC_H); // source row -> eye row
+    const float e2s = float(SRC_W) / float(ew());                            // eye col -> source x
+    const vec2 s2c = vec2(float(ew()) / float(SRC_W), float(eh()) / float(SRC_H)); // source px -> eye cell
+    const vec2 bl = baseline() * e2s; // 4K px per eye px of disparity
     for (int e = 0; e < 2; e++)
     {
-        const float sh = (e == 0 ? 0.5 : -0.5) * d;
-        if (abs(sh) < 0.5)
-            continue; // it lands within its own footprint
+        const vec2 sh = (e == 0 ? 0.5 : -0.5) * d * bl; // 4K px
         // only over something farther: where the frame at its landing spot is as near, the warp's own steps find it
         // (most of the frame, whose atomics were most of this pass)
-        if (texel_disparity(texel_at(vec2((f0.x + f1.x) * 0.5 + e2s * sh, (f0.y + f1.y) * 0.5))) >= d - 0.5)
+        if (texel_disparity(texel_at((f0 + f1) * 0.5 + sh)) >= d - 0.5)
             continue;
-        const vec2 a = vec2(f0.x * s2e + sh, f0.y * sy2e), b = vec2(f1.x * s2e + sh, f1.y * sy2e) - 0.001;
+        const vec2 a = (f0 + sh) * s2c, b = (f1 + sh) * s2c - 0.001;
         for (int col = int(floor(a.x)); col <= int(floor(b.x)); col++)
             for (int row = int(floor(a.y)); row <= int(floor(b.y)); row++)
                 if (col >= 0 && col < int(ew()) && row >= 0 && row < int(eh()))
@@ -442,7 +452,9 @@ void main()
     const bool fresh = (pc.flags & 2u) != 0u && (hud >> hud_shift) == (pc.seq & (0xffffffffu >> hud_shift));
     const vec2 q0 = vec2(ex * e2s, y);
     const bool hud_box = fresh && (((hud & HUD_MAP) != 0u && on_minimap(q0)) || ((hud & HUD_COMPASS) != 0u && on_compass(q0)));
-    float mm = ex;     // where the eye pixel looks into the frame (eye px)
+    // the steps below move along the baseline: a position m (eye px, ex = none) is the frame point q0 + (m - ex) dv
+    const vec2 dv = baseline() * e2s;
+    float mm = ex;     // where the eye pixel looks into the frame (eye px along the baseline)
     float shown = 0.0; // the disparity of the surface shown there
     float hole = 0.0, hole_cut = 0.0; // a hole: the direction into the farther surface (eye px), the edge's disparity
     float hole_d = 0.0;               // how far behind the edge the farther surface's own (hidden) pixel is, eye px
@@ -450,7 +462,7 @@ void main()
     {
         // 1. fixed-point steps: m = e + fe * d(m) until two steps in a row agree (none where there is no depth:
         //    the sky stays put)
-        const float pd = disparity(vec2(ex * e2s, y));
+        const float pd = disparity(q0);
         if (pd > 0.0)
         {
             // two fixed-point steps settle within a surface; two more only where they did not (an edge)
@@ -460,7 +472,7 @@ void main()
                 pm = mm;
                 pdm = dm;
                 mm = ex + fe * dm;
-                dm = disparity(vec2(mm * e2s, y));
+                dm = disparity(q0 + (mm - ex) * dv);
             }
             if (abs(dm - pdm) <= 0.5)
                 shown = dm;
@@ -475,7 +487,7 @@ void main()
                 const float far_d = min(dm, pdm), cut = 0.5 * (far_d + max(dm, pdm));
                 const float pf = ex + fe * far_d;
                 shown = far_d;
-                if (abs(disparity(vec2(pf * e2s, y)) - far_d) <= 0.5)
+                if (abs(disparity(q0 + (pf - ex) * dv) - far_d) <= 0.5)
                     mm = pf;
                 else
                 {
@@ -483,7 +495,7 @@ void main()
                     for (int i = 0; i < 6; ++i)
                     {
                         const float c = 0.5 * (a + b);
-                        if (disparity(vec2(c * e2s, y)) > cut)
+                        if (disparity(q0 + (c - ex) * dv) > cut)
                             b = c;
                         else
                             a = c;
@@ -499,19 +511,19 @@ void main()
         if (landed > shown)
         {
             const float pl = ex + fe * landed; // where its pixel is, within the pixel it marked
-            if (abs(disparity(vec2(pl * e2s, y)) - landed) <= 2.0)
+            if (abs(disparity(q0 + (pl - ex) * dv) - landed) <= 2.0)
             {
                 mm = pl;
                 hole = 0.0;
             }
         }
     }
-    if (mm < 0.0 || mm >= float(ew()))
+    const vec2 q = q0 + (mm - ex) * dv;
+    if (q.x < 0.0 || q.x >= float(SRC_W) || q.y < 0.0 || q.y >= float(SRC_H))
     {
         put(o, blk, ov.a > 0.0 ? eye_px(vec4(ov.rgb, 1.0)) : black_px()); // the frame's edge
         return;
     }
-    const vec2 q = vec2(mm * e2s, y);
     vec4 c;
     if (hole != 0.0 && (pc.flags & 8u) != 0u)
     {
@@ -519,24 +531,25 @@ void main()
         // hidden behind it (2 px out: the edge's own pixels carry the nearer surface's anti-aliased colour), so the
         // band carries on the background's texture - neighbouring hole pixels take neighbouring columns - where the
         // blur below read as a "transparent border" (console 2026-12-05). Onto a nearer surface: the edge's pixel.
-        const vec2 qm = vec2((mm + hole * (hole_d + 2.0)) * e2s, y);
+        const vec2 qm = q0 + (mm + hole * (hole_d + 2.0) - ex) * dv;
         c = disparity(qm) <= hole_cut ? frame_at(qm) : frame_at(q);
     }
     else if (hole != 0.0)
     {
-        // a hole: the farther surface beside the edge, averaged over a patch of it (columns 2 .. 14 eye px into it,
-        // rows +-12), so the stretch reads as an out-of-focus band rather than one streak per row (console
-        // 2026-12-02: "distracting"). The game jitters its projection for its anti-aliasing (P20/P21 +-0.5 render px
+        // a hole: the farther surface beside the edge, averaged over a patch of it (2 .. 14 eye px into it along the
+        // baseline, +-12 rows across it), so the stretch reads as an out-of-focus band rather than one streak per row
+        // (console 2026-12-02: "distracting"). The game jitters its projection for its anti-aliasing (P20/P21 +-0.5 render px
         // a frame, the depth's edges with it, not the colour's): a narrow patch tied to the edge took other columns
         // each frame and the band "jiggled"; the wide one moves ~1/14 of that. Samples on the nearer surface are
         // left out; no sharpening.
         const float cols[4] = float[4](2.0, 5.0, 9.0, 14.0), rows[4] = float[4](-12.0, -4.0, 4.0, 12.0);
+        const vec2 across = vec2(-dv.y, dv.x) / e2s; // 4K px, unit: the baseline's normal (rows when level)
         vec4 sum = vec4(0.0);
         float n = 0.0;
         for (int j = 0; j < 4; ++j)
             for (int i = 0; i < 4; ++i)
             {
-                const vec2 qs = vec2((mm + hole * cols[i]) * e2s, y + rows[j]);
+                const vec2 qs = q0 + (mm + hole * cols[i] - ex) * dv + rows[j] * across;
                 if (disparity(qs) <= hole_cut)
                 {
                     sum += frame_at(qs);

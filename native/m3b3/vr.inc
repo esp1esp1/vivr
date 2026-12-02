@@ -1873,6 +1873,7 @@ static uint64_t g_vr_next_frame = 0;
  * while mvfg runs: with no baseline (flat) the pair is the same picture twice (k = 0), which keeps the 10-bit unpack
  * in one place - the TV buffers, registered as RGBA8, would show packed 2:10:10:10 words as rainbow colours. */
 /* step 3: the pose is vr_block_head's, looked up before the generator recorded */
+static volatile float g_vr_roll_last = 0.0f; /* the baseline's roll in the last block (radians, + = tilted left), for the log */
 static bool vr_record_begin(uint64_t seq)
 {
     const float ipd = g_vr_ipd_mm;
@@ -1989,6 +1990,25 @@ static bool vr_record_begin(uint64_t seq)
         for (int i = 0; i < 3; i++)
             for (int j = 0; j < 3; j++)
                 pc.rot[i * 3 + j] = rw[0 * 3 + i] * rh[0 * 3 + j] + rw[1 * 3 + i] * rh[1 * 3 + j] + rw[2 * 3 + i] * rh[2 * 3 + j];
+    }
+    { /* the eyes' baseline (vrstereo.comp baseline()): the head's roll about the view, from the window to the head when
+       * the pair shows, its x axis in the window's (pc.rot's first column); in head_cam mode the window is the render
+       * pose and Hmd2 turns its image by the rest */
+        float rel[9];
+        memcpy(rel, pc.rot, sizeof(rel));
+        vr_pose now;
+        if (head_cam && vr_head_pose(sceKernelGetProcessTime() + VR_RENDER_AHEAD_US, &now))
+        {
+            float rr[9], rn[9];
+            vr_quat_matrix(head.quat, rr);
+            vr_quat_matrix(now.quat, rn);
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 3; j++)
+                    rel[i * 3 + j] = rr[0 * 3 + i] * rn[0 * 3 + j] + rr[1 * 3 + i] * rn[1 * 3 + j] + rr[2 * 3 + i] * rn[2 * 3 + j];
+        }
+        const float roll = (rel[0] != 0.0f || rel[3] != 0.0f) ? atan2f(rel[3], rel[0]) : 0.0f;
+        g_vr_roll_last = roll;
+        pc.stab |= (uint32_t)(int32_t)fmaxf(-32767.0f, fminf(32767.0f, roundf(roll * (32768.0f / 3.14159265f)))) << 16;
     }
     g_vr_block_pc = pc;
     g_vr_stereo_blocks++;
@@ -2861,6 +2881,7 @@ static void vr_timing_log(void)
         s_fl = fl;
         s_sum = sum;
     }
+    flog(VR_LOG, "tilt stereo: the eyes' baseline at the last block rolled %.1f degrees\n", (double)(g_vr_roll_last * 57.29578f));
     if (g_vr_6dof > 0.0f) /* VR_6DOF_FLAG: the head's offset in the last camera call (read across threads: a sample) */
     {
         flog(VR_LOG, "6dof (x%.2f): the head %.1f cm right, %.1f cm up, %.1f cm back of the recentre point | "
