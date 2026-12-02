@@ -2,8 +2,8 @@
  * the PS Patch System is not needed for them. Each one is switched on by /data/ps5-fg-patch-<id> (the in-game menu's
  * "Game patches" page writes them; they apply at the next launch):
  *   fps-unlock | fps-40 | fps-full (one of the three), noblur, pssr-off, fpscounter, gpumem (base PS5), lod-75 | lod-50
- *   (one of the two), rt-sun (a PS5 Pro, without pro-mode); closefix is on unless /data/ps5-fg-patch-closefix-off (v0.7:
- *   no menu row).
+ *   (one of the two), rt-sun (a PS5 Pro, without pro-mode), fp-toggle and fp-fov-vr (on by themselves while VR is on,
+ *   unless /data/ps5-fg-patch-<id>-off); closefix is on unless /data/ps5-fg-patch-closefix-off (v0.7: no menu row).
  * Then the players' own XML patches (user_patches.inc), in the same stop.
  * m2inj calls one_patch_game (M2INJ_PATCH) once for a new game process, before anything else - before the game check,
  * which then sees "PSSR off" as the 13.00 backport has it (as native/patch/pssroff.elf does).
@@ -117,6 +117,18 @@ static int gp_on(const char *id) {
 }
 static int gp_is_fps(const char *id) {
     return strncmp(id, "fps-", 4) == 0 && strcmp(id, "fpscounter") != 0;
+}
+/* the built-in patches in the game at this launch (applied or already in place): their lines in the code padding are
+ * taken for frame generation's own code (cave.inc) - the first-person ones have code there, with zeros in it */
+static int g_gp_in[GP_COUNT];
+static int gp_written_ranges(uint32_t *va, uint32_t *len, int cap) {
+    int m = 0;
+    for (int i = 0; i < GP_COUNT; i++)
+        for (uint32_t l = 0; g_gp_in[i] && l < GP_PATCHES[i].nlines && m < cap; l++, m++) {
+            va[m] = GP_PATCHES[i].lines[l].addr - GP_BASE;
+            len[m] = GP_PATCHES[i].lines[l].len;
+        }
+    return m;
 }
 
 /* the players' presets for the in-game menu (m3b3/menu.inc): the module cannot list a folder, so the .txt files of
@@ -239,6 +251,20 @@ int one_patch_game(int pid) {
                     pro ? "pro mode is on (its preset has ray-traced sun shadows of its own)" : "this is not a PS5 Pro");
             want[i] = 0;
         }
+        /* first person for the headset: VI-Patch's First person toggle (vr.inc presses it once: start in first person)
+         * and its First person FOV (VR 70), so VR needs neither from the PS Patch System. On while /data/ps5-fg-vr is
+         * there at launch, unless /data/ps5-fg-patch-<id>-off; the PS Patch System writing the same bytes later is fine */
+        if ((strcmp(id, "fp-toggle") == 0 || strcmp(id, "fp-fov-vr") == 0) && !want[i]) {
+            char off[32];
+            snprintf(off, sizeof(off), "%s-off", id);
+            struct stat st;
+            if (stat("/data/ps5-fg-vr", &st) == 0 && !gp_on(off)) {
+                want[i] = 1;
+                if (!said)
+                    out("game patches: VR is on: \"%s\" switched on automatically (/data/ps5-fg-patch-%s turns it off)\n",
+                        GP_PATCHES[i].name, off);
+            }
+        }
         if (strcmp(id, "pssr-off") == 0) {
             if (keep) {
                 if (want[i] && !said)
@@ -287,7 +313,7 @@ int one_patch_game(int pid) {
         up_write_list();
         return 1;
     }
-    uint8_t cur[64];
+    uint8_t cur[256]; /* the longest built-in line: 192 bytes (fp-fov-vr) */
     if (rd((pid_t)pid, base + GP_PSSR_STUB, cur, 16) != 0) /* readable yet? (the code; the patches' sites are in it) */
         return 0;
     for (int i = 0; i < GP_COUNT; i++)
@@ -299,6 +325,7 @@ int one_patch_game(int pid) {
             sleep_ms(2);
     char done[256] = "";
     int applied = 0;
+    memset(g_gp_in, 0, sizeof(g_gp_in));
     for (int i = 0; i < GP_COUNT; i++) {
         if (!want[i])
             continue;
@@ -312,9 +339,10 @@ int one_patch_game(int pid) {
             already += memcmp(cur, ln->patch, ln->len) == 0;
         }
         const char *what;
-        if (already == p->nlines)
+        if (already == p->nlines) {
             what = "already in place";
-        else if (orig + already != p->nlines)
+            g_gp_in[i] = 1;
+        } else if (orig + already != p->nlines)
             what = "SKIPPED: the game's bytes differ (another build or another patch)";
         else {
             uint32_t ok = 0;
@@ -325,6 +353,7 @@ int one_patch_game(int pid) {
             }
             what = ok == p->nlines ? "applied" : "FAILED to write (partly applied)";
             if (ok == p->nlines) {
+                g_gp_in[i] = 1;
                 applied++;
                 if (strlen(done) + strlen(p->id) + 3 < sizeof(done))
                     snprintf(done + strlen(done), sizeof(done) - strlen(done), "%s%s", done[0] ? ", " : "", p->id);

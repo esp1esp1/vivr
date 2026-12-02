@@ -114,7 +114,7 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
  * Live */
 #define VR_TILT_OFF_FLAG "/data/ps5-fg-vr-tilt-off"
 #define VR_FP_START_OFF_FLAG "/data/ps5-fg-vr-fp-start-off" /* exists: no first person at the start (vr_fp_tick) */
-/* exists: aiming zooms (VI-Patch's "First person FOV (VR 70)" 2.0 otherwise holds first person at least 70 degrees
+/* exists: aiming zooms ("First person FOV (VR 70)" 2.0, built in while VR is on, otherwise holds first person at least 70 degrees
  * tall: no aim zoom), and the window keeps the unzoomed size, so the zoomed picture fills it. That patch reads
  * VR_VA_FOV_ZOOM (1 = let the zoom through) and leaves its unzoomed field of view (degrees tall; 0 = not first
  * person) at VR_VA_FOV_UNZOOMED, both game .bss the game leaves alone (reg_shared.h). Live */
@@ -3598,8 +3598,9 @@ static void vr_say_poll(void)
     if (g_vr_say_until && tsc() >= g_vr_say_until)
         vr_say_hide();
 }
-/* START IN FIRST PERSON (VR on): VI-Patch's "First person" patch toggles first / third person on foot with R3 + D-pad
- * right; the game starts in third person, so each VR session began with that press by hand (console 2026-12-10).
+/* START IN FIRST PERSON (VR on): the "First person" patch (ZiZc3's, built in while VR is on: native/one/patches.inc
+ * fp-toggle) toggles first / third person on foot with R3 + D-pad right; the game starts in third person, so each VR
+ * session began with that press by hand (console 2026-12-10).
  * Here the press is made once for each view-mode controller, while it is in third person on foot, the game running
  * (not paused) for 3 s - a controller already in first person counts as done, so switching back by hand stays.
  * The controller: the game's registry (count u32 0xd827360, table u64 0xd827368, key 0x2b95ea5e in its home group of
@@ -3655,7 +3656,7 @@ static void vr_fp_tick(uint64_t now)
     if (memcmp((const void *)(uintptr_t)(GAME_BASE + VR_FP_HOOK), HOOK, sizeof(HOOK)) != 0)
     {
         if (!said_patch)
-            flog(VR_LOG, "first person: VI-Patch's \"First person\" patch is not in the game - no start in first person\n");
+            flog(VR_LOG, "first person: the \"First person\" patch is not in the game - no start in first person\n");
         said_patch = true;
         done = ctrl;
         return;

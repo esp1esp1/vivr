@@ -37,6 +37,10 @@ static int one_cave_compute(pid_t pid, uintptr_t base) {
         const int nx = up_written_ranges(va, len, CL_MAX_EXTRA - ne);
         for (int i = 0; i < nx; i++)
             extra[ne].va = va[i], extra[ne].len = len[i], ne++;
+        /* the built-in patches in place (patches.inc gp_written_ranges: the first-person ones' code is here) */
+        const int ng = gp_written_ranges(va, len, CL_MAX_EXTRA - ne);
+        for (int i = 0; i < ng; i++)
+            extra[ne].va = va[i], extra[ne].len = len[i], ne++;
         /* and what the PS Patch System writes after us (user_patches.inc up_psp_ranges) */
         const int np = up_psp_ranges(CL_LO, CL_HI, va, len, CL_MAX_EXTRA - ne);
         for (int i = 0; i < np; i++)

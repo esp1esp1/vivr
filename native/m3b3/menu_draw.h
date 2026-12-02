@@ -231,7 +231,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"↻", "Tilt stereo", 2, {"ON", "OFF"},
      "ON: the 3D follows your eyes when you tilt your head.\nOFF: it stays level. Applies at once."},
     {"◉", "First-person start", 2, {"ON", "OFF"},
-     "ON: on foot in third person, VR switches to first\nperson once (VI-Patch's First person). At once."},
+     "ON: on foot in third person, VR switches to first\nperson once (R3 + D-pad right). At once."},
     {"↻", "Headset refresh", 2, {"90 HZ", "120 HZ"},
      "120 HZ holds the game at 40 fps: over the GPU budget\nin busy places. At the next VR start (VR off and on)."},
 };

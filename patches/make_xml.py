@@ -6,7 +6,7 @@ def orig(addr, n):
     va = addr - BASE
     if va < 0x8f692dc: off = va + 0x4000                     # text
     elif 0xa3f0000 <= va < 0xa3f0000 + 0x7ee4b6: off = va - 0xa3f0000 + 0xa3f4000   # data
-    elif 0x8f692dc <= va and va + n <= 0x8f6a000: return bytes(n)   # the text's zero-filled last page (not in the file)
+    elif 0x8f692dc <= va and va + n <= 0x8f6c000: return bytes(n)   # the text's zero-filled padding up to .rodata (not in the file)
     else: raise SystemExit(f"{addr:#x} not file-backed")
     return data[off:off + n]
 # (address, original bytes, new bytes) — originals are checked against this eboot
@@ -68,6 +68,18 @@ rt_sun = [(0x0332dc61, "448bb134010000", "41be0100000090"),   # mov r14d,[rcx+0x
           (0x0332f0bb, "8bb334010000", "be0100000090"),       # mov esi,[rbx+0x134]
           (0x0332fae2, "448b8844050000", "41b90100000090"),   # mov r9d,[rax+0x544] (a copy)
           (0x04639630, "418b8534010000", "b8010000006690")]   # mov eax,[r13+0x134]
+# first person on foot, R3 + D-pad right toggles it: the view-mode controller's camera function (0x4bbe045) jumps to a
+# check of the pad's R3 + right press in the padding. ZiZc3's "First person" (VI-Patch), bytes as published. With VR on
+# the payload applies it by itself, and vr.inc vr_fp_tick presses it once (start in first person).
+first_person = [(0x093692e0, "00" * 156, "8b839800000080bbd4000000010f845b5ac5fb48837d80000f845a4dc5fb80bbd0000000000f854d4dc5fb6683bbd6000000000f853f4dc5fb8b0d41a30f0581e10024000081f9002400000f85274dc5fb8b0d2da30f0581e10024000081f9002400000f840f4dc5fb810d11a30f050024000085c00f84935bc5fb83f8020f85f44cc5fb48b9000000000200000048898b9800000031c0e9dc4cc5fb"),
+                (0x04fbe045, "80bbd4000000018b83980000000f84f60c0000", "e996b23a049090909090909090909090909090")]
+# first-person field of view for the headset: x1.296 on foot (54 -> 70 degrees tall), at least 74.3 in a vehicle, no aim
+# zoom unless vr.inc's VR_VA_FOV_ZOOM word is 1 (the menu's Aim zoom). VI-Patch's "First person FOV (VR 70)" 2.0 (nayr,
+# GPL-3.0), bytes as published: its code in the padding, a call at 0x4b26d54 and the camera function's entry 0x4bbd320.
+fov_vr70 = [(0x0936a300, "00" * 192, "4883ec08e837ceb0f74883c408488b05e4dc85054885c00f849100000083b898000000020f8584000000b809eda53fc5f96ec0c5fa590585c68b04c5fa100d8dc68b04b8cdcc4c3ec5f96ed0c5f25ccab84fec443fc5f96ed0c5f259cac5e857d2c5f25fcab80000803fc5f96ed0c5f25dcab820869442c5f96ed0c5f259cac5fa5fc1b800008c42c5f96ed0c5fa5fd2c5fa11152cbc8505833d21bc8505007504c5f828c2c5fa110513c68b04c3c7050cbc850500000000c30f1f8000000000"),
+            (0x0936a3c0, "00" * 18, "48893d31dc8505554889e54157e9542fc5fb"),
+            (0x04b26d54, "e8e70335fc", "e8a7358404"),
+            (0x04fbd320, "554889e54157", "e99bd03a0490")]
 variants = [
   ("60 FPS", "Criminal's original. Requires 120 HZ screen and 120 HZ forced on in settings menu of PS Patch System.", "Criminal", fps),
   ("Full refresh (60 Hz: 60 cap, 120 Hz: uncapped)", "Untested. Flip rate 0 instead of 1: caps at the screen refresh. 60 Hz screen = 60 without forcing 120 Hz; 120 HZ forced = no cap below 120, use with VRR (Apply to Unsupported Games). Enable only one the game patch.", "Criminal + flip-rate edit", fps + flip(0)),
@@ -82,6 +94,8 @@ variants = [
   ("Draw distance 75%", "LOD scale 0.75: less CPU and GPU time, things further away switch to simpler models sooner. Enable only one draw distance patch.", "HSgod", lod(0.75)),
   ("Draw distance 50%", "LOD scale 0.50: less CPU and GPU time, visible pop-in. Enable only one draw distance patch.", "HSgod", lod(0.50)),
   ("Ray-traced sun shadows (PS5 Pro look)", "PS5 Pro: ray-traced shadows from the sun (the Pro preset's, one tier lower) on the base preset - sharper, accurate shadows. Costs GPU time in busy places. Experimental.", "ps5-vi-vr", rt_sun),
+  ("First person (R3 + D-pad right)", "Press R3 + D-pad Right to switch between first and third person on foot. On by itself with VR.", "ZiZc3", first_person),
+  ("First person FOV (VR 70)", "First person 70 degrees tall on foot (54 as shipped), at least 74.3 in a vehicle, no aim zoom (the VR menu's Aim zoom brings it back): the headset shows the game at true size. On by itself with VR.", "nayr (VI-Patch)", fov_vr70),
 ]
 ok = True
 for name, note, author, lines in variants:
@@ -110,7 +124,8 @@ if len(sys.argv) > 3:
     ids = {"60 FPS": "fps-unlock", "Full refresh": "fps-full", "PSSR off (": "pssr-off", "GPU memory": "gpumem",
            "Built-in FPS": "fpscounter", "Motion blur off": "noblur", "Locked 40": "fps-40",
            "Skip intro": "skipintro", "Close game fix": "closefix", "PSSR off, Pro": "pro-mode",
-           "Draw distance 75": "lod-75", "Draw distance 50": "lod-50", "Ray-traced sun": "rt-sun"}
+           "Draw distance 75": "lod-75", "Draw distance 50": "lod-50", "Ray-traced sun": "rt-sun",
+           "First person (": "fp-toggle", "First person FOV": "fp-fov-vr"}
     def pid_of(name):
         return next(v for k, v in ids.items() if name.startswith(k))
     def carr(h):
