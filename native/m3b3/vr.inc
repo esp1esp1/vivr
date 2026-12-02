@@ -132,14 +132,6 @@ static uint32_t g_vr_ph_sent_time = 0, g_vr_ph_prev_time = 0;
 static bool g_vr_ph_have_prev = false;
 static uint64_t g_vr_ph_frames = 0, g_vr_ph_fixes = 0;
 static double g_vr_ph_sum = 0.0; /* radians taken back */
-/* the VRS probe (does the PS5 Pro's GPU honour coarse shading for GTA, in Pro mode?): while it exists, a
- * SET_CONTEXT_REG of DB_VRS_OVERRIDE_CNTL (gfx10.3 context register 0x19: combiner mode bits 0-2, 1 = OVERRIDE; rate
- * x bits 4-5, y bits 6-7, the block's log2 - Linux gc_10_3_0 headers) goes behind our block in the game's command
- * buffer, so the game's next frame draws at that rate if the GPU honours it and nothing in the frame resets it; once
- * removed, 0 (PASSTHRU) once. Its text: 2 (or empty) 2x2, 1 2x1, 3 1x2. The first frame with it logs what the game's
- * command words hold (loop_label_inline.inc vrs_scan). Live */
-#define VR_VRS_PROBE_FLAG "/data/ps5-fg-vr-vrs-probe"
-static volatile uint32_t g_vr_vrs_want = 0;
 #define VR_QUEUE_FULL ((int32_t)0x8a72001a)
 #define VR_NO_DEVICE ((int32_t)0x8a720007) /* sceHmd2Open: the device fds are -1 (Hmd2 loaded before the headset) */
 #define VO_BUSY ((int32_t)0x80290009)
@@ -3509,10 +3501,6 @@ static bool vr_poll_flag(void)
     g_vr_aim_zoom = sw_on(VR_AIM_ZOOM_FLAG);
     g_vr_move_head = sw_on(VR_MOVE_HEAD_FLAG);
     g_vr_pitch_hold = sw_on(VR_PITCH_HOLD_FLAG);
-    {
-        const int r = sw_on(VR_VRS_PROBE_FLAG) ? (int)(vr_read_number(VR_VRS_PROBE_FLAG, 2.0f, 1.0f, 3.0f) + 0.5f) : 0;
-        g_vr_vrs_want = r == 0 ? 0u : r == 1 ? 0x11u : r == 3 ? 0x41u : 0x51u; /* OVERRIDE | x << 4 | y << 6 */
-    }
     *(volatile uint32_t *)(uintptr_t)(GAME_BASE + VR_VA_FOV_ZOOM) = g_vr_aim_zoom ? 1u : 0u; /* the FOV patch reads it */
     g_vr_aim_mode = (int)(vr_read_number(VR_HEAD_AIM_FLAG, 2.0f, 1.0f, (float)VR_AIM_MODE_MAX) + 0.5f);
     const uint32_t ph = (uint32_t)vr_read_number(VR_PHASE_FLAG, (float)VR_BEGIN_PHASE_US, 0.0f, 11000.0f);
