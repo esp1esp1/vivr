@@ -674,8 +674,19 @@ static void mvfg_poll(void)
                       : "off (HDR selects mvfg by itself)");
     }
     /* the headset needs this generator's depth (LSFG's flat frames went to it as the TV buffers: the world repeated
-     * past the window, console 2026-12-02): the VR flag selects it too */
-    const bool want = g_fg_ready && (mvfg_flag || g_fg_vr_wants || (g_fg_hdr && (!g_fg_lsfg_hdr || lsfg_hdr_unavailable())));
+     * past the window, console 2026-12-02): the VR flag selects it too. A backend without LSFG's passes (no
+     * Lossless.dll, or VR on at start: patch_lsfg_framesonly.py) keeps it whatever is asked */
+    const bool no_lsfg = g_backend && !g_backend->LsfgReady();
+    if (no_lsfg && !mvfg_flag)
+    {
+        static bool said = false;
+        if (!said)
+            flog("/data/ps5-worker.txt", "live: LSFG asked for, but this start loaded none of its passes (no Lossless.dll, "
+                                         "or VR on at start) - motion-vector generation stays\n");
+        said = true;
+    }
+    const bool want = g_fg_ready && (mvfg_flag || no_lsfg || g_fg_vr_wants ||
+                                     (g_fg_hdr && (!g_fg_lsfg_hdr || lsfg_hdr_unavailable())));
     /* diagnostic (final-1160 build 10): /data/ps5-fg-test-copy forces copy mode live - the generated frames become
      * copies of the real one and passes 1-5 and 7 are skipped, so the game's frame time with and without it is what
      * the generation costs on the GPU */

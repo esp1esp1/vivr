@@ -182,8 +182,8 @@ int one_verify_game(int pid, uintptr_t base, int native) {
 static int tester_dll_ok(void) {
     const int fd = open(DLL_PATH, O_RDONLY);
     if (fd < 0) {
-        out("No Lossless.dll in /data/ps5-lsfg. Copy your own (Lossless Scaling 3.2.2.0, from its Steam folder) there "
-            "over FTP, then send this again. Nothing done.\n");
+        out("No Lossless.dll in /data/ps5-lsfg (your own, Lossless Scaling 3.2.2.0, from its Steam folder, copied over "
+            "FTP). ");
         return 0;
     }
     static uint8_t buf[1 << 16];
@@ -197,7 +197,7 @@ static int tester_dll_ok(void) {
     close(fd);
     if (size != DLL_SIZE || h != DLL_FNV) {
         out("This Lossless.dll (%lu bytes, id %016lx) is not the version this build was tested with (Lossless Scaling "
-            "3.2.2.0: %lu bytes, id %016lx). Nothing done.\n",
+            "3.2.2.0: %lu bytes, id %016lx). ",
             (unsigned long)size, (unsigned long)h, (unsigned long)DLL_SIZE, (unsigned long)DLL_FNV);
         return 0;
     }

@@ -758,8 +758,13 @@ int main(void) {
     report_switches();
 #if ONE_TESTER
     if (!tester_dll_ok()) {
-        out("ps5-fg: done\n");
+#if ONE_60
+        out("Lossless Scaling's frame generation needs it: nothing done.\nps5-fg: done\n");
         return 1;
+#else
+        out("Going on without it: motion-vector frame generation and VR need none; the menu's LSFG generator stays "
+            "unavailable.\n");
+#endif
     }
 #endif
     if (find_game() > 0) {

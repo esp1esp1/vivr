@@ -27,8 +27,9 @@ dropped.
 - The game at version 01.002.001, with its own eboot. This needs ps5-mvfg's native 13.60 recipe
   ([Swordpdf/ps5-mvfg#26](https://github.com/Swordpdf/ps5-mvfg/pull/26)), which this repository carries.
 - A PS VR2, connected and set up.
-- Your own `Lossless.dll` from Lossless Scaling 3.2.2.0 (7,521,280 bytes), copied to `/data/ps5-lsfg/Lossless.dll`.
-  It is never included here, the same as upstream's tester builds.
+- Optional: your own `Lossless.dll` from Lossless Scaling 3.2.2.0 (7,521,280 bytes) in `/data/ps5-lsfg/`, only for
+  the menu's LSFG generator on the TV. VR and the default motion-vector generator need none, and with VR on at start
+  LSFG is not loaded at all (a faster start). It is never included here, the same as upstream's tester builds.
 
 ## Install
 
@@ -39,7 +40,7 @@ dropped.
    - Without this bit the headset library refuses the game (`sceHmd2Initialize` returns `0x8a72001f`). A system
      database refresh can undo the bit; it was lost once after a kstuff reinstall. If the VR log says *the game is NOT
      a PS VR2 app*, send `vr-enable.elf` again.
-2. **Copy `Lossless.dll`** to `/data/ps5-lsfg/Lossless.dll` over FTP.
+2. **Optional: copy `Lossless.dll`** to `/data/ps5-lsfg/Lossless.dll` over FTP, for LSFG on the TV.
 3. **Switch VR on.** Create the file `/data/ps5-fg-vr` containing `auto`. For head tracking, also create
    `/data/ps5-fg-vr-head` containing `1`.
 4. **Send `ps5-vi-vr-auto.elf`** once per console boot (or put it in your payload manager's autoload). It stays

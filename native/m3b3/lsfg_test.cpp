@@ -1761,11 +1761,40 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
             return 23;
     }
 
-    /* 3. the player's Lossless.dll -> SPIR-V shader modules */
-    const std::string path = lsfg::FindLosslessDll(LSFG_FOLDER);
+    /* 3. the player's Lossless.dll -> SPIR-V shader modules. Motion-vector builds start without them (the backend's
+     * images only, patch_lsfg_framesonly.py) when VR is on at start - it never uses LSFG, and compiling LSFG's passes
+     * was ~7 s of the start - or when there is no usable Lossless.dll: motion-vector generation and VR need none */
     lsfg::ShaderModules modules;
-    if (lsfg::LoadShaderModules(path, modules) != lsfg::LosslessStatus::Ok)
-        return 9;
+#if G6_MVFG
+#if G6_VR
+    struct stat vr_st;
+    const bool lsfg_wanted = stat(VR_FLAG, &vr_st) != 0;
+#else
+    const bool lsfg_wanted = true;
+#endif
+    if (!lsfg_wanted)
+        flog("/data/ps5-worker.txt", "lsfg: not loaded (VR on at start: motion-vector generation only)\n");
+    else
+    {
+        const std::string path = lsfg::FindLosslessDll(LSFG_FOLDER);
+        uint64_t dll_size = 0;
+        /* only the tested one (Lossless Scaling 3.2.2.0, as the loader's tester_dll_ok): the loader goes on without
+         * a usable one now, so a different version must not reach LSFG's passes */
+        if (lsfg::LoadShaderModules(path, modules, &dll_size) != lsfg::LosslessStatus::Ok || dll_size != 7521280ull)
+        {
+            modules.clear();
+            flog("/data/ps5-worker.txt", "lsfg: no usable Lossless.dll in " LSFG_FOLDER " (%llu bytes) - motion-vector "
+                                         "generation only (the menu's LSFG generator is unavailable)\n",
+                 (unsigned long long)dll_size);
+        }
+    }
+#else
+    {
+        const std::string path = lsfg::FindLosslessDll(LSFG_FOLDER);
+        if (lsfg::LoadShaderModules(path, modules) != lsfg::LosslessStatus::Ok)
+            return 9;
+    }
+#endif
     mark(6);
 
     /* 4. the LSFG backend */
@@ -1921,11 +1950,15 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
      * Only when LSFG is the generator at start (/data/ps5-fg-lsfg): motion-vector generation, the default and VR's,
      * never records LSFG's chain, and the warm-up was 6.4 s of a 21 s start (console 2026-12-08, startup_stamp).
      * LSFG picked later in the session warms up then, a one-time stall */
+#if G6_MVFG
     struct stat lsfg_st;
-    const bool k_run_chain_test = stat("/data/ps5-fg-lsfg", &lsfg_st) == 0;
+    const bool k_run_chain_test = g_backend->LsfgReady() && stat("/data/ps5-fg-lsfg", &lsfg_st) == 0;
     if (!k_run_chain_test)
         flog("/data/ps5-worker.txt", "lsfg: warm-up skipped (motion-vector generation at start; LSFG warms up when "
                                      "picked)\n");
+#else
+    static const bool k_run_chain_test = true; /* LSFG is the only generator */
+#endif
     if (k_run_chain_test)
     {
         const char *const CHAIN_LOG = "/data/ps5-chain.txt";

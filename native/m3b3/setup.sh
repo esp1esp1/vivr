@@ -74,6 +74,8 @@ if [ "$G6_MVVIEW" = 1 ] && { [ "$G6_MULTIGEN" != 1 ] || [ "$G6_INLINE" != 1 ]; }
 fi
 if [ "$G6_MVFG" = 1 ]; then
   python3 "$M3/patch_lsfg_mvfg.py"
+  # the backend's images without LSFG's passes, when there is no Lossless.dll or VR is on at start
+  python3 "$M3/patch_lsfg_framesonly.py"
 fi
 # 2b9. G6_VR (default on with G6_MVFG=1, which needs the inline 40->120 loop): the PSVR2 output (vr.inc + its eye-pair
 #      pass vrstereo.comp, VR-DESIGN.md), idle until /data/ps5-fg-vr exists
