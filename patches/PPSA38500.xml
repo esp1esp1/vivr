@@ -82,4 +82,24 @@
       <Line Type="bytes" Address="0x066e5f1a" Value="0f1f00" />
     </PatchList>
   </Metadata>
+  <Metadata Title="the game" Name="Draw distance 75%" Note="LOD scale 0.75: less CPU and GPU time, things further away switch to simpler models sooner. Enable only one draw distance patch." Author="HSgod" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x04373f47" Value="b80000403fc5f96ec08905b229820990" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Draw distance 50%" Note="LOD scale 0.50: less CPU and GPU time, visible pop-in. Enable only one draw distance patch." Author="HSgod" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x04373f47" Value="b80000003fc5f96ec08905b229820990" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Ray-traced sun shadows (PS5 Pro look)" Note="PS5 Pro: ray-traced shadows from the sun (the Pro preset's, one tier lower) on the base preset - sharper, accurate shadows. Costs GPU time in busy places. Experimental." Author="ps5-vi-vr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0332dc61" Value="41be0100000090" />
+      <Line Type="bytes" Address="0x0332e066" Value="4885e40f1f4000" />
+      <Line Type="bytes" Address="0x0332f0a4" Value="be0100000090" />
+      <Line Type="bytes" Address="0x0332f0bb" Value="be0100000090" />
+      <Line Type="bytes" Address="0x0332fae2" Value="41b90100000090" />
+      <Line Type="bytes" Address="0x04639630" Value="b8010000006690" />
+    </PatchList>
+  </Metadata>
 </Patch>

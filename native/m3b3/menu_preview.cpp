@@ -56,6 +56,7 @@ static void page_samples(const int *v, bool hdr)
     for (int id = 0; id < IT_COUNT; id++)
         s.v[id] = v[id];
     s.hdr = hdr;
+    s.pro = true; /* the samples are a Pro's (HELP below) */
     static const char *const NAMES[] = {"AUTO", "SHARP", "CLEAN UI", "LIGHT", "NIGHT DRIVE", "CUSTOM"};
     s.npresets = 5;
     for (int k = 0; k < 6; k++)

@@ -464,6 +464,15 @@ images at any head angle, scale feels true in first person).
     busy stretches of ~50 s with catch-ups nearly every second (186 in 63 s) and our block up to 9.8 ms (mean) after
     the hand-in; calm scenes clean. Over budget: back to 1296p. 1344p (`Render 1344p (VR)`, +7.5% pixels against
     1368p's +11.4%) is untested.
+- **The PS5 Pro look and draw distance (2026-12-10, the club, a Pro, 1296p and the cuts above):** the Pro preset's
+  settings differ from the base preset's almost only in ray tracing (DirectionalShadowQuality 2 -> 0, RtDirectionalShadows
+  and RtLocalShadows 0 -> 2, BvhQuality 2 -> 3, GI 1 -> 2, ...: settings block dumps with and without pro mode). Pro mode
+  whole: the game's frame 15-17 ms late. RtDirectionalShadows alone at tier 2 (its six readers load 2): 12.6 ms late on
+  average, 87 flips/s, up to 24 skipped; at tier 1 with draw distance 75% and eye scale 1.25: 3.3 ms, 90.7 flips/s (no
+  Pro look: 0-6 ms). Both are built-in patches now (`rt-sun`, a Pro only and not with pro mode; `lod-75` / `lod-50`),
+  the Game patches page's PS5 Pro look and Draw distance rows, off by default. VI-Patch's "No RT Shadows" does not
+  touch RtDirectionalShadows or RtLocalShadows (it zeroes RtDynamicShadows and RtLODLightShadows), so with pro mode
+  the Pro's ray-traced sun and local shadows stay on under it.
 - **Eye pass work groups 32x2 instead of 8x8 (2026-12-08, live A/B, 3 rounds of 25 s):** warp 1.17 vs 1.12 ms a
   pair, block 7.16 vs 7.04 ms - no gain, removed. Coalescing the linear eye buffer's writes is not what bounds the warp.
 - **Start-up (2026-12-08, `startup:` lines):** from module start, LSFG backend (its 76 pipelines) +6.9 s, LSFG's

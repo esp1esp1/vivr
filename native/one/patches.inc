@@ -1,8 +1,9 @@
 /* patches.inc (included by ps5fg.c) - the game patches of patches/PPSA38500.xml, applied by this payload at launch, so
  * the PS Patch System is not needed for them. Each one is switched on by /data/ps5-fg-patch-<id> (the in-game menu's
  * "Game patches" page writes them; they apply at the next launch):
- *   fps-unlock | fps-40 | fps-full (one of the three), noblur, pssr-off, fpscounter, gpumem (base PS5); closefix is
- *   on unless /data/ps5-fg-patch-closefix-off (v0.7: no menu row).
+ *   fps-unlock | fps-40 | fps-full (one of the three), noblur, pssr-off, fpscounter, gpumem (base PS5), lod-75 | lod-50
+ *   (one of the two), rt-sun (a PS5 Pro, without pro-mode); closefix is on unless /data/ps5-fg-patch-closefix-off (v0.7:
+ *   no menu row).
  * Then the players' own XML patches (user_patches.inc), in the same stop.
  * m2inj calls one_patch_game (M2INJ_PATCH) once for a new game process, before anything else - before the game check,
  * which then sees "PSSR off" as the 13.00 backport has it (as native/patch/pssroff.elf does).
@@ -221,6 +222,21 @@ int one_patch_game(int pid) {
             if (!said)
                 out("game patches: \"%s\" is switched on, but %s - not applied\n", GP_PATCHES[i].name,
                     keep ? "/data/ps5-fg-keep-pssr is there" : "this is not a PS5 Pro");
+            want[i] = 0;
+        }
+        /* one draw distance at a time (the same site): 75% wins */
+        if (strcmp(id, "lod-50") == 0 && want[i] && gp_on("lod-75")) {
+            if (!said)
+                out("game patches: \"%s\" also switched on - only one draw distance at a time, 75%% kept\n",
+                    GP_PATCHES[i].name);
+            want[i] = 0;
+        }
+        /* the PS5 Pro look: a Pro's GPU time only (the club: the game ~3 ms over its frame on a Pro), and not with pro
+         * mode, whose preset has its own tier (2) that this would lower */
+        if (strcmp(id, "rt-sun") == 0 && want[i] && (model != GP_MODEL_PRO || pro)) {
+            if (!said)
+                out("game patches: \"%s\" is switched on, but %s - not applied\n", GP_PATCHES[i].name,
+                    pro ? "pro mode is on (its preset has ray-traced sun shadows of its own)" : "this is not a PS5 Pro");
             want[i] = 0;
         }
         if (strcmp(id, "pssr-off") == 0) {

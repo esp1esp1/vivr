@@ -496,6 +496,7 @@ static void menu_refresh(void)
     for (int id = 0; id < IT_COUNT; id++)
         s.v[id] = g_ival[id];
     s.hdr = menu_hdr_now();
+    s.pro = g_menu_model == 2;
     s.npresets = n;
     for (int k = 0; k < n && k < MD_MAX_VALS - 1; k++)
         s.preset_names[k] = g_mp[k].name;
@@ -711,7 +712,7 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRLIFT, VR_GAMMA_FLAG, VR_GAMMA_DEFAULT, 4, {1.0f, 1.2f, 1.4f, 1.7f}},
     {IT_VRWHITE, VR_WHITE_FLAG, VR_WHITE_DEFAULT, 5, {100.0f, 150.0f, 200.0f, 300.0f, 400.0f}},
     {IT_VREDGE, VR_EDGE_FADE_FLAG, VR_EDGE_FADE_DEFAULT, 4, {0.0f, 3.0f, 6.0f, 10.0f}},
-    {IT_VRSCALE, VR_EYE_SCALE_FLAG, VR_EYE_SCALE_DEFAULT, 5, {1.0f, 1.1f, 1.25f, 1.35f, 1.5f}},
+    {IT_VRSCALE, VR_EYE_SCALE_FLAG, VR_EYE_SCALE_DEFAULT, 5, {1.0f, 1.1f, 1.25f, 1.4f, 1.5f}},
     {IT_VRLENS, VR_WARP_FLAG, VR_WARP_DEFAULT, 3, {0.0f, 1.0f, 1.3f}},
     {IT_VRIPD, VR_IPD_FLAG, VR_IPD_DEFAULT, 5, {0.0f, 45.0f, 55.0f, 63.0f, 72.0f}},
     {IT_VRCAP, VR_CAP_FLAG, VR_CAP_DEFAULT, 4, {64.0f, 96.0f, 128.0f, 160.0f}},
@@ -870,6 +871,8 @@ static void menu_read_switches(void)
     g_ival[IT_OVERLAY] = (flag_on("stats") ? OVL_STATS : 0) | (flag_on("patch-fpscounter") ? OVL_GAME : 0);
     g_ival[IT_BLUR] = flag_on("patch-noblur") ? BLUR_OFF : BLUR_ON;
     g_ival[IT_SKIPINTRO] = flag_on("patch-skipintro") ? 1 : 0;
+    g_ival[IT_DRAWDIST] = flag_on("patch-lod-75") ? 1 : flag_on("patch-lod-50") ? 2 : 0; /* 75% wins (patches.inc) */
+    g_ival[IT_PROLOOK] = flag_on("patch-rt-sun") ? 1 : 0;
 #if G6_VR
     mvr_read();
 #endif
@@ -928,6 +931,9 @@ static void menu_write_switches(void)
     flag_set("patch-fpscounter", (g_ival[IT_OVERLAY] & OVL_GAME) != 0);
     flag_set("patch-noblur", g_ival[IT_BLUR] == BLUR_OFF);
     flag_set("patch-skipintro", g_ival[IT_SKIPINTRO] == 1);
+    flag_set("patch-lod-75", g_ival[IT_DRAWDIST] == 1);
+    flag_set("patch-lod-50", g_ival[IT_DRAWDIST] == 2);
+    flag_set("patch-rt-sun", g_ival[IT_PROLOOK] == 1); /* the payload applies it on a Pro only */
 #if G6_VR
     mvr_write(); /* the VR rows (on the VR pages) */
 #endif
@@ -1807,8 +1813,9 @@ static void menu_poll(void)
     const int pr = g_ival[IT_PRESET];
     flog("/data/ps5-worker.txt",
          "menu: switches written (preset %s | mode %d generator %d sharpness %d color %d | hud %d scenes %d guard %d "
-         "flow %d lsfghdr %d | overlay %d noblur %d skipintro %d | your XML patches on %d of %d)\n",
+         "flow %d lsfghdr %d | overlay %d noblur %d skipintro %d drawdist %d prolook %d | your XML patches on %d of %d)\n",
          pr >= 0 && pr < g_mp_n ? g_mp[pr].name : "CUSTOM / STOCK", g_ival[IT_MODE], g_ival[IT_GEN], g_ival[IT_RCAS],
          g_ival[IT_COLOR], g_ival[IT_HUD], g_ival[IT_SCENE], g_ival[IT_GUARD], g_ival[IT_FLOW], g_ival[IT_LSFGHDR],
-         g_ival[IT_OVERLAY], g_ival[IT_BLUR], g_ival[IT_SKIPINTRO], mx_count_on(), g_mx_n);
+         g_ival[IT_OVERLAY], g_ival[IT_BLUR], g_ival[IT_SKIPINTRO], g_ival[IT_DRAWDIST], g_ival[IT_PROLOOK],
+         mx_count_on(), g_mx_n);
 }

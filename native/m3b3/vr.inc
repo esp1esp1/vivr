@@ -150,7 +150,7 @@ static double g_vr_ph_sum = 0.0; /* radians taken back */
 #define VR_EYES 7 /* eye-pair slots, one per frame in turn: 7 keep a queued frame's slot (vr_enqueue_block) */
 #define VR_NBUF (VR_EYE_BASE + VR_EYES)
 #define VR_EYE_SCALE_FLAG "/data/ps5-fg-vr-eye-scale" /* eye image resolution, 1.0 .. 1.5 (bigger = sharper); read once at stereo init */
-#define VR_EYE_SCALE_DEFAULT 1.25f /* console 2026-12-05: 1.15 and 1.25 each "sharper", no extra judder over 85 min */
+#define VR_EYE_SCALE_DEFAULT 1.4f /* console 2026-12-10: 1.40 (573 MiB) fits with and without Pro mode, the club at 90 flips */
 
 extern "C" int32_t sceSysmoduleLoadModule(uint16_t id);
 extern "C" int32_t sceUserServiceGetForegroundUser(int32_t *user);

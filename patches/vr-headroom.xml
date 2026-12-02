@@ -18,16 +18,6 @@
       <Line Type="bytes" Address="0x04373f11" Value="39c09090909090" />
     </PatchList>
   </Metadata>
-  <Metadata Title="the game" Name="VR headroom: draw distance 75%" Note="LOD scale 0.75 (HSgod's lod_scale=75): less CPU and GPU. Enable only one draw distance entry." Author="HSgod" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
-    <PatchList>
-      <Line Type="bytes" Address="0x04373f47" Value="b80000403fc5f96ec08905b229820990" />
-    </PatchList>
-  </Metadata>
-  <Metadata Title="the game" Name="VR headroom: draw distance 50%" Note="LOD scale 0.50 (HSgod's lod_scale=50): less CPU and GPU, visible pop-in. Enable only one draw distance entry." Author="HSgod" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
-    <PatchList>
-      <Line Type="bytes" Address="0x04373f47" Value="b80000003fc5f96ec08905b229820990" />
-    </PatchList>
-  </Metadata>
   <Metadata Title="the game" Name="Render 1344p (VR)" Note="Render scale 0.622 (2389x1344), between the 1296p and 1440p patches. Turn the PS Patch System's resolution patches off when using this. Same site as VI-Patch's 1296p." Author="ps5-vi-vr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x066eadc0" Value="c78790000000f5491f3fc78794000000f5491f3fc3" />
@@ -36,26 +26,6 @@
   <Metadata Title="the game" Name="Render 1368p (VR)" Note="Render scale 0.633 (2432x1368), between the 1296p and 1440p patches. Turn the PS Patch System's resolution patches off when using this. Same site as VI-Patch's 1296p." Author="ps5-vi-vr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x066eadc0" Value="c787900000002222223fc787940000002222223fc3" />
-    </PatchList>
-  </Metadata>
-  <Metadata Title="the game" Name="Pro look: ray-traced sun shadows (test)" Note="Experimental: the PS5 Pro preset's ray-traced sun shadows (RtDirectionalShadows tier 2) on the base preset - sharper, accurate shadows from the sun. Costs GPU time (unmeasured) and may glitch: the Pro preset also loads its own ray-tracing data. Its six readers load 2 instead of the setting. Applies at game start." Author="ps5-vi-vr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
-    <PatchList>
-      <Line Type="bytes" Address="0x0332dc61" Value="41be0200000090" />
-      <Line Type="bytes" Address="0x0332e066" Value="4885e40f1f4000" />
-      <Line Type="bytes" Address="0x0332f0a4" Value="be0200000090" />
-      <Line Type="bytes" Address="0x0332f0bb" Value="be0200000090" />
-      <Line Type="bytes" Address="0x0332fae2" Value="41b90200000090" />
-      <Line Type="bytes" Address="0x04639630" Value="b8020000006690" />
-    </PatchList>
-  </Metadata>
-  <Metadata Title="the game" Name="Pro look: ray-traced sun shadows tier 1 (test)" Note="Experimental: ray-traced sun shadows one tier below the PS5 Pro preset's (RtDirectionalShadows 1, base 0, Pro 2), for less GPU time than tier 2 (club 2026-12-10 at tier 2: the game's frame 13 ms late on average). Enable only one sun shadows entry. Applies at game start." Author="ps5-vi-vr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
-    <PatchList>
-      <Line Type="bytes" Address="0x0332dc61" Value="41be0100000090" />
-      <Line Type="bytes" Address="0x0332e066" Value="4885e40f1f4000" />
-      <Line Type="bytes" Address="0x0332f0a4" Value="be0100000090" />
-      <Line Type="bytes" Address="0x0332f0bb" Value="be0100000090" />
-      <Line Type="bytes" Address="0x0332fae2" Value="41b90100000090" />
-      <Line Type="bytes" Address="0x04639630" Value="b8010000006690" />
     </PatchList>
   </Metadata>
 </Patch>

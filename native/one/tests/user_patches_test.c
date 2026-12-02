@@ -134,10 +134,14 @@ static void test_repo_xml(const char *path) {
             CHECK(l.addr == 0x0afab4a0u && l.len == 4 && l.bytes[0] == 0x3e && l.bytes[3] == 0x39, "line 3");
             CHECK(xp_next_line(b, e.body_end, &lp, &l, why, sizeof(why)) == XP_LINE_NONE, "only 3 lines");
         }
+        if (n < GP_COUNT)
+            CHECK(strcmp(e.name, GP_PATCHES[n].name) == 0 && e.nlines == (int)GP_PATCHES[n].nlines,
+                  "entry %d \"%s\" (%d lines) is not built-in patch \"%s\" (%u lines)", n, e.name, e.nlines,
+                  GP_PATCHES[n].name, GP_PATCHES[n].nlines);
         n++;
     }
-    CHECK(n == 9, "%d entries in the repo's XML (9 expected)", n);
-    /* every built-in patch is one of the repo XML's entries, line for line (make_xml.py made both) */
+    /* every built-in patch is one of the repo XML's entries, in order (make_xml.py made both) */
+    CHECK(n == GP_COUNT, "%d entries in the repo's XML (%d built-in patches)", n, GP_COUNT);
     free(b);
     printf("repo XML: %d entries\n", n);
 }
@@ -372,7 +376,8 @@ static void test_apply(const char *repo_xml) {
 
     up_load();
     CHECK(up_nfiles == 2, "files read %d (the other game's is skipped)", up_nfiles);
-    CHECK(up_n == 11 + 12, "entries %d (11 + 12: the duplicate once, Weather and the two ImageBase 0 included)", up_n);
+    CHECK(up_n == GP_COUNT + 14, "entries %d (the repo XML's %d + a.xml's 14: the duplicate once, Weather and the two "
+          "ImageBase 0 included)", up_n, GP_COUNT);
     /* v0.6 TEST 3: the Weather fix (its hook at 0x0191bf25) is unavailable by default, with the reason */
     CHECK(find("Weather") && find("Weather")->state == UP_NA && strcmp(find("Weather")->why, UP_CRASH_WHY) == 0,
           "Weather: unavailable by default (%d \"%s\")", find("Weather") ? find("Weather")->state : -1,

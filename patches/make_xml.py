@@ -53,6 +53,21 @@ skip_intro = [(0x04877f43, "cccccccccccccccccc", "c7470801000000eb0f"),
 # the hang / CE-108255-1 when the game is closed from the PS menu after a save was loaded: one flag byte.
 # Eizovoid's patch (the PS Patch System XML), byte as published.
 close_fix = [(0x069743b2, "20", "01")]
+# draw distance: the settings apply (0x3f73f47) copies the LOD scale ([rbx+0xce8]) to the global the streaming and
+# LOD code read; a fixed scale goes there instead (mov eax,imm32; vmovd xmm0,eax; the same store). HSgod's lod_scale
+# (ps5-fpsunlocker-gta6, GPL-3.0): site and bytes as published, applied by the payload.
+def lod(scale):
+    import struct as _s
+    return [(0x04373f47, "c5fa1083e80c0000c5fa1105b1298209", "b8" + _s.pack("<f", scale).hex() + "c5f96ec08905b229820990")]
+# ray-traced sun shadows (RtDirectionalShadows, settings +0x134: base preset 0, the PS5 Pro preset 2) at tier 1 on the
+# base preset: its six readers load 1 instead (the cmp with 0 becomes test rsp,rsp: "not zero"). Console 2026-12-10
+# (PS5 Pro, VR, the club): tier 2 cost the game ~10 ms a frame, tier 1 with draw distance 75% ~3 ms. Pro only.
+rt_sun = [(0x0332dc61, "448bb134010000", "41be0100000090"),   # mov r14d,[rcx+0x134]
+          (0x0332e066, "83bb3401000000", "4885e40f1f4000"),   # cmp dword [rbx+0x134],0 (-> setne)
+          (0x0332f0a4, "8bb334010000", "be0100000090"),       # mov esi,[rbx+0x134]
+          (0x0332f0bb, "8bb334010000", "be0100000090"),       # mov esi,[rbx+0x134]
+          (0x0332fae2, "448b8844050000", "41b90100000090"),   # mov r9d,[rax+0x544] (a copy)
+          (0x04639630, "418b8534010000", "b8010000006690")]   # mov eax,[r13+0x134]
 variants = [
   ("60 FPS", "Criminal's original. Requires 120 HZ screen and 120 HZ forced on in settings menu of PS Patch System.", "Criminal", fps),
   ("Full refresh (60 Hz: 60 cap, 120 Hz: uncapped)", "Untested. Flip rate 0 instead of 1: caps at the screen refresh. 60 Hz screen = 60 without forcing 120 Hz; 120 HZ forced = no cap below 120, use with VRR (Apply to Unsupported Games). Enable only one the game patch.", "Criminal + flip-rate edit", fps + flip(0)),
@@ -64,6 +79,9 @@ variants = [
   ("Skip intro logos", "Skips the logo movie at startup.", "ZiZc3", skip_intro),
   ("Close game fix", "Fixes the hang and the CE-108255-1 error when you close the game from the PS menu after loading a save.", "Eizovoid", close_fix),
   ("PSSR off, Pro mode kept (frame generation)", "PS5 Pro: the non-PSSR upscaler frame generation reads, with everything else the Pro gets (its quality settings, memory) left on - use instead of PSSR off. Experimental.", "ps5-mvfg", pro_mode),
+  ("Draw distance 75%", "LOD scale 0.75: less CPU and GPU time, things further away switch to simpler models sooner. Enable only one draw distance patch.", "HSgod", lod(0.75)),
+  ("Draw distance 50%", "LOD scale 0.50: less CPU and GPU time, visible pop-in. Enable only one draw distance patch.", "HSgod", lod(0.50)),
+  ("Ray-traced sun shadows (PS5 Pro look)", "PS5 Pro: ray-traced shadows from the sun (the Pro preset's, one tier lower) on the base preset - sharper, accurate shadows. Costs GPU time in busy places. Experimental.", "ps5-vi-vr", rt_sun),
 ]
 ok = True
 for name, note, author, lines in variants:
@@ -91,7 +109,8 @@ print("wrote", OUT)
 if len(sys.argv) > 3:
     ids = {"60 FPS": "fps-unlock", "Full refresh": "fps-full", "PSSR off (": "pssr-off", "GPU memory": "gpumem",
            "Built-in FPS": "fpscounter", "Motion blur off": "noblur", "Locked 40": "fps-40",
-           "Skip intro": "skipintro", "Close game fix": "closefix", "PSSR off, Pro": "pro-mode"}
+           "Skip intro": "skipintro", "Close game fix": "closefix", "PSSR off, Pro": "pro-mode",
+           "Draw distance 75": "lod-75", "Draw distance 50": "lod-50", "Ray-traced sun": "rt-sun"}
     def pid_of(name):
         return next(v for k, v in ids.items() if name.startswith(k))
     def carr(h):

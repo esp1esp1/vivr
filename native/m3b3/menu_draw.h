@@ -64,6 +64,8 @@ enum
     IT_OVERLAY, /* game patches */
     IT_BLUR,
     IT_SKIPINTRO,
+    IT_DRAWDIST, /* draw distance: patch-lod-75 / patch-lod-50 */
+    IT_PROLOOK,  /* the PS5 Pro look: patch-rt-sun (a Pro only) */
     IT_XML, /* -> the players' own XML patches */
     IT_VR,  /* the headset: on the main page while it is on, else on game patches (G6_VR builds) */
     IT_VRPIC, /* -> the VR picture page */
@@ -162,7 +164,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"☀", "Color & contrast", 4, {"OFF", "SUBTLE", "VIVID", "CINEMA"},
      "Vibrance & highlight-safe contrast in the RCAS pass.\nApplies at once (SDR + HDR; free when RCAS is on)."},
     {"☰", "Tuning", 0, {}, "The HUD, scene changes, the character guard, LSFG’s\nsettings - and saving your own preset."},
-    {"⚙", "Game patches", 0, {}, "The stats overlay, motion blur, skip intro and your own\nXML patches: no PS Patch System needed."},
+    {"⚙", "Game patches", 0, {}, "The overlay, motion blur, skip intro, draw distance\nand your own XML patches: no PS Patch System needed."},
     {"▣", "HUD", 3, {"DETECT", "ALWAYS", "SOFT", "OTHER"}, ""}, /* help: MD_HUD_HELP */
     {"✂", "Scene changes", 2, {"REAL", "BLEND", "MIXED"},
      "Menus, pauses and camera cuts: REAL shows the real\nframe, BLEND generates frames across them anyway."},
@@ -177,6 +179,10 @@ static const md_item MD_IT[IT_COUNT] = {
     {"≈", "Motion blur", 2, {"ON", "OFF"}, "OFF: no blur smearing the generated frames.\nApplies at the next launch."},
     {"⇥", "Skip intro logos", 2, {"OFF", "ON"},
      "Skips the logo movie at startup (ZiZc3’s patch).\nApplies at the next launch."},
+    {"◷", "Draw distance", 3, {"FULL", "75%", "50%"},
+     "Lower: less CPU and GPU time, simpler far models\n(50%: visible pop-in). Applies at the next launch."},
+    {"☀", "PS5 Pro look", 2, {"OFF", "ON"},
+     "Ray-traced sun shadows: sharper and accurate, more\nGPU time in busy places. Applies at the next launch."},
     {"◈", "Your XML patches", 0, {},
      "Your own patches in the PS Patch System's XML format,\nfrom /data/ps5-fg-patches/ or its xml_prospero folder."},
     {"◉", "VR headset", 2, {"OFF", "ON"},
@@ -193,7 +199,7 @@ static const md_item MD_IT[IT_COUNT] = {
      "SHARP: Catmull-Rom. SOFT: bilinear, a little blurrier\nand cheaper. Applies at once."},
     {"▣", "Edge fade", 4, {"OFF", "3°", "6°", "10°", "OTHER"},
      "The picture's edges fade to black over this many\ndegrees. Applies at once."},
-    {"▦", "Eye resolution", 5, {"1.00×", "1.10×", "1.25×", "1.35×", "1.50×", "OTHER"},
+    {"▦", "Eye resolution", 5, {"1.00×", "1.10×", "1.25×", "1.40×", "1.50×", "OTHER"},
      "Sharper picture for more GPU time and memory (steps\ndown when it does not fit). At the next game start."},
     {"◉", "Lens matching", 3, {"OFF", "1.0", "1.3", "OTHER"},
      "How far the picture is pre-warped for the lens. The\nstrength: at once; OFF / back on: next VR start."},
@@ -250,6 +256,7 @@ struct md_state
 {
     int v[IT_COUNT]; /* the values; v[IT_PRESET] indexes preset_names */
     bool hdr;
+    bool pro; /* a PS5 Pro: the PS5 Pro look row */
     int npresets;                          /* the presets a press steps through */
     const char *preset_names[MD_MAX_VALS]; /* [npresets]: the shown-only name (CUSTOM / STOCK) */
     const char *preset_help, *save_help;
@@ -308,7 +315,10 @@ static void md_build_pages(const md_state &s)
     if (gen == GEN_LSFG && s.hdr)
         tuning[n++] = IT_LSFGHDR;
     tuning[n++] = IT_SAVE;
-    int patches[MD_MAX_ITEMS] = {IT_OVERLAY, IT_BLUR, IT_SKIPINTRO, IT_XML}, np = 4;
+    int patches[MD_MAX_ITEMS] = {IT_OVERLAY, IT_BLUR, IT_SKIPINTRO, IT_DRAWDIST}, np = 4;
+    if (s.pro)
+        patches[np++] = IT_PROLOOK;
+    patches[np++] = IT_XML;
     const bool vr = G6_VR && s.v[IT_VR] != 0;
     if (vr) /* no Preset or Mode: their frame rates (40 -> 120) are not for the headset, which holds the game at 30 */
     {
