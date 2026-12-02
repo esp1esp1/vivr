@@ -1357,8 +1357,8 @@ static void vr_cam_move_copies(const float w[3], const float *at)
         vr_aim_target &t = i < n ? g_vr_aim_tg[i] : s_pub;
         const uintptr_t p = i < n ? (uintptr_t)*(volatile uint64_t *)(uintptr_t)(GAME_BASE + t.ptr_va)
                                   : (uintptr_t)VR_AIM_FRAME;
-        if (p < 0x100000000ull || p >= 0x80000000000ull)
-            continue;
+        if (i < n && (p < 0x100000000ull || p >= 0x80000000000ull))
+            continue; /* a copy's pointer outside the heap (the published frame is in the image, below it) */
         float *const o = (float *)(p + t.off) + 12;
         float base[3];
         memcpy(base, o, sizeof(base));
