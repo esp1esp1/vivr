@@ -90,6 +90,7 @@ enum
     IT_VRFOVEATE, /* VR eyes & aim */
     IT_VRGAZE,
     IT_VRAIM,
+    IT_VRAIM3, /* aim follows head in third person: VR_HEAD_AIM_3P_FLAG */
     IT_VRZOOM,
     IT_VRMOVE,
     IT_VRTILT,
@@ -147,7 +148,7 @@ enum
 };
 #define MD_PAGES 8 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes & aim, 7 graphics */
 #define MD_XML_PAGE 3 /* built at run time (menu.inc); the others from the values (md_build_pages) */
-#define MD_MAX_ITEMS 7 /* rows on a page, at most */
+#define MD_MAX_ITEMS 8 /* rows on a page, at most */
 #define MD_MAX_VALS 16
 struct md_item
 {
@@ -228,7 +229,9 @@ static const md_item MD_IT[IT_COUNT] = {
      "Full sharpness only this far around where you look;\ncheaper beyond. Eye tracking. Applies at once."},
     {"◉", "Gaze ring", 2, {"OFF", "ON"}, "A green ring where the eye tracker says you look.\nApplies at once."},
     {"↻", "Aim follows head", 3, {"OFF", "AIM", "GUN", "OTHER"},
-     "AIM: shots and crosshair follow your head. GUN: your\nhead turns the game itself, gun and all. At once."},
+     "AIM: shots and crosshair follow your head. GUN: your\nhead turns the game itself. First person. At once."},
+    {"↻", "Aim in 3rd person", 4, {"SAME", "OFF", "AIM", "GUN", "OTHER"},
+     "SAME: as Aim follows head. OFF: your head turns only\nthe picture, as plain head tracking. At once."},
     {"▣", "Aim zoom", 2, {"OFF", "ON"},
      "ON: aiming zooms, the picture grows to fill the screen.\nNeeds First person FOV (VR 70) 2.0. At once."},
     {"⇥", "Run direction", 2, {"BODY", "HEAD"},
@@ -351,7 +354,7 @@ static void md_build_pages(const md_state &s)
     pic[npic++] = IT_VRSCALE;
     pic[npic++] = IT_VRLENS;
     static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRSIZE, IT_VRHEAD, IT_VRDEAD, IT_VRRAW};
-    static const int EYES[] = {IT_VRFOVEATE, IT_VRGAZE, IT_VRAIM, IT_VRZOOM, IT_VRMOVE, IT_VRTILT, IT_VRFP};
+    static const int EYES[] = {IT_VRFOVEATE, IT_VRGAZE, IT_VRAIM, IT_VRAIM3, IT_VRZOOM, IT_VRMOVE, IT_VRTILT, IT_VRFP};
     md_page_set(4, pic, npic, s);
     md_page_set(5, VR3D, (int)(sizeof(VR3D) / sizeof(VR3D[0])), s);
     md_page_set(6, EYES, (int)(sizeof(EYES) / sizeof(EYES[0])), s);
@@ -728,12 +731,12 @@ static void md_render(uint16_t *cv, const md_view &v)
     }
     md_hline(cv, MD_INSET + 252, 1.2f, L - 10, MD_W - L + 10, MD_WHITE, 0.7f, true);
 
-    /* the rows (seven fit at 90 px a row, six at the mock-up's 98) */
+    /* the rows (eight fit at 80 px a row, seven at 90, six at the mock-up's 98) */
     int count = 0;
     const md_item *items = md_page_items(v.page, &count);
     if (count > MD_MAX_ITEMS)
         count = MD_MAX_ITEMS;
-    const float row_h = count > 6 ? 90.f : (float)MD_ROW_H;
+    const float row_h = count > 7 ? 80.f : count > 6 ? 90.f : (float)MD_ROW_H;
     for (int i = 0; i < count; i++)
     {
         const md_item &it = items[i];

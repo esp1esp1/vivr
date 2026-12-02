@@ -729,6 +729,8 @@ static const struct
               {IT_VRMOVE, VR_MOVE_HEAD_FLAG}, {IT_VRTILT, VR_TILT_OFF_FLAG}, {IT_VRFP, VR_FP_START_OFF_FLAG}};
 /* Aim follows head: VR_HEAD_AIM_FLAG absent = OFF, "2" (or empty) = AIM, "6" = GUN (vr.inc vr_look_hook) */
 static const char *const MVR_AIM[3] = {nullptr, "2", "6"};
+/* Aim in 3rd person: VR_HEAD_AIM_3P_FLAG absent = SAME (as Aim follows head), "0" = OFF, "2" = AIM, "6" = GUN */
+static const char *const MVR_AIM3[4] = {nullptr, "0", "2", "6"};
 /* Screen size: VR_FLAG's text while VR is on ("auto" and a scale of the game's field of view) */
 static const char *const MVR_SIZE[3] = {"auto0.9", "auto", "auto1.1"};
 static int g_mvr_last[IT_COUNT]; /* the values last read or written */
@@ -777,6 +779,8 @@ static void mvr_read(void)
     g_ival[IT_VRHZ] = sw_text(VR_HZ_FLAG, h, sizeof(h)) > 0 && strtof(h, nullptr) >= 119.0f ? 1 : 0;
     const int an = sw_text(VR_HEAD_AIM_FLAG, h, sizeof(h));
     g_ival[IT_VRAIM] = an < 0 ? 0 : an == 0 || !strcmp(h, "2") ? 1 : !strcmp(h, "6") ? 2 : 3;
+    const int a3 = sw_text(VR_HEAD_AIM_3P_FLAG, h, sizeof(h));
+    g_ival[IT_VRAIM3] = a3 < 0 ? 0 : a3 == 0 || !strcmp(h, "0") ? 1 : !strcmp(h, "2") ? 2 : !strcmp(h, "6") ? 3 : 4;
     g_ival[IT_VR] = vn < 0 ? 0 : 1;
     for (int id = IT_VR; id < IT_COUNT; id++)
         g_mvr_last[id] = g_ival[id];
@@ -808,6 +812,11 @@ static void mvr_write(void)
     {
         g_mvr_last[IT_VRAIM] = g_ival[IT_VRAIM];
         mvr_put(VR_HEAD_AIM_FLAG, MVR_AIM[g_ival[IT_VRAIM]]);
+    }
+    if (g_ival[IT_VRAIM3] != g_mvr_last[IT_VRAIM3] && g_ival[IT_VRAIM3] >= 0 && g_ival[IT_VRAIM3] < 4)
+    {
+        g_mvr_last[IT_VRAIM3] = g_ival[IT_VRAIM3];
+        mvr_put(VR_HEAD_AIM_3P_FLAG, MVR_AIM3[g_ival[IT_VRAIM3]]);
     }
     const int vr = g_ival[IT_VR], size = g_ival[IT_VRSIZE];
     if (vr == g_mvr_last[IT_VR] && size == g_mvr_last[IT_VRSIZE])

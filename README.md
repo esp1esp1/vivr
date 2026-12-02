@@ -60,6 +60,7 @@ when frame generation loads.
 | `ps5-fg-vr-ipd` | eye baseline in mm (`0` = flat image) | 63 | yes |
 | `ps5-fg-vr-head` | `1` = your head turns the game's camera | off | yes |
 | `ps5-fg-vr-head-aim` | present (with head tracking on) = aiming follows your head. `2` (or empty): the camera system's own frame turns, so aiming, shots and the crosshair follow; `6`: your head turns the game's own look input, so the first-person gun turns too and the stick still works. Works with the First person FOV patches. Experimental | off | yes |
+| `ps5-fg-vr-head-aim-3p` | the aim mode in third person (menu: VR eyes & aim > Aim in 3rd person). Absent = as `ps5-fg-vr-head-aim`; `0` = off (your head turns only the picture: plain head tracking); `2` = AIM; `6` = GUN. Follows the view as you switch (R3 + D-pad Right) | absent | yes |
 | `ps5-fg-vr-menu-scale` | the window's size while a pause menu or map shows, 0.3 .. 1 (`1` = no change) | 0.6 | yes |
 | `ps5-fg-vr-gaze` | present = eye tracking on: a green ring where you look and a `gaze:` line a second in the VR log | off | yes |
 | `ps5-fg-vr-gaze-dx`, `ps5-fg-vr-gaze-dy` | degrees added to where the eye tracker says you look (right +, up +), -15 .. 15 | 0 | yes |

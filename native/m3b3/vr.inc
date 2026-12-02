@@ -82,6 +82,10 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_FREEZE_FLAG "/data/ps5-fg-vr-freeze" /* the headset keeps one pair: Hmd2's correction alone moves it, live */
 #define VR_HEAD_DIRECT_FLAG "/data/ps5-fg-vr-head-direct" /* step 3: GTA's camera thread asks the tracker itself, live */
 #define VR_HEAD_AIM_FLAG "/data/ps5-fg-vr-head-aim" /* step 3b: the camera system's own frame turns: aim follows the head, live */
+/* the aim mode in third person (the view-mode controller, vr_fp_ctrl, says third): absent = as VR_HEAD_AIM_FLAG; "0" =
+ * no aim (only the picture turns: the head tracking of before aim modes), "2" = AIM, "6" = GUN. Live (console
+ * 2026-12-10: the owner likes GUN in first person and the plain head tracking in third) */
+#define VR_HEAD_AIM_3P_FLAG "/data/ps5-fg-vr-head-aim-3p"
 #define VR_HEAD_DEAD_FLAG "/data/ps5-fg-vr-head-dead" /* step 3: degrees the head moves before the game camera does, live */
 /* off by default: in a first A/B the block GPU wait went 6.1 -> 13.1 ms at 1 degree (Hmd2 catch-ups 0.16 -> 3.8/s,
  * "lots of judder", console 2026-12-05), but the windows moved between scenes and heavy stretches came with it off
@@ -1153,6 +1157,7 @@ static uint64_t g_vr_aim_calls = 0;
  *   3 = + [0xadb8a30] + 0xd40, 4 = + [0xadb8a38] + 0xd0 / 0x3b0 / 0x670 / 0x9a0 / 0xcd0, 5 = + [0xadb8a30] + 0x20:
  *       the copies that still held the game's own orientation at the same position (console 2026-12-08 reads) */
 static volatile int g_vr_aim_mode = 2;
+static volatile bool g_vr_aim_want = false; /* aim follows the head in the view now (vr_poll_flag: per view) */
 #define VR_AIM_LOOK 6 /* 6 = the game's own look input turns with the head (vr_look_hook) instead of any matrix */
 #define VR_AIM_MODE_MAX 6
 static volatile bool g_vr_look_on = false; /* mode 6, head tracking on and the loader's look hook in */
@@ -1754,7 +1759,7 @@ static void vr_head_arm(bool vr_on)
         s_told = true;
         flog(VR_LOG, "head tracking: asked for, but the loader's camera hook is not in (see ps5-fg-loader.txt)\n");
     }
-    const bool want_aim = on && sw_on(VR_HEAD_AIM_FLAG);
+    const bool want_aim = on && g_vr_aim_want;
     const bool aim_hook = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_AIM_OK) == VR_AIM_OK_MAGIC;
     const bool aim = want_aim && aim_hook;
     if (want_aim && !aim_hook && !s_aim_told)
@@ -3842,7 +3847,34 @@ static bool vr_poll_flag(void)
     g_vr_pitch_hold = sw_on(VR_PITCH_HOLD_FLAG) ? vr_read_number(VR_PITCH_HOLD_FLAG, 1.0f, 0.1f, 1.0f) : 0.0f;
     g_vr_6dof = sw_on(VR_6DOF_FLAG) ? vr_read_number(VR_6DOF_FLAG, 1.0f, 0.1f, 3.0f) : 0.0f;
     *(volatile uint32_t *)(uintptr_t)(GAME_BASE + VR_VA_FOV_ZOOM) = g_vr_aim_zoom ? 1u : 0u; /* the FOV patch reads it */
-    g_vr_aim_mode = (int)(vr_read_number(VR_HEAD_AIM_FLAG, 2.0f, 1.0f, (float)VR_AIM_MODE_MAX) + 0.5f);
+    { /* the aim mode of the view now: third person's own (VR_HEAD_AIM_3P_FLAG) when set, else VR_HEAD_AIM_FLAG */
+        const uint64_t vc = vr_fp_ctrl();
+        const bool third = vc && *(volatile int32_t *)(uintptr_t)(vc + 0x98u) != 2;
+        char t3[SW_TEXT_MAX];
+        const int n3 = third ? sw_text(VR_HEAD_AIM_3P_FLAG, t3, sizeof(t3)) : -1;
+        bool want = false;
+        int mode = 2;
+        if (n3 >= 0)
+        {
+            const int m = n3 > 0 ? (int)(strtof(t3, nullptr) + 0.5f) : 0;
+            want = m >= 1 && m <= VR_AIM_MODE_MAX;
+            mode = want ? m : 2;
+        }
+        else
+        {
+            want = sw_on(VR_HEAD_AIM_FLAG);
+            mode = (int)(vr_read_number(VR_HEAD_AIM_FLAG, 2.0f, 1.0f, (float)VR_AIM_MODE_MAX) + 0.5f);
+        }
+        static int s_said = -1; /* the effective mode last logged: 0 = no aim */
+        if ((want ? mode : 0) != s_said)
+        {
+            s_said = want ? mode : 0;
+            flog(VR_LOG, "head tracking: %s view - aim mode %d%s\n", third ? "third-person" : "first-person", s_said,
+                 n3 >= 0 ? " (its own, VR_HEAD_AIM_3P_FLAG)" : "");
+        }
+        g_vr_aim_mode = mode;
+        g_vr_aim_want = want;
+    }
     const uint32_t ph = (uint32_t)vr_read_number(VR_PHASE_FLAG, (float)VR_BEGIN_PHASE_US, 0.0f, 11000.0f);
     if (ph != g_vr_phase_us)
     {
