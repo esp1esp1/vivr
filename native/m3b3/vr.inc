@@ -120,6 +120,18 @@ static volatile bool g_vr_aim_zoom = false; /* VR_AIM_ZOOM_FLAG */
  * turned back by the head's yaw, menu.inc menu_pad_hook). Live */
 #define VR_MOVE_HEAD_FLAG "/data/ps5-fg-vr-move-head"
 static volatile bool g_vr_move_head = false;
+/* exists: in look mode, the game's own levelling of the camera's pitch is taken back each frame (console 2026-12-09:
+ * running, the view "tries to move my vision back to center" with the look input held active). The camera hook
+ * measures it - the frame's pitch less the frame before's and the pitch the look input sent (stick + head) - and the
+ * look hook adds it back the next frame; only small pulls (< 3 degrees a frame) away from the pitch's limits, so cuts
+ * and aim snaps pass. Live */
+#define VR_PITCH_HOLD_FLAG "/data/ps5-fg-vr-pitch-hold"
+static volatile bool g_vr_pitch_hold = false;
+static float g_vr_ph_corr = 0.0f, g_vr_ph_sent = 0.0f, g_vr_ph_prev = 0.0f; /* the game's thread only */
+static uint32_t g_vr_ph_sent_time = 0, g_vr_ph_prev_time = 0;
+static bool g_vr_ph_have_prev = false;
+static uint64_t g_vr_ph_frames = 0, g_vr_ph_fixes = 0;
+static double g_vr_ph_sum = 0.0; /* radians taken back */
 /* the VRS probe (does the PS5 Pro's GPU honour coarse shading for GTA, in Pro mode?): while it exists, a
  * SET_CONTEXT_REG of DB_VRS_OVERRIDE_CNTL (gfx10.3 context register 0x19: combiner mode bits 0-2, 1 = OVERRIDE; rate
  * x bits 4-5, y bits 6-7, the block's log2 - Linux gc_10_3_0 headers) goes behind our block in the game's command
@@ -1243,6 +1255,13 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
     }
     s_time = now;
     s_d[0] = s_d[1] = 0.0f;
+    if (g_vr_pitch_hold)
+    { /* the level pull the camera hook measured in the frame before, taken back */
+        helper[1] += g_vr_ph_corr;
+        g_vr_ph_corr = 0.0f;
+    }
+    g_vr_ph_sent = helper[1]; /* the pitch the look input sends this frame (stick, correction; the head's below) */
+    g_vr_ph_sent_time = now;
     vr_pose head;
     const bool got = g_vr_head_direct ? vr_head_pose(sceKernelGetProcessTime() + VR_RENDER_AHEAD_US, &head)
                                       : vr_head_published(&head);
@@ -1271,6 +1290,7 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
         s_d[1] = pitch - s_last[1];
         helper[0] += s_d[0];
         helper[1] += s_d[1];
+        g_vr_ph_sent = helper[1];
     }
     s_last[0] = yaw;
     g_vr_look_yaw = yaw;
@@ -1306,6 +1326,28 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
          * conjugated by the stick's alone. Else the publisher's hook gave the game's pitch before the head's turn */
         const float fz = ((const float *)frame)[6]; /* the forward row's z */
         pitch = g_vr_look_on ? asinf(fz > 1.0f ? 1.0f : (fz < -1.0f ? -1.0f : fz)) + a.pitch : a.pitch;
+        if (g_vr_look_on)
+        { /* VR_PITCH_HOLD_FLAG: the first camera call of a game frame measures the pull the look hook takes back */
+            const uint32_t now = *(volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
+            if (now != g_vr_ph_prev_time)
+            {
+                const float p = asinf(fz > 1.0f ? 1.0f : (fz < -1.0f ? -1.0f : fz));
+                if (g_vr_pitch_hold && g_vr_ph_have_prev && g_vr_ph_sent_time == now)
+                {
+                    const float e = p - (g_vr_ph_prev + g_vr_ph_sent); /* what moved the pitch besides the input */
+                    g_vr_ph_frames++;
+                    if (fabsf(e) < 0.0524f && fabsf(p) < 1.2f) /* under 3 degrees, short of the limits */
+                    {
+                        g_vr_ph_corr = -e;
+                        g_vr_ph_fixes++;
+                        g_vr_ph_sum += (double)fabsf(e);
+                    }
+                }
+                g_vr_ph_prev = p;
+                g_vr_ph_prev_time = now;
+                g_vr_ph_have_prev = true;
+            }
+        }
     }
     else
         pitch = vr_cam_turn((float *)frame, &head);
@@ -2605,6 +2647,19 @@ static void vr_timing_log(void)
          m.q_lo, m.q_hi, (unsigned long long)g_vr_q_trims, (unsigned)g_vr_phase_us,
          g_vr_head_direct ? "asked in the game's thread" : "published", (unsigned)g_vr_cam_pose_us_max,
          (unsigned long long)(holds - s_holds), (unsigned long long)(skips - s_skips), wait_ms);
+    if (g_vr_pitch_hold)
+    { /* VR_PITCH_HOLD_FLAG, since the last line (read on the present thread: a frame's skew at most) */
+        static uint64_t s_f = 0, s_x = 0;
+        static double s_sum = 0.0;
+        const uint64_t f = g_vr_ph_frames, x = g_vr_ph_fixes;
+        const double sum = g_vr_ph_sum;
+        flog(VR_LOG, "pitch hold: %llu frames measured, %llu pulls taken back, %.3f degrees each on average\n",
+             (unsigned long long)(f - s_f), (unsigned long long)(x - s_x),
+             x > s_x ? (sum - s_sum) / (double)(x - s_x) * 57.29578 : 0.0);
+        s_f = f;
+        s_x = x;
+        s_sum = sum;
+    }
     flog(VR_LOG, "hmd2 catch-ups %llu: a block of ours on the GPU 0-4 ms before %llu, 4-8 %llu, 8-12 %llu | all frames "
          "%llu: %llu, %llu, %llu\n", (unsigned long long)g_vr_cu[0][0], (unsigned long long)g_vr_cu[0][1],
          (unsigned long long)g_vr_cu[0][2], (unsigned long long)g_vr_cu[0][3], (unsigned long long)g_vr_cu[1][0],
@@ -3453,6 +3508,7 @@ static bool vr_poll_flag(void)
     g_vr_foveate_deg = (uint32_t)(vr_read_number(VR_FOVEATE_FLAG, 0.0f, 0.0f, 90.0f) + 0.5f);
     g_vr_aim_zoom = sw_on(VR_AIM_ZOOM_FLAG);
     g_vr_move_head = sw_on(VR_MOVE_HEAD_FLAG);
+    g_vr_pitch_hold = sw_on(VR_PITCH_HOLD_FLAG);
     {
         const int r = sw_on(VR_VRS_PROBE_FLAG) ? (int)(vr_read_number(VR_VRS_PROBE_FLAG, 2.0f, 1.0f, 3.0f) + 0.5f) : 0;
         g_vr_vrs_want = r == 0 ? 0u : r == 1 ? 0x11u : r == 3 ? 0x41u : 0x51u; /* OVERRIDE | x << 4 | y << 6 */
