@@ -99,6 +99,10 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 /* exists: the eye-tracking probe (vr_gaze_poll) - Hmd2's gaze on, a `gaze:` line a second and a green ring in the
  * headset where the eyes point, live */
 #define VR_GAZE_FLAG "/data/ps5-fg-vr-gaze"
+/* degrees added to the gaze before it is used (right +, up +), live: the ring sat a few degrees above where the eyes
+ * looked (console 2026-12-08) */
+#define VR_GAZE_DX_FLAG "/data/ps5-fg-vr-gaze-dx"
+#define VR_GAZE_DY_FLAG "/data/ps5-fg-vr-gaze-dy"
 #define VR_QUEUE_FULL ((int32_t)0x8a72001a)
 #define VR_NO_DEVICE ((int32_t)0x8a720007) /* sceHmd2Open: the device fds are -1 (Hmd2 loaded before the headset) */
 #define VO_BUSY ((int32_t)0x80290009)
@@ -2748,6 +2752,7 @@ static void vr_panel_hide(void)
  * read, a green ring at its direction (the panel header's word 7: x, y tangents, 16 bits each, t x 8192 + 32768;
  * 0 = none) and a `gaze:` line a second */
 static bool g_vr_gaze_on = false;
+static volatile float g_vr_gaze_dx = 0.0f, g_vr_gaze_dy = 0.0f; /* radians */
 static void vr_gaze_poll(void)
 {
     static bool s_started = false;
@@ -2788,8 +2793,10 @@ static void vr_gaze_poll(void)
     if (ok)
     {
         s_valid++;
-        tx = fmaxf(-3.9f, fminf(3.9f, r.dir[0] / -r.dir[2]));
-        ty = fmaxf(-3.9f, fminf(3.9f, r.dir[1] / -r.dir[2]));
+        const float yaw = atan2f(r.dir[0], -r.dir[2]) + g_vr_gaze_dx;
+        const float pitch = atan2f(r.dir[1], sqrtf(r.dir[0] * r.dir[0] + r.dir[2] * r.dir[2])) + g_vr_gaze_dy;
+        tx = fmaxf(-3.9f, fminf(3.9f, tanf(fmaxf(-1.3f, fminf(1.3f, yaw)))));
+        ty = fmaxf(-3.9f, fminf(3.9f, tanf(fmaxf(-1.3f, fminf(1.3f, pitch))) / cosf(yaw)));
     }
     set_ring(ok ? (uint32_t)(tx * 8192.0f + 32768.5f) | (uint32_t)(ty * 8192.0f + 32768.5f) << 16 : 0u);
     const uint64_t now = sceKernelGetProcessTime();
@@ -3139,6 +3146,8 @@ static bool vr_poll_flag(void)
     g_vr_timing_on = sw_on(VR_TIMING_FLAG);
     g_vr_menu_scale = vr_read_number(VR_MENU_SCALE_FLAG, VR_MENU_SCALE_DEFAULT, 0.3f, 1.0f);
     g_vr_gaze_on = sw_on(VR_GAZE_FLAG);
+    g_vr_gaze_dx = vr_read_number(VR_GAZE_DX_FLAG, 0.0f, -15.0f, 15.0f) * 0.017453293f;
+    g_vr_gaze_dy = vr_read_number(VR_GAZE_DY_FLAG, 0.0f, -15.0f, 15.0f) * 0.017453293f;
     const uint32_t ph = (uint32_t)vr_read_number(VR_PHASE_FLAG, (float)VR_BEGIN_PHASE_US, 0.0f, 11000.0f);
     if (ph != g_vr_phase_us)
     {
