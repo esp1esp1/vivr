@@ -74,7 +74,12 @@ if [ "$G6_MVVIEW" = 1 ] && { [ "$G6_MULTIGEN" != 1 ] || [ "$G6_INLINE" != 1 ]; }
 fi
 if [ "$G6_MVFG" = 1 ]; then
   python3 "$M3/patch_lsfg_mvfg.py"
+  # the backend's images without LSFG's passes, when there is no Lossless.dll or VR is on at start
+  python3 "$M3/patch_lsfg_framesonly.py"
 fi
+# 2b9. G6_VR (default on with G6_MVFG=1, which needs the inline 40->120 loop): the PSVR2 output (vr.inc + its eye-pair
+#      pass vrstereo.comp, VR-DESIGN.md), idle until /data/ps5-fg-vr exists
+if [ "$G6_MVFG" = 1 ]; then G6_VR=${G6_VR:-1}; else G6_VR=0; fi
 # 2c. A/B (G6_FRAMES_DEVICE_LOCAL=1): the frame images go back to device-local, as PS5SX2 has them
 if [ "${G6_FRAMES_DEVICE_LOCAL:-0}" = 1 ]; then
   python3 "$M3/patch_lsfg_frames_devlocal.py"
@@ -106,6 +111,7 @@ echo "#define G6_MULTIGEN $G6_MULTIGEN" >> /tmp/g6_build_config.h
 echo "#define G6_LSFG_QUALITY $G6_LSFG_QUALITY" >> /tmp/g6_build_config.h
 echo "#define G6_MVVIEW $G6_MVVIEW" >> /tmp/g6_build_config.h
 echo "#define G6_MVFG $G6_MVFG" >> /tmp/g6_build_config.h
+echo "#define G6_VR $G6_VR" >> /tmp/g6_build_config.h
 G6_FSR3=${G6_FSR3:-$G6_MVFG}
 if [ "$G6_FSR3" = 1 ] && [ "$G6_MVFG" != 1 ]; then
   echo "setup.sh: G6_FSR3 needs G6_MVFG=1" >&2
@@ -128,6 +134,8 @@ if [ "$G6_FSR3" = 1 ]; then
   cp "$M3/fsr3.inc" /tmp/fsr3.inc
   cp "$M3/fsr3_spv.h" /tmp/fsr3_spv.h
 fi
+cp "$M3/vr.inc" /tmp/vr.inc               # the PSVR2 output (included only with G6_VR=1)
+cp "$M3/vrstereo_spv.h" /tmp/vrstereo_spv.h # its eye-pair pass (gen_vrstereo_spv_h.sh from vrstereo.comp)
 cp "$M3/menu.inc" /tmp/menu.inc           # the in-game menu (included by the inline loop)
 cp "$M3/menu_draw.h" /tmp/menu_draw.h     # its look + compositing (no console code; menu_preview.py runs it on a PC)
 cp "$M3/menu_font.h" /tmp/menu_font.h     # its text (gen_menu_font.py from DejaVu Sans)
@@ -139,12 +147,26 @@ if [ "$mvfg_have" != "$mvfg_want" ]; then
   echo "FAIL: mvfg_spv.h is stale (built from mvfg.comp ${mvfg_have:-unknown}, the tree has $mvfg_want): run native/m3b3/gen_mvfg_spv_h.sh" >&2
   exit 1
 fi
+# and for mvfg_classic_spv.h (the VR generator, the same script)
+mvfgc_want=$(tr -d '\r' < "$M3/mvfg_classic.comp" | (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-16)
+mvfgc_have=$(sed -n 's/^#define MVFGC_SRC_HASH "\([0-9a-f]*\)".*/\1/p' "$M3/mvfg_classic_spv.h")
+if [ "$mvfgc_have" != "$mvfgc_want" ]; then
+  echo "FAIL: mvfg_classic_spv.h is stale (built from mvfg_classic.comp ${mvfgc_have:-unknown}, the tree has $mvfgc_want): run native/m3b3/gen_mvfg_spv_h.sh" >&2
+  exit 1
+fi
 # the same guard for mvview_spv.h (both of its sources, in this order, no separator), so editing mvview.comp
 # or mvcalib.comp without regenerating cannot silently ship the old shader
 mvview_want=$({ tr -d '\r' < "$M3/mvview.comp"; tr -d '\r' < "$M3/mvcalib.comp"; } | (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-16)
 mvview_have=$(sed -n 's/^#define MVVIEW_SRC_HASH "\([0-9a-f]*\)".*/\1/p' "$M3/mvview_spv.h")
 if [ "$mvview_have" != "$mvview_want" ]; then
   echo "FAIL: mvview_spv.h is stale (built from mvview.comp + mvcalib.comp ${mvview_have:-unknown}, the tree has $mvview_want): run native/m3b3/gen_mvview_spv_h.sh" >&2
+  exit 1
+fi
+# and for vrstereo_spv.h (vr.inc's eye-pair pass)
+vrstereo_want=$(tr -d '\r' < "$M3/vrstereo.comp" | (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-16)
+vrstereo_have=$(sed -n 's/^#define VRSTEREO_SRC_HASH "\([0-9a-f]*\)".*/\1/p' "$M3/vrstereo_spv.h")
+if [ "$vrstereo_have" != "$vrstereo_want" ]; then
+  echo "FAIL: vrstereo_spv.h is stale (built from vrstereo.comp ${vrstereo_have:-unknown}, the tree has $vrstereo_want): run native/m3b3/gen_vrstereo_spv_h.sh" >&2
   exit 1
 fi
 cp "$M3/lsfg_hdr.inc" /tmp/lsfg_hdr.inc   # LSFG with 10-bit display buffers (opt-in, included with mvfg.inc)
@@ -160,6 +182,7 @@ if [ "$G6_MVFG" = 1 ]; then
 fi
 cp "$M3/padhook.inc" /tmp/padhook.inc     # remote camera control for unattended testing (final-1160)
 cp "$M3/mvfg_spv.h" /tmp/mvfg_spv.h       # its passes (gen_mvfg_spv_h.sh from mvfg.comp)
+cp "$M3/mvfg_classic_spv.h" /tmp/mvfg_classic_spv.h # the VR generator's passes (the same script, mvfg_classic.comp)
 cp "$M3/mvview.inc" /tmp/mvview.inc       # the motion-vector view (included only with G6_MVVIEW=1)
 cp "$M3/mvcalib.inc" /tmp/mvcalib.inc     # its phase-1 calibration capture (included by mvview.inc)
 cp "$M3/mvview_spv.h" /tmp/mvview_spv.h   # its shader (gen_mvview_spv_h.sh from mvview.comp)

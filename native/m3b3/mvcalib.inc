@@ -246,6 +246,7 @@ static void cal_record(VkCommandBuffer cmd, uint64_t seq)
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_cal_pipeline);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_cal_playout, 0, 1, &g_cal_sets[c], 0, nullptr);
     vkCmdDispatch(cmd, CAL_W / 8u, CAL_H / 8u, 1);
+    g_blk_dispatches++;
     g_cal_seq[c] = seq;
     memcpy(g_cal_words[c][0], words[0], sizeof(words[0]));
     memcpy(g_cal_words[c][1], words[1], sizeof(words[1]));

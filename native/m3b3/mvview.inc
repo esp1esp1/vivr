@@ -515,6 +515,7 @@ static void mvview_record(VkCommandBuffer cmd, uint64_t seq, uint64_t misses_now
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_mv_pipeline);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_mv_playout, 0, 1, &g_mv_set, 0, nullptr);
     vkCmdDispatch(cmd, MV_W / 8u, MV_H / 8u, 1);
+    g_blk_dispatches++;
     g_mv_rec_seq = seq;
     g_mv_rec_tsc = tsc();
     g_mv_rec_misses = misses_now;

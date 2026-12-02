@@ -520,6 +520,229 @@ static void sensors_finish(void) {
         pthread_join(g_sensors_th, NULL);
 }
 #endif
+
+/* The PSVR2 gate's request and answer (av_gate_service below; vr.inc vr_av_gate) */
+#define AV_REQ "/data/ps5-fg-vr-av"
+#define AV_ACK "/data/ps5-fg-vr-av-ok"
+#if !ONE_CONTROL
+/* VR: libSceHmd2 starts only for a PS VR2 app - attribute3 bit 0x400 in the game's app info, else sceHmd2Initialize
+ * returns 0x8a72001f. The bit comes from the system's app database at launch (VR-DESIGN.md: the appinfo.db edit, which
+ * a database refresh undoes - gone by 2026-12-06). Setting it in the running game's record does not work: the sysctl
+ * returns 0 and the record stays as it was (console 2026-12-06). So while /data/ps5-fg-vr exists the loader only reads
+ * the record (sysctl {CTL_KERN, KERN_PROC, 0x23, pid}, attribute3 at +0x4c of 0x58 bytes) and says what Hmd2 will do. */
+#define VR_ON_FLAG "/data/ps5-fg-vr"
+static void check_vr_app(pid_t pid) {
+    const int fd = open(VR_ON_FLAG, O_RDONLY);
+    if (fd < 0)
+        return;
+    close(fd);
+    int mib[4] = {CTL_KERN, KERN_PROC, 0x23, pid};
+    uint8_t ai[0x58] = {0};
+    size_t len = sizeof(ai);
+    if (sysctl(mib, 4, ai, &len, NULL, 0) != 0) {
+        out("VR: the game's app info could not be read (errno %d)\n", errno);
+        return;
+    }
+    uint32_t a3 = 0;
+    memcpy(&a3, ai + 0x4c, 4);
+    if (a3 & 0x400u)
+        out("VR: the game is a PS VR2 app (attribute3 %#x)\n", a3);
+    else
+        out("VR: the game is NOT a PS VR2 app (attribute3 %#x): the headset will refuse it - redo the appinfo.db edit "
+            "(VR-DESIGN.md), then start the game again\n", a3);
+}
+/* VR step 3 (reg_shared.h VR_VA_CAM_*): the jump into the camera stub. Inert until the module arms the slot, so it goes
+ * in for every launch; a site or stub place not as expected leaves the game untouched (head tracking then stays off).
+ * The stub (S = its place in the code area, cave.inc one_cave_cam; code pages are execute-only: it reads only the
+ * slot, in our data):
+ *   S+0   cmp qword [rip -> slot], 0     48 83 3d rel32 00
+ *   S+8   je S+16                        74 06
+ *   S+10  jmp qword [rip -> slot]        ff 25 rel32           the module's vr_cam_entry
+ *   S+16  mov rax, [rbx+0x258]           48 8b 83 58 02 00 00  the replaced instruction
+ *   S+23  jmp site+7                     e9 rel32
+ * and the site: jmp S, nop, nop. The site goes in with the game stopped (an instruction half-written could run). */
+static void install_cam_hook(pid_t pid, uintptr_t base) {
+    static const uint8_t ORIG[VR_CAM_SITE_LEN] = {0x48, 0x8b, 0x83, 0x58, 0x02, 0x00, 0x00};
+    const uintptr_t stub = one_cave_cam(pid, base);
+    if (!stub) {
+        out("head tracking: the camera stub has no place in the code area: not installed\n");
+        return;
+    }
+    const uintptr_t site = base + VR_VA_CAM_SITE, slot = base + VR_VA_CAM_SLOT;
+    uint8_t code[VR_CAM_STUB_LEN] = {0x48, 0x83, 0x3d, 0, 0, 0, 0, 0x00, 0x74, 0x06, 0xff, 0x25, 0, 0, 0, 0,
+                                     0x48, 0x8b, 0x83, 0x58, 0x02, 0x00, 0x00, 0xe9, 0, 0, 0, 0};
+    uint8_t jump[VR_CAM_SITE_LEN] = {0xe9, 0, 0, 0, 0, 0x90, 0x90};
+    const int32_t r_cmp = (int32_t)((int64_t)slot - (int64_t)(stub + 8u));
+    const int32_t r_jmp = (int32_t)((int64_t)slot - (int64_t)(stub + 16u));
+    const int32_t r_back = (int32_t)((int64_t)(site + VR_CAM_SITE_LEN) - (int64_t)(stub + VR_CAM_STUB_LEN));
+    const int32_t r_site = (int32_t)((int64_t)stub - (int64_t)(site + 5u));
+    memcpy(code + 3, &r_cmp, 4);
+    memcpy(code + 12, &r_jmp, 4);
+    memcpy(code + 24, &r_back, 4);
+    memcpy(jump + 1, &r_site, 4);
+    uint8_t now_site[VR_CAM_SITE_LEN];
+    uint64_t now_slot = 0;
+    if (rd(pid, site, now_site, sizeof(now_site)) != 0 || rd(pid, slot, &now_slot, 8) != 0) {
+        out("head tracking: could not read the camera site: not installed\n");
+        return;
+    }
+    if (memcmp(now_site, ORIG, sizeof(ORIG)) != 0 || now_slot != 0) {
+        out("head tracking: the camera site (%02x %02x %02x ..) or slot (%#lx) is not as expected (another patch "
+            "there?): not installed\n",
+            now_site[0], now_site[1], now_site[2], (unsigned long)now_slot);
+        return;
+    }
+    if (wr(pid, stub, code, sizeof(code)) != 0) {
+        out("head tracking: could not write the camera stub: not installed\n");
+        return;
+    }
+    const int stopped = (kill(pid, SIGSTOP) == 0);
+    if (stopped)
+        for (int i = 0; i < 50 && proc_stopped(pid) != 1; i++)
+            sleep_ms(2);
+    const int site_ok = wr(pid, site, jump, sizeof(jump)) == 0;
+    if (stopped)
+        for (int i = 0; i < 10; i++) {
+            kill(pid, SIGCONT);
+            sleep_ms(3);
+            if (proc_stopped(pid) == 0)
+                break;
+        }
+    const uint64_t magic = VR_CAM_OK_MAGIC;
+    if (!site_ok || wr(pid, base + VR_VA_CAM_OK, &magic, 8) != 0) {
+        out("head tracking: could not write the camera site%s: off\n", site_ok ? "'s marker" : "");
+        return;
+    }
+    out("head tracking: camera hook in (site %#x -> stub %#lx, slot %#x; the module arms it while "
+        "/data/ps5-fg-vr-head exists)\n", VR_VA_CAM_SITE, (unsigned long)(stub - base), VR_VA_CAM_SLOT);
+}
+
+/* The PSVR2 gate (VR-DESIGN.md §6 step 1, "Gate B"): SceSysAvControl.elf (image at VA 0x400000) decides which
+ * process may take the headset. EnableVrMode asks it for layout 0 and, for a title whose TV output is not the
+ * default format (this game: 4K HDR 120 Hz), the state test at 0x4173fa falls through into "hdmi output is not
+ * default format" (0x802a000b, which VideoOut reports as 0x80290019). The route that returns 0 is the "set 2port
+ * request" branch, so the test becomes a jump to it. The other two sites are Ghost-VR's for this service on 13.60
+ * (ps4/payload/main.c): the PS VR1 flag gate and checkVideoModeForChangeOutput. The module inside the game has no
+ * kernel runtime, so it asks here with AV_REQ ("1" = ours, anything else = its own bytes) and reads AV_ACK
+ * ("1" / "0" = done as asked, "x" = refused). The service is found by name each time; nothing on disk changes. */
+static const struct {
+    uint64_t va;
+    uint8_t len, orig[14], patch[14];
+} g_av_sites[] = {
+    {0x41739b, 6, {0x0f, 0x84, 0xfd, 0x00, 0x00, 0x00}, {0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00}},
+    {0x431ed8, 7, {0x4c, 0x89, 0xe7, 0x4c, 0x89, 0xfe, 0xe8}, {0x31, 0xc0, 0xe9, 0x85, 0x00, 0x00, 0x00}},
+    {0x4173fa, 14, {0x0f, 0xb6, 0x45, 0xc4, 0x24, 0xfd, 0x3c, 0x01, 0x0f, 0x85, 0x09, 0x02, 0x00, 0x00},
+                        {0xe9, 0x12, 0x02, 0x00, 0x00, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90}},
+};
+static uint64_t g_av_dmap, g_av_cr3;
+static int g_av_state = -1; /* what the service holds: 0 its own bytes, 1 ours, -1 not looked */
+
+static pid_t av_pid(void) {
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
+    size_t sz = 0;
+    if (sysctl(mib, 4, NULL, &sz, NULL, 0) != 0)
+        return -1;
+    sz += sz / 4;
+    uint8_t *buf = malloc(sz);
+    if (!buf)
+        return -1;
+    pid_t found = -1;
+    if (sysctl(mib, 4, buf, &sz, NULL, 0) == 0)
+        for (uint8_t *p = buf; p < buf + sz;) {
+            const struct kinfo_proc *ki = (const struct kinfo_proc *)p;
+            if (ki->ki_structsize <= 0)
+                break;
+            p += ki->ki_structsize;
+            if (strcmp(ki->ki_comm, "SceSysAvControl.elf") == 0) {
+                found = ki->ki_pid;
+                break;
+            }
+        }
+    free(buf);
+    return found;
+}
+
+/* the service's page tables, read through the kernel's direct map of physical memory */
+static int av_rw(uint64_t va, uint8_t *buf, uint64_t len, int write) {
+    uint64_t e = g_av_cr3;
+    for (int shift = 39; shift >= 12; shift -= 9) {
+        const uint64_t idx = (va >> shift) & 511;
+        if (kernel_copyout((intptr_t)(g_av_dmap + (e & PG_FRAME) + idx * 8), &e, 8))
+            return -1;
+        if (!(e & PG_V))
+            return -1;
+        if ((e & PG_PS) || shift == 12) {
+            const uint64_t size = 1ull << shift;
+            const uint64_t pa = (e & PG_FRAME & ~(size - 1)) | (va & (size - 1));
+            if (size - (va & (size - 1)) < len)
+                return -1;
+            return write ? kernel_copyin(buf, (intptr_t)(g_av_dmap + pa), len)
+                         : kernel_copyout((intptr_t)(g_av_dmap + pa), buf, len);
+        }
+    }
+    return -1;
+}
+
+/* 0 when every site holds our bytes (patch) or the service's own. Every site must hold one of the two before
+ * any is written. */
+static int av_set(int patch) {
+    const pid_t pid = av_pid();
+    const intptr_t proc = pid > 0 ? kernel_get_proc(pid) : 0;
+    uint64_t vmspace = 0, pml4u = 0, cr3 = 0;
+    if (!proc || kernel_copyout(proc + KERNEL_OFFSET_PROC_P_VMSPACE, &vmspace, 8) ||
+        kernel_copyout(vmspace + KERNEL_OFFSET_VMSPACE_VM_PMAP + 0x20, &pml4u, 8) ||
+        kernel_copyout(vmspace + KERNEL_OFFSET_VMSPACE_VM_PMAP + 0x28, &cr3, 8) || !pml4u || !cr3)
+        return -1;
+    g_av_dmap = pml4u - cr3;
+    g_av_cr3 = cr3;
+    for (size_t i = 0; i < 3; i++) { /* look before leaping */
+        uint8_t cur[14];
+        const uint8_t *mine = g_av_sites[i].patch, *own = g_av_sites[i].orig;
+        if (av_rw(g_av_sites[i].va, cur, g_av_sites[i].len, 0) != 0 ||
+            (memcmp(cur, own, g_av_sites[i].len) != 0 && memcmp(cur, mine, g_av_sites[i].len) != 0))
+            return -1;
+    }
+    for (size_t i = 0; i < 3; i++) {
+        uint8_t bytes[14], cur[14];
+        const uint8_t *want = patch ? g_av_sites[i].patch : g_av_sites[i].orig;
+        memcpy(bytes, want, g_av_sites[i].len);
+        if (av_rw(g_av_sites[i].va, bytes, g_av_sites[i].len, 1) != 0 || av_rw(g_av_sites[i].va, cur, g_av_sites[i].len, 0) != 0 ||
+            memcmp(cur, want, g_av_sites[i].len) != 0)
+            return -1;
+    }
+    return 0;
+}
+
+static void av_ack(char c) {
+    const int fd = open(AV_ACK, O_WRONLY | O_CREAT | O_TRUNC, 0777);
+    if (fd >= 0) {
+        (void)!write(fd, &c, 1);
+        close(fd);
+    }
+}
+
+/* the game running: serve AV_REQ; not running: the service gets its bytes back */
+static void av_gate_service(int game_running) {
+    int want = 0;
+    if (game_running) {
+        const int fd = open(AV_REQ, O_RDONLY);
+        if (fd >= 0) {
+            char c = 0;
+            if (read(fd, &c, 1) == 1 && c == '1')
+                want = 1;
+            close(fd);
+        }
+    }
+    if (!game_running)
+        (void)unlink(AV_REQ); /* a request from a session that is over may not patch the service */
+    if (want == g_av_state || (!want && g_av_state == 0))
+        return; /* nothing asked and nothing of ours in the service (a first look still puts its bytes back) */
+    const int rc = av_set(want);
+    g_av_state = rc == 0 ? want : -1;
+    av_ack(rc == 0 ? (want ? '1' : '0') : 'x');
+    out("ps5-fg: PSVR2 gate (SceSysAvControl) %s -> %s\n", want ? "patched" : "restored", rc == 0 ? "ok" : "FAILED");
+}
+#endif
 /* the live switches in /data that are not the normal settings: diagnostics that change what frame generation does
  * (nohudextra, hidegens, off, testpad, keep-pssr, ...). A forgotten one cost several test rounds (an 11.60 session's HUD
  * rules were off for days), so they are listed at every start. Not listed (v0.5.1): what the in-game menu writes - the
@@ -550,7 +773,7 @@ static void report_switches(void) {
         if (strncmp(name, "ps5-fg-", 7) != 0)
             continue;
         const char *sw = name + 7;
-        if (switch_is_normal(sw))
+        if (switch_is_normal(sw) || !strncmp(sw, "vr", 2)) /* the headset's settings (vr.inc) */
             continue;
         const int k = snprintf(list + n, sizeof(list) - n, " %s", sw);
         if (k > 0 && (size_t)k < sizeof(list) - n)
@@ -566,13 +789,19 @@ int main(void) {
     proc_set_name(ONE_PROC_NAME); /* listed (and endable) in a payload manager; how a newer send finds this one */
     signal(SIGPIPE, SIG_IGN); /* a dropped 9021 client must not kill us mid-run */
     (void)rename(LOG_PATH, LOG_PREV); /* the last report kept aside, this one starts fresh */
+    (void)unlink(AV_REQ); /* no request from an earlier session */
     out("ps5-fg: one payload (" ONE_NAME ") - catch the launch, wait for the game world, load frame generation\n");
     raise_rights();
     report_switches();
 #if ONE_TESTER
     if (!tester_dll_ok()) {
-        out("ps5-fg: done\n");
+#if ONE_60
+        out("Lossless Scaling's frame generation needs it: nothing done.\nps5-fg: done\n");
         return 1;
+#else
+        out("Going on without it: motion-vector frame generation and VR need none; the menu's LSFG generator stays "
+            "unavailable.\n");
+#endif
     }
 #endif
     if (find_game() > 0) {
@@ -667,6 +896,8 @@ int main(void) {
             (unsigned long)rs.seen_calls);
         return 1;
     }
+    check_vr_app(pid);           /* VR: will Hmd2 accept the game (its PS VR2 app bit)? */
+    install_cam_hook(pid, base); /* VR step 3: inert until the module arms it */
     const int r = m3b3c_main();
     watch_registrations(pid, base, "during the module load");
     /* the loader's verdict, in words (its own lines above are marked "module:") */
@@ -689,9 +920,11 @@ int main(void) {
     if (r == 0 || r == 5)
         report_inputs(pid, base);
 #endif
-    /* item 62: keep watching while the frame loop starts flipping our buffers */
+    /* item 62: keep watching while the frame loop starts flipping our buffers; the module's PSVR2 thread starts
+     * with the module and asks for the AV service within a second or two */
     for (int i = 0; i < ONE_REG_WATCH_S * 2 && proc_stopped(pid) >= 0; i++) {
         watch_registrations(pid, base, "after the module load");
+        av_gate_service(1);
         sleep_ms(500);
     }
     {
@@ -701,6 +934,17 @@ int main(void) {
                 (unsigned long)rs.seen_calls, (unsigned long)rs.expand_count, (long)rs.expand_rc);
     }
     out("module loader returned %d\nps5-fg: done\n", r);
+    /* the PSVR2 gate, served while the game runs (the module asks for it whenever the VR flag turns on), and the
+     * service's own bytes back when the game closes. The armed lock goes first: the auto-launcher arms the next
+     * launch meanwhile */
+    if (r == 0 || r == 5) {
+        drop_armed_lock();
+        while (lock_proc_start(pid) >= 0) {
+            av_gate_service(1);
+            sleep_ms(250);
+        }
+        av_gate_service(0);
+    }
 #if !ONE_60
     sensors_finish();
 #endif

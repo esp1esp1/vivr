@@ -13,7 +13,9 @@ unsigned one_threadblob_len(void); /* part_m3b3c.c */
 
 static int g_cl_pid = -1, g_cl_ok = 0;
 static uint8_t g_cl_pad = 0; /* the padding byte of this game process (cl_pad_byte) */
-static struct cl_piece g_cl[3];
+/* the three frame generation needs, then the VR camera stub (reg_shared.h VR_CAM_STUB_PREF): placed last, so no room
+ * for it only turns head tracking off */
+static struct cl_piece g_cl[4];
 
 /* 1 = every piece has a place in this game process (computed once a pid); 0 = no room, or the code is not readable
  * yet (then not remembered: asked again at the next try) */
@@ -48,6 +50,7 @@ static int one_cave_compute(pid_t pid, uintptr_t base) {
     g_cl[0] = (struct cl_piece){"the launch hook (m2inj)", 0x8f6a000u, one_reghook_len(), 0};
     g_cl[1] = (struct cl_piece){"the module loader (m3b3c)", 0x8f6b000u, one_threadblob_len(), 0};
     g_cl[2] = (struct cl_piece){"the world-wait counters", VA_STUB, CL_STUBS_LEN, 0};
+    g_cl[3] = (struct cl_piece){"the VR camera stub", VR_CAM_STUB_PREF, VR_CAM_STUB_LEN, 0};
     /* what already uses the padding: the used runs as fwprobe reports them, named when they are a known VI-Patch piece */
     uint32_t used = 0;
     for (uint32_t i = 0; i < sizeof(area); i++)
@@ -57,16 +60,18 @@ static int one_cave_compute(pid_t pid, uintptr_t base) {
         for (int k = 0; k < nk; k++)
             out("  %#x..%#x = %s\n", extra[k].va, extra[k].va + extra[k].len, who[k]);
     }
-    const int bad = cl_place(area, pad, extra, ne, g_cl, 3);
-    if (bad >= 0) {
+    const int bad = cl_place(area, pad, extra, ne, g_cl, 4);
+    if (bad >= 0 && bad < 3) {
         out("code area: NO ROOM for frame generation's %s (%u bytes) between the other patches in the game's code "
             "padding. Turn one of them off (your XML patches page, or the mod that added it) and launch again.\n",
             g_cl[bad].name, g_cl[bad].len);
         g_cl_ok = 0;
         return 0;
     }
-    for (int k = 0; k < 3; k++)
-        if (g_cl[k].va != g_cl[k].pref || used)
+    if (bad == 3)
+        out("code area: no room for the VR camera stub (%u bytes): head tracking stays off\n", g_cl[3].len);
+    for (int k = 0; k < 4; k++)
+        if (g_cl[k].va && (g_cl[k].va != g_cl[k].pref || used))
             out("code area: %s at %#x..%#x%s\n", g_cl[k].name, g_cl[k].va, g_cl[k].va + g_cl[k].len,
                 g_cl[k].va == g_cl[k].pref ? " (its usual place)" : " (moved: its usual place is taken)");
     g_cl_ok = 1;
@@ -98,4 +103,19 @@ uintptr_t one_cave_thread(int pid, uintptr_t base) {
 /* the world-wait counters (ps5fg.c wait_for_world): the first stub; the second follows at VA_STUB_PSSR - VA_STUB */
 static uintptr_t one_cave_stubs(pid_t pid, uintptr_t base) {
     return one_cave_compute(pid, base) ? base + g_cl[2].va : 0;
+}
+/* the VR camera stub (ps5fg.c install_cam_hook): its place, 0 = none. Written at the world: still padding then? */
+static uintptr_t one_cave_cam(pid_t pid, uintptr_t base) {
+    if (!one_cave_compute(pid, base) || !g_cl[3].va)
+        return 0;
+    uint8_t now[VR_CAM_STUB_LEN];
+    if (rd(pid, base + g_cl[3].va, now, sizeof(now)) != 0)
+        return 0;
+    for (uint32_t i = 0; i < sizeof(now); i++)
+        if (now[i] != g_cl_pad) {
+            out("code area: the VR camera stub's place %#x is no longer empty (written since the launch hook)\n",
+                g_cl[3].va);
+            return 0;
+        }
+    return base + g_cl[3].va;
 }

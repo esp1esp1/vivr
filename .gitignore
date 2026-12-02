@@ -68,3 +68,5 @@ __pycache__/
 /tester-diag-package/
 
 /fsr3_v4_session_handoff.md
+# vr-enable's SQLite, fetched and checked by native/vr-enable/build.sh
+/native/vr-enable/.sqlite/

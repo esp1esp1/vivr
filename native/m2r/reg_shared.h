@@ -53,6 +53,23 @@
 /* reg_shared sits at eboot+0xe7c6000 and alloc_shared at +0xe7c7000: only this much is ours. h2[] runs past
  * that page if all 64 entries fill, so the hook stops logging at the last entry that fits. */
 #define REG_SHARED_PAGE 0x1000u
+/* VR step 3 (the game camera follows the head, VR-DESIGN.md §6): native/one writes, after the world check, a jump at
+ * VR_VA_CAM_SITE in the game's camera-to-viewport function (0xa776f0) into a 28-byte stub. The stub runs the replaced
+ * instruction and goes on unless VR_VA_CAM_SLOT holds the module's entry (vr.inc vr_cam_entry), which turns the
+ * function's stack copy of the camera frame by the head pose. VR_VA_CAM_OK holds VR_CAM_OK_MAGIC once all of it is in:
+ * the module arms the slot only then. The stub is the code area's fourth piece (native/one/cave.inc): its usual place
+ * VR_CAM_STUB_PREF, past VI-Patch's Prone (0x8f6be60..0x8f6bf07) and No clothing (0x8f6bf10..0x8f6bf68), before its
+ * FOV (0x8f6bfa8). The slot and marker are in the free .bss between the published upscaler inputs (mvview.inc
+ * MV_PUB_ADDR 0xe7c5500, 0xd8 bytes) and reg_shared (0xe7c6000). */
+#define VR_VA_CAM_SITE 0xa784ccu   /* mov rax, [rbx+0x258] (7 bytes): the stack frame is complete, none of it used yet */
+#define VR_CAM_SITE_LEN 7u
+#define VR_CAM_STUB_PREF 0x8f6bf70u
+#define VR_CAM_STUB_LEN 28u
+#define VR_VA_CAM_SLOT 0xe7c5ff0u
+#define VR_VA_CAM_OK 0xe7c5ff8u
+#define VR_CAM_OK_MAGIC UINT64_C(0x314b4f4d41435256) /* "VRCAMOK1" */
+_Static_assert(0xe7c5500u + 0xd8u <= VR_VA_CAM_SLOT && VR_VA_CAM_OK + 8u <= 0xe7c6000u,
+               "the camera hook's slot and marker are not between the published inputs and reg_shared");
 /* hook2's fixed offset in the reghook blob (reghook.ld places it, build.sh checks it, m2inj arms cave + this).
  * 0xC80, not the original 0xC00: reg_entry grew past 0xC00 with clang 21 (3082 bytes); hook2 (677) still ends
  * before native/one's world-wait stub at cave + 0xF80. */

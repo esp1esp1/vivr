@@ -16,6 +16,9 @@
  * The GPU checks the tags itself: a frame whose snapshot never ran is shown as itself, not guessed. */
 
 #include "mvfg_spv.h"
+#if G6_VR
+#include "mvfg_classic_spv.h" /* the VR generator (mvfg_classic.comp) */
+#endif
 
 #define FG_RW 2560u
 #define FG_RH 1440u
@@ -37,7 +40,45 @@ struct fg_push
     uint32_t seq, ntimes;
     float t0, t1, t;
     uint32_t half_, hud_mask, stale; /* stale: bit 0 = no new motion (a menu), bit 1 = this frame starts a camera cut */
+    float q_ab[4]; /* hud_mask bit 5 (VR step 3): the head's turn B -> A (mvfg.comp head_map) */
+    float tan_[2]; /* the image's half-width and half-height tangents */
+    uint32_t stab; /* PASS 1, VR: FG_STAB_* */
 };
+static_assert(sizeof(fg_push) == 60 && __builtin_offsetof(fg_push, q_ab) == 32,
+              "fg_push must match mvfg.comp's push constants (vec4 q_ab 16-aligned)");
+#if G6_VR
+/* the VR generator's push constants (mvfg_classic.comp): the size of the pass's render / pyramid level per dispatch,
+ * and hud_mask bit 0 HUD rectangles, bit 1 10-bit, bit 2 HEAD (fg_run maps upstream's bits) */
+struct fg_push_c
+{
+    uint32_t seq, ntimes;
+    float t0, t1, t;
+    uint32_t half_, hud_mask, stale;
+    uint32_t rw, rh, dw, dh;
+    float sx, sy, near_z;
+    uint32_t stab;
+    float q_ab[4], q_prev[4];
+    float tan_[2];
+};
+static_assert(sizeof(fg_push_c) == 104 && __builtin_offsetof(fg_push_c, q_ab) == 64,
+              "fg_push_c must match mvfg_classic.comp's push constants (vec4 q_ab 16-aligned)");
+#endif
+/* VR's stereo depth (mvfg.comp PASS 1): the game jitters its raster for its TAA, the depth's edges with it; each block
+ * steadies B's depth against the last block's (TAA-style, a depth step's texels kept on one side with hysteresis): its
+ * history into one of two images, the depth vr.inc's eye pairs read into g_fg_stab_z */
+#define FG_STAB_ON 1u   /* write this block's */
+#define FG_STAB_HIST 2u /* the last block's is the frame before's, with no camera cut between */
+#define FG_STAB_CUR1 4u /* this block's history is g_fg_stab[1] (the last block's [0]); bits 8..15: this frame's share x 255;
+                         * bits 16..23: the frames a thin line's depth is held (g_fg_stab_hold) */
+/* VR step 3 (vr.inc vr_block_head, each block before mvfg_record): the head's turn between the block's real frames,
+ * which the generator takes out of the motion so its frames keep frame B's head orientation (mvfg.comp head_map).
+ * applied: this block's round did (its frames' render pose is B's). */
+struct fg_head
+{
+    bool on, applied;
+    float q_ab[4], q_prev[4]; /* q_prev: A's turn from the frame before it (the VR generator maps A's motion by it) */
+};
+static fg_head g_fg_head = {};
 /* the fixed HUD rectangles (minimap, compass) shown from the nearer real frame while the shader sees that overlay up;
  * /data/ps5-fg-nohudmask turns it off */
 static volatile bool g_fg_hud_mask = true;
@@ -114,6 +155,7 @@ static uint64_t g_fg_cuts_seen = 0, g_fg_cut_blocks = 0;
 
 static bool g_fg_ready = false;
 static volatile bool g_fg_on = false;
+static volatile bool g_fg_vr_wants = false; /* the VR flag is up (vr.inc's thread): the headset needs this generator */
 static volatile bool g_fg_test_noresolve = false;
 static volatile bool g_fg_copy = false;    /* copy the real frame into our display buffers (generation off) */
 static volatile bool g_fg_hdr_voted = false; /* the 10-bit detector has given a definite answer (or a flag forced it) */
@@ -134,21 +176,42 @@ static uint64_t g_fg_blocks = 0, g_fg_gen_blocks = 0, g_fg_switches = 0;
 static VkPipeline g_fg_pipe[FG_PASSES] = {};
 static VkPipelineLayout g_fg_playout[FG_PASSES] = {};
 static VkDescriptorSetLayout g_fg_dsl[FG_PASSES] = {};
+#if G6_VR
+/* the VR generator (mvfg_classic.comp): its pipelines on the same set layouts, recorded while VR is wanted unless
+ * /data/ps5-fg-vr-gen92 (live) asks for upstream's; this block's round ran it (vr.inc: its HUD tag's layout) */
+static VkPipeline g_fgc_pipe[FG_PASSES] = {};
+static VkPipelineLayout g_fgc_playout[FG_PASSES] = {};
+static bool g_fgc_ok = false;
+static volatile bool g_fg_vr_gen92 = false;
+static bool g_fg_block_classic = false;
+#endif
 static VkDescriptorPool g_fg_pool = VK_NULL_HANDLE;
 static VkDescriptorSet g_fg_set_snap, g_fg_set_prep, g_fg_set_scatter, g_fg_set_scatter2;
 static VkDescriptorSet g_fg_set_down[2][FG_LEVELS], g_fg_set_up[2][FG_LEVELS];
 static VkDescriptorSet g_fg_set_resolve[3][2][2]; /* [frame count % 3][generation][output set] */
 static VkImageView g_fg_dil = VK_NULL_HANDLE;
+static VkImageView g_fg_stab[2] = {}, g_fg_stab_z = VK_NULL_HANDLE; /* the history (by block, in turn); the eye pairs' depth */
+static bool g_fg_stab_on = false;      /* this block: the VR path's eye pairs read it (loop_label_inline) */
+static float g_fg_stab_new = 0.25f;    /* this frame's share (the VR path's /data/ps5-fg-vr-steady) */
+static uint32_t g_fg_stab_hold = 0;    /* frames a thin line's depth is held (/data/ps5-fg-vr-hold), 0 .. 8 */
+static uint64_t g_fg_stab_seq = ~0ull; /* the last block that wrote one; its image */
+static uint32_t g_fg_stab_cur = 0;
+static uint64_t g_fg_stab_blocks = 0, g_fg_stab_fresh = 0; /* steadied; of them, with no history */
 static VkImageView g_fg_lvl[2][FG_LEVELS + 1] = {};
 static uint32_t g_fg_lvl_w[FG_LEVELS + 1], g_fg_lvl_h[FG_LEVELS + 1];
 static VkBuffer g_fg_snap = VK_NULL_HANDLE, g_fg_keys = VK_NULL_HANDLE, g_fg_tags = VK_NULL_HANDLE;
 static VkSampler g_fg_sampler = VK_NULL_HANDLE;
+/* the last recorded block's frame count, near plane and vertical field of view (radians: the upscaler's input +0x48,
+ * FSR2's cameraFovAngleVertical; 0 if implausible) for vr.inc's eye pairs, recorded after it */
+static uint64_t g_fg_block_count = 0;
+static float g_fg_block_near = 0.05f, g_fg_block_vfov = 0.0f;
 
-static VkImageView fg_image(VkDevice device, VmaAllocator allocator, uint32_t w, uint32_t h)
+static VkImageView fg_image(VkDevice device, VmaAllocator allocator, uint32_t w, uint32_t h,
+                            VkFormat format = VK_FORMAT_R16G16B16A16_SFLOAT)
 {
     VkImageCreateInfo ici = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ici.imageType = VK_IMAGE_TYPE_2D;
-    ici.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+    ici.format = format;
     ici.extent = {w, h, 1};
     ici.mipLevels = 1;
     ici.arrayLayers = 1;
@@ -228,6 +291,33 @@ static bool fg_pass(VkDevice device, int pass, const VkDescriptorType *types, ui
     ci.layout = g_fg_playout[pass];
     return vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &g_fg_pipe[pass]) == VK_SUCCESS;
 }
+#if G6_VR
+/* the VR generator's pipeline for a pass, on upstream's set layout for it (the bindings are the same) */
+static bool fgc_pass(VkDevice device, int pass)
+{
+    VkPushConstantRange range = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(fg_push_c)};
+    VkPipelineLayoutCreateInfo pci = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    pci.setLayoutCount = 1;
+    pci.pSetLayouts = &g_fg_dsl[pass];
+    pci.pushConstantRangeCount = 1;
+    pci.pPushConstantRanges = &range;
+    if (vkCreatePipelineLayout(device, &pci, nullptr, &g_fgc_playout[pass]) != VK_SUCCESS)
+        return false;
+    VkShaderModuleCreateInfo smi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    smi.codeSize = g_mvfgc_spv_words[pass] * 4;
+    smi.pCode = g_mvfgc_spv[pass];
+    VkShaderModule module = VK_NULL_HANDLE;
+    if (vkCreateShaderModule(device, &smi, nullptr, &module) != VK_SUCCESS)
+        return false;
+    VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    ci.stage.module = module;
+    ci.stage.pName = "main";
+    ci.layout = g_fgc_playout[pass];
+    return vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &g_fgc_pipe[pass]) == VK_SUCCESS;
+}
+#endif
 
 /* descriptor writing: up to 8 bindings of one set */
 struct fg_writer
@@ -253,9 +343,9 @@ struct fg_writer
         w[n].pImageInfo = &ii[n];
         n++;
     }
-    void buffer(VkBuffer b, VkDeviceSize bytes)
+    void buffer(VkBuffer b, VkDeviceSize bytes, VkDeviceSize offset = 0)
     {
-        bi[n] = {b, 0, bytes};
+        bi[n] = {b, offset, bytes};
         w[n] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         w[n].dstSet = set;
         w[n].dstBinding = n;
@@ -277,16 +367,26 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
     }
     const VkDescriptorType SI = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, SB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                            ST = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, CS = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    const VkDescriptorType t0[] = {SI, SI, SB, SB}, t1[] = {SB, ST, SB, ST, ST}, t2[] = {ST, SB}, t3[] = {ST, SB, ST, ST},
+    const VkDescriptorType t0[] = {SI, SI, SB, SB}, t1[] = {SB, ST, SB, ST, ST, ST, ST, ST}, t2[] = {ST, SB}, t3[] = {ST, SB, ST, ST},
                            t4[] = {ST, ST}, t6[] = {CS, CS, ST, SB, SB, SB, ST};
     const uint64_t c0 = tsc();
-    const bool ok = fg_pass(device, 0, t0, 4) && fg_pass(device, 1, t1, 5) && fg_pass(device, 2, t2, 2) &&
+    const bool ok = fg_pass(device, 0, t0, 4) && fg_pass(device, 1, t1, 8) && fg_pass(device, 2, t2, 2) &&
                     fg_pass(device, 3, t3, 4) && fg_pass(device, 4, t4, 2) && fg_pass(device, 5, t4, 2) &&
                     fg_pass(device, 6, t6, 7) && fg_pass(device, 7, t6, 7) && fg_pass(device, 8, t6, 7) &&
                     fg_pass(device, 9, t6, 7);
     flog(L, "mvfg: 10 pipelines -> %s (%llu ms)\n", ok ? "ok" : "FAILED", (unsigned long long)(TSC_NS(c0, tsc()) / 1000000ull));
     if (!ok)
         return;
+#if G6_VR
+    {
+        const uint64_t c1 = tsc();
+        g_fgc_ok = true;
+        for (int p = 0; p < FG_PASSES && g_fgc_ok; p++)
+            g_fgc_ok = fgc_pass(device, p);
+        flog(L, "mvfg: the VR generator's 8 pipelines (mvfg_classic.comp) -> %s (%llu ms)\n",
+             g_fgc_ok ? "ok" : "FAILED: VR records upstream's", (unsigned long long)(TSC_NS(c1, tsc()) / 1000000ull));
+    }
+#endif
 
     /* resources (~230 MB from the pool) */
     const size_t rn = (size_t)FG_RW * FG_RH;
@@ -295,7 +395,10 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
     g_fg_keys = fg_buffer(allocator, rn * 4u * 2u, false, nullptr);
     g_fg_tags = fg_buffer(allocator, 64, true, &tags_mapped);
     g_fg_dil = fg_image(device, allocator, FG_RW, FG_RH);
-    bool res = g_fg_snap && g_fg_keys && g_fg_tags && tags_mapped && g_fg_dil;
+    for (int h = 0; h < 2; h++) /* .x the smoothed depth (signed: the side), .y the held nearer depth (mvfg.comp PASS 1) */
+        g_fg_stab[h] = fg_image(device, allocator, FG_RW, FG_RH, VK_FORMAT_R32G32_SFLOAT);
+    g_fg_stab_z = fg_image(device, allocator, FG_RW, FG_RH, VK_FORMAT_R32_SFLOAT);
+    bool res = g_fg_snap && g_fg_keys && g_fg_tags && tags_mapped && g_fg_dil && g_fg_stab[0] && g_fg_stab[1] && g_fg_stab_z;
     for (int l = 0; l <= FG_LEVELS; l++)
     {
         g_fg_lvl_w[l] = l == 0 ? FG_RW : (g_fg_lvl_w[l - 1] + 1) / 2;
@@ -319,7 +422,7 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
     sci.maxLod = 0.0f;
     res = res && vkCreateSampler(device, &sci, nullptr, &g_fg_sampler) == VK_SUCCESS;
     flog(L, "mvfg: buffers + images (~%zu MB) + sampler -> %s\n",
-         (rn * 8u * 3u + rn * 8u + rn * 8u * 3u + rn * 8u) >> 20, res ? "ok" : "FAILED");
+         (rn * 8u * 3u + rn * 8u + rn * 8u * 3u + rn * 8u + rn * 20u) >> 20, res ? "ok" : "FAILED");
     if (!res)
         return;
 
@@ -361,6 +464,9 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
     w.buffer(g_fg_keys, keys_bytes);
     w.image(ST, g_fg_lvl[0][0]);
     w.image(ST, g_fg_lvl[1][0]);
+    w.image(ST, g_fg_stab[0]);
+    w.image(ST, g_fg_stab[1]);
+    w.image(ST, g_fg_stab_z);
     w.commit(device);
     g_fg_set_scatter = alloc_set(2);
     w.begin(g_fg_set_scatter);
@@ -493,6 +599,15 @@ static void mvfg_poll(void)
         flog("/data/ps5-worker.txt", "live: mvfg HUD rectangles (minimap, compass) %s\n",
              mask ? "shown from the nearer real frame while up" : "interpolated like the rest");
     }
+#if G6_VR
+    const bool gen92 = sw_on("/data/ps5-fg-vr-gen92");
+    if (gen92 != g_fg_vr_gen92)
+    {
+        g_fg_vr_gen92 = gen92;
+        flog("/data/ps5-worker.txt", "live: VR generator %s\n",
+             gen92 ? "upstream's (/data/ps5-fg-vr-gen92)" : "the VR one (mvfg_classic.comp)");
+    }
+#endif
     const bool always = sw_on("/data/ps5-fg-hudalways");
     static bool hud_logged = false;
     if (always != g_fg_hud_always || !hud_logged)
@@ -605,10 +720,25 @@ static void mvfg_poll(void)
              lsfg_hdr ? "on (/data/ps5-fg-lsfg-hdr: its views read/written as 2_10_10_10, lsfg_hdr.inc)"
                       : "off (HDR selects mvfg by itself)");
     }
+    /* the headset needs this generator's depth (LSFG's flat frames went to it as the TV buffers: the world repeated
+     * past the window, console 2026-12-02): the VR flag selects it too. A backend without LSFG's passes (no
+     * Lossless.dll, or VR on at start: patch_lsfg_framesonly.py) keeps it whatever is asked */
+    const bool no_lsfg = g_backend && !g_backend->LsfgReady();
+    if (no_lsfg && !mvfg_flag)
+    {
+        static bool said = false;
+        if (!said)
+            flog("/data/ps5-worker.txt", "live: LSFG asked for, but this start loaded none of its passes (no Lossless.dll, "
+                                         "or VR on at start) - motion-vector generation stays\n");
+        said = true;
+    }
+    /* FSR3 (v0.7) takes over from this generator on the TV, never on the headset */
 #if G6_FSR3
-    const bool want = !fsr3_on && g_fg_ready && (mvfg_flag || (g_fg_hdr && (!g_fg_lsfg_hdr || lsfg_hdr_unavailable())));
+    const bool want = g_fg_ready && (g_fg_vr_wants || (!fsr3_on && (mvfg_flag || no_lsfg ||
+                                                                      (g_fg_hdr && (!g_fg_lsfg_hdr || lsfg_hdr_unavailable())))));
 #else
-    const bool want = g_fg_ready && (mvfg_flag || (g_fg_hdr && (!g_fg_lsfg_hdr || lsfg_hdr_unavailable())));
+    const bool want = g_fg_ready && (mvfg_flag || no_lsfg || g_fg_vr_wants ||
+                                     (g_fg_hdr && (!g_fg_lsfg_hdr || lsfg_hdr_unavailable())));
 #endif
     /* diagnostic (final-1160 build 10): /data/ps5-fg-test-copy forces copy mode live - the generated frames become
      * copies of the real one and passes 1-5 and 7 are skipped, so the game's frame time with and without it is what
@@ -650,6 +780,7 @@ static void fg_dispatch(VkCommandBuffer cmd, int pass, VkDescriptorSet set, cons
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_fg_playout[pass], 0, 1, &set, 0, nullptr);
     vkCmdPushConstants(cmd, g_fg_playout[pass], VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
     vkCmdDispatch(cmd, (w + 7u) / 8u, (h + 7u) / 8u, 1);
+    g_blk_dispatches++;
 }
 
 /* the Guard (mvfg.comp pass 8) on this block's generated frames, after the generator wrote them - LSFG's
@@ -677,10 +808,88 @@ static void guard_dispatch(VkCommandBuffer cmd, fg_push pc, uint32_t r, uint32_t
              r, gens);
 }
 
-/* the worker, in place of LSFG's Record: true when this block writes `gens` generated frames into output set target */
-static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32_t target)
+/* one pass of either generator: upstream's (fg_dispatch: its sizes are constants) or, classic, the VR generator with
+ * its own push constants - base_w x base_h the render size; a pyramid pass's source level lvl_w x lvl_h, target dw x dh */
+static void fg_run(VkCommandBuffer cmd, bool classic, int pass, VkDescriptorSet set, const fg_push &pc, uint32_t w,
+                   uint32_t h, uint32_t base_w, uint32_t base_h, uint32_t lvl_w = 0, uint32_t lvl_h = 0, uint32_t dw = 0,
+                   uint32_t dh = 0)
+{
+#if G6_VR
+    if (classic)
+    {
+        fg_push_c c = {};
+        c.seq = pc.seq;
+        c.ntimes = pc.ntimes;
+        c.t0 = pc.t0;
+        c.t1 = pc.t1;
+        c.t = pc.t;
+        c.half_ = pc.half_;
+        c.hud_mask = (pc.hud_mask & 3u) | ((pc.hud_mask & 32u) != 0u ? 4u : 0u); /* HUD rectangles, 10-bit, HEAD */
+        c.stale = pc.stale;
+        c.rw = lvl_w ? lvl_w : base_w;
+        c.rh = lvl_h ? lvl_h : base_h;
+        c.dw = dw;
+        c.dh = dh;
+        c.sx = (float)FG_OW / (float)base_w;
+        c.sy = (float)FG_OH / (float)base_h;
+        c.near_z = g_fg_block_near;
+        c.stab = pc.stab;
+        memcpy(c.q_ab, pc.q_ab, sizeof(c.q_ab));
+        memcpy(c.q_prev, g_fg_head.q_prev, sizeof(c.q_prev));
+        c.tan_[1] = pc.tan_[1];
+        c.tan_[0] = pc.tan_[1] * (float)base_w / (float)base_h;
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_fgc_pipe[pass]);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_fgc_playout[pass], 0, 1, &set, 0, nullptr);
+        vkCmdPushConstants(cmd, g_fgc_playout[pass], VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
+        vkCmdDispatch(cmd, (w + 7u) / 8u, (h + 7u) / 8u, 1);
+        g_blk_dispatches++;
+        return;
+    }
+#else
+    (void)classic, (void)base_w, (void)base_h, (void)lvl_w, (void)lvl_h, (void)dw, (void)dh;
+#endif
+    fg_dispatch(cmd, pass, set, pc, w, h);
+}
+
+/* time `half`'s pyramid: down to the coarsest level, then back up (the levels halve from the render size) */
+static void fg_pyramid(VkCommandBuffer cmd, bool classic, const fg_push &pc, uint32_t rw, uint32_t rh, uint32_t half)
+{
+    uint32_t lw[FG_LEVELS + 1], lh[FG_LEVELS + 1];
+    for (int l = 0; l <= FG_LEVELS; l++)
+    {
+        lw[l] = l == 0 ? rw : (lw[l - 1] + 1u) / 2u;
+        lh[l] = l == 0 ? rh : (lh[l - 1] + 1u) / 2u;
+    }
+    for (int l = 0; l < FG_LEVELS; l++)
+        fg_run(cmd, classic, 4, g_fg_set_down[half][l], pc, lw[l + 1], lh[l + 1], rw, rh, lw[l], lh[l], lw[l + 1], lh[l + 1]);
+    for (int l = FG_LEVELS - 1; l >= 0; l--)
+        fg_run(cmd, classic, 5, g_fg_set_up[half][l], pc, lw[l], lh[l], rw, rh, lw[l], lh[l], lw[l + 1], lh[l + 1]);
+}
+
+/* flip intervals against the game's frame time (mvfg_record): blocks, summed |difference| in us against this block's
+ * frame time and the last one's */
+static uint64_t g_fg_clock_n = 0, g_fg_clock_err_us[2] = {0, 0};
+
+/* the last generator round, for a second one in the same block (vr.inc's third frame on the headset's refresh) */
+static struct
+{
+    uint64_t seq, count;
+    fg_push pc;
+    bool classic;    /* the VR generator ran it (mvfg_record) */
+    uint32_t rw, rh; /* the render size it ran at */
+} g_fg_round = {~0ull, 0, {}, false, FG_RW, FG_RH};
+static uint64_t g_fg_extra_rounds = 0;
+
+/* the worker, in place of LSFG's Record: true when this block writes `gens` generated frames into output set target,
+ * at times t0 (and t1) between the last real frame (0) and this one (1) */
+static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32_t target, float t0, float t1)
 {
     const uint64_t count = g_backend->Advance();
+    g_fg_block_count = count; /* vr.inc: this block's real frame is the backend's frame count % 3 */
+    g_fg_head.applied = false;
+#if G6_VR
+    g_fg_block_classic = false;
+#endif
     if (g_fg_copy)
     {
         /* generation blocked (10-bit buffers without the opt-in, or the detector has not voted yet): our display
@@ -707,17 +916,61 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     }
     ps5vk_ps5_set_raw_view(g_mv_views[0], words[0]);
     ps5vk_ps5_set_raw_view(g_mv_views[1], words[1]);
+    { /* the game's own clock: its upscaler input +0x38 is the frame time in ms (FSR2's frameTimeDelta; console
+       * 2026-12-01: 24.7 .. 25.4 against flips 25.00 apart). Logged for the first blocks, and how far the flip
+       * intervals the headset's frame times come from stray from it, against this block's and the last one's */
+        static uint64_t s_last = 0;
+        static uint32_t s_logs = 0;
+        static float s_dt_last = 0.0f;
+        const uint64_t now = tsc();
+        float f[4];
+        memcpy(f, &in[6], sizeof(f));
+        const double flip_ms = s_last ? (double)TSC_NS(s_last, now) / 1e6 : 0.0;
+        if (s_last && s_logs < 24)
+        {
+            s_logs++;
+            flog("/data/ps5-worker.txt",
+                 "clock: block %llu flip-to-flip %.2f ms | in+0x30 %08x %08x %08x %08x = %g %g %g %g\n",
+                 (unsigned long long)seq, flip_ms, (unsigned)in[6], (unsigned)(in[6] >> 32), (unsigned)in[7],
+                 (unsigned)(in[7] >> 32), (double)f[0], (double)f[1], (double)f[2], (double)f[3]);
+        }
+        if (flip_ms > 5.0 && flip_ms < 100.0 && f[2] > 5.0f && f[2] < 100.0f && s_dt_last > 5.0f && s_dt_last < 100.0f)
+        {
+            g_fg_clock_n++;
+            g_fg_clock_err_us[0] += (uint64_t)(fabs(flip_ms - (double)f[2]) * 1000.0);
+            g_fg_clock_err_us[1] += (uint64_t)(fabs(flip_ms - (double)s_dt_last) * 1000.0);
+        }
+        s_dt_last = f[2];
+        s_last = now;
+    }
     if (gens < 1 || gens > 2)
         gens = 1;
     fg_push pc = {};
     pc.seq = (uint32_t)seq;
     pc.ntimes = gens;
-    pc.t0 = gens == 2 ? 1.0f / 3.0f : 0.5f;
-    pc.t1 = 2.0f / 3.0f;
+    pc.t0 = t0;
+    pc.t1 = t1;
     /* bit 1 = the display buffers are 10-bit (HDR): the input images hold packed 2:10:10:10 words;
      * bit 2 = the money, the status bars and the vehicle popup, each held while it is seen on screen (mvfg.comp);
      * bit 4 = the minimap and compass boxes always on (/data/ps5-fg-hudalways; off by default): their check is skipped */
     pc.hud_mask = (g_fg_hud_mask ? 1u : 0u) | (g_fg_hdr ? 2u : 0u) | (g_fg_hud_extra ? 4u : 0u) | (g_fg_hud_always ? 16u : 0u);
+    { /* the camera this block's frames were drawn from, for vr.inc's eye pairs: the near plane in metres (upscaler
+       * input +0x40; its lowest 3 bits carry VR step 3's frame tag, vr.inc vr_cam_hook) and the vertical field of view */
+        const uint32_t nb = (uint32_t)(in[8] & 0xffffffffu), vb = (uint32_t)(in[9] & 0xffffffffu);
+        float near_z = 0.0f, vfov = 0.0f;
+        memcpy(&near_z, &nb, sizeof(near_z));
+        memcpy(&vfov, &vb, sizeof(vfov));
+        g_fg_block_near = near_z >= 0.005f && near_z <= 5.0f ? near_z : 0.05f;
+        g_fg_block_vfov = vfov > 0.1f && vfov < 3.0f ? vfov : 0.0f;
+    }
+    g_fg_head.applied = g_fg_head.on && g_fg_block_vfov > 0.0f;
+    if (g_fg_head.applied)
+    {
+        pc.hud_mask |= 32u; /* bit 5: HEAD (mvfg.comp head_map) */
+        memcpy(pc.q_ab, g_fg_head.q_ab, sizeof(pc.q_ab));
+        pc.tan_[1] = tanf(0.5f * g_fg_block_vfov);
+        pc.tan_[0] = pc.tan_[1] * (float)FG_RW / (float)FG_RH;
+    }
     /* did the game run its upscaler (new motion) since the last block? */
     const uint64_t calls = g_mv_calls;
     const uint64_t new_calls = calls - g_fg_calls_seen;
@@ -731,43 +984,82 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     g_fg_cuts_seen = cuts;
     g_fg_cut_blocks += cut;
     pc.stale = (stale ? 1u : 0u) | (cut ? 2u : 0u);
-    fg_dispatch(cmd, 0, g_fg_set_snap, pc, FG_RW, FG_RH); /* frame seq+1's motion + depth into its slot */
+#if G6_VR
+    /* VR: the VR generator (mvfg_classic.comp) unless /data/ps5-fg-vr-gen92 - the same passes on the same sets, with
+     * its push constants and the live render size from the motion's descriptor (DRS-aware, as it ran) */
+    const bool classic = g_fg_vr_wants && g_fgc_ok && !g_fg_vr_gen92;
+    uint32_t rw = FG_RW, rh = FG_RH;
+    if (classic)
+    {
+        rw = (((words[0][2] & 0x3fffu) << 2) | (words[0][1] >> 30)) + 1u;
+        rh = ((words[0][2] >> 14) & 0x3fffu) + 1u;
+        if (rw < 640u || rw > FG_RW || rh < 360u || rh > FG_RH)
+            rw = FG_RW, rh = FG_RH;
+    }
+    g_fg_block_classic = classic;
+#else
+    const bool classic = false;
+    const uint32_t rw = FG_RW, rh = FG_RH;
+#endif
+    fg_run(cmd, classic, 0, g_fg_set_snap, pc, rw, rh, rw, rh); /* frame seq+1's motion + depth into its slot */
+    blk_stage(BLK_SNAP);
     const bool can = g_fg_last_seq == seq - 1 && count >= 1;
     g_fg_last_seq = seq;
     g_fg_blocks++;
     if (!can)
         return false;
-    fg_dispatch(cmd, 1, g_fg_set_prep, pc, FG_RW, FG_RH);
-    fg_dispatch(cmd, 2, g_fg_set_scatter, pc, FG_RW, FG_RH);
-    fg_dispatch(cmd, 3, g_fg_set_scatter2, pc, FG_RW, FG_RH);
-    for (uint32_t h = 0; h < gens; h++)
+    if (g_fg_stab_on)
     {
-        for (int l = 0; l < FG_LEVELS; l++)
-            fg_dispatch(cmd, 4, g_fg_set_down[h][l], pc, g_fg_lvl_w[l + 1], g_fg_lvl_h[l + 1]);
-        for (int l = FG_LEVELS - 1; l >= 0; l--)
-            fg_dispatch(cmd, 5, g_fg_set_up[h][l], pc, g_fg_lvl_w[l], g_fg_lvl_h[l]);
+        const bool hist = g_fg_stab_seq == seq - 1 && !cut;
+        g_fg_stab_cur ^= 1u;
+        pc.stab = FG_STAB_ON | (hist ? FG_STAB_HIST : 0u) | (g_fg_stab_cur ? FG_STAB_CUR1 : 0u) |
+                  ((uint32_t)(g_fg_stab_new * 255.0f + 0.5f) << 8) | /* bits 8..15: this frame's share x 255 */
+                  ((g_fg_stab_hold & 255u) << 16);                  /* bits 16..23: the hold's frames */
+        g_fg_stab_seq = seq;
+        g_fg_stab_blocks++;
+        g_fg_stab_fresh += !hist;
     }
+    fg_run(cmd, classic, 1, g_fg_set_prep, pc, rw, rh, rw, rh);
+    blk_stage(BLK_PREP);
+    fg_run(cmd, classic, 2, g_fg_set_scatter, pc, rw, rh, rw, rh);
+    fg_run(cmd, classic, 3, g_fg_set_scatter2, pc, rw, rh, rw, rh);
+    blk_stage(BLK_SCATTER);
+    for (uint32_t h = 0; h < gens; h++)
+        fg_pyramid(cmd, classic, pc, rw, rh, h);
+    blk_stage(BLK_PYRAMIDS);
     /* pass 7: one invocation on the first resolve's set (its frames A and B) -> tags.tag[3] for both resolves */
     if (pc.hud_mask & 1u)
     {
-        /* twice: half_ 0 - one invocation: the votes' reset and, unless the boxes are always on (bit 4), the minimap /
-         * compass check; half_ 1 - the HUD elements' votes, one grid point per invocation (FG_HUD_GROUPS groups) */
+        /* upstream's twice: half_ 0 - one invocation: the votes' reset and, unless the boxes are always on (bit 4),
+         * the minimap / compass check; half_ 1 - the HUD elements' votes, one grid point per invocation
+         * (FG_HUD_GROUPS groups). The VR generator's once (the minimap / compass check only) */
         pc.half_ = 0;
-        fg_dispatch(cmd, 7, g_fg_set_resolve[count % 3][0][target & 1], pc, 1, 1);
-        pc.half_ = 1;
-        fg_dispatch(cmd, 7, g_fg_set_resolve[count % 3][0][target & 1], pc, FG_HUD_GROUPS * 8u, 8u);
+        fg_run(cmd, classic, 7, g_fg_set_resolve[count % 3][0][target & 1], pc, 1, 1, rw, rh);
+        if (!classic)
+        {
+            pc.half_ = 1;
+            fg_dispatch(cmd, 7, g_fg_set_resolve[count % 3][0][target & 1], pc, FG_HUD_GROUPS * 8u, 8u);
+        }
     }
-    if (g_fg_test_noresolve)
+    if (g_fg_test_noresolve && !classic)
         pc.hud_mask |= 8u;
     for (uint32_t g = 0; g < gens; g++)
     {
         pc.t = g == 0 ? pc.t0 : pc.t1;
         pc.half_ = g;
-        fg_dispatch(cmd, 6, g_fg_set_resolve[count % 3][g][target & 1], pc, FG_OW, FG_OH);
+        fg_run(cmd, classic, 6, g_fg_set_resolve[count % 3][g][target & 1], pc, FG_OW, FG_OH, rw, rh);
     }
-    /* the Guard after the resolves (its scratch is the keys buffer: the resolves have read it, pass 1 clears it again) */
-    if (!g_fg_test_noresolve)
+    /* the Guard after the resolves (its scratch is the keys buffer: the resolves have read it, pass 1 clears it again);
+     * upstream's generator only (the VR one has no pass 8) */
+    if (!g_fg_test_noresolve && !classic)
         guard_dispatch(cmd, pc, (uint32_t)(count % 3), gens, target, "MOTION");
+    blk_stage(BLK_RESOLVES);
+    g_fg_round.seq = seq;
+    g_fg_round.count = count;
+    g_fg_round.pc = pc;
+    g_fg_round.classic = classic;
+    g_fg_round.rw = rw;
+    g_fg_round.rh = rh;
     g_fg_gen_blocks++;
     return true;
 }
@@ -822,4 +1114,30 @@ static void hybrid_pass(VkCommandBuffer cmd, uint64_t seq, uint32_t r, uint32_t 
     if (restore && ++g_hybrid_blocks == 1)
         flog("/data/ps5-worker.txt", "hybrid: first block (frame %llu, ring %u, %u generated)\n", (unsigned long long)seq,
              r, gens);
+}
+
+/* a second round in the same block, after mvfg_record's: one more frame at time t into output 0 of set `target`,
+ * once whatever read that output's first frame has run (the driver orders the dispatches in the stream). Prep clears
+ * the keys and level 0 the round scatters into, and its dilation of the same snapshot comes out the same; the HUD
+ * tags (pass 7) are the block's already. */
+static bool mvfg_record_extra(VkCommandBuffer cmd, uint64_t seq, uint32_t target, float t)
+{
+    if (g_fg_round.seq != seq)
+        return false;
+    fg_push pc = g_fg_round.pc;
+    pc.stab = 0u; /* the block's steadied depth is written: this round's prep leaves it */
+    pc.ntimes = 1;
+    pc.t0 = t;
+    const bool classic = g_fg_round.classic;
+    const uint32_t rw = g_fg_round.rw, rh = g_fg_round.rh;
+    fg_run(cmd, classic, 1, g_fg_set_prep, pc, rw, rh, rw, rh);
+    fg_run(cmd, classic, 2, g_fg_set_scatter, pc, rw, rh, rw, rh);
+    fg_run(cmd, classic, 3, g_fg_set_scatter2, pc, rw, rh, rw, rh);
+    fg_pyramid(cmd, classic, pc, rw, rh, 0);
+    pc.t = t;
+    pc.half_ = 0;
+    fg_run(cmd, classic, 6, g_fg_set_resolve[g_fg_round.count % 3][0][target & 1], pc, FG_OW, FG_OH, rw, rh);
+    blk_stage(BLK_EXTRA);
+    g_fg_extra_rounds++;
+    return true;
 }

@@ -26,6 +26,8 @@ struct label_slot
 {
     uint64_t handle, buf, mode, arg;
     uint32_t label;
+    uint32_t near_bits;  /* VR step 3: the frame's near plane (upscaler inputs +0x40; its apply ran just before) */
+    uint32_t cam_latest; /* VR step 3: the newest camera call then (vr.inc g_vr_cam_seq) */
 };
 static label_slot g_lslots[FLIP_RING];
 static volatile uint64_t g_worker_done = 0; /* the last seq the worker finished (worker writes) */
@@ -254,6 +256,28 @@ static void start_hk_thread(void)
          g_hk_ok ? "on (switches cached, the counters file written there)"
                  : "FAILED - the worker reads and writes the switches and the counters file itself");
 }
+/* the stages of a block, for vr.inc's GPU clock stamps (while /data/ps5-fg-vr-timing exists): the dispatches recorded
+ * into the block so far, and blk_stage where each stage ends (the generator's passes, a second round, an eye pair) */
+enum blk_kind : uint8_t
+{
+    BLK_START,
+    BLK_SNAP,
+    BLK_PREP,
+    BLK_SCATTER,
+    BLK_PYRAMIDS,
+    BLK_RESOLVES,
+    BLK_EXTRA,
+    BLK_MARK,  /* an eye pair's marks (vrstereo phase 0) */
+    BLK_PAIR,  /* an eye pair's warp (phase 1) */
+    BLK_CLEAR, /* the marks cleared (phase 2) */
+    BLK_KINDS
+};
+static uint32_t g_blk_dispatches = 0;
+#if G6_VR
+static void blk_stage(blk_kind kind); /* vr.inc */
+#else
+static inline void blk_stage(blk_kind) {}
+#endif
 
 #if G6_MVVIEW
 #include "mvview.inc" /* the motion-vector view (item 45): the game's motion/depth read through its own descriptors */
@@ -265,6 +289,9 @@ static void start_hk_thread(void)
 #endif
 #include "lsfg_hdr.inc" /* LSFG with 10-bit (HDR) display buffers: its views read/written as 2_10_10_10 per block */
 #include "post_rcas.inc" /* FidelityFX RCAS sharpening + optional color/contrast polish (SDR + 10-bit HDR) */
+#endif
+#if G6_VR
+#include "vr.inc" /* the picture in the PSVR2 headset (VR-DESIGN.md), switched live by /data/ps5-fg-vr */
 #endif
 #include "padhook.inc" /* remote camera control for unattended testing (/data/ps5-fg-pad.txt) */
 
@@ -792,6 +819,10 @@ struct chain_slot
     uint64_t seq;
     uint32_t words;
     uint32_t gens; /* generated frames the chain writes (0: LSFG still building its history) */
+    bool stereo;       /* vr.inc recorded the eye pairs of its frames (step 2) */
+    uint8_t vr_n;      /* VR mode: the headset's frames from it (vr_plan_block), in order: numbers vr_first .. */
+    bool vr_real_last; /* the last of them is the real frame */
+    uint64_t vr_first;
     uint32_t buf[INLINE_MAX_WORDS];
 };
 static chain_slot g_slots[3];
@@ -906,6 +937,10 @@ struct present_job
     uint32_t target; /* LSFG's output set holding them */
     const void *real;
     bool real_gpu;   /* the real frame's source is GPU-written (the game's buffer): flush before the copy */
+    bool stereo;       /* the block wrote this frame's eye pairs (vr.inc): the headset shows those */
+    uint32_t vr_n;     /* VR mode: the block's frames for the headset, in order: numbers vr_first .. (vr.inc) */
+    uint64_t vr_first;
+    bool vr_real_last; /* the last of them is the real frame */
 };
 static volatile uint64_t g_present_done = 0;    /* the last seq fully shown */
 static volatile uint64_t g_present_started = 0; /* the last seq whose chain is over (it ran, or was missed) */
@@ -948,6 +983,18 @@ static void present_now(const present_job &j)
     const int32_t h = (int32_t)j.f.handle;
     uint32_t shown = 0;
     const bool capture = __atomic_load_n(&g_capture_left, __ATOMIC_ACQUIRE) > 0;
+#if G6_VR
+    /* in VR mode the block's frames go to the headset only, in vr_plan_block's order (vr_enqueue_block): the TV keeps
+     * the game's own flips (the real frame, below) */
+    const bool to_headset = j.stereo && g_vr_mode_on;
+    if (to_headset)
+    {
+        vr_enqueue_block(j.vr_first, j.vr_n);
+        shown = j.vr_n - (j.vr_real_last ? 1u : 0u);
+        g_submit_ok += shown;
+    }
+    else
+#endif
     for (uint32_t g = 0; g < j.gens; g++)
     {
         void *out = g_backend->OutputMapped(g, j.target);
@@ -960,6 +1007,9 @@ static void present_now(const present_job &j)
         {
             g_submit_ok++;
             shown++;
+#if G6_VR
+            vr_shown((int32_t)b);
+#endif
         }
         else
             g_last_rc = -1;
@@ -976,6 +1026,10 @@ static void present_now(const present_job &j)
         const uint32_t b = take_buffer(h);
         int32_t rc = 0;
         (void)show(h, b, j.real, j.real_gpu, (int32_t)j.f.mode, (int64_t)j.f.arg, 30, &rc);
+#if G6_VR
+        if (rc == 0 && !to_headset)
+            vr_shown((int32_t)b);
+#endif
         if (capture)
             capture_image(j.real, j.seq, "real", j.gens, j.target);
         g_last_real_rc = rc;
@@ -1021,6 +1075,10 @@ static void present_frame_job(const frame_job &j)
 {
     uint32_t gens = 0;
     bool chain_ran = false; /* its marker was reached: everything in the block ran */
+    bool stereo = false;    /* and wrote the eye pairs */
+    uint32_t vr_n = 0;      /* VR mode: the headset's frames from it (chain_slot) */
+    uint64_t vr_first = 0;
+    bool vr_real_last = false;
     if (j.chained)
     {
         chain_slot &s = g_slots[j.seq % 3];
@@ -1066,17 +1124,70 @@ static void present_frame_job(const frame_job &j)
             /* the chain runs after the game's next frame: wait for its marker (up to 300 ms) */
             const uint64_t m0 = tsc();
             bool reached = false;
+#if G6_VR
+            /* the chain runs right after the game's frame j.seq + 1 and its label (flip_hook): from that label to the
+             * marker is the chain's own GPU time, measured when the label came during the wait */
+            const auto label_at = [&j]() {
+                ps5vk_flush_cpu_cache((const void *)g_label, 4);
+                return (int32_t)(*g_label - (uint32_t)(j.seq + 1u)) >= 0;
+            };
+            const bool label_early = label_at();
+            uint64_t t_label = 0;
+            uint32_t iv = 0; /* its slot in g_vr_blk_iv once the label came */
+#endif
+            bool polled = false; /* the marker was not in at the first look: its end is noticed as it comes */
             while (!(reached = marker_reached(j.seq)))
             {
+                polled = true;
+#if G6_VR
+                if (!t_label && !label_early && label_at())
+                {
+                    t_label = tsc();
+                    iv = g_vr_blk_iv_n;
+                    g_vr_blk_iv[iv & 7u][1] = 0; /* running */
+                    g_vr_blk_iv[iv & 7u][0] = sceKernelGetProcessTime();
+                    __atomic_store_n(&g_vr_blk_iv_n, iv + 1u, __ATOMIC_RELEASE);
+                }
+#endif
                 if (TSC_NS(m0, tsc()) > 300000000ull)
                     break;
                 usleep(100);
             }
-            g_marker_wait_ns += TSC_NS(m0, tsc());
+            const uint64_t seen = tsc();
+            const uint64_t waited = TSC_NS(m0, seen);
+            g_marker_wait_ns += waited;
+#if G6_VR
+            g_vr_gpu_wait_ns += waited;
+            g_vr_gpu_waits++;
+            g_vr_blk_all++;
+            if (t_label)
+                __atomic_store_n(&g_vr_blk_iv[iv & 7u][1], sceKernelGetProcessTime(), __ATOMIC_RELEASE);
+            if (reached && t_label)
+            {
+                const uint64_t ns = TSC_NS(t_label, tsc());
+                g_vr_blk_ns_sum += ns;
+                g_vr_blk_ns_n++;
+                g_vr_blk_ns_max = ns > g_vr_blk_ns_max ? ns : g_vr_blk_ns_max;
+            }
+            if (reached)
+                vr_prof_read(j.seq, polled ? seen : 0);
+#endif
             if (TSC_NS(m0, tsc()) > 30000000ull)
                 EV("%llu ms: chain %llu took %llu ms to reach its marker (reached %d)\n", (unsigned long long)ev_ms(),
                    (unsigned long long)j.seq, (unsigned long long)(TSC_NS(m0, tsc()) / 1000000ull), (int)reached);
             chain_ran = reached;
+            stereo = reached && s.stereo;
+            if (stereo)
+            {
+                vr_real_last = s.vr_real_last;
+                vr_n = s.vr_n;
+                vr_first = s.vr_first;
+                if (g_hide_gens) /* the A/B: the real frame only */
+                {
+                    vr_first += vr_n ? vr_n - 1u : 0u;
+                    vr_n = vr_real_last ? 1u : 0u;
+                }
+            }
             if (reached)
                 gens = g_hide_gens ? 0 : s.gens; /* the A/B: chains still run in the game's stream, real frames only */
             else
@@ -1091,9 +1202,10 @@ static void present_frame_job(const frame_job &j)
 #endif
 #if G6_MVFG
     const bool use_post = chain_ran && j.post_real && g_post_real_mapped[j.target & 1u] != nullptr;
-    present_now(present_job{j.f, j.seq, gens, j.target, use_post ? g_post_real_mapped[j.target & 1u] : j.frame, use_post});
+    present_now(present_job{j.f, j.seq, gens, j.target, use_post ? g_post_real_mapped[j.target & 1u] : j.frame, use_post,
+                            stereo, vr_n, vr_first, vr_real_last});
 #else
-    present_now(present_job{j.f, j.seq, gens, j.target, j.frame, false});
+    present_now(present_job{j.f, j.seq, gens, j.target, j.frame, false, stereo, vr_n, vr_first, vr_real_last});
 #endif
 #if G6_MVVIEW
     /* after the frame is on screen; the save itself runs on mvview's writer thread */
@@ -1170,7 +1282,7 @@ static void direct_frame(const label_slot &f, uint64_t seq)
     const void *src = (const void *)(uintptr_t)game_buf(f.buf);
     g_direct_frames++;
     __atomic_store_n(&g_present_started, seq, __ATOMIC_RELEASE);
-    present_now(present_job{f, seq, 0, 0, src, true});
+    present_now(present_job{f, seq, 0, 0, src, true, false, 0, 0, false});
 }
 
 static void queue_frame_job(const frame_job &j)
@@ -1254,16 +1366,51 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
     VkCommandBuffer const cmd = g_cmd_ring_ok && g_cmd_ring_on ? g_cmds[seq % CMD_RING] : g_cmd;
     if (vkResetCommandBuffer(cmd, 0) == VK_SUCCESS && vkBeginCommandBuffer(cmd, &bi) == VK_SUCCESS)
     {
+        uint32_t round_gens = gens; /* the generated frames the block writes into the output set */
+        uint8_t vr_n = 0;
+        uint64_t vr_first = 0;
+        bool vr_real_last = false;
+#if G6_MVFG && G6_VR
+        /* VR mode: the frames this block gives the headset, on its refresh grid (vr_plan_block): up to two from the
+         * generator's round, a third from a second round, or the real frame. Not in copy mode: nothing is generated,
+         * so the generator's depth is not this block's */
+        const bool vr = g_fg_on && !g_fg_copy && vr_active();
+        const vr_plan plan = vr ? vr_plan_block(tsc()) : vr_plan{};
+        float tg[3] = {0.0f, 0.0f, 0.0f};
+        uint32_t ngen = 0;
+        for (uint32_t i = 0; i < plan.n; i++)
+            if (plan.t[i] < 1.0f)
+                tg[ngen++] = plan.t[i];
+        if (vr)
+            round_gens = ngen >= 2u ? 2u : 1u; /* none planned: one, unshown (the round's snapshot runs regardless) */
+        const float t0 = vr ? (ngen ? tg[0] : 0.5f) : (round_gens == 2u ? 1.0f / 3.0f : 0.5f);
+        const float t1 = vr && ngen > 1u ? tg[1] : 2.0f / 3.0f;
+        if (vr)
+            vr_block_head(seq, f.near_bits, f.cam_latest); /* step 3: before the generator, which takes the head's turn out */
+        else
+            g_fg_head.on = false;
+        g_fg_stab_on = vr && g_vr_steady < 1.0f; /* the eye pairs' depth, steadied over frames (mvfg.comp PASS 1) */
+        g_fg_stab_new = g_vr_steady;
+        g_fg_stab_hold = g_vr_hold;
+        vr_prof_begin(seq, vr && g_vr_timing_on); /* this block's GPU clock stamps, while the timing flag exists */
+#elif G6_MVFG
+        const float t0 = gens == 2u ? 1.0f / 3.0f : 0.5f, t1 = 2.0f / 3.0f;
+#endif
 #if G6_MVFG
         /* item 51: the motion-vector generator in place of LSFG's chain, on the same ring and output images.
          * g_fg_copy: no trusted format yet or generation blocked - write the real frame through so our display
          * buffers never hold an old generated frame (the game keeps presenting them).
          * lh_ok false: 10-bit buffers with no 10-bit path for LSFG - the chain keeps its history, real frames shown */
 #if G6_FSR3
+        /* FSR3 never on the headset: the eye pairs need the motion generator's depth */
+#if G6_VR
+        const bool fsr3_now = g_fsr3_on && g_fsr3_ready && !vr;
+#else
+        const bool fsr3_now = g_fsr3_on && g_fsr3_ready;
+#endif
         /* the hybrid (mvfg.inc, /data/ps5-fg-hybrid): with FSR3, LSFG generates first and its UI pixels are saved;
          * FSR3 then uses the frame count LSFG's Record used (g_hybrid_noadv) and the UI pixels go back over its frame */
-        const bool hybrid = g_hybrid_on && g_fsr3_on && g_fsr3_ready && g_fg_ready && !g_fg_copy && !g_fg_hdr &&
-                            gens >= 1 && gens <= 2;
+        const bool hybrid = g_hybrid_on && fsr3_now && g_fg_ready && !g_fg_copy && !g_fg_hdr && gens >= 1 && gens <= 2;
         bool hy_lsfg = false;
         if (hybrid)
         {
@@ -1273,42 +1420,83 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
             if (hy_lsfg && g_hybrid_noadv)
                 hybrid_pass(cmd, seq, (uint32_t)((g_backend->Count() - 1) % 3), gens, target, false);
         }
-        const bool has_gens = (g_fsr3_on && g_fsr3_ready)
+        const bool has_gens = fsr3_now
                                   ? (fsr3_record(cmd, seq, gens, target) && (g_fg_copy || lh_ok))
                                   : (g_fg_ready && g_fg_copy
-                                         ? mvfg_record(cmd, seq, gens, target)
-                                         : (g_fg_on ? mvfg_record(cmd, seq, gens, target)
+                                         ? mvfg_record(cmd, seq, round_gens, target, t0, t1)
+                                         : (g_fg_on ? mvfg_record(cmd, seq, round_gens, target, t0, t1)
                                                     : (g_backend->Record(cmd, gens, target) && lh_ok)));
         if (hybrid && hy_lsfg && g_hybrid_noadv && has_gens)
             hybrid_pass(cmd, seq, (uint32_t)((g_backend->Count() - 1) % 3), gens, target, true);
         g_hybrid_noadv = false;
         /* LSFG generated (or tried): the game's motion snapshot, and the Guard on its frames (mvfg.inc) */
-        if (!(g_fsr3_on && g_fsr3_ready) && !(g_fg_ready && g_fg_copy) && !g_fg_on)
+        if (!fsr3_now && !(g_fg_ready && g_fg_copy) && !g_fg_on)
             lsfg_guard_record(cmd, seq, gens, target, has_gens);
 #else
         const bool has_gens = g_fg_ready && g_fg_copy
-                                  ? mvfg_record(cmd, seq, gens, target)
-                                  : (g_fg_on ? mvfg_record(cmd, seq, gens, target)
+                                  ? mvfg_record(cmd, seq, round_gens, target, t0, t1)
+                                  : (g_fg_on ? mvfg_record(cmd, seq, round_gens, target, t0, t1)
                                              : (g_backend->Record(cmd, gens, target) && lh_ok));
         if (!(g_fg_ready && g_fg_copy) && !g_fg_on)
             lsfg_guard_record(cmd, seq, gens, target, has_gens);
 #endif
-        post_real = post_rcas_record(cmd, seq, ring_idx, has_gens ? gens : 0u, target);
+        post_real = post_rcas_record(cmd, seq, ring_idx, has_gens ? round_gens : 0u, target);
+#if G6_VR
+        /* step 2: the eye pairs of the planned frames, from the generator's depth, in their order: the generated ones
+         * before the second round overwrites output 0 */
+        bool stereo = false;
+        if (vr && has_gens && vr_record_begin(seq))
+        {
+            stereo = true;
+            uint32_t gi = 0;
+            /* frozen (vr.inc VR_FREEZE_FLAG): a headset block without pairs - none queued, no slot written - so the VR
+             * thread keeps showing the last pair with its own pose */
+            for (uint32_t i = 0; i < plan.n && !g_vr_freeze; i++)
+            {
+                uint64_t fr;
+                if (plan.t[i] >= 1.0f)
+                {
+                    fr = vr_record_pair(cmd, target, -1, 1.0f);
+                    vr_real_last = true;
+                }
+                else if (g_hide_gens)
+                    continue; /* the A/B shows the real frame only (present thread): its pair is all there is to draw */
+                else if (gi < 2u)
+                    fr = vr_record_pair(cmd, target, (int)gi++, plan.t[i]);
+                else if (mvfg_record_extra(cmd, seq, target, plan.t[i]))
+                    fr = vr_record_pair(cmd, target, 0, plan.t[i]);
+                else
+                    continue;
+                if (vr_n++ == 0)
+                    vr_first = fr;
+            }
+        }
+#else
+        const bool stereo = false;
+#endif
 #else
         const bool has_gens = g_backend->Record(cmd, gens, target);
+        const bool stereo = false;
 #endif
 #if G6_MVVIEW
         mvview_record(cmd, seq, g_inline_misses); /* a capture's one dispatch, after the chain, in the same block */
 #endif
         if (vkEndCommandBuffer(cmd) == VK_SUCCESS)
         {
-            const uint32_t n = ps5vk_ps5_build_inline(cmd, s.buf, INLINE_MAX_WORDS, (const void *)g_copy_flag,
-                                                       (uint32_t)seq, (uint32_t *)g_chain_marker, (uint32_t)seq);
+            uint32_t n = ps5vk_ps5_build_inline(cmd, s.buf, INLINE_MAX_WORDS, (const void *)g_copy_flag,
+                                                 (uint32_t)seq, (uint32_t *)g_chain_marker, (uint32_t)seq);
+#if G6_VR
+            n = vr_prof_insert(seq, s.buf, n, INLINE_MAX_WORDS);
+#endif
             if (n != 0)
             {
                 s.seq = seq;
                 s.words = n;
-                s.gens = has_gens ? gens : 0;
+                s.gens = has_gens ? round_gens : 0;
+                s.stereo = stereo;
+                s.vr_n = vr_n;
+                s.vr_first = vr_first;
+                s.vr_real_last = vr_real_last;
                 __atomic_store_n(&s.state, SLOT_READY, __ATOMIC_RELEASE);
                 built = true;
                 if (g_flips < 8)
@@ -1405,7 +1593,12 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
         }
         if (g_last_flip_tsc != 0)
         {
+#if G6_VR
+            /* VR mode: the headset's rate / 3, on the VR port's vblank grid (vr.inc, vr_game_due) */
+            const uint64_t due = g_vr_game_period ? vr_game_due(g_last_flip_tsc) : g_last_flip_tsc + g_period_ticks;
+#else
             const uint64_t due = g_last_flip_tsc + g_period_ticks;
+#endif
             if (now < due)
             {
                 for (;;)
@@ -1513,8 +1706,15 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
                 slot->mode = d;
                 slot->arg = e;
                 slot->label = (uint32_t)n;
+#if G6_VR
+                slot->near_bits = (uint32_t)g_mv_in[8]; /* the tag of the camera this frame was drawn from (vr.inc) */
+                slot->cam_latest = __atomic_load_n(&g_vr_cam_seq, __ATOMIC_RELAXED);
+#endif
 #if G6_MVVIEW
                 mvview_on_flip(n); /* frame n's inputs (its apply ran earlier in this frame), for the calibration */
+#endif
+#if G6_VR
+                vr_note_submit(n); /* the game's own GPU time per frame (vr.inc vr_game_time) */
 #endif
                 __atomic_store_n(&g_flip_seq, n, __ATOMIC_RELEASE);
                 g_hook_calls++;

@@ -30,9 +30,13 @@ layout(push_constant) uniform PC
     uint hud_mask; // resolve: bit 0 = the fixed HUD rectangles are not interpolated (/data/ps5-fg-nohudmask turns it
                    //   off); bit 1 = the display buffers are 10-bit (HDR output): see px(); bit 3 = copy mode;
                    //   bit 4 = the boxes are always on (/data/ps5-fg-hudalways; off by default), the
-                   //   minimap's with its full rectangle, and pass 7's minimap / compass check is skipped
+                   //   minimap's with its full rectangle, and pass 7's minimap / compass check is skipped;
+                   //   bit 5 = HEAD (VR step 3, below)
     uint stale;  // snap: bit 0 = the game sent no new motion lately (a menu: its upscaler does not run) -> tag STALE;
                  //       bit 1 = this frame starts a camera cut (the game reset its upscaler's history) -> tag CUT
+    vec4 q_ab;   // HEAD: turns view rays seen with B's head orientation into A's (xyzw; x right, y up, -z ahead)
+    vec2 tan_;   // HEAD: the image's half-width and half-height tangents
+    uint stab;   // PASS 1, VR: bit 0 = steady the stereo depth, bit 1 = the last block's is valid, bit 2 = history into hist1
 } pc;
 
 uint slot_of(uint frame) { return frame % 3u; }
@@ -41,6 +45,24 @@ const uint STALE = 0x80000000u;
 /* a slot whose frame starts a camera cut (HANDOFF item 55): tagged frame | CUT. Only B's tag is tested for it: the motion
  * from the frame before the cut to the cut frame is meaningless; the block after (A = the cut frame) is ordinary. */
 const uint CUT = 0x40000000u;
+/* VR step 3 (hud_mask bit 5, vr.inc vr_block_head): the game camera follows the head, and the head's turn between A and
+ * B is no motion to interpolate - the headset's reprojection turns a frame exactly. Prep takes it out of B's motion and
+ * the resolve reads A where A, seen with B's head orientation, holds each point: the generated frames keep B's head
+ * orientation (their render pose is B's). A turn moves every point alike, whatever its depth. */
+const uint HEAD = 32u;
+bool head_on() { return (pc.hud_mask & HEAD) != 0u; }
+vec4 conj(vec4 q) { return vec4(-q.xyz, q.w); }
+/* where the direction at `pos` (pixels of a size.x x size.y image) seen with one head orientation lies seen with the
+ * other, q turning the first's view rays into the second's; behind the eye: off the image (in half-float range) */
+vec2 head_map(vec4 q, vec2 pos, vec2 size)
+{
+    const vec3 v = vec3(vec2(2.0 * pos.x / size.x - 1.0, 1.0 - 2.0 * pos.y / size.y) * pc.tan_, -1.0);
+    const vec3 d = v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+    if (d.z > -1e-3)
+        return vec2(-1e4);
+    const vec2 n = d.xy / (-d.z) / pc.tan_;
+    return vec2((n.x + 1.0) * 0.5 * size.x, (1.0 - n.y) * 0.5 * size.y);
+}
 
 #if PASS == 0 // ---------------- snap: the live motion + depth (frame j+1's) into slot j+1 ----------------
 layout(set = 0, binding = 0) uniform texture2D motion_tex;
@@ -65,26 +87,102 @@ layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D dil;
 layout(std430, set = 0, binding = 2) writeonly buffer Keys { uint k[]; } keys;
 layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D lvl0a;
 layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D lvl0b;
+// VR's stereo depth, steadied (pc.stab, mvfg.inc FG_STAB_*). The game jitters its raster for its TAA (projection
+// P20/P21, +-0.5 px a frame): its depth's edges move a texel each frame while its colour's stay, and the eye pairs'
+// bands beside near objects crawled (console 2026-12-02: "jiggle"). Averaged depth alone made it worse: a texel between
+// two surfaces lands mid-band with its colour ("flying pixels": thin lines that move each frame, the 24-frame grab). So
+// a texel at a depth step is the nearer surface or the farther, never between: how much of the time this frame's
+// depth (the 5-tap cross's nearest) puts it on the nearer one, smoothed as TAA smooths colour (the last block's where A
+// has the point - B's motion before the head's turn is taken out: A's own raster - clamped to this texel's 5-tap range),
+// decides it with hysteresis (nearer above STAB_TO_NEAR, farther below STAB_TO_FAR), so a texel the jitter covers half
+// the time keeps its side. The history holds the smoothed depth, its sign the side (- = farther) (.x); stabz the depth
+// the eye pairs read.
+// A line thinner than a render texel (power lines, twigs against the sky) the jittered raster hits only some frames: in
+// a frame none of the 5 taps hits, there is no step to decide on, and the texel took the farther surface's depth while
+// its colour (TAA's) still showed the line - the line's disparity flickered between its own and the sky's ("edge
+// shimmer", gone in flat; console 2026-12-05). So .y holds the nearer depth the texel last showed, + 2 x the frames held
+// since (reversed-Z depth <= 1): a nearer-side texel keeps it through up to `hold` frames (bits 16..23) with nothing that
+// near in its taps, the smoothed depth as it was. A surface that truly left (a car driving off) trails as long.
+layout(set = 0, binding = 5, rg32f) uniform image2D hist0;
+layout(set = 0, binding = 6, rg32f) uniform image2D hist1;
+layout(set = 0, binding = 7, r32f) uniform writeonly image2D stabz;
+const uint STAB_ON = 1u, STAB_HIST = 2u, STAB_CUR1 = 4u; // bits 8..15: this frame's share x 255; 16..23: hold frames
+const float STAB_TO_NEAR = 0.6, STAB_TO_FAR = 0.2;
 void main()
 {
     const ivec2 o = ivec2(gl_GlobalInvocationID.xy);
     if (o.x >= int(RW) || o.y >= int(RH))
         return;
+    const ivec2 lim = ivec2(RW - 1u, RH - 1u);
     const uint base = slot_of(pc.seq) * RN;
     float bd = -1.0;
     vec2 bm = vec2(0.0);
+    float lo = 3.0e38, hi = 0.0; // the 5-tap cross's depth range (VR's steadied depth)
     for (int dy = -1; dy <= 1; ++dy)
         for (int dx = -1; dx <= 1; ++dx)
         {
-            const ivec2 q = clamp(o + ivec2(dx, dy), ivec2(0), ivec2(RW - 1u, RH - 1u));
+            const ivec2 q = clamp(o + ivec2(dx, dy), ivec2(0), lim);
             const uvec2 w = snap.px[base + uint(q.y) * RW + uint(q.x)];
             const float d = uintBitsToFloat(w.y);
+            if (dx == 0 || dy == 0)
+            {
+                lo = min(lo, max(d, 0.0));
+                hi = max(hi, max(d, 0.0));
+            }
             if (d > bd)
             {
                 bd = d;
                 bm = unpackHalf2x16(w.x);
             }
         }
+    if ((pc.stab & STAB_ON) != 0u)
+    {
+        const uint hold = (pc.stab >> 16) & 255u;
+        float f = hi;
+        bool nearer = true;
+        float was = 0.0, nz = 0.0; // the history's smoothed depth; the nearer depth this texel last showed
+        uint held = 0u;            // the frames that depth has been held
+        const ivec2 g = ivec2(floor(vec2(o) + 0.5 + bm)); // A's texel: nearest, as the sign does not interpolate
+        if ((pc.stab & STAB_HIST) != 0u && all(greaterThanEqual(g, ivec2(0))) && all(lessThanEqual(g, lim)))
+        {
+            const vec2 v = (pc.stab & STAB_CUR1) != 0u ? imageLoad(hist0, g).xy : imageLoad(hist1, g).xy;
+            nearer = v.x >= 0.0;
+            was = abs(v.x);
+            f = mix(clamp(was, lo, hi), hi, float((pc.stab >> 8) & 255u) / 255.0);
+            held = uint(v.y * 0.5);
+            nz = v.y - 2.0 * float(held);
+        }
+        float z = hi;
+        if (hi > lo * 1.015 + 1e-5)
+        {
+            nearer = (f - lo) / (hi - lo) > (nearer ? STAB_TO_FAR : STAB_TO_NEAR);
+            z = nearer ? hi : lo;
+            nz = nearer ? hi : 0.0;
+            held = 0u;
+        }
+        else if (nearer && held < hold && nz > hi * 1.015 + 1e-5)
+        { // the raster missed the nearer surface this frame: keep it
+            z = nz;
+            f = was;
+            held++;
+        }
+        else
+        {
+            nz = 0.0;
+            held = 0u;
+        }
+        const vec4 h = vec4(nearer ? f : -f, nz + 2.0 * float(held), 0.0, 0.0);
+        if ((pc.stab & STAB_CUR1) != 0u)
+            imageStore(hist1, o, h);
+        else
+            imageStore(hist0, o, h);
+        imageStore(stabz, o, vec4(z));
+    }
+    if (head_on())
+    { /* B's motion less the head's turn: where A, seen with B's head orientation, has the point */
+        const vec2 c = vec2(o) + 0.5;
+        bm = head_map(conj(pc.q_ab), c + bm, vec2(RW, RH)) - c;
+    }
     imageStore(dil, o, vec4(bm, max(bd, 0.0), 1.0));
     const uint i = uint(o.y) * RW + uint(o.x);
     keys.k[i] = 0u;
@@ -575,7 +673,7 @@ void main()
     if (tags.tag[slot_of(pc.seq)] == (pc.seq | STALE) || tags.tag[slot_of(pc.seq - 1u)] == ((pc.seq - 1u) | STALE) ||
         tags.tag[slot_of(pc.seq)] == (pc.seq | CUT))
     {
-        imageStore(outImg, p, pc.t < 0.5 ? texelFetch(frameA, p, 0) : texelFetch(frameB, p, 0));
+        imageStore(outImg, p, pc.t < 0.5 && !head_on() ? texelFetch(frameA, p, 0) : texelFetch(frameB, p, 0));
         return;
     }
     if (tags.tag[slot_of(pc.seq)] != pc.seq)
@@ -590,7 +688,7 @@ void main()
     const vec2 m = v.xy * S;
     const bool hole = keys.k[pc.half_ * RN + uint(r.y) * RW + uint(r.x)] == 0u;
     const vec2 c = vec2(p) + 0.5;
-    const vec2 qA = c + pc.t * m;
+    const vec2 qA = head_on() ? head_map(pc.q_ab, c + pc.t * m, vec2(osz)) : c + pc.t * m; // where frame A holds it
     const vec2 qB = c - (1.0 - pc.t) * m;
     const vec4 cA = bilinear(frameA, qA, fsz);
     const vec4 cB = bilinear(frameB, qB, fsz);
@@ -751,7 +849,8 @@ void main()
         else if ((compass && compass_up) || ((pc.hud_mask & 4u) != 0u && in_up_box(p, money_up, bars_up, popup_up, phone_up, notif_up)))
         {
             const vec4 n0 = pc.t < 0.5 ? a0 : b0;
-            const vec4 other = pc.t < 0.5 ? bilinear(frameB, c - m, fsz) : bilinear(frameA, c + m, fsz);
+            const vec4 other = pc.t < 0.5 ? bilinear(frameB, c - m, fsz)
+                                          : bilinear(frameA, head_on() ? head_map(pc.q_ab, c + m, vec2(osz)) : c + m, fsz);
             const vec3 en = abs(n0.rgb - other.rgb), dwr = abs(cA.rgb - cB.rgb);
             bool hudpx = du < 3.0 || max(en.r, max(en.g, en.b)) > 40.0 || max(dwr.r, max(dwr.g, dwr.b)) > 40.0;
             for (int k = 0; k < 4 && !hudpx; k++)
@@ -775,7 +874,8 @@ void main()
         else if (map_up && on_minimap(c, 34.0))
         {
             const vec4 n0 = pc.t < 0.5 ? a0 : b0;
-            const vec4 other = pc.t < 0.5 ? bilinear(frameB, c - m, fsz) : bilinear(frameA, c + m, fsz);
+            const vec4 other = pc.t < 0.5 ? bilinear(frameB, c - m, fsz)
+                                          : bilinear(frameA, head_on() ? head_map(pc.q_ab, c + m, vec2(osz)) : c + m, fsz);
             const vec3 en = abs(n0.rgb - other.rgb), dwr = abs(cA.rgb - cB.rgb);
             if (max(en.r, max(en.g, en.b)) > 40.0 || max(dwr.r, max(dwr.g, dwr.b)) > 40.0)
                 o = n0;
