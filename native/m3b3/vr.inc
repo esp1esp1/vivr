@@ -1850,6 +1850,10 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
         vr_pair_phase(cmd, pc, 2u | (tag << 16), eye_gx, eye_gy, BLK_CLEAR);
     vr_pair_phase(cmd, pc, 0u | (tag << 16), (pc.rw + 7u) / 8u, (pc.rh + 7u) / 8u, BLK_MARK);
     vr_pair_phase(cmd, pc, 1u | (tag << 16), eye_gx, eye_gy, BLK_PAIR); /* the eye images; the bands are black already */
+    /* the periphery's 2x2 blocks, a thread each, when the say header's fovea word is on (vrstereo.comp main). Always
+     * dispatched: the word and g_vr_foveate_deg change apart, and without it phase 1 would leave those blocks unwritten.
+     * Off: a quarter grid of threads that end at once */
+    vr_pair_phase(cmd, pc, 3u | (tag << 16), (g_vr_eye_w + 7u) / 8u, ((g_vr_eye_h + 1u) / 2u + 7u) / 8u, BLK_PAIR);
     if (tag > VR_LAND_TAGS - VR_LAND_CLEAR_RUN)
         vr_pair_phase(cmd, pc, 2u | (tag << 16), eye_gx, eye_gy, BLK_CLEAR);
     return frame;

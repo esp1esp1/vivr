@@ -152,7 +152,7 @@ vec4 gaze_at(vec3 ray)
 }
 // foveation (vr.inc vr_gaze_poll; the say header's word 7: x, y tangents, 12 bits each, t x 512 + 2048; bits 24-31
 // the radius in degrees, 0 = off): 1 within that many degrees of where the eyes look, 0 past 4 more. Out there the
-// frame is read bilinear and not sharpened, the expensive part of this pass; the depth warp stays everywhere
+// frame is read bilinear and not sharpened, and the warp runs for one pixel of each 2x2 block (main, phase 3)
 float fovea(vec3 ray)
 {
     const uint w = say.h[7];
@@ -334,6 +334,37 @@ void splat()
     }
 }
 
+// foveated: does 2x2 block o0 (even x, y) need each of its pixels worked out - within the fovea or its blend, across
+// the two eyes, or anywhere while the menu panel or a banner shows (their text; flags 64 - a second copy of overlay_at
+// here would grow the shader the game's heap compiles)? Phase 1 does those blocks a pixel a thread, phase 3 the rest
+// one pixel for four; both ask this, so between them every block is drawn once
+bool block_full(uvec2 o0)
+{
+    if (o0.x + 1u == ew() || (pc.flags & 64u) != 0u)
+        return true;
+    const int e = o0.x < ew() ? 0 : 1;
+    const uint ox = o0.x - uint(e) * ew();
+    const float left_t = e == 0 ? pc.out_l : pc.in_r, right_t = e == 0 ? pc.in_l : pc.out_r;
+    const float ws = float((pc.flags >> 16u) & 0xffu) * 0.01;
+    const vec2 w0 = vec2((float(ox) + 0.5) / float(ew()), (float(o0.y) + 0.5) / float(eh()));
+    const vec2 wu = ws > 0.0 ? vec2(warp_u(w0.x, left_t, right_t, ws), warp_u(w0.y, pc.top, pc.bottom, ws)) : w0;
+    const vec3 ray = vec3(-left_t + wu.x * (left_t + right_t), pc.top - wu.y * (pc.top + pc.bottom), -1.0);
+    return fovea(ray) > 0.0;
+}
+
+// eye pixel o's word (x: both eyes side by side, without the bands: the left eye's pixel x is at x + GUARD in the
+// texture, the right eye's at x + 2 GUARD); a block (phase 3): its four pixels
+void put(uvec2 o, bool blk, uint w)
+{
+    const uint base = pc.slot * tw_tex() * eh();
+    for (uint j = 0u; j < (blk ? 4u : 1u); j++)
+    {
+        const uvec2 p = o + uvec2(j & 1u, j >> 1u);
+        if (p.x < 2u * ew() && p.y < eh())
+            eye.w[base + p.y * tw_tex() + (p.x < ew() ? 1u : 2u) * gw() + p.x] = w;
+    }
+}
+
 void main()
 {
     const uint phase = pc.phase & 3u;
@@ -342,22 +373,31 @@ void main()
         splat();
         return;
     }
-    const uvec2 o = gl_GlobalInvocationID.xy;
+    const uvec2 g = gl_GlobalInvocationID.xy;
     if (phase == 2u)
     { // the marks start from nothing (vr.inc: before the tags wrap, and at the start)
-        if (o.x < 2u * ew() && o.y < eh())
-            land.v[o.y * 2u * ew() + o.x] = 0u;
+        if (g.x < 2u * ew() && g.y < eh())
+            land.v[g.y * 2u * ew() + g.x] = 0u;
         return;
     }
-    // the eye images, without the bands: the left eye's pixel x is at x + GUARD in the texture, the right eye's at
-    // x + 2 GUARD. Hmd2 samples an eye's rectangle with the whole texture's bounds: past the image's edge it reads on
-    // into the neighbour's half (console 2026-12-01: the other eye's picture "on the side"), so the bands are black
+    // the eye images, without the bands: Hmd2 samples an eye's rectangle with the whole texture's bounds - past the
+    // image's edge it reads on into the neighbour's half (console 2026-12-01: the other eye's picture "on the side"), so
+    // the bands are black. Phase 1: a thread a pixel; foveated (vr.inc dispatches phase 3 too), only the blocks that
+    // need each pixel - phase 3, a thread a 2x2 block over a quarter grid, works out its first pixel for all four. The
+    // warp below is this pass's cost: it ran for every pixel when only the filtering was cheaper out there (console
+    // 2026-12-09: 3.0 ms a block with foveation off, at 15 and at 20 degrees alike). One copy of it, no loop around it:
+    // called from four places, or once in a loop over the block, the game's heap ran out compiling this shader
+    // (console 2026-12-09, twice: radv_shader_spirv_to_nir, nir_opt_copy_prop_vars)
+    const bool blk = phase == 3u, fov = (say.h[7] >> 24u) != 0u;
+    if (blk && !fov)
+        return;
+    const uvec2 o = blk ? g * 2u : g;
     if (o.x >= 2u * ew() || o.y >= eh())
         return;
+    if (fov && block_full(o & ~uvec2(1u)) == blk)
+        return; // the other phase's block
     const int e = o.x < ew() ? 0 : 1;
     const uint ox = o.x - uint(e) * ew();
-    const uint word = o.y * tw_tex() + uint(e + 1) * gw() + o.x;
-    const uint SLOT_WORDS = tw_tex() * eh();
     const float e2s = float(SRC_W) / float(ew());  // eye col -> source x
     const float s2e = float(ew()) / float(SRC_W);  // source x -> eye col
     const float sy2e = float(eh()) / float(SRC_H); // source row -> eye row (land)
@@ -378,7 +418,7 @@ void main()
     const vec2 t = vec2(wr.x, -wr.y) / max(-wr.z, 1e-6); // the window's tangents, y down
     if (wr.z > -1e-4 || abs(t.x) >= pc.tw || abs(t.y) >= th)
     {
-        eye.w[pc.slot * SLOT_WORDS + word] = ov.a > 0.0 ? eye_px(vec4(ov.rgb, 1.0)) : black_px(); // beside, behind
+        put(o, blk, ov.a > 0.0 ? eye_px(vec4(ov.rgb, 1.0)) : black_px()); // beside, behind
         return;
     }
     // the window's edges fade to black over the last (flags bits 24-31) tenths of a degree: an edge is where GTA's
@@ -466,7 +506,7 @@ void main()
     }
     if (mm < 0.0 || mm >= float(ew()))
     {
-        eye.w[pc.slot * SLOT_WORDS + word] = ov.a > 0.0 ? eye_px(vec4(ov.rgb, 1.0)) : black_px(); // the frame's edge
+        put(o, blk, ov.a > 0.0 ? eye_px(vec4(ov.rgb, 1.0)) : black_px()); // the frame's edge
         return;
     }
     const vec2 q = vec2(mm * e2s, y);
@@ -533,5 +573,5 @@ void main()
         c.rgb = pow(max(c.rgb, vec3(0.0)), vec3(1.0 / (1.0 + float(lift) * 0.01)));
     c.rgb *= edge;
     c.rgb = c.rgb * (1.0 - ov.a) + ov.rgb;
-    eye.w[pc.slot * SLOT_WORDS + word] = eye_px(c);
+    put(o, blk, eye_px(c));
 }
