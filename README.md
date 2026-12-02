@@ -113,7 +113,9 @@ when frame generation loads.
   most likely ran at three-quarters speed with it on.
 - **Stick turns.** Turning with the right stick smears more than turning your head.
 - **HUD.** Only the minimap and compass are held flat. The rest of the HUD takes the depth of the scene behind it.
-- **Pause menu.** The game's own pause menu does not show in the headset yet.
+- **Pause menu.** While GTA is paused the picture goes flat (no depth) and smaller (`ps5-fg-vr-menu-scale`), so the
+  menu reads. The pause is seen only while GTA renders no new 3D frame; tabs that keep the world or map rendering stay
+  in depth at full size.
 
 ## Uninstall
 
