@@ -3,7 +3,7 @@
 PS VR2 output for [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg): the game (PPSA38500, version 01.002.001) in
 the headset, in stereo 3D, at 90 Hz, on a jailbroken PS5 Pro.
 
-This repository is ps5-mvfg v0.7 plus a series of VR commits. Frame generation, the in-game menu, the patches and
+This repository is ps5-mvfg v0.8 plus a series of VR commits. Frame generation, the in-game menu, the patches and
 everything else on a TV work as upstream describes ([upstream README](https://github.com/Swordpdf/ps5-mvfg#readme)).
 The VR part is experimental and has been tested on one console. Expect rough edges. While the headset is on, the VR
 generator runs in place of upstream's FSR3 and LSFG generators (the eye images need its depth).
