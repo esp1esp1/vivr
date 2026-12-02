@@ -2265,6 +2265,15 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         startup_stamp("generators' pipelines");
 #if G6_VR
         vr_stereo_init(device, allocator); /* step 2's eye pairs (vr.inc), from mvfg's images */
+        {
+            size_t a_size = 0, a_used = 0, a_live = 0, a_peak = 0;
+            unsigned long long a_allocs = 0, a_full = 0;
+            lsfg_heap_arena_stats(&a_size, &a_used, &a_live, &a_peak, &a_allocs, &a_full);
+            flog("/data/ps5-worker.txt",
+                 "heap: arena after the eye pass's pipeline: %llu blocks in all, %zu KiB at the most, %zu KiB still "
+                 "held, %llu requests it had no room for\n",
+                 a_allocs, a_peak >> 10, a_live >> 10, a_full);
+        }
         vr_start(); /* the PSVR2 output (vr.inc), idle until /data/ps5-fg-vr */
 #endif
         startup_stamp("VR set up (eye buffers, output thread)");
