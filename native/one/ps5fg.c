@@ -591,16 +591,12 @@ static void install_cam_hook(pid_t pid, uintptr_t base) {
     memcpy(code + 12, &r_jmp, 4);
     memcpy(code + 24, &r_back, 4);
     memcpy(jump + 1, &r_site, 4);
-    const int32_t a_set = (int32_t)((int64_t)(base + VR_AIM_SETTER) - (int64_t)(aim + 6u));
     const int32_t a_cmp = (int32_t)((int64_t)aim_slot - (int64_t)(aim + 15u));
     const int32_t a_jmp = (int32_t)((int64_t)aim_slot - (int64_t)(aim + 23u));
-    memcpy(code + VR_AIM_STUB_OFF + 2, &a_set, 4);
     memcpy(code + VR_AIM_STUB_OFF + 10, &a_cmp, 4);
     memcpy(code + VR_AIM_STUB_OFF + 19, &a_jmp, 4);
-    uint8_t aim_orig[VR_AIM_SITE_LEN] = {0xe8, 0, 0, 0, 0}, aim_call[VR_AIM_SITE_LEN] = {0xe8, 0, 0, 0, 0};
-    const int32_t r_orig = (int32_t)((int64_t)(base + VR_AIM_SETTER) - (int64_t)(aim_site + 5u));
+    uint8_t aim_call[VR_AIM_SITE_LEN] = {0xe8, 0, 0, 0, 0};
     const int32_t r_aim = (int32_t)((int64_t)aim - (int64_t)(aim_site + 5u));
-    memcpy(aim_orig + 1, &r_orig, 4);
     memcpy(aim_call + 1, &r_aim, 4);
     uint8_t now_site[VR_CAM_SITE_LEN], now_aim[VR_AIM_SITE_LEN];
     uint64_t now_slot = 0, now_aim_slot = 0;
@@ -614,12 +610,29 @@ static void install_cam_hook(pid_t pid, uintptr_t base) {
             now_site[0], now_site[1], now_site[2], (unsigned long)now_slot);
         return;
     }
-    const int aim_ok = rd(pid, aim_site, now_aim, sizeof(now_aim)) == 0 && rd(pid, aim_slot, &now_aim_slot, 8) == 0 &&
-                       memcmp(now_aim, aim_orig, sizeof(aim_orig)) == 0 && now_aim_slot == 0;
+    /* the site's call as it is now: the setter, or a patch that took the call over (the PS Patch System's "First
+     * person" points it into the code area, console 2026-12-08) - the stub calls whatever it calls, then turns */
+    int aim_ok = rd(pid, aim_site, now_aim, sizeof(now_aim)) == 0 && rd(pid, aim_slot, &now_aim_slot, 8) == 0 &&
+                 now_aim[0] == 0xe8 && now_aim_slot == 0;
+    uintptr_t aim_target = 0;
+    if (aim_ok) {
+        int32_t r_now;
+        memcpy(&r_now, now_aim + 1, 4);
+        aim_target = (uintptr_t)((int64_t)(aim_site + 5u) + r_now);
+        aim_ok = aim_target >= base && aim_target < base + CL_HI && aim_target != aim;
+    }
     if (!aim_ok)
-        out("head tracking: the aim site (%02x %02x %02x ..) or slot (%#lx) is not as expected (another patch "
-            "there?): aim stays the game's\n",
+        out("head tracking: the aim site (%02x %02x %02x ..) or slot (%#lx) is not as expected: aim stays the "
+            "game's\n",
             now_aim[0], now_aim[1], now_aim[2], (unsigned long)now_aim_slot);
+    else {
+        const int32_t a_set = (int32_t)((int64_t)aim_target - (int64_t)(aim + 6u));
+        memcpy(code + VR_AIM_STUB_OFF + 2, &a_set, 4);
+        if (aim_target != base + VR_AIM_SETTER)
+            out("head tracking: the aim site's call goes to %#lx, not the setter %#x (a patch took it over): the aim "
+                "stub calls that\n",
+                (unsigned long)(aim_target - base), VR_AIM_SETTER);
+    }
     if (wr(pid, stub, code, sizeof(code)) != 0) {
         out("head tracking: could not write the camera stub: not installed\n");
         return;
