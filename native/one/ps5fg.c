@@ -223,15 +223,26 @@ static int wr(pid_t pid, uintptr_t addr, const void *src, size_t n) {
 }
 /* 8-byte values the game reads (GOT / vtable slots, code immediates): written with the game stopped, as m2inj's
  * set_got. Returns 0 when every write went in. If rollback is non-NULL and a later write fails, any earlier writes are
- * restored inside the same stop. */
-static int set_ptrs(pid_t pid, size_t n, const uintptr_t *at, const uint64_t *value, const uint64_t *rollback) {
+ * restored inside the same stop. If expect is non-NULL, every site is re-read inside the stop first and nothing is
+ * written unless each still holds expect[k] (the game may have changed one between the caller's read and the stop). */
+static int set_ptrs(pid_t pid, size_t n, const uintptr_t *at, const uint64_t *value, const uint64_t *rollback,
+                    const uint64_t *expect) {
     const int stopped = (kill(pid, SIGSTOP) == 0);
     if (stopped)
         for (int i = 0; i < 50 && proc_stopped(pid) != 1; i++)
             sleep_ms(2);
-    int r = 0;
+    int r = 0, stale = 0;
+    for (size_t k = 0; expect && k < n && !stale; k++) {
+        uint64_t now = 0;
+        if (rd(pid, at[k], &now, 8) != 0 || now != expect[k]) {
+            out("  %#lx holds %#lx under the stop (read %#lx before it): nothing written\n", (unsigned long)at[k],
+                (unsigned long)now, (unsigned long)expect[k]);
+            stale = 1;
+            r = -1;
+        }
+    }
     size_t done = 0;
-    for (size_t k = 0; k < n; k++) {
+    for (size_t k = 0; k < n && !stale; k++) {
         if (wr(pid, at[k], &value[k], 8) != 0) {
             r = -1;
             if (rollback) {
@@ -397,7 +408,7 @@ static int wait_for_world(pid_t pid, uintptr_t base) {
         out("neither fallback nor PSSR apply slot matched expected original: stopping\n");
         return 0;
     }
-    if (set_ptrs(pid, nh, h_at, h_val, r_val) != 0) {
+    if (set_ptrs(pid, nh, h_at, h_val, r_val, NULL) != 0) {
         out("could not point upscaler apply slot(s) at counting stub(s): stopping\n");
         return 0;
     }
@@ -427,7 +438,7 @@ static int wait_for_world(pid_t pid, uintptr_t base) {
             out("...still waiting for the world (%d s, upscaler calls so far %lu)\n", (i + 1) * WORLD_SAMPLE_MS / 1000,
                 (unsigned long)calls);
     }
-    if (set_ptrs(pid, nh, h_at, r_val, NULL) != 0) {
+    if (set_ptrs(pid, nh, h_at, r_val, NULL, NULL) != 0) {
         out("WARNING: could not put upscaler apply slot(s) back: not loading (mvview would refuse it)\n");
         return 0;
     }

@@ -153,7 +153,8 @@ int one_verify_game(int pid, uintptr_t base, int native) {
         }
     if (n == 0)
         return 1;
-    int done = set_ptrs((pid_t)pid, n, at, val, old) == 0;
+    /* all or none, each site re-read under the stop: the game may set its cached PSSR answer after the read above */
+    int done = set_ptrs((pid_t)pid, n, at, val, old, old) == 0;
     for (size_t k = 0; k < n && done; k++) {
         uint64_t now = 0;
         done = rd((pid_t)pid, at[k], &now, 8) == 0 && now == val[k];
