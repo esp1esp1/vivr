@@ -37,6 +37,18 @@ the game's own field of view; console-verified. Next: step 3, the game camera fo
     pass 7 + 2 resolves 2.3–3.0, **3 eye pairs 4.0–4.6**; the same in busy and quiet views (the load that varies is
     GTA's). Next: about 2 ms back without a visible change first (phase 2's clear of the marks writes 65 MB a pair),
     then the eye scale or the sharpening (read live) if still needed.
+  - **Console 2026-12-06 (5f5e8d4):**
+    - Tagged marks: the clears went to 0.00 ms; marks 0.6 + warp 3.0–3.4 a block.
+    - Smooth or not is bistable. Locked (the game exactly 30 fps): 2 generated + the real frame a block, 90/90
+      flips, 0 catch-ups. Unlocked (29–31 fps, the GPU a frame behind: GPU wait ~29 ms a block): 25–45 flips.
+      The busy view flips between the two with where the player looks; the shed second round (`shed` in the
+      counters) saves 1.55 ms while unlocked but did not bring the lock back on its own.
+    - The "GPU wait" is not a separate latency: the block runs after the game's next frame in both trees; the
+      wait grows to a frame when the GPU is full.
+    - Sharpening off and bilinear each save ~0.5 ms and look clearly softer; eye scale 1.35 looks clearly softer.
+    - The resolves swing 0.3–3.0 ms a block with the view, so 30 s A/B segments of #92's outline test and HUD
+      rules (`/data/ps5-fg-nohudmask`) could not separate their cost from the view's: no trim kept.
+    - The `stages:` lines reach the log in batches: cut segments by time in the line, not by the log's size.
   - **Stick pitch with the head turned rolls the view:** the head's rotation is applied inside the game camera's
     frame (`vr_cam_entry`, unchanged from the old tree), so with the head 90° aside the stick pitches about the
     viewing axis. To do: apply the stick's pitch relative to the head's view.
