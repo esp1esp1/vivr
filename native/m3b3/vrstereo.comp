@@ -10,8 +10,7 @@
 // frame (pc.rot), lands on it or misses (black). Hmd2 then corrects only the head's motion until the display.
 // Parallel cameras: a point at depth z moves by d = k / z eye pixels between the eyes (k = the window's focal length
 // in eye pixels x the baseline; an eye pixel is half a 4K pixel), half each way, so infinity stays put.
-// Backward warp: an eye pixel e shows the frame pixel p with p = e + s * d(p) / 2 (s = -1 left, +1 right; plus the
-// head's sideways offset, head_x()): the nearest
+// Backward warp: an eye pixel e shows the frame pixel p with p = e + s * d(p) / 2 (s = -1 left, +1 right): the nearest
 // surface that lands there (below). The minimap / compass boxes, while up, stay at zero disparity.
 // Depth is reversed-Z (metres = near / d, 0 = sky) at render resolution: the generator's level 0 at time t (holes
 // filled from the background) for a generated frame, its dilated snapshot of the real frame for the real one.
@@ -60,7 +59,7 @@ layout(push_constant) uniform PC
     float rot[9]; // the head's frame to the window's, rows (x right, y up, -z ahead)
     float sharp;  // contrast-adaptive sharpening, 0 = off .. 1
     float white;  // HDR output: the nits shown as the headset's white
-    uint stab;    // bit 0: B's depth steadied over frames (mvfg.comp PASS 1) is in stabz; bits 16-31: head_x()'s
+    uint stab;    // bit 0: B's depth steadied over frames (mvfg.comp PASS 1) is in stabz
     float tg;     // this pair's content time (1 = the real frame)
     uint eye_geom; // packed: bits 0-9 eye_w/32, 10-19 eye_h/8, 20-29 guard/32 (tex_w = 2*eye_w + 3*guard)
 } pc;
@@ -301,14 +300,8 @@ vec3 hdr_to_sdr(vec3 e)
 
 // the window cell of eye e (window eye px x 4K row) in the marks
 uint land_index(int e, int col, int row) { return uint(row) * 2u * ew() + uint(e) * ew() + uint(col); }
-// the head's sideways offset from where GTA's camera is (vr.inc VR_6DOF_FLAG), in baselines (IPDs), + = right: signed,
-// 1/4096ths, in pc.stab's top half (the push constants are at the 128 bytes the driver allows). Each eye's
-// pixel e shows the frame pixel p = e + (s / 2 + head_x()) d(p): a head moved right sees near things move left
-float head_x() { return float(int(pc.stab) >> 16) * (1.0 / 4096.0); }
-
 // phase 0: the depth texel (r.x, r.y) covers 4K pixels [x0, x0 + sx) x [y0, y0 + sy): window eye px [x0 / 2, ...) and
-// rows [y0, ...); each eye sees it moved by -(s / 2 + head_x()) times its disparity: away from the nose, and against
-// the head's sideways offset
+// rows [y0, ...); each eye sees it moved by -s / 2 times its disparity: away from the nose
 void splat()
 {
     const ivec2 r = ivec2(gl_GlobalInvocationID.xy);
@@ -327,7 +320,7 @@ void splat()
     const float sy2e = float(eh()) / float(SRC_H); // source row -> eye row
     for (int e = 0; e < 2; e++)
     {
-        const float sh = -((e == 0 ? -0.5 : 0.5) + head_x()) * d;
+        const float sh = (e == 0 ? 0.5 : -0.5) * d;
         if (abs(sh) < 0.5)
             continue; // it lands within its own footprint
         // only over something farther: where the frame at its landing spot is as near, the warp's own steps find it
@@ -410,7 +403,7 @@ void main()
     const float s2e = float(ew()) / float(SRC_W);  // source x -> eye col
     const float sy2e = float(eh()) / float(SRC_H); // source row -> eye row (land)
     const float s = e == 0 ? -1.0 : 1.0;
-    const float fe = 0.5 * s + head_x(); // the frame pixel shown: p = e + fe d(p)
+    const float fe = 0.5 * s; // the frame pixel shown: p = e + fe d(p)
     // this eye pixel's ray in the head's frame: the image spans [-left, right] x [top, -bottom] in tangents, the left
     // eye's left edge its temple, the right eye's its nose. Lens matching stores pixel w at rectilinear position wu
     // (Hmd2 looks it up in the tables), and one stored pixel spans wfp rectilinear ones

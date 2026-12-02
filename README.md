@@ -68,7 +68,6 @@ when frame generation loads.
 | `ps5-fg-vr-move-head` | with aim mode 6 (GUN): present = on foot you run where you look; absent = you run where your body faces (the left stick is turned back by the head's yaw) | off | yes |
 | `ps5-fg-vr-pitch-hold` | with aim mode 6 (GUN): present = the game's own levelling of the view's pitch (while running) is taken back each frame, so the view stays where your head points. Its text is the share taken back, `0.1` .. `1` (empty = `1`). Also cancels weapon recoil's pitch kick | off | yes |
 | `ps5-fg-vr-6dof` | present = GTA's camera also moves with your head (lean, crouch, step), from where it was at the last recentre (L1+R1+Triangle), up to 50 cm. Its text scales the movement, `0.1` .. `3` (empty = `1`, true size). Needs `ps5-fg-vr-head-aim` (the camera moves where it is turned) | off | yes |
-| `ps5-fg-vr-6dof-eye` | experiment, with `ps5-fg-vr-6dof`: leaves GTA's camera and re-projects the eye images by depth instead, sideways only | off | yes |
 | `ps5-fg-vr-eye-scale` | eye image size, 1.0 .. 1.5 (higher is sharper and costs GPU time and memory; steps down to the largest that fits - 1.4 did not) | 1.25 | no |
 | `ps5-fg-vr-sharp` | sharpening, 0 .. 1 | 1.0 | yes |
 | `ps5-fg-vr-gamma` | headset brightness lift, 1 .. 2.5 | 1 | yes |

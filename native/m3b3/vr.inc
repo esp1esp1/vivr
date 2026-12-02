@@ -1325,15 +1325,12 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
  * turn's dead zone, the camera holds a position while the head stays within VR_6DOF_DEAD of it and is dragged at
  * that edge: GTA's TAA rebuilds detail only while its camera holds still, and a tracked head shakes by millimetres.
  * The held position is the render pose's, so Hmd2 corrects the rest.
- * The camera moves where the aim hook turns it, at the publisher (vr_6dof_publish): moved later, in the camera
- * function, NPCs' hair stayed with the view. VR_6DOF_EYE_FLAG instead leaves GTA's camera and has the eye pass move
- * the picture sideways (vrstereo.comp head_x: the same depth warp as the two eyes', the head's offset in baselines) */
+ * The camera moves where the aim hook turns it, at the publisher (vr_6dof_publish), and the published frame with its
+ * copies: moved only in the camera function, NPCs' hair stayed with the view (console 2026-12-10: on with it) */
 #define VR_6DOF_FLAG "/data/ps5-fg-vr-6dof"
-#define VR_6DOF_EYE_FLAG "/data/ps5-fg-vr-6dof-eye"
 #define VR_6DOF_MAX 0.5f
 #define VR_6DOF_DEAD 0.01f
 static volatile float g_vr_6dof = 0.0f;     /* the scale, 0 = off */
-static volatile bool g_vr_6dof_cam = true;  /* GTA's camera moves; VR_6DOF_EYE_FLAG: the eye pass's picture instead */
 static float g_vr_6dof_ref[3];             /* the head's position at the last recentre (the tracker's metres) */
 static float g_vr_6dof_hold[3];            /* the held position (the dead zone's centre), the render pose's */
 static bool g_vr_6dof_moved = false;       /* the camera's copies hold our offset (vr_cam_move_copies) */
@@ -1342,8 +1339,7 @@ static float g_vr_6dof_last[3];            /* the offset applied in the last fra
  * draws relative to the camera, and parts of the frame read their camera's position from them - with only the drawn
  * copy moved, NPCs' hair stayed with the view as the head moved (console 2026-12-09). A copy the game left as written
  * starts from its position before, so the offset never builds up; at = nullptr puts every one we moved back */
-/* the published frame itself (VR_AIM_FRAME), after the copies: hair still came off with those alone (console
- * 2026-12-09) */
+/* the published frame itself (VR_AIM_FRAME), after the copies: hair came off without it (console 2026-12-10) */
 static vr_aim_target g_vr_6dof_pub = {0u, 0u, 0, 0, {}, {}, 0, 0, 0, {}, {}};
 /* per log interval: publisher calls, publisher moves, published frame moved; camera calls whose drawn frame had the
  * publisher's move, and those it was added to (the drawn frame came from elsewhere, or the publisher did not run) */
@@ -1438,7 +1434,7 @@ static bool vr_6dof_hold(vr_pose *head)
 static void vr_6dof_publish(float *frame, vr_pose head)
 {
     g_vr_6dof_n[0]++;
-    if (!g_vr_6dof_cam || !vr_6dof_hold(&head))
+    if (!vr_6dof_hold(&head))
         return;
     float l[3];
     if (!vr_6dof_offset(head, l))
@@ -1465,13 +1461,6 @@ static void vr_cam_move(uint8_t *frame, vr_pose *head)
     if (!vr_6dof_offset(*head, l))
         return;
     memcpy(g_vr_6dof_last, l, sizeof(l));
-    if (!g_vr_6dof_cam)
-    { /* the eye pass moves the picture (vr_record_begin) */
-        if (g_vr_6dof_moved)
-            vr_cam_move_copies(nullptr, nullptr);
-        g_vr_6dof_moved = false;
-        return;
-    }
     float *const f = (float *)frame;
     if (g_vr_aim_on)
     { /* moved at the publisher (vr_6dof_publish): the drawn frame is its copy if it is nearer the moved position than
@@ -1985,15 +1974,6 @@ static bool vr_record_begin(uint64_t seq)
     pc.sharp = g_vr_sharp;
     pc.white = g_vr_white;
     pc.stab = g_fg_stab_seq == seq ? 1u : 0u;
-    if (ipd > 0.0f && !g_vr_6dof_cam)
-    { /* VR_6DOF_FLAG: the head's sideways offset from where the frame was drawn, in baselines (vrstereo.comp head_x) */
-        float l[3];
-        if (vr_6dof_offset(head, l))
-        {
-            const float q = fmaxf(-32767.0f, fminf(32767.0f, roundf(l[0] / (ipd * 0.001f) * 4096.0f)));
-            pc.stab |= (uint32_t)(int32_t)q << 16;
-        }
-    }
     pc.eye_geom = (g_vr_eye_w / 32u) | ((g_vr_eye_h / 8u) << 10) | ((g_vr_guard / 32u) << 20);
     if (head_cam)
     { /* the window is the view drawn: no turn */
@@ -2883,9 +2863,9 @@ static void vr_timing_log(void)
     }
     if (g_vr_6dof > 0.0f) /* VR_6DOF_FLAG: the head's offset in the last camera call (read across threads: a sample) */
     {
-        flog(VR_LOG, "6dof (x%.2f, %s): the head %.1f cm right, %.1f cm up, %.1f cm back of the recentre point | "
+        flog(VR_LOG, "6dof (x%.2f): the head %.1f cm right, %.1f cm up, %.1f cm back of the recentre point | "
              "publisher calls %u, moves %u (published frame %u) | camera: drawn frame had the move %u, moved here %u\n",
-             g_vr_6dof, g_vr_6dof_cam ? "GTA's camera moves" : "the eye pass moves the picture sideways",
+             g_vr_6dof,
              g_vr_6dof_last[0] * 100.0f, g_vr_6dof_last[1] * 100.0f, g_vr_6dof_last[2] * 100.0f, g_vr_6dof_n[0],
              g_vr_6dof_n[1], g_vr_6dof_n[2], g_vr_6dof_n[3], g_vr_6dof_n[4]);
         for (int i = 0; i < 5; i++)
@@ -3741,7 +3721,6 @@ static bool vr_poll_flag(void)
     g_vr_move_head = sw_on(VR_MOVE_HEAD_FLAG);
     g_vr_pitch_hold = sw_on(VR_PITCH_HOLD_FLAG) ? vr_read_number(VR_PITCH_HOLD_FLAG, 1.0f, 0.1f, 1.0f) : 0.0f;
     g_vr_6dof = sw_on(VR_6DOF_FLAG) ? vr_read_number(VR_6DOF_FLAG, 1.0f, 0.1f, 3.0f) : 0.0f;
-    g_vr_6dof_cam = !sw_on(VR_6DOF_EYE_FLAG);
     *(volatile uint32_t *)(uintptr_t)(GAME_BASE + VR_VA_FOV_ZOOM) = g_vr_aim_zoom ? 1u : 0u; /* the FOV patch reads it */
     g_vr_aim_mode = (int)(vr_read_number(VR_HEAD_AIM_FLAG, 2.0f, 1.0f, (float)VR_AIM_MODE_MAX) + 0.5f);
     const uint32_t ph = (uint32_t)vr_read_number(VR_PHASE_FLAG, (float)VR_BEGIN_PHASE_US, 0.0f, 11000.0f);
