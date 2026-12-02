@@ -1012,6 +1012,7 @@ static uint32_t g_vr_cam_seq = 0;
 static volatile bool g_vr_head_on = false;       /* VR_HEAD_FLAG exists and the hook is in (vr_head_arm) */
 static volatile bool g_vr_head_recenter = false; /* the next frame's facing becomes straight ahead */
 static float g_vr_head_ref_yaw = 0.0f;
+static bool g_vr_pos_reref = true; /* a recentre: vr_cam_move takes the head's position then as its origin */
 static uint64_t g_vr_cam_calls = 0, g_vr_cam_found = 0, g_vr_cam_missing = 0;
 static uint64_t g_vr_cam_lag[4] = {}; /* camera calls from the tagged one to the newest at the block's flip: 0 1 2 3+ */
 static volatile int32_t g_vr_head_lag = 0; /* VR_HEAD_LAG_FLAG: camera calls before the tag's, negative after */
@@ -1043,6 +1044,7 @@ static float vr_cam_turn(float *row, vr_pose *head_out)
         { /* the facing (-Z turned by q) about +Y */
             g_vr_head_ref_yaw = atan2f(2.0f * (q[0] * q[2] + q[3] * q[1]), 1.0f - 2.0f * (q[0] * q[0] + q[1] * q[1]));
             g_vr_head_recenter = false;
+            g_vr_pos_reref = true;
             s_hold_ok = false;
         }
         /* the dead zone: GTA's TAA upscaler rebuilds 4K detail over frames only while its camera holds still, and a
@@ -1276,6 +1278,7 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
     {
         g_vr_head_ref_yaw = yaw_abs;
         g_vr_head_recenter = false;
+        g_vr_pos_reref = true;
         s_seeded = false;
     }
     float yaw = yaw_abs - g_vr_head_ref_yaw;
@@ -1305,6 +1308,57 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
     const uint32_t n = __atomic_load_n(&g_vr_aim_seq, __ATOMIC_RELAXED) + 1u;
     g_vr_aim_ring[n & 1u] = r;
     __atomic_store_n(&g_vr_aim_seq, n, __ATOMIC_RELEASE);
+}
+
+/* VR_6DOF_FLAG: the drawn camera moves with the head - its position since the last recentre (the tracker's metres,
+ * x right, y up, z back) turned into the head's own axes, which the drawn frame's rows are (right, forward, up), and
+ * added to the frame's position (+0x30; GTA's units are metres) times the flag's scale, at most VR_6DOF_MAX. Like the
+ * turn's dead zone, the camera holds a position while the head stays within VR_6DOF_DEAD of it and is dragged at
+ * that edge: GTA's TAA rebuilds detail only while its camera holds still, and a tracked head shakes by millimetres.
+ * The held position is the render pose's, so Hmd2 corrects the rest. Only the drawn copy moves: aiming and movement
+ * read the camera system's frame */
+#define VR_6DOF_FLAG "/data/ps5-fg-vr-6dof"
+#define VR_6DOF_MAX 0.5f
+#define VR_6DOF_DEAD 0.01f
+static volatile float g_vr_6dof = 0.0f; /* the scale, 0 = off */
+static float g_vr_6dof_last[3];        /* the offset applied in the last frame (metres, the head's axes), for the log */
+static void vr_cam_move(uint8_t *frame, vr_pose *head)
+{
+    static float s_ref[3], s_hold[3];
+    const float k = g_vr_6dof;
+    if (k <= 0.0f || (head->pos[0] == 0.0f && head->pos[1] == 0.0f && head->pos[2] == 0.0f)) /* off, or no pose */
+    {
+        g_vr_pos_reref = true;
+        return;
+    }
+    if (g_vr_pos_reref)
+    {
+        memcpy(s_ref, head->pos, sizeof(s_ref));
+        memcpy(s_hold, head->pos, sizeof(s_hold));
+        g_vr_pos_reref = false;
+    }
+    float d[3], n = 0.0f;
+    for (int i = 0; i < 3; i++)
+        d[i] = head->pos[i] - s_hold[i], n += d[i] * d[i];
+    n = sqrtf(n);
+    if (n > VR_6DOF_DEAD)
+        for (int i = 0; i < 3; i++)
+            s_hold[i] += d[i] * (1.0f - VR_6DOF_DEAD / n);
+    memcpy(head->pos, s_hold, sizeof(s_hold));
+    float m[9], t[3], l[3];
+    vr_quat_matrix(head->quat, m);
+    for (int i = 0; i < 3; i++)
+        t[i] = (s_hold[i] - s_ref[i]) * k;
+    for (int c = 0; c < 3; c++) /* the head's axes: R^T t */
+        l[c] = m[0 * 3 + c] * t[0] + m[1 * 3 + c] * t[1] + m[2 * 3 + c] * t[2];
+    const float len = sqrtf(l[0] * l[0] + l[1] * l[1] + l[2] * l[2]);
+    if (len > VR_6DOF_MAX)
+        for (int i = 0; i < 3; i++)
+            l[i] *= VR_6DOF_MAX / len;
+    memcpy(g_vr_6dof_last, l, sizeof(l));
+    float *const f = (float *)frame;
+    for (int c = 0; c < 3; c++) /* right x, forward -z, up y */
+        f[12 + c] += l[0] * f[0 + c] - l[2] * f[4 + c] + l[1] * f[8 + c];
 }
 
 /* GTA's thread, in its camera function: frame = its stack copy of the camera frame. Turned here, or (step 3b) read
@@ -1355,6 +1409,7 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
     }
     else
         pitch = vr_cam_turn((float *)frame, &head);
+    vr_cam_move(frame, &head);
     /* the tag (rbp - 0xe2c: the near plane) and the pose it stands for */
     const uint32_t cseq = __atomic_add_fetch(&g_vr_cam_seq, 1u, __ATOMIC_RELAXED);
     const uint32_t tag = cseq & (VR_CAM_TAGS - 1u);
@@ -2674,6 +2729,9 @@ static void vr_timing_log(void)
         s_fl = fl;
         s_sum = sum;
     }
+    if (g_vr_6dof > 0.0f) /* VR_6DOF_FLAG: the drawn camera's offset in the last frame (read across threads: a sample) */
+        flog(VR_LOG, "6dof (x%.2f): the camera %.1f cm right, %.1f cm up, %.1f cm back of the game's\n", g_vr_6dof,
+             g_vr_6dof_last[0] * 100.0f, g_vr_6dof_last[1] * 100.0f, g_vr_6dof_last[2] * 100.0f);
     flog(VR_LOG, "hmd2 catch-ups %llu: a block of ours on the GPU 0-4 ms before %llu, 4-8 %llu, 8-12 %llu | all frames "
          "%llu: %llu, %llu, %llu\n", (unsigned long long)g_vr_cu[0][0], (unsigned long long)g_vr_cu[0][1],
          (unsigned long long)g_vr_cu[0][2], (unsigned long long)g_vr_cu[0][3], (unsigned long long)g_vr_cu[1][0],
@@ -3523,6 +3581,7 @@ static bool vr_poll_flag(void)
     g_vr_aim_zoom = sw_on(VR_AIM_ZOOM_FLAG);
     g_vr_move_head = sw_on(VR_MOVE_HEAD_FLAG);
     g_vr_pitch_hold = sw_on(VR_PITCH_HOLD_FLAG) ? vr_read_number(VR_PITCH_HOLD_FLAG, 1.0f, 0.1f, 1.0f) : 0.0f;
+    g_vr_6dof = sw_on(VR_6DOF_FLAG) ? vr_read_number(VR_6DOF_FLAG, 1.0f, 0.1f, 3.0f) : 0.0f;
     *(volatile uint32_t *)(uintptr_t)(GAME_BASE + VR_VA_FOV_ZOOM) = g_vr_aim_zoom ? 1u : 0u; /* the FOV patch reads it */
     g_vr_aim_mode = (int)(vr_read_number(VR_HEAD_AIM_FLAG, 2.0f, 1.0f, (float)VR_AIM_MODE_MAX) + 0.5f);
     const uint32_t ph = (uint32_t)vr_read_number(VR_PHASE_FLAG, (float)VR_BEGIN_PHASE_US, 0.0f, 11000.0f);
