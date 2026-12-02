@@ -123,14 +123,17 @@ static volatile bool g_vr_move_head = false;
 /* exists: in look mode, the game's own levelling of the camera's pitch is taken back each frame (console 2026-12-09:
  * running, the view "tries to move my vision back to center" with the look input held active). The camera hook
  * measures it - the frame's pitch less the frame before's and the pitch the look input sent (stick + head) - and the
- * look hook adds it back the next frame; only small pulls (< 3 degrees a frame) away from the pitch's limits, so cuts
- * and aim snaps pass. Live */
+ * look hook adds it back the next frame; only pulls under 15 degrees a frame away from the pitch's limits, so cuts
+ * and aim snaps pass. Its text: the share taken back, 0.1 .. 1 (empty 1). Live */
 #define VR_PITCH_HOLD_FLAG "/data/ps5-fg-vr-pitch-hold"
-static volatile bool g_vr_pitch_hold = false;
-static float g_vr_ph_corr = 0.0f, g_vr_ph_sent = 0.0f, g_vr_ph_prev = 0.0f; /* the game's thread only */
+static volatile float g_vr_pitch_hold = 0.0f; /* the share taken back, 0 = off */
+static float g_vr_ph_corr = 0.0f, g_vr_ph_sent = 0.0f, g_vr_ph_prev = 0.0f, g_vr_ph_last_e = 0.0f; /* game thread */
+static volatile float g_vr_ph_skip_max = 0.0f; /* the largest pull let through (radians), since the last log line */
 static uint32_t g_vr_ph_sent_time = 0, g_vr_ph_prev_time = 0;
 static bool g_vr_ph_have_prev = false;
-static uint64_t g_vr_ph_frames = 0, g_vr_ph_fixes = 0;
+/* pulls taken back; of them toward level (the game's levelling) and the other way from the frame before's (a
+ * correction fighting itself) */
+static uint64_t g_vr_ph_frames = 0, g_vr_ph_fixes = 0, g_vr_ph_level = 0, g_vr_ph_flips = 0;
 static double g_vr_ph_sum = 0.0; /* radians taken back */
 #define VR_QUEUE_FULL ((int32_t)0x8a72001a)
 #define VR_NO_DEVICE ((int32_t)0x8a720007) /* sceHmd2Open: the device fds are -1 (Hmd2 loaded before the headset) */
@@ -1251,7 +1254,7 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
     }
     s_time = now;
     s_d[0] = s_d[1] = 0.0f;
-    if (g_vr_pitch_hold)
+    if (g_vr_pitch_hold > 0.0f)
     { /* the level pull the camera hook measured in the frame before, taken back */
         helper[1] += g_vr_ph_corr;
         g_vr_ph_corr = 0.0f;
@@ -1328,16 +1331,21 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
             if (now != g_vr_ph_prev_time)
             {
                 const float p = asinf(fz > 1.0f ? 1.0f : (fz < -1.0f ? -1.0f : fz));
-                if (g_vr_pitch_hold && g_vr_ph_have_prev && g_vr_ph_sent_time == now)
+                if (g_vr_pitch_hold > 0.0f && g_vr_ph_have_prev && g_vr_ph_sent_time == now)
                 {
                     const float e = p - (g_vr_ph_prev + g_vr_ph_sent); /* what moved the pitch besides the input */
                     g_vr_ph_frames++;
-                    if (fabsf(e) < 0.0524f && fabsf(p) < 1.2f) /* under 3 degrees, short of the limits */
+                    if (fabsf(e) < 0.2618f && fabsf(p) < 1.2f) /* under 15 degrees, short of the limits */
                     {
-                        g_vr_ph_corr = -e;
+                        g_vr_ph_corr = -e * g_vr_pitch_hold;
                         g_vr_ph_fixes++;
                         g_vr_ph_sum += (double)fabsf(e);
+                        g_vr_ph_level += e * p < 0.0f;
+                        g_vr_ph_flips += e * g_vr_ph_last_e < 0.0f;
+                        g_vr_ph_last_e = e;
                     }
+                    else if (fabsf(e) > g_vr_ph_skip_max)
+                        g_vr_ph_skip_max = fabsf(e);
                 }
                 g_vr_ph_prev = p;
                 g_vr_ph_prev_time = now;
@@ -2643,17 +2651,23 @@ static void vr_timing_log(void)
          m.q_lo, m.q_hi, (unsigned long long)g_vr_q_trims, (unsigned)g_vr_phase_us,
          g_vr_head_direct ? "asked in the game's thread" : "published", (unsigned)g_vr_cam_pose_us_max,
          (unsigned long long)(holds - s_holds), (unsigned long long)(skips - s_skips), wait_ms);
-    if (g_vr_pitch_hold)
+    if (g_vr_pitch_hold > 0.0f)
     { /* VR_PITCH_HOLD_FLAG, since the last line (read on the present thread: a frame's skew at most) */
-        static uint64_t s_f = 0, s_x = 0;
+        static uint64_t s_f = 0, s_x = 0, s_l = 0, s_fl = 0;
         static double s_sum = 0.0;
-        const uint64_t f = g_vr_ph_frames, x = g_vr_ph_fixes;
+        const uint64_t f = g_vr_ph_frames, x = g_vr_ph_fixes, lv = g_vr_ph_level, fl = g_vr_ph_flips;
         const double sum = g_vr_ph_sum;
-        flog(VR_LOG, "pitch hold: %llu frames measured, %llu pulls taken back, %.3f degrees each on average\n",
-             (unsigned long long)(f - s_f), (unsigned long long)(x - s_x),
-             x > s_x ? (sum - s_sum) / (double)(x - s_x) * 57.29578 : 0.0);
+        const float skip = g_vr_ph_skip_max;
+        g_vr_ph_skip_max = 0.0f;
+        flog(VR_LOG, "pitch hold (%.2f): %llu frames measured, %llu pulls taken back, %.3f degrees each on average, "
+             "%llu toward level, %llu the other way from the frame before's | largest let through %.1f degrees\n",
+             g_vr_pitch_hold, (unsigned long long)(f - s_f), (unsigned long long)(x - s_x),
+             x > s_x ? (sum - s_sum) / (double)(x - s_x) * 57.29578 : 0.0, (unsigned long long)(lv - s_l),
+             (unsigned long long)(fl - s_fl), skip * 57.29578f);
         s_f = f;
         s_x = x;
+        s_l = lv;
+        s_fl = fl;
         s_sum = sum;
     }
     flog(VR_LOG, "hmd2 catch-ups %llu: a block of ours on the GPU 0-4 ms before %llu, 4-8 %llu, 8-12 %llu | all frames "
@@ -3504,7 +3518,7 @@ static bool vr_poll_flag(void)
     g_vr_foveate_deg = (uint32_t)(vr_read_number(VR_FOVEATE_FLAG, 0.0f, 0.0f, 90.0f) + 0.5f);
     g_vr_aim_zoom = sw_on(VR_AIM_ZOOM_FLAG);
     g_vr_move_head = sw_on(VR_MOVE_HEAD_FLAG);
-    g_vr_pitch_hold = sw_on(VR_PITCH_HOLD_FLAG);
+    g_vr_pitch_hold = sw_on(VR_PITCH_HOLD_FLAG) ? vr_read_number(VR_PITCH_HOLD_FLAG, 1.0f, 0.1f, 1.0f) : 0.0f;
     *(volatile uint32_t *)(uintptr_t)(GAME_BASE + VR_VA_FOV_ZOOM) = g_vr_aim_zoom ? 1u : 0u; /* the FOV patch reads it */
     g_vr_aim_mode = (int)(vr_read_number(VR_HEAD_AIM_FLAG, 2.0f, 1.0f, (float)VR_AIM_MODE_MAX) + 0.5f);
     const uint32_t ph = (uint32_t)vr_read_number(VR_PHASE_FLAG, (float)VR_BEGIN_PHASE_US, 0.0f, 11000.0f);
