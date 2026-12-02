@@ -124,6 +124,13 @@ if [ "$mvfg_have" != "$mvfg_want" ]; then
   echo "FAIL: mvfg_spv.h is stale (built from mvfg.comp ${mvfg_have:-unknown}, the tree has $mvfg_want): run native/m3b3/gen_mvfg_spv_h.sh" >&2
   exit 1
 fi
+# and for mvfg_classic_spv.h (the VR generator, the same script)
+mvfgc_want=$(tr -d '\r' < "$M3/mvfg_classic.comp" | (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-16)
+mvfgc_have=$(sed -n 's/^#define MVFGC_SRC_HASH "\([0-9a-f]*\)".*/\1/p' "$M3/mvfg_classic_spv.h")
+if [ "$mvfgc_have" != "$mvfgc_want" ]; then
+  echo "FAIL: mvfg_classic_spv.h is stale (built from mvfg_classic.comp ${mvfgc_have:-unknown}, the tree has $mvfgc_want): run native/m3b3/gen_mvfg_spv_h.sh" >&2
+  exit 1
+fi
 # the same guard for mvview_spv.h (both of its sources, in this order, no separator), so editing mvview.comp
 # or mvcalib.comp without regenerating cannot silently ship the old shader
 mvview_want=$({ tr -d '\r' < "$M3/mvview.comp"; tr -d '\r' < "$M3/mvcalib.comp"; } | (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-16)
@@ -142,6 +149,7 @@ fi
 cp "$M3/lsfg_hdr.inc" /tmp/lsfg_hdr.inc   # LSFG with 10-bit display buffers (opt-in, included with mvfg.inc)
 cp "$M3/padhook.inc" /tmp/padhook.inc     # remote camera control for unattended testing (final-1160)
 cp "$M3/mvfg_spv.h" /tmp/mvfg_spv.h       # its passes (gen_mvfg_spv_h.sh from mvfg.comp)
+cp "$M3/mvfg_classic_spv.h" /tmp/mvfg_classic_spv.h # the VR generator's passes (the same script, mvfg_classic.comp)
 cp "$M3/mvview.inc" /tmp/mvview.inc       # the motion-vector view (included only with G6_MVVIEW=1)
 cp "$M3/mvcalib.inc" /tmp/mvcalib.inc     # its phase-1 calibration capture (included by mvview.inc)
 cp "$M3/mvview_spv.h" /tmp/mvview_spv.h   # its shader (gen_mvview_spv_h.sh from mvview.comp)

@@ -905,6 +905,7 @@ struct vr_cam_rec
     uint32_t near_bits; /* the tagged near plane; 0 while being written */
     uint32_t seq;       /* the camera call's number (g_vr_cam_seq) */
     vr_pose pose;       /* the head pose the frame was drawn from (the tracker's space) */
+    float pitch;        /* the game camera's pitch (radians, up +) the head's turn was conjugated by (vr_cam_hook) */
 };
 static vr_cam_rec g_vr_cam_ring[VR_CAM_TAGS];
 static uint32_t g_vr_cam_seq = 0;
@@ -980,7 +981,11 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
         head.quat[3] = cosf(0.5f * g_vr_head_ref_yaw);
     }
     /* the rotation in the camera's axes (x right, y forward, z up) from the tracker's (x right, y up, -z forward):
-     * H[j][i] = s(j) s(i) R[p(j)][p(i)], p = 0 2 1, s = + - +; the new axis i = sum over j of H[j][i] axis j */
+     * H[j][i] = s(j) s(i) R[p(j)][p(i)], p = 0 2 1, s = + - +; the new axis i = sum over j of H'[j][i] axis j.
+     * The game's frame is its yaw then its pitch (C = Y P, no roll), and C H put the stick's pitch before the head's
+     * turn: with the head 90 degrees aside, the stick's pitch rolled the view (console 2026-12-01). Y H P instead -
+     * the stick pitches about the head's own right axis - is C H' with H' = P^T H P, P the pitch about x by the
+     * angle of the forward row above the horizon */
     float m[9];
     vr_quat_matrix(rel, m);
     static const int P[3] = {0, 2, 1};
@@ -990,14 +995,23 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
     for (int j = 0; j < 3; j++)
         for (int c = 0; c < 3; c++)
             a[j][c] = row[j * 4 + c];
+    float hc[3][3];
+    for (int j = 0; j < 3; j++)
+        for (int i = 0; i < 3; i++)
+            hc[j][i] = S[j] * S[i] * m[P[j] * 3 + P[i]];
+    const float fz = a[1][2] > 1.0f ? 1.0f : (a[1][2] < -1.0f ? -1.0f : a[1][2]);
+    const float cp = sqrtf(1.0f - fz * fz), sp = fz;
+    const float rx[3][3] = {{1.0f, 0.0f, 0.0f}, {0.0f, cp, -sp}, {0.0f, sp, cp}}; /* P: y -> (0, c, s) */
+    float t[3][3], h[3][3];
+    for (int j = 0; j < 3; j++)
+        for (int i = 0; i < 3; i++)
+            t[j][i] = hc[j][0] * rx[0][i] + hc[j][1] * rx[1][i] + hc[j][2] * rx[2][i]; /* H P */
+    for (int j = 0; j < 3; j++)
+        for (int i = 0; i < 3; i++)
+            h[j][i] = rx[0][j] * t[0][i] + rx[1][j] * t[1][i] + rx[2][j] * t[2][i]; /* P^T (H P) */
     for (int i = 0; i < 3; i++)
         for (int c = 0; c < 3; c++)
-        {
-            float v = 0.0f;
-            for (int j = 0; j < 3; j++)
-                v += S[j] * S[i] * m[P[j] * 3 + P[i]] * a[j][c];
-            row[i * 4 + c] = v;
-        }
+            row[i * 4 + c] = h[0][i] * a[0][c] + h[1][i] * a[1][c] + h[2][i] * a[2][c];
     /* the tag (rbp - 0xe2c: the near plane) and the pose it stands for */
     const uint32_t cseq = __atomic_add_fetch(&g_vr_cam_seq, 1u, __ATOMIC_RELAXED);
     const uint32_t tag = cseq & (VR_CAM_TAGS - 1u);
@@ -1010,23 +1024,27 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     r.seq = cseq;
     r.pose = head;
+    r.pitch = asinf(fz);
     __atomic_store_n(&r.near_bits, nb, __ATOMIC_RELEASE);
 }
 
 /* the pose the frame with this (tagged) near plane was drawn from, or with off != 0 the pose of the camera call that
  * many before its, after it when negative (VR_HEAD_LAG_FLAG; the tag's own when that call is not in the ring); false
- * when no turned frame has the tag or the ring has moved on. *cam_seq: the tagged call's number. */
-static bool vr_cam_lookup(uint32_t near_bits, int32_t off, vr_pose *out, uint32_t *cam_seq)
+ * when no turned frame has the tag or the ring has moved on. *cam_seq: the tagged call's number; *pitch: the game
+ * camera's pitch the tagged frame's head turn was conjugated by. */
+static bool vr_cam_lookup(uint32_t near_bits, int32_t off, vr_pose *out, uint32_t *cam_seq, float *pitch)
 {
     const vr_cam_rec &r = g_vr_cam_ring[near_bits & (VR_CAM_TAGS - 1u)];
     if (__atomic_load_n(&r.near_bits, __ATOMIC_ACQUIRE) != near_bits)
         return false;
     const uint32_t s = r.seq;
     vr_pose p = r.pose;
+    const float pt = r.pitch;
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
     if (__atomic_load_n(&r.near_bits, __ATOMIC_ACQUIRE) != near_bits)
         return false;
     *cam_seq = s;
+    *pitch = pt;
     if (off != 0)
     {
         const uint32_t want = s - (uint32_t)off;
@@ -1061,10 +1079,13 @@ static void vr_block_head(uint64_t seq, uint32_t near_bits, uint32_t cam_latest)
     }
     vr_pose head;
     uint32_t cs = 0;
-    if (vr_cam_lookup(near_bits, g_vr_head_lag, &head, &cs))
+    static float s_pitch = 0.0f; /* the last tagged frame's camera pitch (vr_cam_hook) */
+    float pitch = s_pitch;
+    if (vr_cam_lookup(near_bits, g_vr_head_lag, &head, &cs, &pitch))
     {
         g_vr_cam_found++;
         g_vr_cam_lag[cam_latest - cs < 3u ? cam_latest - cs : 3u]++;
+        s_pitch = pitch;
     }
     else
     { /* a frame the hook did not turn, or its record already reused: the last pose */
@@ -1073,15 +1094,25 @@ static void vr_block_head(uint64_t seq, uint32_t near_bits, uint32_t cam_latest)
     }
     if (seq != g_vr_pose_seq + 1u)
         s_run = 0;
-    const vr_pose a = s_run ? g_vr_pose_cur : head;
+    const vr_pose a = s_run ? g_vr_pose_cur : head, a2 = s_run >= 2u ? g_vr_pose_prev : a;
     g_vr_pose_prev = a;
     g_vr_pose_cur = head;
     g_vr_pose_seq = seq;
     s_run++;
     if (s_run < 2u || g_vr_head_raw)
         return;
+    /* the drawn frame is the camera's pitch P after the head's turn (vr_cam_hook: C P^T H P), so the image turns by
+     * the head's turn conjugated by P: P^-1 (A^-1 B) P, P a turn about the tracker's +x (forward -z up to +y) */
     const float ca[4] = {-a.quat[0], -a.quat[1], -a.quat[2], a.quat[3]};
-    vr_quat_mul(ca, head.quat, g_fg_head.q_ab); /* rays seen with B's orientation -> A's */
+    const float ca2[4] = {-a2.quat[0], -a2.quat[1], -a2.quat[2], a2.quat[3]};
+    float ab[4], aa[4], t[4];
+    vr_quat_mul(ca, head.quat, ab); /* rays seen with B's orientation -> A's */
+    vr_quat_mul(ca2, a.quat, aa);   /* A's -> A's previous frame's (the VR generator maps A's motion by it) */
+    const float hp = 0.5f * pitch, pq[4] = {sinf(hp), 0.0f, 0.0f, cosf(hp)}, pc[4] = {-pq[0], 0.0f, 0.0f, pq[3]};
+    vr_quat_mul(ab, pq, t);
+    vr_quat_mul(pc, t, g_fg_head.q_ab);
+    vr_quat_mul(aa, pq, t);
+    vr_quat_mul(pc, t, g_fg_head.q_prev);
     g_fg_head.on = true;
 }
 
@@ -1278,7 +1309,8 @@ static bool vr_record_begin(uint64_t seq)
     /* the largest disparity is in eye pixels of the scale-1 eye (1920 wide): the same angle at any eye scale */
     pc.cap = g_vr_cap * (float)g_vr_eye_w / 1920.0f;
     pc.flags = (g_fg_hdr ? 1u : 0u) | (g_fg_hud_mask ? 2u : 0u) | (g_vr_10bit ? 4u : 0u) | (g_vr_fill_mirror ? 8u : 0u) |
-               (g_vr_fine ? 16u : 0u) | ((uint32_t)((g_vr_gamma - 1.0f) * 100.0f + 0.5f) << 8) |
+               (g_vr_fine ? 16u : 0u) | (g_fg_block_classic ? 0u : 32u) |
+               ((uint32_t)((g_vr_gamma - 1.0f) * 100.0f + 0.5f) << 8) |
                ((uint32_t)(g_vr_warp * 100.0f + 0.5f) << 16) | ((uint32_t)(g_vr_edge_fade * 10.0f + 0.5f) << 24);
     pc.tw = tw;
     pc.fov[0] = g_vr_fov[0];
@@ -2079,7 +2111,7 @@ static void vr_timing_log(void)
          (unsigned long long)m.n, (unsigned long long)m.skipped, (unsigned long long)m.none_new, (double)mean,
          (double)sd, (double)m.lo, (double)m.hi, (double)m.ahead_lo, (double)m.ahead_hi, (int)m.pending_hi,
          m.q_lo, m.q_hi, (unsigned long long)g_vr_q_trims, (unsigned)g_vr_phase_us,
-         g_vr_head_direct ? "asked in GTA's thread" : "published", (unsigned)g_vr_cam_pose_us_max,
+         g_vr_head_direct ? "asked in the game's thread" : "published", (unsigned)g_vr_cam_pose_us_max,
          (unsigned long long)(holds - s_holds), (unsigned long long)(skips - s_skips), wait_ms);
     flog(VR_LOG, "hmd2 catch-ups %llu: a block of ours on the GPU 0-4 ms before %llu, 4-8 %llu, 8-12 %llu | all frames "
          "%llu: %llu, %llu, %llu\n", (unsigned long long)g_vr_cu[0][0], (unsigned long long)g_vr_cu[0][1],
@@ -2089,7 +2121,7 @@ static void vr_timing_log(void)
     {
         static uint64_t s_sum = 0, s_n = 0, s_all = 0;
         const uint64_t sum = g_vr_blk_ns_sum, n = g_vr_blk_ns_n, all = g_vr_blk_all;
-        flog(VR_LOG, "block: our GPU work after GTA's frame %.2f ms mean, %.2f max (%llu of %llu blocks measured)\n",
+        flog(VR_LOG, "block: our GPU work after the game's frame %.2f ms mean, %.2f max (%llu of %llu blocks measured)\n",
              n > s_n ? (double)(sum - s_sum) / 1e6 / (double)(n - s_n) : 0.0, (double)g_vr_blk_ns_max / 1e6,
              (unsigned long long)(n - s_n), (unsigned long long)(all - s_all));
         s_sum = sum;
@@ -2699,7 +2731,7 @@ static bool vr_poll_flag(void)
     {
         g_vr_head_direct = direct;
         flog(VR_LOG, "head tracking: the camera's pose %s\n",
-             direct ? "asked of the tracker in GTA's thread" : "published by the VR thread");
+             direct ? "asked of the tracker in the game's thread" : "published by the VR thread");
     }
     g_vr_timing_on = stat(VR_TIMING_FLAG, &st) == 0;
     const float phase = vr_read_number(VR_PHASE_FLAG, (float)VR_BEGIN_PHASE_US, 0.0f, 11000.0f);

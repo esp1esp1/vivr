@@ -46,7 +46,8 @@ layout(push_constant) uniform PC
     float cap;    // largest disparity, eye px
     uint flags;   // bit 0: the frame holds packed 2:10:10:10 words (HDR output); bit 1: HUD boxes on; bit 2: the eye
                   // layer is 2:10:10:10 UNORM (else 8:8:8:8); bit 3: holes mirror the background (else blur it);
-                  // bit 4: the frame read Catmull-Rom (else bilinear); bits 8-15: the eye images' gamma - 1,
+                  // bit 4: the frame read Catmull-Rom (else bilinear); bit 5: the HUD tag is upstream's generator's
+                  // (seq << 5, else the VR generator's seq << 2); bits 8-15: the eye images' gamma - 1,
                   // hundredths (0 = as the game shows it); bits 16-23: lens matching, hundredths (0 = rectilinear);
                   // bits 24-31: the window's edges fade to black over this many tenths of a degree
     uint phase;   // bits 0-1: 0 mark where each depth texel lands, 1 the eye pair, 2 clear the marks; bits 16-31: the
@@ -332,7 +333,9 @@ void main()
     const uint mark = land.v[land_index(e, min(int(ex), int(ew()) - 1), min(int(y * sy2e), int(eh()) - 1))];
     const float landed = (mark & 0xffff0000u) == (pc.phase & 0xffff0000u) ? float(mark & 0xffffu) * (1.0 / 128.0) : 0.0;
     const uint hud = tags.tag[3];
-    const bool fresh = (pc.flags & 2u) != 0u && (hud >> 2) == (pc.seq & 0x3fffffffu);
+    // the generator's HUD answer: seq << 2 from the VR generator (mvfg_classic.comp), seq << 5 from upstream's (bit 5)
+    const uint hud_shift = (pc.flags & 32u) != 0u ? 5u : 2u;
+    const bool fresh = (pc.flags & 2u) != 0u && (hud >> hud_shift) == (pc.seq & (0xffffffffu >> hud_shift));
     const vec2 q0 = vec2(ex * e2s, y);
     const bool hud_box = fresh && (((hud & HUD_MAP) != 0u && on_minimap(q0)) || ((hud & HUD_COMPASS) != 0u && on_compass(q0)));
     float mm = ex;     // where the eye pixel looks into the frame (eye px)
