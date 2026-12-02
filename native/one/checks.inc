@@ -21,6 +21,8 @@
 #if ONE_DIAG
 #include "fingerprint_bytes.h" /* raw game bytes, git-ignored (eboot_fingerprint.py); diagnostic build only */
 #endif
+#define PRO_SHRINK_DEFAULT_MIB 256 /* pro mode: the TileHeap this much below TILEHEAP_ORIG - TILEHEAP_SHRINK */
+#define PRO_SHRINK_MAX_MIB 1024
 
 int one_verify_game(int pid, uintptr_t base, int native);
 int one_verify_game(int pid, uintptr_t base, int native) {
@@ -73,12 +75,14 @@ int one_verify_game(int pid, uintptr_t base, int native) {
     const int flag_ok = rd((pid_t)pid, base + FP_PSSR_FLAG_VA, &pssr_flag, 8) == 0 && (pssr_flag & 0xfe) == 0;
     enum { NTH = sizeof(FP_TILEHEAP_SITES) / sizeof(FP_TILEHEAP_SITES[0]) };
     const uint64_t th_small = (uint64_t)(TILEHEAP_ORIG - TILEHEAP_SHRINK);
+    /* pro mode shrinks further (below); the lowest size it can ask for, accepted as already made */
+    const uint64_t th_floor = th_small - ((uint64_t)PRO_SHRINK_MAX_MIB << 20);
     uint64_t th[NTH];
     /* every site the same size, the game's own or smaller (the "GPU memory -1 GiB" patch, or our own shrink) */
     int th_ok = 1;
     for (size_t i = 0; i < NTH; i++)
         th_ok = th_ok && rd((pid_t)pid, base + FP_TILEHEAP_SITES[i], &th[i], 8) == 0 && th[i] == th[0] &&
-                th[i] <= (uint64_t)TILEHEAP_ORIG && th[i] >= th_small;
+                th[i] <= (uint64_t)TILEHEAP_ORIG && th[i] >= th_floor;
     out("game check: code fingerprint %016lx (expected %016lx), %d region(s) differ, code area %s, PSSR stub %s "
         "(answer %s), TileHeap %s%ld MiB\n",
         (unsigned long)h, (unsigned long)FP_HASH, mismatch,
@@ -141,6 +145,23 @@ int one_verify_game(int pid, uintptr_t base, int native) {
                     stat("/data/ps5-fg-keep-pssr", &ks) != 0 &&
                     rd((pid_t)pid, base + 0x62e5f1au, pro_now, sizeof(pro_now)) == 0 &&
                     memcmp(pro_now, PRO_NOP, sizeof(PRO_NOP)) == 0;
+    /* pro mode takes ~1.1 GiB more direct memory than base (console 2026-12-09: 128 MiB free at VR start against
+     * 1210, and the headset's 96 MiB reprojection buffer failed), so the TileHeap gives more back: the number in the
+     * pro-mode file in MiB, PRO_SHRINK_DEFAULT_MIB without one (the TileHeap's peak use measured in the base mode's
+     * world: 4.2 GiB; 4700 - 256 stays above it) */
+    uint64_t th_target = th_small;
+    if (pro) {
+        long extra = PRO_SHRINK_DEFAULT_MIB;
+        FILE *pf = fopen("/data/ps5-fg-patch-pro-mode", "r");
+        char pt[16] = {0};
+        if (pf) {
+            if (fgets(pt, sizeof(pt), pf) && pt[0] >= '0' && pt[0] <= '9' && strtol(pt, NULL, 10) >= 16)
+                extra = strtol(pt, NULL, 10); /* "1" (or empty) = on, the default */
+            fclose(pf);
+        }
+        extra = extra < 0 ? 0 : extra > PRO_SHRINK_MAX_MIB ? PRO_SHRINK_MAX_MIB : extra;
+        th_target = th_small - ((uint64_t)extra << 20);
+    }
     uintptr_t at[2 + NTH];
     uint64_t val[2 + NTH], old[2 + NTH];
     size_t n = 0;
@@ -155,10 +176,10 @@ int one_verify_game(int pid, uintptr_t base, int native) {
         val[n++] = pssr_flag & ~UINT64_C(0xff);
     }
     for (size_t i = 0; i < NTH; i++)
-        if (th[i] != th_small) {
+        if (th[i] != th_target) {
             at[n] = base + FP_TILEHEAP_SITES[i];
             old[n] = th[i];
-            val[n++] = th_small;
+            val[n++] = th_target;
         }
     if (n == 0)
         return 1;
@@ -175,7 +196,7 @@ int one_verify_game(int pid, uintptr_t base, int native) {
     }
     out("game check: %s, TileHeap %ld -> %ld MiB (%zu code changes)\n",
         kept ? "PSSR kept" : pro ? "pro mode (PSSR off, the Pro check kept)" : "PSSR off", (long)(th[0] >> 20),
-        (long)(th_small >> 20), n);
+        (long)(th_target >> 20), n);
     return 1;
 }
 
