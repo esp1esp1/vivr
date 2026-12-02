@@ -1544,8 +1544,7 @@ static int vr_init(void)
         uint8_t ip[0x48];
         memset(ip, 0, sizeof(ip));
         *(uint32_t *)(ip + 0x00) = 0x48;
-        const float pf = vr_read_number(VR_PRIO_FLAG, (float)VR_PRIO_DEFAULT, 256.0f, 767.0f);
-        const int32_t prio = pf < 0.0f ? VR_PRIO_DEFAULT : (int32_t)pf;
+        const int32_t prio = (int32_t)vr_read_number(VR_PRIO_FLAG, (float)VR_PRIO_DEFAULT, 256.0f, 767.0f);
         flog(VR_LOG, "tracker: its threads at priority %d\n", (int)prio);
         *(int32_t *)(ip + 0x08) = prio;
         *(int32_t *)(ip + 0x0c) = prio;
@@ -1772,8 +1771,7 @@ static bool vr_output_start(void)
     /* lens-matched eye images: Hmd2 takes the tables with the registration too, so whether it has them is decided
      * here; the strength stays live (vr_poll_flag refills the tables) */
     {
-        const float wf = vr_read_number(VR_WARP_FLAG, VR_WARP_DEFAULT, 0.0f, 1.5f);
-        const float warp = wf < 0.0f ? VR_WARP_DEFAULT : wf;
+        const float warp = vr_read_number(VR_WARP_FLAG, VR_WARP_DEFAULT, 0.0f, 1.5f);
         g_vr_warp_on = g_vr_warp_tab && g_vr_eye && warp > 0.0f;
         g_vr_warp = g_vr_warp_on ? warp : 0.0f;
         if (g_vr_warp_on)
@@ -1835,9 +1833,8 @@ static bool vr_output_start(void)
     const int32_t crc = rrc == 0 ? sceVideoOutConfigureOutput(vh, vr_mode, nullptr, nullptr, nullptr) : -1;
     {
         const float hz = (float)g_vr_hz, fps = vr_read_number(VR_FPS_FLAG, hz / 3.0f, 20.0f, hz);
-        const float use = fps > 0.0f ? fps : hz / 3.0f;
-        g_vr_game_period = crc == 0 ? NS_TO_TSC((uint64_t)(1e9f / use)) : 0;
-        flog(VR_LOG, "output: %u Hz, the game held to %.1f fps\n", (unsigned)g_vr_hz, (double)use);
+        g_vr_game_period = crc == 0 ? NS_TO_TSC((uint64_t)(1e9f / fps)) : 0;
+        flog(VR_LOG, "output: %u Hz, the game held to %.1f fps\n", (unsigned)g_vr_hz, (double)fps);
     }
     flog(VR_LOG,
          "output: EnableVrMode 0x%08x, bus 32 handle %d, register %d buffers 0x%08x configure 0x%08x, TV buffers %p %p %p "
@@ -2529,13 +2526,11 @@ static int vr_read_text(const char *path, char *text, size_t size)
     return n > 0 ? (int)n : 0;
 }
 
-/* a number from a file: -1 = no file, else its value (`dflt` when empty or out of [lo, hi]) */
+/* a number from a file: `dflt` when there is no file, it is empty or its value is out of [lo, hi] */
 static float vr_read_number(const char *path, float dflt, float lo, float hi)
 {
     char text[32];
     const int n = vr_read_text(path, text, sizeof(text));
-    if (n < 0)
-        return -1.0f;
     const float v = n > 0 ? strtof(text, nullptr) : dflt;
     return v >= lo && v <= hi ? v : dflt;
 }
@@ -2832,37 +2827,31 @@ static bool vr_poll_flag(void)
                  (double)(2.0f * atanf(tan) * 57.29578f));
         }
     }
-    float ipd = vr_read_number(VR_IPD_FLAG, VR_IPD_DEFAULT, 0.0f, 1000.0f);
-    if (ipd < 0.0f)
-        ipd = VR_IPD_DEFAULT;
+    const float ipd = vr_read_number(VR_IPD_FLAG, VR_IPD_DEFAULT, 0.0f, 1000.0f);
     if (ipd != g_vr_ipd_mm)
     {
         g_vr_ipd_mm = ipd;
         flog(VR_LOG, "stereo: baseline %.1f mm%s\n", (double)ipd, ipd > 0.0f ? "" : " (flat: the TV's frame in both eyes)");
     }
-    const float cap = vr_read_number(VR_CAP_FLAG, VR_CAP_DEFAULT, 4.0f, 192.0f);
-    const float cp = cap < 0.0f ? VR_CAP_DEFAULT : cap;
+    const float cp = vr_read_number(VR_CAP_FLAG, VR_CAP_DEFAULT, 4.0f, 192.0f);
     if (cp != g_vr_cap)
     {
         g_vr_cap = cp;
         flog(VR_LOG, "stereo: largest disparity %.0f eye px\n", (double)cp);
     }
-    const float sharp = vr_read_number(VR_SHARP_FLAG, VR_SHARP_DEFAULT, 0.0f, 1.0f);
-    const float sh = sharp < 0.0f ? VR_SHARP_DEFAULT : sharp;
+    const float sh = vr_read_number(VR_SHARP_FLAG, VR_SHARP_DEFAULT, 0.0f, 1.0f);
     if (sh != g_vr_sharp)
     {
         g_vr_sharp = sh;
         flog(VR_LOG, "stereo: sharpening %.2f\n", (double)sh);
     }
-    const float white = vr_read_number(VR_WHITE_FLAG, VR_WHITE_DEFAULT, 40.0f, 2000.0f);
-    const float wh = white < 0.0f ? VR_WHITE_DEFAULT : white;
+    const float wh = vr_read_number(VR_WHITE_FLAG, VR_WHITE_DEFAULT, 40.0f, 2000.0f);
     if (wh != g_vr_white)
     {
         g_vr_white = wh;
         flog(VR_LOG, "stereo: HDR white at %.0f nits\n", (double)wh);
     }
-    const float gm = vr_read_number(VR_GAMMA_FLAG, VR_GAMMA_DEFAULT, 1.0f, 2.5f);
-    const float gv = gm < 0.0f ? VR_GAMMA_DEFAULT : gm;
+    const float gv = vr_read_number(VR_GAMMA_FLAG, VR_GAMMA_DEFAULT, 1.0f, 2.5f);
     if (gv != g_vr_gamma)
     {
         g_vr_gamma = gv;
@@ -2870,8 +2859,7 @@ static bool vr_poll_flag(void)
     }
     if (g_vr_warp_on)
     {
-        const float wn = vr_read_number(VR_WARP_FLAG, VR_WARP_DEFAULT, 0.0f, 1.5f);
-        const float wv = wn < 0.0f ? VR_WARP_DEFAULT : wn;
+        const float wv = vr_read_number(VR_WARP_FLAG, VR_WARP_DEFAULT, 0.0f, 1.5f);
         if (wv != g_vr_warp)
         {
             vr_warp_fill(wv);
@@ -2879,8 +2867,7 @@ static bool vr_poll_flag(void)
             flog(VR_LOG, "stereo: lens matching %.2f\n", (double)wv);
         }
     }
-    const float fn = vr_read_number(VR_EDGE_FADE_FLAG, VR_EDGE_FADE_DEFAULT, 0.0f, 25.0f);
-    const float fv = fn < 0.0f ? VR_EDGE_FADE_DEFAULT : fn;
+    const float fv = vr_read_number(VR_EDGE_FADE_FLAG, VR_EDGE_FADE_DEFAULT, 0.0f, 25.0f);
     if (fv != g_vr_edge_fade)
     {
         g_vr_edge_fade = fv;
@@ -2894,16 +2881,14 @@ static bool vr_poll_flag(void)
             flog(VR_LOG, "stereo: frame read %s\n", fine ? "Catmull-Rom" : "bilinear (VR_BILINEAR_FLAG)");
         }
     }
-    const float sn = vr_read_number(VR_STEADY_FLAG, VR_STEADY_DEFAULT, 0.02f, 1.0f);
-    const float sv = sn < 0.0f ? VR_STEADY_DEFAULT : sn;
+    const float sv = vr_read_number(VR_STEADY_FLAG, VR_STEADY_DEFAULT, 0.02f, 1.0f);
     if (sv != g_vr_steady)
     {
         g_vr_steady = sv;
         flog(VR_LOG, "stereo: depth steadied over frames, this frame's share %.2f%s\n", (double)sv,
              sv >= 1.0f ? " (off: each frame's own)" : "");
     }
-    const float hn = vr_read_number(VR_HOLD_FLAG, (float)VR_HOLD_DEFAULT, 0.0f, 8.0f);
-    const uint32_t hv = hn < 0.0f ? VR_HOLD_DEFAULT : (uint32_t)(hn + 0.5f);
+    const uint32_t hv = (uint32_t)(vr_read_number(VR_HOLD_FLAG, (float)VR_HOLD_DEFAULT, 0.0f, 8.0f) + 0.5f);
     if (hv != g_vr_hold)
     {
         g_vr_hold = hv;
@@ -2933,8 +2918,7 @@ static bool vr_poll_flag(void)
         flog(VR_LOG, "head tracking: generated frames %s\n",
              raw ? "interpolate the head's turn (raw)" : "keep the real frame's head orientation");
     }
-    const float dzn = vr_read_number(VR_HEAD_DEAD_FLAG, VR_HEAD_DEAD_DEFAULT, 0.0f, 10.0f);
-    const float dzr = (dzn < 0.0f ? VR_HEAD_DEAD_DEFAULT : dzn) * 0.017453293f;
+    const float dzr = vr_read_number(VR_HEAD_DEAD_FLAG, VR_HEAD_DEAD_DEFAULT, 0.0f, 10.0f) * 0.017453293f;
     if (dzr != g_vr_head_dead)
     {
         g_vr_head_dead = dzr;
@@ -2955,15 +2939,13 @@ static bool vr_poll_flag(void)
              direct ? "asked of the tracker in the game's thread" : "published by the VR thread");
     }
     g_vr_timing_on = sw_on(VR_TIMING_FLAG);
-    const float phase = vr_read_number(VR_PHASE_FLAG, (float)VR_BEGIN_PHASE_US, 0.0f, 11000.0f);
-    const uint32_t ph = phase < 0.0f ? VR_BEGIN_PHASE_US : (uint32_t)phase;
+    const uint32_t ph = (uint32_t)vr_read_number(VR_PHASE_FLAG, (float)VR_BEGIN_PHASE_US, 0.0f, 11000.0f);
     if (ph != g_vr_phase_us)
     {
         g_vr_phase_us = ph;
         flog(VR_LOG, "pacing: each frame begins %u us after the VR port's vblank\n", ph);
     }
-    const float gphase = vr_read_number(VR_GAME_PHASE_FLAG, (float)VR_GAME_PHASE_US, 0.0f, 11000.0f);
-    const uint32_t gph = gphase < 0.0f ? VR_GAME_PHASE_US : (uint32_t)gphase;
+    const uint32_t gph = (uint32_t)vr_read_number(VR_GAME_PHASE_FLAG, (float)VR_GAME_PHASE_US, 0.0f, 11000.0f);
     if (gph != g_vr_game_phase_us)
     {
         g_vr_game_phase_us = gph;
@@ -3014,8 +2996,7 @@ static void *vr_thread(void *arg)
     {
         int old = -1;
         (void)scePthreadGetprio(pthread_self(), &old);
-        const float pf = vr_read_number(VR_PRIO_FLAG, (float)VR_PRIO_DEFAULT, 256.0f, 767.0f);
-        const int prio = pf < 0.0f ? VR_PRIO_DEFAULT : (int)pf;
+        const int prio = (int)vr_read_number(VR_PRIO_FLAG, (float)VR_PRIO_DEFAULT, 256.0f, 767.0f);
         const int src = scePthreadSetprio(pthread_self(), prio);
         flog(VR_LOG, "thread: priority %d -> %d (0x%08x)\n", old, prio, (unsigned)src);
     }
