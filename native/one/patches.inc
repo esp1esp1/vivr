@@ -131,6 +131,22 @@ static int gp_written_ranges(uint32_t *va, uint32_t *len, int cap) {
         }
     return m;
 }
+/* the built-in patches in the game at this launch, an id a line, for the module (m3b3/vr.inc vr_fp_tick: the "First
+ * person" toggle is there). The module cannot check the code itself: a game's code pages are execute-only, and its
+ * read of the toggle's hook bytes crashed the game the moment it ran (console 2026-12-10) */
+#define GP_STATE_FILE "/data/ps5-fg-game-patches.txt"
+static void gp_write_state(void) {
+    FILE *f = fopen(GP_STATE_FILE, "w");
+    if (!f) {
+        out("game patches: could not write %s\n", GP_STATE_FILE);
+        return;
+    }
+    fprintf(f, "# the built-in patches in the game at this launch (written by the payload)\n");
+    for (int i = 0; i < GP_COUNT; i++)
+        if (g_gp_in[i])
+            fprintf(f, "%s\n", GP_PATCHES[i].id);
+    fclose(f);
+}
 
 /* the players' presets for the in-game menu (m3b3/menu.inc): the module cannot list a folder, so the .txt files of
  * /data/ps5-fg-presets/ (the first 10 by name) go to /data/ps5-fg-preset-list.txt here, a name a line, at launch */
@@ -327,6 +343,8 @@ int one_patch_game(int pid) {
     const int restore = pssr == GP_PSSR_RESTORE;
     if (!n && !restore && !up_want) {
         out("game patches: none switched on\n");
+        memset(g_gp_in, 0, sizeof(g_gp_in));
+        gp_write_state();
         up_write_list();
         return 1;
     }
@@ -396,6 +414,7 @@ int one_patch_game(int pid) {
                 break;
         }
     out("game patches: %d applied%s%s\n", applied, applied ? ": " : "", done);
+    gp_write_state();
     up_write_list();
     return 1;
 }

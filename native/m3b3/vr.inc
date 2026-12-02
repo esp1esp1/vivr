@@ -3605,13 +3605,15 @@ static void vr_say_poll(void)
  * (not paused) for 3 s - a controller already in first person counts as done, so switching back by hand stays.
  * The controller: the game's registry (count u32 0xd827360, table u64 0xd827368, key 0x2b95ea5e in its home group of
  * 16 slots at +0x10 / +0x18 each 16 bytes, group 0x572bd4 & (count - 1), 0x110 bytes) - VI-Patch's fov_fp.asm isfp;
- * its int +0x98: 0 third person, 2 first person. Only with the patch's hook in place (0x4bbe045, e9 96 b2 3a 04): the
- * buttons alone do other things. At most 3 presses a controller, 3 s apart. [guess: a new controller each load] */
+ * its int +0x98: 0 third person, 2 first person. Only with the patch in the game (the payload's built-in fp-toggle,
+ * listed in VR_FP_STATE): the buttons alone do other things. Not by reading the hook's bytes: the game's code pages are
+ * execute-only, and that read crashed the game (console 2026-12-10). At most 3 presses a controller, 3 s apart.
+ * [guess: a new controller each load] */
 #define VR_FP_REG_CNT 0xd827360ull
 #define VR_FP_REG_TBL 0xd827368ull
 #define VR_FP_KEY 0x2b95ea5eu
 #define VR_FP_HASH 0x572bd4u
-#define VR_FP_HOOK 0x4bbe045ull
+#define VR_FP_STATE "/data/ps5-fg-game-patches.txt" /* native/one/patches.inc gp_write_state */
 static uint64_t vr_fp_ctrl(void)
 {
     const uint32_t count = *(volatile uint32_t *)(uintptr_t)(GAME_BASE + VR_FP_REG_CNT);
@@ -3654,8 +3656,9 @@ static void vr_fp_tick(uint64_t now)
         since = 0;
         return;
     }
-    static const uint8_t HOOK[5] = {0xe9, 0x96, 0xb2, 0x3a, 0x04};
-    if (memcmp((const void *)(uintptr_t)(GAME_BASE + VR_FP_HOOK), HOOK, sizeof(HOOK)) != 0)
+    char state[512];
+    const int ns = vr_read_text(VR_FP_STATE, state, sizeof(state));
+    if (ns <= 0 || !strstr(state, "\nfp-toggle\n"))
     {
         if (!said_patch)
             flog(VR_LOG, "first person: the \"First person\" patch is not in the game - no start in first person\n");
