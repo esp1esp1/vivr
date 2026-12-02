@@ -217,7 +217,8 @@ static int rd(pid_t pid, uintptr_t addr, void *dst, size_t n) {
     return mdbg_copyout(pid, (intptr_t)addr, dst, n);
 }
 static int wr(pid_t pid, uintptr_t addr, const void *src, size_t n) {
-    uint8_t back[64];
+    uint8_t back[128]; /* the longest write: the VR camera piece (VR_CAM_STUB_LEN) */
+    _Static_assert(VR_CAM_STUB_LEN <= sizeof(back), "wr() reads the camera piece back whole");
     if (n > sizeof(back))
         return -1;
     if (proc_copyin_paged(kernel_proc_copyin, pid, src, addr, n) == 0 && rd(pid, addr, back, n) == 0 &&
