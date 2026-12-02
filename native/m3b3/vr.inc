@@ -271,6 +271,15 @@ static volatile int32_t g_vr_latest = -1;
 static volatile float g_vr_tan = VR_TAN_DEFAULT;
 static volatile bool g_vr_tan_auto = false; /* the flag says `auto`: g_vr_tan follows the game's field of view */
 static volatile float g_vr_tan_scale = 1.0f; /* `auto <scale>`: the window's size against the game's field of view */
+/* a paused menu or map (GTA ran no upscaler for VR_MENU_ENTER blocks): the window shrinks to this x its size, so the
+ * menu's edges and text come into the view (at true size they sit 45-60 degrees out, VrUiScout 2026-12-06); back after
+ * VR_MENU_LEAVE blocks with new frames. 0.3 .. 1 (1 = off), live */
+#define VR_MENU_SCALE_FLAG "/data/ps5-fg-vr-menu-scale"
+#define VR_MENU_SCALE_DEFAULT 0.6f
+#define VR_MENU_ENTER 6u /* ~0.2 s: a hitch or a camera cut does not resize the window */
+#define VR_MENU_LEAVE 3u
+static volatile float g_vr_menu_scale = VR_MENU_SCALE_DEFAULT;
+static bool g_vr_menu_small = false;
 static float g_vr_fov[4] = {1.842f, 0.947f, 1.329f, 1.329f}; /* the headset's tangents: temple, nose, up, down */
 static volatile float g_vr_ipd_mm = VR_IPD_DEFAULT; /* the eye baseline; 0 = flat (both eyes the TV's frame) */
 static volatile float g_vr_sharp = VR_SHARP_DEFAULT;
@@ -1396,6 +1405,22 @@ static bool vr_record_begin(uint64_t seq)
                  "degrees wide)\n", (double)(g_fg_block_vfov * 57.29578f), (double)tw,
                  (double)(2.0f * atanf(tw) * 57.29578f));
         }
+    }
+    {
+        static uint32_t s_still = 0, s_moving = 0;
+        const bool still = g_fg_zero_run >= FG_STALE_RUN;
+        s_still = still ? s_still + 1u : 0u;
+        s_moving = still ? 0u : s_moving + 1u;
+        const bool small = g_vr_menu_scale < 0.999f &&
+                           (g_vr_menu_small ? s_moving < VR_MENU_LEAVE : s_still >= VR_MENU_ENTER);
+        if (small != g_vr_menu_small)
+        {
+            g_vr_menu_small = small;
+            flog(VR_LOG, "window: %s\n",
+                 small ? "a paused menu (no new frames): smaller, to read it" : "new frames again: its usual size");
+        }
+        if (small)
+            tw *= g_vr_menu_scale; /* this block's only: g_vr_tan keeps the usual size */
     }
     /* the head pose the pairs are drawn from (and submitted with). Step 3: the pose GTA drew this block's real frame
      * from (its near plane's tag, vr_cam_hook), and the window is that view. Else: the pose about when they show, the
@@ -3112,6 +3137,7 @@ static bool vr_poll_flag(void)
              direct ? "asked of the tracker in the game's thread" : "published by the VR thread");
     }
     g_vr_timing_on = sw_on(VR_TIMING_FLAG);
+    g_vr_menu_scale = vr_read_number(VR_MENU_SCALE_FLAG, VR_MENU_SCALE_DEFAULT, 0.3f, 1.0f);
     g_vr_gaze_on = sw_on(VR_GAZE_FLAG);
     const uint32_t ph = (uint32_t)vr_read_number(VR_PHASE_FLAG, (float)VR_BEGIN_PHASE_US, 0.0f, 11000.0f);
     if (ph != g_vr_phase_us)
