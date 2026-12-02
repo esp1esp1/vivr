@@ -541,32 +541,35 @@ void main()
     // the eye images, without the bands: Hmd2 samples an eye's rectangle with the whole texture's bounds - past the
     // image's edge it reads on into the neighbour's half (console 2026-12-01: the other eye's picture "on the side"), so
     // the bands are black
-    const uint base = pc.slot * tw_tex() * eh();
-    if ((say.h[7] >> 24u) == 0u)
-    { // no foveation: a thread an eye pixel
-        if (g.x >= 2u * ew() || g.y >= eh())
-            return;
-        bool full;
-        eye.w[base + eye_index(g)] = eye_word(g, full);
-        return;
-    }
     // foveated: a thread a 2x2 block (the grid's first quarter; the waves past it end at once). Outside the fovea the
     // block's first pixel stands for all four - a quarter of the depth warp, the cost of this pass, which stayed whole
     // everywhere when only the filtering was cheaper out there (console 2026-12-09: 3.0 ms a block with foveation off,
-    // at 15 and at 20 degrees alike; "I don't notice the foveated ring at all")
-    if (g.x >= ew() || g.y >= (eh() + 1u) / 2u)
+    // at 15 and at 20 degrees alike; "I don't notice the foveated ring at all"). Not foveated: a thread a pixel.
+    // eye_word has ONE call site: called from four, the compiler inlined it four times and the game's heap ran out
+    // compiling this shader (console 2026-12-09: a crash in radv_shader_spirv_to_nir, nir_opt_copy_prop_vars)
+    const bool fov = (say.h[7] >> 24u) != 0u;
+    if (fov ? (g.x >= ew() || g.y >= (eh() + 1u) / 2u) : (g.x >= 2u * ew() || g.y >= eh()))
         return;
-    const uvec2 o0 = g * 2u;
-    bool full;
-    const uint w0 = eye_word(o0, full);
-    eye.w[base + eye_index(o0)] = w0;
-    full = full || o0.x + 1u == ew(); // a block across the two eyes
-    for (uint j = 1u; j < 4u; j++)
+    const uint base = pc.slot * tw_tex() * eh();
+    const uvec2 o0 = fov ? g * 2u : g;
+    bool full = true; // the next pixel needs its own: always the first, all four in the fovea
+    uint w0 = 0u;
+    for (uint j = 0u; j < (fov ? 4u : 1u); j++)
     {
         const uvec2 o = o0 + uvec2(j & 1u, j >> 1u);
         if (o.x >= 2u * ew() || o.y >= eh())
             continue;
-        bool f;
-        eye.w[base + eye_index(o)] = full ? eye_word(o, f) : w0;
+        uint w = w0;
+        if (full)
+        {
+            bool f;
+            w = eye_word(o, f);
+            if (j == 0u)
+            {
+                w0 = w;
+                full = f || o0.x + 1u == ew(); // or a block across the two eyes
+            }
+        }
+        eye.w[base + eye_index(o)] = w;
     }
 }
