@@ -9,14 +9,15 @@
  *    a wrong site. The code cave must still be empty even under ONE_DIAG (a non-empty cave = a module already
  *    resident). Two code changes are then made, with the game stopped, only after every check passed (each also
  *    accepted as already made):
- *    - PSSR off: the PSSR availability stub returns 0 (the 13.00 backport's change) and the game's cached answer
- *      of it is cleared (on 13.60 the game has already asked by now), so the game uses the fallback upscaler
- *      (mode 6) whose motion vectors and depth the frame generation reads, not PSSR (mode 5);
+ *    - PSSR off (unless /data/ps5-fg-keep-pssr): the PSSR availability stub returns 0 (the 13.00 backport's change)
+ *      and the game's cached answer of it is cleared (on 13.60 the game has already asked by now), so the game uses
+ *      the fallback upscaler (mode 6) whose motion vectors and depth the frame generation reads, not PSSR (mode 5);
  *    - TileHeap shrink: every movabs immediate of its size drops by TILEHEAP_SHRINK, so the game leaves room at
  *      the top of direct memory for the frame generation's buffers, module and GPU pool (reg_shared.h).
  *  tester_dll_ok (ONE_TESTER builds, which carry no Lossless.dll): the player's own Lossless.dll must be in
  *    /data/ps5-lsfg and be the version this was built and tested with. */
 #include "fingerprint.h"
+#include <sys/stat.h>
 #if ONE_DIAG
 #include "fingerprint_bytes.h" /* raw game bytes, git-ignored (eboot_fingerprint.py); diagnostic build only */
 #endif
@@ -125,15 +126,21 @@ int one_verify_game(int pid, uintptr_t base, int native) {
 #endif
     if (!native)
         return 1;
+    /* main's PSSR ON (/data/ps5-fg-keep-pssr, patches.inc): PSSR stays live and #73's hooks read PSSR's apply, so the
+     * stub and its cached answer are left alone; the TileHeap shrink below makes room for PSSR's ~1 GiB too (it goes
+     * further than the "GPU memory -1 GiB" patch main switches on for it, which the check above accepts as a start).
+     * After idarius's c795080 (#26 review). */
+    struct stat ks;
+    const int kept = stat("/data/ps5-fg-keep-pssr", &ks) == 0 && pssr == FP_PSSR_ORIG_HEAD;
     uintptr_t at[2 + NTH];
     uint64_t val[2 + NTH], old[2 + NTH];
     size_t n = 0;
-    if (pssr == FP_PSSR_ORIG_HEAD) {
+    if (pssr == FP_PSSR_ORIG_HEAD && !kept) {
         at[n] = base + FP_PSSR_VA;
         old[n] = pssr;
         val[n++] = FP_PSSR_OFF_HEAD;
     }
-    if (pssr_flag & 1) {
+    if ((pssr_flag & 1) && !kept) {
         at[n] = base + FP_PSSR_FLAG_VA;
         old[n] = pssr_flag;
         val[n++] = pssr_flag & ~UINT64_C(0xff);
@@ -152,12 +159,12 @@ int one_verify_game(int pid, uintptr_t base, int native) {
         done = rd((pid_t)pid, at[k], &now, 8) == 0 && now == val[k];
     }
     if (!done) {
-        out("game check: could not make the code changes (PSSR off, TileHeap shrink): not touching the game further. "
-            "Close it before it gets further.\n");
+        out("game check: could not make the code changes (%s, TileHeap shrink): not touching the game further. "
+            "Close it before it gets further.\n", kept ? "PSSR kept" : "PSSR off");
         return 0;
     }
-    out("game check: PSSR off, TileHeap %ld -> %ld MiB (%zu code changes)\n", (long)(th[0] >> 20),
-        (long)(th_small >> 20), n);
+    out("game check: %s, TileHeap %ld -> %ld MiB (%zu code changes)\n", kept ? "PSSR kept" : "PSSR off",
+        (long)(th[0] >> 20), (long)(th_small >> 20), n);
     return 1;
 }
 
