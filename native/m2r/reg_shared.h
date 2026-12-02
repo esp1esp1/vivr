@@ -64,7 +64,7 @@
 #define VR_VA_CAM_SITE 0xa784ccu   /* mov rax, [rbx+0x258] (7 bytes): the stack frame is complete, none of it used yet */
 #define VR_CAM_SITE_LEN 7u
 #define VR_CAM_STUB_PREF 0x8f6bf70u
-#define VR_CAM_STUB_LEN 52u /* the camera stub (28 bytes), then the aim stub (VR_AIM_STUB_OFF) */
+#define VR_CAM_STUB_LEN 86u /* the camera stub (28 bytes), the aim stub (VR_AIM_STUB_OFF), the look stub (VR_LOOK_STUB_OFF) */
 #define VR_VA_CAM_SLOT 0xe7c5ff0u
 #define VR_VA_CAM_OK 0xe7c5ff8u
 #define VR_CAM_OK_MAGIC UINT64_C(0x314b4f4d41435256) /* "VRCAMOK1" */
@@ -92,6 +92,24 @@ _Static_assert(0xe7c5500u + 0xd8u <= VR_VA_CAM_SLOT && VR_VA_CAM_OK + 8u <= 0xe7
 #define VR_AIM_OK_MAGIC UINT64_C(0x314b4f4d49415256) /* "VRAIMOK1" */
 _Static_assert(0xe7c5500u + 0xd8u <= VR_VA_AIM_SLOT && VR_VA_AIM_OK + 8u <= VR_VA_CAM_SLOT,
                "the aim hook's slot and marker are not between the published inputs and the camera slot");
+/* VR step 3c (the game itself turns with the head): camLookAroundHelper::Update (0x4b96dc0) finishes the frame's look
+ * delta at VR_VA_LOOK_SITE ([rbx]: x = heading, y = pitch, radians, + = left / up; rbx = the helper; xmm0-2 dead after;
+ * soldsawn/ps5-gta6-rawaim hooks the same place). Everything after - the camera, aiming, the weapon - integrates it.
+ * native/one jumps from the site to the look stub, after the aim stub:
+ *   L+0   the 13 replaced bytes          c5 f8 10 43 30 / c5 f8 59 03 / c5 f8 11 03
+ *   L+13  cmp qword [rip -> slot], 0     48 83 3d rel32 00
+ *   L+21  je L+29                        74 06
+ *   L+23  jmp qword [rip -> slot]        ff 25 rel32           the module's vr_look_entry (returns to site + 13)
+ *   L+29  jmp site+13                    e9 rel32
+ * and the site: jmp L, then 8 nops. VR_VA_LOOK_OK holds VR_LOOK_OK_MAGIC once it is in. */
+#define VR_VA_LOOK_SITE 0x4b97483u
+#define VR_LOOK_SITE_LEN 13u
+#define VR_LOOK_STUB_OFF 52u
+#define VR_VA_LOOK_SLOT 0xe7c5fc8u
+#define VR_VA_LOOK_OK 0xe7c5fd0u
+#define VR_LOOK_OK_MAGIC UINT64_C(0x314b4f4b4f4f4c56) /* "VLOOKOK1" */
+_Static_assert(0xe7c5500u + 0xd8u <= VR_VA_LOOK_SLOT && VR_VA_LOOK_OK + 8u <= VR_VA_AIM_SLOT,
+               "the look hook's slot and marker are not between the published inputs and the aim slot");
 /* hook2's fixed offset in the reghook blob (reghook.ld places it, build.sh checks it, m2inj arms cave + this).
  * 0xC80, not the original 0xC00: reg_entry grew past 0xC00 with clang 21 (3082 bytes); hook2 (677) still ends
  * before native/one's world-wait stub at cave + 0xF80. */

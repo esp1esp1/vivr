@@ -580,8 +580,35 @@ static void install_cam_hook(pid_t pid, uintptr_t base) {
                                      0x48, 0x8b, 0x83, 0x58, 0x02, 0x00, 0x00, 0xe9, 0, 0, 0, 0,
                                      /* the aim stub */
                                      0x50, 0xe8, 0, 0, 0, 0, 0x59, 0x48, 0x83, 0x3d, 0, 0, 0, 0, 0x00, 0x74, 0x06,
-                                     0xff, 0x25, 0, 0, 0, 0, 0xc3};
-    _Static_assert(VR_AIM_STUB_OFF + 24u == VR_CAM_STUB_LEN, "the aim stub is the piece's last 24 bytes");
+                                     0xff, 0x25, 0, 0, 0, 0, 0xc3,
+                                     /* the look stub */
+                                     0xc5, 0xf8, 0x10, 0x43, 0x30, 0xc5, 0xf8, 0x59, 0x03, 0xc5, 0xf8, 0x11, 0x03,
+                                     0x48, 0x83, 0x3d, 0, 0, 0, 0, 0x00, 0x74, 0x06, 0xff, 0x25, 0, 0, 0, 0,
+                                     0xe9, 0, 0, 0, 0};
+    _Static_assert(VR_AIM_STUB_OFF + 24u == VR_LOOK_STUB_OFF && VR_LOOK_STUB_OFF + 34u == VR_CAM_STUB_LEN,
+                   "the aim stub (24 bytes), then the look stub (34) end the piece");
+    static const uint8_t LOOK_ORIG[VR_LOOK_SITE_LEN] = {0xc5, 0xf8, 0x10, 0x43, 0x30, 0xc5, 0xf8,
+                                                        0x59, 0x03, 0xc5, 0xf8, 0x11, 0x03};
+    const uintptr_t look = stub + VR_LOOK_STUB_OFF, look_site = base + VR_VA_LOOK_SITE,
+                    look_slot = base + VR_VA_LOOK_SLOT;
+    const int32_t l_cmp = (int32_t)((int64_t)look_slot - (int64_t)(look + 21u));
+    const int32_t l_jmp = (int32_t)((int64_t)look_slot - (int64_t)(look + 29u));
+    const int32_t l_back = (int32_t)((int64_t)(look_site + VR_LOOK_SITE_LEN) - (int64_t)(look + 34u));
+    memcpy(code + VR_LOOK_STUB_OFF + 16, &l_cmp, 4);
+    memcpy(code + VR_LOOK_STUB_OFF + 25, &l_jmp, 4);
+    memcpy(code + VR_LOOK_STUB_OFF + 30, &l_back, 4);
+    uint8_t look_jump[VR_LOOK_SITE_LEN] = {0xe9, 0, 0, 0, 0, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90};
+    const int32_t r_look = (int32_t)((int64_t)look - (int64_t)(look_site + 5u));
+    memcpy(look_jump + 1, &r_look, 4);
+    uint8_t now_look[VR_LOOK_SITE_LEN] = {0};
+    uint64_t now_look_slot = 0;
+    const int look_ok = rd(pid, look_site, now_look, sizeof(now_look)) == 0 &&
+                        rd(pid, look_slot, &now_look_slot, 8) == 0 &&
+                        memcmp(now_look, LOOK_ORIG, sizeof(LOOK_ORIG)) == 0 && now_look_slot == 0;
+    if (!look_ok)
+        out("head tracking: the look site (%02x %02x %02x ..) or slot (%#lx) is not as expected (another mod there, "
+            "e.g. rawaim?): the look hook stays out\n",
+            now_look[0], now_look[1], now_look[2], (unsigned long)now_look_slot);
     uint8_t jump[VR_CAM_SITE_LEN] = {0xe9, 0, 0, 0, 0, 0x90, 0x90};
     const int32_t r_cmp = (int32_t)((int64_t)slot - (int64_t)(stub + 8u));
     const int32_t r_jmp = (int32_t)((int64_t)slot - (int64_t)(stub + 16u));
@@ -643,6 +670,7 @@ static void install_cam_hook(pid_t pid, uintptr_t base) {
             sleep_ms(2);
     const int site_ok = wr(pid, site, jump, sizeof(jump)) == 0;
     const int aim_in = aim_ok && wr(pid, aim_site, aim_call, sizeof(aim_call)) == 0;
+    const int look_in = look_ok && wr(pid, look_site, look_jump, sizeof(look_jump)) == 0;
     if (stopped)
         for (int i = 0; i < 10; i++) {
             kill(pid, SIGCONT);
@@ -656,6 +684,12 @@ static void install_cam_hook(pid_t pid, uintptr_t base) {
             "/data/ps5-fg-vr-head-aim exists)\n", VR_VA_AIM_SITE, (unsigned long)(aim - base), VR_VA_AIM_SLOT);
     else if (aim_ok)
         out("head tracking: could not write the aim site or its marker: aim stays the game's\n");
+    const uint64_t look_magic = VR_LOOK_OK_MAGIC;
+    if (look_in && wr(pid, base + VR_VA_LOOK_OK, &look_magic, 8) == 0)
+        out("head tracking: look hook in (site %#x -> stub %#lx, slot %#x; armed while /data/ps5-fg-vr-head-aim "
+            "says 6)\n", VR_VA_LOOK_SITE, (unsigned long)(look - base), VR_VA_LOOK_SLOT);
+    else if (look_ok)
+        out("head tracking: could not write the look site or its marker: the look hook stays out\n");
     const uint64_t magic = VR_CAM_OK_MAGIC;
     if (!site_ok || wr(pid, base + VR_VA_CAM_OK, &magic, 8) != 0) {
         out("head tracking: could not write the camera site%s: off\n", site_ok ? "'s marker" : "");

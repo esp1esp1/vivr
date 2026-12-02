@@ -1098,7 +1098,9 @@ static uint64_t g_vr_aim_calls = 0;
  *   3 = + [0xadb8a30] + 0xd40, 4 = + [0xadb8a38] + 0xd0 / 0x3b0 / 0x670 / 0x9a0 / 0xcd0, 5 = + [0xadb8a30] + 0x20:
  *       the copies that still held the game's own orientation at the same position (console 2026-12-08 reads) */
 static volatile int g_vr_aim_mode = 2;
-#define VR_AIM_MODE_MAX 5
+#define VR_AIM_LOOK 6 /* 6 = the game's own look input turns with the head (vr_look_hook) instead of any matrix */
+#define VR_AIM_MODE_MAX 6
+static volatile bool g_vr_look_on = false; /* mode 6, head tracking on and the loader's look hook in */
 struct vr_aim_target
 {
     uint32_t ptr_va; /* the game's pointer to the object */
@@ -1159,16 +1161,93 @@ extern "C" __attribute__((used)) void vr_aim_hook(void)
 {
     if (!g_vr_head_on || !g_vr_aim_on || !vr_active())
         return;
+    if (g_vr_aim_mode == VR_AIM_LOOK && g_vr_look_on)
+        return; /* the game turns itself (vr_look_hook): nothing to turn here */
     g_vr_aim_calls++;
     float *const frame = (float *)(uintptr_t)VR_AIM_FRAME;
     float old_rows[12];
     memcpy(old_rows, frame, sizeof(old_rows));
     vr_aim_rec r;
     r.pitch = vr_cam_turn(frame, &r.head);
-    const int mode = g_vr_aim_mode;
+    const int mode = g_vr_aim_mode == VR_AIM_LOOK ? 2 : g_vr_aim_mode; /* 6 without the look hook: as 2 */
     for (vr_aim_target &t : g_vr_aim_tg)
         if (mode >= t.mode)
             vr_aim_turn_copy(t, old_rows, frame);
+    const uint32_t n = __atomic_load_n(&g_vr_aim_seq, __ATOMIC_RELAXED) + 1u;
+    g_vr_aim_ring[n & 1u] = r;
+    __atomic_store_n(&g_vr_aim_seq, n, __ATOMIC_RELEASE);
+}
+
+/* step 3c (VR_HEAD_AIM_FLAG 6): the head's yaw and pitch go into the game's own look input. The loader's look stub
+ * (reg_shared.h VR_VA_LOOK_*) runs at the end of camLookAroundHelper::Update, where [helper] holds the frame's look
+ * delta (x heading, y pitch, radians, + = left / up); this adds the head's change since the last game frame, so the
+ * integrator's sum is the stick's plus the head's offset since the switch-on (no build-up, the stick still works) and
+ * the camera, aiming and the weapon all turn with the head. Cameras blending in the same game frame (g_camTimeMs) get
+ * the same delta. Roll stays out (the game camera has none); the pairs are tagged with the head's yaw and pitch only,
+ * so Hmd2 corrects the roll and the latency */
+#define VR_CAM_TIME_MS (GAME_BASE + 0xe799610ull)
+static uint64_t g_vr_look_calls = 0, g_vr_look_frames = 0;
+extern "C" __attribute__((used)) void vr_look_hook(float *helper)
+{
+    static bool s_seeded = false;
+    static uint32_t s_time = 0;
+    static float s_last[2], s_d[2];
+    if (!g_vr_head_on || !g_vr_look_on || !vr_active())
+    {
+        s_seeded = false;
+        return;
+    }
+    g_vr_look_calls++;
+    const uint32_t now = *(volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
+    if (s_seeded && now == s_time)
+    { /* another camera in this game frame (a blend): the same delta */
+        helper[0] += s_d[0];
+        helper[1] += s_d[1];
+        return;
+    }
+    s_time = now;
+    s_d[0] = s_d[1] = 0.0f;
+    vr_pose head;
+    const bool got = g_vr_head_direct ? vr_head_pose(sceKernelGetProcessTime() + VR_RENDER_AHEAD_US, &head)
+                                      : vr_head_published(&head);
+    if (!got)
+        return;
+    g_vr_look_frames++;
+    const float *q = head.quat;
+    /* the facing: -Z turned by q; yaw + = left (about +Y), pitch + = up */
+    const float fx = -2.0f * (q[0] * q[2] + q[3] * q[1]), fy = -2.0f * (q[1] * q[2] - q[3] * q[0]),
+                fz = -(1.0f - 2.0f * (q[0] * q[0] + q[1] * q[1]));
+    const float yaw_abs = atan2f(-fx, -fz);
+    if (g_vr_head_recenter)
+    {
+        g_vr_head_ref_yaw = yaw_abs;
+        g_vr_head_recenter = false;
+        s_seeded = false;
+    }
+    float yaw = yaw_abs - g_vr_head_ref_yaw;
+    yaw = yaw > 3.14159265f ? yaw - 6.2831853f : (yaw < -3.14159265f ? yaw + 6.2831853f : yaw);
+    const float pitch = asinf(fy > 1.0f ? 1.0f : (fy < -1.0f ? -1.0f : fy));
+    if (s_seeded)
+    {
+        float dy = yaw - s_last[0];
+        dy = dy > 3.14159265f ? dy - 6.2831853f : (dy < -3.14159265f ? dy + 6.2831853f : dy);
+        s_d[0] = dy;
+        s_d[1] = pitch - s_last[1];
+        helper[0] += s_d[0];
+        helper[1] += s_d[1];
+        if (s_d[0] != 0.0f || s_d[1] != 0.0f)
+            helper[0x3c0 / 4] = 1.0f; /* the look input is active: no auto-centring against the head */
+    }
+    s_last[0] = yaw;
+    s_last[1] = pitch;
+    s_seeded = true;
+    /* the pose this game frame is drawn from: the head's yaw and pitch, no roll */
+    vr_aim_rec r;
+    r.head = head;
+    const float hy = 0.5f * yaw_abs, hp = 0.5f * pitch;
+    const float qy[4] = {0.0f, sinf(hy), 0.0f, cosf(hy)}, qp[4] = {sinf(hp), 0.0f, 0.0f, cosf(hp)};
+    vr_quat_mul(qy, qp, r.head.quat);
+    r.pitch = 0.0f;
     const uint32_t n = __atomic_load_n(&g_vr_aim_seq, __ATOMIC_RELAXED) + 1u;
     g_vr_aim_ring[n & 1u] = r;
     __atomic_store_n(&g_vr_aim_seq, n, __ATOMIC_RELEASE);
@@ -1279,7 +1358,7 @@ static void vr_block_head(uint64_t seq, uint32_t near_bits, uint32_t cam_latest)
     g_vr_pose_cur = head;
     g_vr_pose_seq = seq;
     s_run++;
-    if (s_run < 2u || g_vr_head_raw)
+    if (s_run < 2u || g_vr_head_raw || g_vr_look_on) /* look mode: the head's turn is the game camera's own motion */
         return;
     /* the drawn frame is the camera's pitch P after the head's turn (vr_cam_hook: C P^T H P), so the image turns by
      * the head's turn conjugated by P: P^-1 (A^-1 B) P, P a turn about the tracker's +x (forward -z up to +y) */
@@ -1337,6 +1416,46 @@ __asm__(".pushsection .text.vr_cam_entry,\"ax\",@progbits\n"
         ".size vr_cam_entry, .-vr_cam_entry\n"
         ".popsection\n");
 
+/* the look stub's target (step 3c), after the stub ran the 13 replaced bytes: every register kept as for
+ * vr_cam_entry, vr_look_hook(rbx = the look-around helper), then on at the site's next instruction */
+static_assert(GAME_BASE + VR_VA_LOOK_SITE + VR_LOOK_SITE_LEN == 0x4f97490ull, "vr_look_entry's return address");
+extern "C" void vr_look_entry(void);
+__asm__(".pushsection .text.vr_look_entry,\"ax\",@progbits\n"
+        ".p2align 4\n"
+        ".globl vr_look_entry\n"
+        ".hidden vr_look_entry\n"
+        ".type vr_look_entry,@function\n"
+        "vr_look_entry:\n"
+        "  lea -128(%rsp), %rsp\n"
+        "  push %rax\n  push %rcx\n  push %rdx\n  push %rsi\n  push %rdi\n"
+        "  push %r8\n  push %r9\n  push %r10\n  push %r11\n"
+        "  mov %rsp, %rax\n"
+        "  and $-32, %rsp\n"
+        "  sub $544, %rsp\n"
+        "  mov %rax, 512(%rsp)\n"
+        "  vmovdqa %ymm0, 0(%rsp)\n  vmovdqa %ymm1, 32(%rsp)\n  vmovdqa %ymm2, 64(%rsp)\n"
+        "  vmovdqa %ymm3, 96(%rsp)\n  vmovdqa %ymm4, 128(%rsp)\n  vmovdqa %ymm5, 160(%rsp)\n"
+        "  vmovdqa %ymm6, 192(%rsp)\n  vmovdqa %ymm7, 224(%rsp)\n  vmovdqa %ymm8, 256(%rsp)\n"
+        "  vmovdqa %ymm9, 288(%rsp)\n  vmovdqa %ymm10, 320(%rsp)\n  vmovdqa %ymm11, 352(%rsp)\n"
+        "  vmovdqa %ymm12, 384(%rsp)\n  vmovdqa %ymm13, 416(%rsp)\n  vmovdqa %ymm14, 448(%rsp)\n"
+        "  vmovdqa %ymm15, 480(%rsp)\n"
+        "  mov %rbx, %rdi\n"
+        "  call vr_look_hook\n"
+        "  vmovdqa 0(%rsp), %ymm0\n  vmovdqa 32(%rsp), %ymm1\n  vmovdqa 64(%rsp), %ymm2\n"
+        "  vmovdqa 96(%rsp), %ymm3\n  vmovdqa 128(%rsp), %ymm4\n  vmovdqa 160(%rsp), %ymm5\n"
+        "  vmovdqa 192(%rsp), %ymm6\n  vmovdqa 224(%rsp), %ymm7\n  vmovdqa 256(%rsp), %ymm8\n"
+        "  vmovdqa 288(%rsp), %ymm9\n  vmovdqa 320(%rsp), %ymm10\n  vmovdqa 352(%rsp), %ymm11\n"
+        "  vmovdqa 384(%rsp), %ymm12\n  vmovdqa 416(%rsp), %ymm13\n  vmovdqa 448(%rsp), %ymm14\n"
+        "  vmovdqa 480(%rsp), %ymm15\n"
+        "  mov 512(%rsp), %rsp\n"
+        "  pop %r11\n  pop %r10\n  pop %r9\n  pop %r8\n"
+        "  pop %rdi\n  pop %rsi\n  pop %rdx\n  pop %rcx\n  pop %rax\n"
+        "  lea 128(%rsp), %rsp\n"
+        "  push $0x4f97490\n"
+        "  ret\n"
+        ".size vr_look_entry, .-vr_look_entry\n"
+        ".popsection\n");
+
 /* the VR thread, at each flag poll: the hook's slot holds vr_cam_entry while VR runs, VR_HEAD_FLAG exists and the
  * loader put the jump in (VR_VA_CAM_OK); the aim slot holds vr_aim_hook while head tracking is on, VR_HEAD_AIM_FLAG
  * exists and the aim site is in (VR_VA_AIM_OK). Each switch-on takes the head's facing then as straight ahead */
@@ -1360,6 +1479,22 @@ static void vr_head_arm(bool vr_on)
         flog(VR_LOG, "head tracking: aim asked for, but the loader's aim hook is not in (see ps5-fg-loader.txt)\n");
     }
     volatile uint64_t *aim_slot = (volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_AIM_SLOT);
+    volatile uint64_t *look_slot = (volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_LOOK_SLOT);
+    const bool look_hook = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_LOOK_OK) == VR_LOOK_OK_MAGIC;
+    const bool look = aim && g_vr_aim_mode == VR_AIM_LOOK && look_hook;
+    static bool s_look_told = false;
+    if (aim && g_vr_aim_mode == VR_AIM_LOOK && !look_hook && !s_look_told)
+    {
+        s_look_told = true;
+        flog(VR_LOG, "head tracking: mode 6 asked for, but the loader's look hook is not in: mode 2 instead\n");
+    }
+    if (!look && g_vr_look_on)
+    {
+        *look_slot = 0;
+        g_vr_look_on = false;
+        g_vr_head_recenter = true; /* the matrices turn again from the facing now */
+        flog(VR_LOG, "head tracking: look input off (the game keeps the turn it has; the matrices turn again)\n");
+    }
     if (!aim && g_vr_aim_on)
     { /* first: the camera function turns its copy again once the publisher's turn is gone */
         *aim_slot = 0;
@@ -1390,6 +1525,14 @@ static void vr_head_arm(bool vr_on)
         *aim_slot = (uint64_t)(uintptr_t)&vr_aim_hook;
         flog(VR_LOG, "head tracking: aim on (the camera system's frame turns: aiming follows the head; the facing now "
              "is straight ahead)\n");
+    }
+    if (look && !g_vr_look_on)
+    {
+        g_vr_head_recenter = true;
+        g_vr_look_on = true;
+        *look_slot = (uint64_t)(uintptr_t)&vr_look_entry;
+        flog(VR_LOG, "head tracking: look input on (mode 6: the head's yaw and pitch turn the game's own camera, aim and "
+             "weapon; the facing now is straight ahead)\n");
     }
 }
 
@@ -3391,8 +3534,10 @@ static void *vr_thread(void *arg)
                     if (at < (int)sizeof(tl) - 64)
                         at += snprintf(tl + at, sizeof(tl) - (size_t)at, " %x+%x %llu/%llu", t.ptr_va, t.off,
                                        (unsigned long long)t.turns, (unsigned long long)t.reused);
-                flog(VR_LOG, "aim: mode %d | publisher turns %llu, camera calls %llu | copies turned/left as written:%s\n",
-                     g_vr_aim_mode, (unsigned long long)g_vr_aim_calls, (unsigned long long)g_vr_cam_calls, tl);
+                flog(VR_LOG, "aim: mode %d | publisher turns %llu, camera calls %llu | look input calls %llu, frames "
+                     "%llu | copies turned/left as written:%s\n",
+                     g_vr_aim_mode, (unsigned long long)g_vr_aim_calls, (unsigned long long)g_vr_cam_calls,
+                     (unsigned long long)g_vr_look_calls, (unsigned long long)g_vr_look_frames, tl);
             }
             next_log = tsc() + NS_TO_TSC(10000000000ull);
         }
