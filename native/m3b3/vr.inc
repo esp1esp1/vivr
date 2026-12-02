@@ -309,13 +309,15 @@ static volatile bool g_vr_tan_auto = false; /* the flag says `auto`: g_vr_tan fo
 static volatile float g_vr_tan_scale = 1.0f; /* `auto <scale>`: the window's size against the game's field of view */
 /* a paused menu or map (GTA ran no upscaler for VR_MENU_ENTER blocks): the window shrinks to this x its size, so the
  * menu's edges and text come into the view (at true size they sit 45-60 degrees out, VrUiScout 2026-12-06); back after
- * VR_MENU_LEAVE blocks with new frames. 0.3 .. 1 (1 = off), live */
+ * VR_MENU_LEAVE blocks with new frames. 0.3 .. 1 (1 = off), live. Paused, the picture is also flat (k = 0): the frame
+ * is the flipped one with the menu in it, and the depth is the last world frame's (or what GTA reuses its memory for),
+ * which split the menu into two images */
 #define VR_MENU_SCALE_FLAG "/data/ps5-fg-vr-menu-scale"
 #define VR_MENU_SCALE_DEFAULT 0.6f
 #define VR_MENU_ENTER 6u /* ~0.2 s: a hitch or a camera cut does not resize the window */
 #define VR_MENU_LEAVE 3u
 static volatile float g_vr_menu_scale = VR_MENU_SCALE_DEFAULT;
-static bool g_vr_menu_small = false;
+static bool g_vr_paused = false;
 static float g_vr_fov[4] = {1.842f, 0.947f, 1.329f, 1.329f}; /* the headset's tangents: temple, nose, up, down */
 static volatile float g_vr_ipd_mm = VR_IPD_DEFAULT; /* the eye baseline; 0 = flat (both eyes the TV's frame) */
 static volatile float g_vr_sharp = VR_SHARP_DEFAULT;
@@ -1909,15 +1911,15 @@ static bool vr_record_begin(uint64_t seq)
         const bool still = g_fg_zero_run >= FG_STALE_RUN;
         s_still = still ? s_still + 1u : 0u;
         s_moving = still ? 0u : s_moving + 1u;
-        const bool small = g_vr_menu_scale < 0.999f &&
-                           (g_vr_menu_small ? s_moving < VR_MENU_LEAVE : s_still >= VR_MENU_ENTER);
-        if (small != g_vr_menu_small)
+        const bool paused = g_vr_paused ? s_moving < VR_MENU_LEAVE : s_still >= VR_MENU_ENTER;
+        if (paused != g_vr_paused)
         {
-            g_vr_menu_small = small;
+            g_vr_paused = paused;
             flog(VR_LOG, "window: %s\n",
-                 small ? "a paused menu (no new frames): smaller, to read it" : "new frames again: its usual size");
+                 paused ? "a paused menu (no new frames): flat, and smaller to read it (menu scale)"
+                        : "new frames again: depth, and its usual size");
         }
-        if (small)
+        if (paused && g_vr_menu_scale < 0.999f)
             tw *= g_vr_menu_scale; /* this block's only: g_vr_tan keeps the usual size */
     }
     /* the head pose the pairs are drawn from (and submitted with). Step 3: the pose GTA drew this block's real frame
@@ -1952,7 +1954,7 @@ static bool vr_record_begin(uint64_t seq)
     pc.near_z = g_fg_block_near;
     /* an eye's focal length in eye pixels (eye_w across the window's 2 x tangent) x the baseline in metres; an eye
      * pixel is window / eye_w wide (half a 4K pixel at scale 1) */
-    pc.k = ipd > 0.0f ? (float)(g_vr_eye_w / 2u) / tw * (ipd * 0.001f) : 0.0f;
+    pc.k = ipd > 0.0f && !g_vr_paused ? (float)(g_vr_eye_w / 2u) / tw * (ipd * 0.001f) : 0.0f;
     /* the largest disparity is in eye pixels of the scale-1 eye (1920 wide): the same angle at any eye scale */
     pc.cap = g_vr_cap * (float)g_vr_eye_w / 1920.0f;
     pc.flags = (g_fg_hdr ? 1u : 0u) | (g_fg_hud_mask ? 2u : 0u) | (g_vr_10bit ? 4u : 0u) | (g_vr_fill_mirror ? 8u : 0u) |
