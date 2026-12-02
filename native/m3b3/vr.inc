@@ -1089,29 +1089,45 @@ struct vr_aim_rec
 };
 static vr_aim_rec g_vr_aim_ring[2]; /* the newest two turns at the publisher; g_vr_aim_seq's is [seq & 1] */
 static uint32_t g_vr_aim_seq = 0;
-static uint64_t g_vr_aim_calls = 0, g_vr_aim_obj_turns = 0, g_vr_aim_obj_reused = 0;
-/* VR_HEAD_AIM_FLAG's number: 1 = the published frame only (the picture and the crosshair turned, the shots did not:
- * console 2026-12-08); 2 = also the active camera's own world matrix (GAME [0xadb8a30] + 0x180, rows right, forward,
- * up, then the position; read in 893 places), turned by the same world rotation about its own position */
+static uint64_t g_vr_aim_calls = 0;
+/* VR_HEAD_AIM_FLAG's number, each step adding copies of the game camera's orientation that turn with the published
+ * frame (by the same world rotation, about their own position):
+ *   1 = the published frame only: the picture and the crosshair turned, the shots did not (console 2026-12-08)
+ *   2 = + the active camera's world matrix, GAME [0xadb8a30] + 0x180 (read in 893 places): the shots follow the head;
+ *       the first-person arms and gun did not, their shadows did (console 2026-12-08)
+ *   3 = + [0xadb8a30] + 0xd40, 4 = + [0xadb8a38] + 0xd0 / 0x3b0 / 0x670 / 0x9a0 / 0xcd0, 5 = + [0xadb8a30] + 0x20:
+ *       the copies that still held the game's own orientation at the same position (console 2026-12-08 reads) */
 static volatile int g_vr_aim_mode = 2;
-#define VR_AIM_CAM_PTR (GAME_BASE + 0xadb8a30ull)
-#define VR_AIM_CAM_ROWS 0x180u
-/* the active camera's rows, turned by W = sum_k new_k (old_k .) - the published frame's turn. When the game left the
- * rows as we wrote them, the original from then is the base again, so the turn never builds up on itself */
-static void vr_aim_turn_cam(const float old_rows[12], const float *new_rows)
+#define VR_AIM_MODE_MAX 5
+struct vr_aim_target
 {
-    static uintptr_t s_p = 0;
-    static float s_orig[12], s_written[12];
-    const uintptr_t p = (uintptr_t)*(volatile uint64_t *)(uintptr_t)VR_AIM_CAM_PTR;
+    uint32_t ptr_va; /* the game's pointer to the object */
+    uint32_t off;    /* the rows: right, forward, up (x y z w), then the position */
+    int mode;        /* turned from this mode on */
+    uintptr_t p;     /* the object written last */
+    float orig[12], written[12];
+    uint64_t turns, reused;
+};
+static vr_aim_target g_vr_aim_tg[] = {
+    {0xadb8a30u, 0x180u, 2, 0, {}, {}, 0, 0}, {0xadb8a30u, 0xd40u, 3, 0, {}, {}, 0, 0},
+    {0xadb8a38u, 0x0d0u, 4, 0, {}, {}, 0, 0}, {0xadb8a38u, 0x3b0u, 4, 0, {}, {}, 0, 0},
+    {0xadb8a38u, 0x670u, 4, 0, {}, {}, 0, 0}, {0xadb8a38u, 0x9a0u, 4, 0, {}, {}, 0, 0},
+    {0xadb8a38u, 0xcd0u, 4, 0, {}, {}, 0, 0}, {0xadb8a30u, 0x020u, 5, 0, {}, {}, 0, 0},
+};
+/* one copy's rows, turned by W = sum_k new_k (old_k .) - the published frame's turn. When the game left the rows as we
+ * wrote them, the original from then is the base again, so the turn never builds up on itself */
+static void vr_aim_turn_copy(vr_aim_target &t, const float old_rows[12], const float *new_rows)
+{
+    const uintptr_t p = (uintptr_t)*(volatile uint64_t *)(uintptr_t)(GAME_BASE + t.ptr_va);
     if (p < 0x100000000ull || p >= 0x80000000000ull)
         return;
-    float *o = (float *)(p + VR_AIM_CAM_ROWS);
+    float *o = (float *)(p + t.off);
     float base[12];
     memcpy(base, o, sizeof(base));
-    if (p == s_p && memcmp(base, s_written, sizeof(base)) == 0)
+    if (p == t.p && memcmp(base, t.written, sizeof(base)) == 0)
     {
-        memcpy(base, s_orig, sizeof(base));
-        g_vr_aim_obj_reused++;
+        memcpy(base, t.orig, sizeof(base));
+        t.reused++;
     }
     for (int i = 0; i < 3; i++)
     {
@@ -1134,10 +1150,10 @@ static void vr_aim_turn_cam(const float old_rows[12], const float *new_rows)
         }
     }
     memcpy(o, out, sizeof(out));
-    s_p = p;
-    memcpy(s_orig, base, sizeof(s_orig));
-    memcpy(s_written, out, sizeof(s_written));
-    g_vr_aim_obj_turns++;
+    t.p = p;
+    memcpy(t.orig, base, sizeof(t.orig));
+    memcpy(t.written, out, sizeof(t.written));
+    t.turns++;
 }
 extern "C" __attribute__((used)) void vr_aim_hook(void)
 {
@@ -1149,8 +1165,10 @@ extern "C" __attribute__((used)) void vr_aim_hook(void)
     memcpy(old_rows, frame, sizeof(old_rows));
     vr_aim_rec r;
     r.pitch = vr_cam_turn(frame, &r.head);
-    if (g_vr_aim_mode >= 2)
-        vr_aim_turn_cam(old_rows, frame);
+    const int mode = g_vr_aim_mode;
+    for (vr_aim_target &t : g_vr_aim_tg)
+        if (mode >= t.mode)
+            vr_aim_turn_copy(t, old_rows, frame);
     const uint32_t n = __atomic_load_n(&g_vr_aim_seq, __ATOMIC_RELAXED) + 1u;
     g_vr_aim_ring[n & 1u] = r;
     __atomic_store_n(&g_vr_aim_seq, n, __ATOMIC_RELEASE);
@@ -3202,7 +3220,7 @@ static bool vr_poll_flag(void)
     g_vr_gaze_on = sw_on(VR_GAZE_FLAG);
     g_vr_gaze_dx = vr_read_number(VR_GAZE_DX_FLAG, 0.0f, -15.0f, 15.0f) * 0.017453293f;
     g_vr_gaze_dy = vr_read_number(VR_GAZE_DY_FLAG, 0.0f, -15.0f, 15.0f) * 0.017453293f;
-    g_vr_aim_mode = (int)vr_read_number(VR_HEAD_AIM_FLAG, 2.0f, 1.0f, 2.0f);
+    g_vr_aim_mode = (int)(vr_read_number(VR_HEAD_AIM_FLAG, 2.0f, 1.0f, (float)VR_AIM_MODE_MAX) + 0.5f);
     const uint32_t ph = (uint32_t)vr_read_number(VR_PHASE_FLAG, (float)VR_BEGIN_PHASE_US, 0.0f, 11000.0f);
     if (ph != g_vr_phase_us)
     {
@@ -3366,10 +3384,16 @@ static void *vr_thread(void *arg)
         {
             vr_counters("running");
             if (g_vr_aim_on)
-                flog(VR_LOG, "aim: mode %d | publisher turns %llu, camera calls %llu | active camera turned %llu (its "
-                     "rows left as written %llu)\n", g_vr_aim_mode, (unsigned long long)g_vr_aim_calls,
-                     (unsigned long long)g_vr_cam_calls, (unsigned long long)g_vr_aim_obj_turns,
-                     (unsigned long long)g_vr_aim_obj_reused);
+            {
+                char tl[512];
+                int at = 0;
+                for (const vr_aim_target &t : g_vr_aim_tg)
+                    if (at < (int)sizeof(tl) - 64)
+                        at += snprintf(tl + at, sizeof(tl) - (size_t)at, " %x+%x %llu/%llu", t.ptr_va, t.off,
+                                       (unsigned long long)t.turns, (unsigned long long)t.reused);
+                flog(VR_LOG, "aim: mode %d | publisher turns %llu, camera calls %llu | copies turned/left as written:%s\n",
+                     g_vr_aim_mode, (unsigned long long)g_vr_aim_calls, (unsigned long long)g_vr_cam_calls, tl);
+            }
             next_log = tsc() + NS_TO_TSC(10000000000ull);
         }
     }
