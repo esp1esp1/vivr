@@ -95,6 +95,9 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_EDGE_FADE_DEFAULT 3.0f
 #define VR_TIMING_FLAG "/data/ps5-fg-vr-timing" /* exists: a `timing:` line a second (vr_timing_log), live */
 #define VR_PHASE_FLAG "/data/ps5-fg-vr-phase" /* us after the VR port's vblank each frame begins, live */
+/* exists: the eye-tracking probe (vr_gaze_poll) - Hmd2's gaze on, a `gaze:` line a second and a green ring in the
+ * headset where the eyes point, live */
+#define VR_GAZE_FLAG "/data/ps5-fg-vr-gaze"
 #define VR_QUEUE_FULL ((int32_t)0x8a72001a)
 #define VR_NO_DEVICE ((int32_t)0x8a720007) /* sceHmd2Open: the device fds are -1 (Hmd2 loaded before the headset) */
 #define VO_BUSY ((int32_t)0x80290009)
@@ -165,6 +168,28 @@ extern "C" int32_t sceKernelGetModuleInfo(int32_t handle, vr_module_info *info);
  * and the cmd fd it keeps */
 #define HMD2_DEVICE_START 0x2b140u
 #define HMD2_CMD_FD 0xb803cu
+/* gaze (not exports; read from the 13.60 module, unverified on the console). Hmd2's init (+0x2aed0) opens
+ * /dev/hmd2_gaze; InternalGazeStart / Stop send the stream's on / off ioctl (0x8004bc08) on the cmd fd; GazeGetResult
+ * (param, result) checks param's size 0x10 and result's 0x38 and fills the newest sample */
+#define HMD2_GAZE_START 0x31b60u
+#define HMD2_GAZE_STOP 0x31b80u
+#define HMD2_GAZE_RESULT 0x35510u
+struct vr_gaze_param
+{
+    uint32_t size; /* 0x10 */
+    int32_t hmd;   /* the open handle */
+    uint64_t time; /* 0: the newest [INFERENCE] */
+};
+struct vr_gaze_result
+{
+    uint32_t size;    /* 0x38 */
+    int32_t status;   /* 0: valid; -1 none, -2 / -3 other refusals */
+    uint64_t time;    /* the sample's */
+    uint32_t eyes;    /* 1: both eyes seen [INFERENCE] */
+    float dir[3];     /* the gaze in the head's frame (x right, y up, -z ahead; 0 0 -1 when none) */
+    uint32_t more[6]; /* not yet known (pupils, openness?) */
+};
+static_assert(sizeof(vr_gaze_param) == 0x10 && sizeof(vr_gaze_result) == 0x38, "Hmd2's gaze structs");
 #define TRK_QUERY_MEMORY 0xe0u
 #define TRK_INITIALIZE 0x230u
 #define TRK_REGISTER_DEVICE 0x11e0u
@@ -194,6 +219,9 @@ static struct
     int (*trk_init)(const void *);
     int (*trk_register)(int32_t, int32_t);
     int (*trk_result)(const void *, void *);
+    int (*gaze_start)(void);
+    int (*gaze_stop)(void);
+    int (*gaze_result)(const vr_gaze_param *, vr_gaze_result *);
     int32_t hmd; /* the open handle, registered with the tracker */
     uintptr_t hmd2_base, trk_base;
 } g_vr;
@@ -1331,9 +1359,10 @@ static bool vr_record_begin(uint64_t seq)
     pc.cap = g_vr_cap * (float)g_vr_eye_w / 1920.0f;
     pc.flags = (g_fg_hdr ? 1u : 0u) | (g_fg_hud_mask ? 2u : 0u) | (g_vr_10bit ? 4u : 0u) | (g_vr_fill_mirror ? 8u : 0u) |
                (g_vr_fine ? 16u : 0u) | (g_fg_block_classic ? 0u : 32u) |
-               /* the banner or the menu panel shows: only then does each pixel look them up */
+               /* the banner, the menu panel or the gaze ring shows: only then does each pixel look them up */
                ((g_vr_say && __atomic_load_n(&g_vr_say[0], __ATOMIC_ACQUIRE)) ||
-                        (g_vr_panel && __atomic_load_n(&g_vr_panel[0], __ATOMIC_ACQUIRE))
+                        (g_vr_panel && (__atomic_load_n(&g_vr_panel[0], __ATOMIC_ACQUIRE) ||
+                                        __atomic_load_n(&g_vr_panel[7], __ATOMIC_ACQUIRE)))
                     ? 64u
                     : 0u) |
                ((uint32_t)((g_vr_gamma - 1.0f) * 100.0f + 0.5f) << 8) |
@@ -1489,6 +1518,9 @@ static bool vr_bind(void)
     g_vr.rep_predict = (int (*)(uint64_t, uint64_t *))(hb + HMD2_REP_PREDICT);
     g_vr.rep_set_param = (int (*)(uint32_t, uint64_t, const void *, const void *))(hb + HMD2_REP_SET_PARAM);
     g_vr.device_start = (int (*)(uint64_t, uint64_t))(hb + HMD2_DEVICE_START);
+    g_vr.gaze_start = (int (*)(void))(hb + HMD2_GAZE_START);
+    g_vr.gaze_stop = (int (*)(void))(hb + HMD2_GAZE_STOP);
+    g_vr.gaze_result = (int (*)(const vr_gaze_param *, vr_gaze_result *))(hb + HMD2_GAZE_RESULT);
     g_vr.trk_query = (int (*)(const void *, void *))(tb + TRK_QUERY_MEMORY);
     g_vr.trk_init = (int (*)(const void *))(tb + TRK_INITIALIZE);
     g_vr.trk_register = (int (*)(int32_t, int32_t))(tb + TRK_REGISTER_DEVICE);
@@ -2601,7 +2633,6 @@ static void vr_panel_show(const uint16_t *cv, uint32_t w, uint32_t h)
     memcpy(&p[1], hdr, sizeof(hdr));
     p[5] = w;
     p[6] = h;
-    p[7] = 0;
     ps5vk_flush_cpu_cache(p, (size_t)VR_PANEL_WORDS * 4u);
     __atomic_store_n(&p[0], 1u, __ATOMIC_RELEASE);
     ps5vk_flush_cpu_cache(p, 4u);
@@ -2612,6 +2643,68 @@ static void vr_panel_hide(void)
         return;
     __atomic_store_n(&g_vr_panel[0], 0u, __ATOMIC_RELEASE);
     ps5vk_flush_cpu_cache(g_vr_panel, 4u);
+}
+/* the eye-tracking probe (VR_GAZE_FLAG), in the VR thread after each frame: the gaze stream on, the newest sample
+ * read, a green ring at its direction (the panel header's word 7: x, y tangents, 16 bits each, t x 8192 + 32768;
+ * 0 = none) and a `gaze:` line a second */
+static bool g_vr_gaze_on = false;
+static void vr_gaze_poll(void)
+{
+    static bool s_started = false;
+    static uint64_t s_next_us = 0;
+    static uint32_t s_reads = 0, s_valid = 0;
+    const auto set_ring = [](uint32_t v) {
+        if (!g_vr_panel)
+            return;
+        __atomic_store_n(&g_vr_panel[7], v, __ATOMIC_RELEASE);
+        ps5vk_flush_cpu_cache(&g_vr_panel[7], 4u);
+    };
+    if (!g_vr_gaze_on)
+    {
+        if (s_started)
+        {
+            const int rc = g_vr.gaze_stop();
+            s_started = false;
+            set_ring(0u);
+            flog(VR_LOG, "gaze: off (InternalGazeStop -> 0x%08x)\n", (unsigned)rc);
+        }
+        return;
+    }
+    if (!s_started)
+    {
+        const int rc = g_vr.gaze_start();
+        s_started = true;
+        s_reads = s_valid = 0;
+        s_next_us = 0;
+        flog(VR_LOG, "gaze: on (InternalGazeStart -> 0x%08x)\n", (unsigned)rc);
+    }
+    const vr_gaze_param prm = {sizeof(vr_gaze_param), g_vr.hmd, 0};
+    vr_gaze_result r = {};
+    r.size = sizeof(r);
+    const int rc = g_vr.gaze_result(&prm, &r);
+    s_reads++;
+    const bool ok = rc == 0 && r.status == 0 && r.dir[2] < -0.1f;
+    float tx = 0.0f, ty = 0.0f;
+    if (ok)
+    {
+        s_valid++;
+        tx = fmaxf(-3.9f, fminf(3.9f, r.dir[0] / -r.dir[2]));
+        ty = fmaxf(-3.9f, fminf(3.9f, r.dir[1] / -r.dir[2]));
+    }
+    set_ring(ok ? (uint32_t)(tx * 8192.0f + 32768.5f) | (uint32_t)(ty * 8192.0f + 32768.5f) << 16 : 0u);
+    const uint64_t now = sceKernelGetProcessTime();
+    if (now < s_next_us)
+        return;
+    s_next_us = now + 1000000u;
+    flog(VR_LOG, "gaze: GetResult -> 0x%08x | status %d time %llu eyes %u | dir %.3f %.3f %.3f (%.1f right, %.1f up "
+         "deg) | more %08x %08x %08x %08x %08x %08x (%g %g %g %g %g %g) | valid %u of %u reads\n",
+         (unsigned)rc, r.status, (unsigned long long)r.time, r.eyes, (double)r.dir[0], (double)r.dir[1],
+         (double)r.dir[2], (double)(atanf(tx) * 57.29578f), (double)(atanf(ty) * 57.29578f), r.more[0], r.more[1],
+         r.more[2], r.more[3], r.more[4], r.more[5], (double)__builtin_bit_cast(float, r.more[0]),
+         (double)__builtin_bit_cast(float, r.more[1]), (double)__builtin_bit_cast(float, r.more[2]),
+         (double)__builtin_bit_cast(float, r.more[3]), (double)__builtin_bit_cast(float, r.more[4]),
+         (double)__builtin_bit_cast(float, r.more[5]), s_valid, s_reads);
+    s_reads = s_valid = 0;
 }
 /* text in a dark rounded box, word-wrapped to the banner's width ("|" or a newline also breaks it; past VR_SAY_LINES
  * lines the last ends in "..."); shown for ns, or until hidden (ns 0). The bitmap's rows follow the lines. */
@@ -2944,6 +3037,7 @@ static bool vr_poll_flag(void)
              direct ? "asked of the tracker in the game's thread" : "published by the VR thread");
     }
     g_vr_timing_on = sw_on(VR_TIMING_FLAG);
+    g_vr_gaze_on = sw_on(VR_GAZE_FLAG);
     const uint32_t ph = (uint32_t)vr_read_number(VR_PHASE_FLAG, (float)VR_BEGIN_PHASE_US, 0.0f, 11000.0f);
     if (ph != g_vr_phase_us)
     {
@@ -3095,6 +3189,7 @@ static void *vr_thread(void *arg)
         }
         last_begin_us = sceKernelGetProcessTime();
         vr_frame(++frame);
+        vr_gaze_poll();
         if (g_vr_head_on && !g_vr_head_direct)
             vr_head_publish(); /* the camera hook's pose (step 3), after the flip */
         if (g_vr_timing_on && tsc() >= next_timing)

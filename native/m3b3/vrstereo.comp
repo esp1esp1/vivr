@@ -139,12 +139,26 @@ vec4 panel_at(vec3 ray, int e)
     return mix(mix(panel_texel(i, n), panel_texel(i + ivec2(1, 0), n), f.x),
                mix(panel_texel(i + ivec2(0, 1), n), panel_texel(i + ivec2(1, 1), n), f.x), f.y);
 }
-// what floats over the picture at this eye pixel: the banner over the menu panel, premultiplied (rgb, alpha)
+// the eye-tracking probe's ring (vr.inc vr_gaze_poll): the panel header's word 7 holds the gaze's head-frame tangents,
+// 16 bits each (x low, y high; t x 8192 + 32768), 0 none. Both eyes draw it at the same tangents (at infinity)
+vec4 gaze_at(vec3 ray)
+{
+    const uint g = panel.h[7];
+    if (g == 0u)
+        return vec4(0.0);
+    const vec2 c = (vec2(float(g & 0xffffu), float(g >> 16u)) - 32768.0) / 8192.0;
+    const float a = 1.0 - smoothstep(0.002, 0.004, abs(length(ray.xy - c) - 0.017)); // a ring ~1 degree out
+    return vec4(0.0, a, 0.0, a);
+}
+// what floats over the picture at this eye pixel: the gaze ring over the banner over the menu panel, premultiplied
+// (rgb, alpha)
 vec4 overlay_at(vec3 ray, int e)
 {
     const vec4 m = panel_at(ray, e);
     const vec2 s = say_at(ray, e);
-    return vec4(vec3(s.x) + m.rgb * (1.0 - s.y), s.y + m.a * (1.0 - s.y));
+    const vec4 o = vec4(vec3(s.x) + m.rgb * (1.0 - s.y), s.y + m.a * (1.0 - s.y));
+    const vec4 g = gaze_at(ray);
+    return g + o * (1.0 - g.a);
 }
 
 const uint HUD_MAP = 1u, HUD_COMPASS = 2u;
