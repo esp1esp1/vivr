@@ -84,8 +84,9 @@ when frame generation loads.
 
 ## Known issues
 
-- **GPU budget.** Busy city views can exceed it: the headset then gets fewer new frames, and its reprojection fills
-  in. A lower `ps5-fg-vr-eye-scale` gives time back, at the cost of sharpness.
+- **GPU budget.** Busy places (the club, dense downtown) can exceed it at the game's 1440p: the headset then gets
+  fewer new frames and judders. A lower render resolution fixes it: the PS Patch System's `720p` patch held 91 flips/s
+  with no catch-ups in the club where 1440p fell to 40. `1080p` and `1296p` sit in between. Turn on one of them only.
 - **Stick turns.** Turning with the right stick smears more than turning your head.
 - **HUD.** Only the minimap and compass are held flat. The rest of the HUD takes the depth of the scene behind it.
 - **Menus.** The in-game menu and the pause menu do not show in the headset yet.

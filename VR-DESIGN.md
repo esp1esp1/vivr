@@ -427,6 +427,41 @@ images at any head angle, scale feels true in first person).
     `q_ab = conj(C_A) ⊗ C_B`; mvfg.comp unchanged); put each pair's share back exactly through `pc.rot`
     (`u_t = conj(rel_B) ⊗ s_ab^(t−1) ⊗ rel_B`, `s_ab = conj(base_A) ⊗ base_B`; no push room needed). Risks: the HUD
     then turns with the world between real frames, as with head turns; cuts need a jump threshold.
+- **The club (2026-12-08): over budget with the headroom patches on.** Low Volumetrics, No RT Shadows, Low BVH and
+  No Motion Blur were all in place (checked in the game's memory); 1296p, depth of field and lens flare were not. In
+  the bad stretch (223 s) the game ran unlocked: 41 flips/s, GPU wait 28 ms, 42 Hmd2 catch-ups/s, while our block
+  was 6.6 ms (7.3 ms in good seconds) - the game's own frame grew. Two zero-change cuts measured nothing (4 × 45 s
+  alternating, ~760 stage samples each): lens tables in place of the per-pixel lens formulas, warp 2.94 vs 2.95 ms;
+  the sharpening's neighbours from Catmull-Rom's taps (4 fetches fewer), 2.93 vs 2.94 ms. Both removed: the warp
+  (3 pairs, ~49 Mpx written a block) is bound by neither arithmetic nor reads. Bilinear without sharpening while over
+  budget (held 8 s) changed nothing either (40 flips/s with it): removed. Writing the 1296p patch's bytes live (60 s)
+  softened the picture but left the timing as it was (40 flips/s, GPU wait 28.9 ms): the render targets keep their
+  launch size. The 720p patch from launch: 91 flips/s, >= 85 in 97% of seconds, GPU wait 5.1 ms, no catch-ups, in the
+  same place - the club is the game's GPU load at 1440p. At 720p the stereo pass read the depth as 2560x1440 (most of
+  the picture flat, the stereo in a box at the top left): `pc.rw`/`rh` now take the block's live render size.
+- **Outside research (2026-12-08): what others do, ranked for us.** Sources: GTAVXR (LVL-VR, PC OpenXR, no licence:
+  ideas only, no code), Ghost-VR (theghostonline.dev, GPL-3.0), HLA-PSVR2, upstream PRs #138/#141/#107/#123, LPZ
+  (GPL-3.0). No PS5 project extrapolates (space-warp), has a working async compute queue, or solves stick-turn smear.
+  - *Under load, step our own work down* (Ghost-VR `compose.c` 84-92): tried (bilinear, no sharpening), no effect
+    with the game itself over budget; a lower eye scale is the remaining step (Ghost-VR measured +0.1-0.2 dB going
+    from 1.3x to 1.6x the panel's density, for 1.5x the cost).
+  - *Live render scale:* `0x066eadc0` (the 1296p site) is `TAA2U::Update()`; its bytes written live changed only the
+    upscale, not the cost (above). A real switch would have to resize GTA's render targets.
+  - *Overlay layer for HUD and menus* (Ghost-VR `vr2.c` 954-1004, 1318-1385): a second registered layer, entry
+    `+0x00 = 0x10`, per frame `+0x04 = 1`, `+0x9c = 1` (head-locked, not reprojected); with #138's UI layer
+    (`scene = (display - ui) / (1 - ui.a)`) the HUD could skip frame generation and stereo entirely.
+  - *Menus and zoom as flat panels* (GTAVXR `frame_finish.inl`, `pause_anchor.h`, `scope_mode.h`): the pause
+    frame on a room-fixed ~70° panel anchored at the yaw on entry (and no eye pairs while it shows); zoomed views on
+    a fixed 60-80° mono panel instead of the shrinking true-size window.
+  - *Snap turn* (GTAVXR `locomotion.h`: 30°, fire above 95/127, re-arm below 45/127, on foot only): through
+    `menu_input`, tagged as a cut so it shows clean.
+  - *5° reprojection margin* (Ghost-VR `compose.c` 53): past the eye image's edge Hmd2 draws black when it corrects
+    a late pair; ours end exactly at the headset's tangents.
+  - *Smaller:* the headset's IPD and worn sensor (`GetDeviceInformation` +0x2ab90, `info[21]`, `info[20]`), headset
+    rumble (`sceHmd2SetVibration` +0x2ae00), gaze (`InternalGazeStart` +0x31b60, `GazeGetResult` +0x35510) for
+    foveated filtering; half-rate 120 Hz (`SetRenderConfig` +0x22130, set at output start only).
+  - *Not for us:* two real views (GTAVXR's engine path; at 30 fps the game cannot afford a second view), Hmd2's
+    positional reprojection (layer depth fields unknown, red/black eyes in Ghost-VR's tries).
 
 ## 7. Risks and open questions
 

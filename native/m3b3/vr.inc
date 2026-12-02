@@ -1300,8 +1300,12 @@ static bool vr_record_begin(uint64_t seq)
     }
     vr_stereo_push pc = {};
     pc.seq = (uint32_t)seq;
-    pc.rw = FG_RW;
-    pc.rh = FG_RH;
+    /* the depth's active size: the generator's live render size for this frame (the motion descriptor's; a 720p or
+     * 1080p game fills only the top left of the FG_RW x FG_RH buffers - console 2026-12-08: at 720p most of the
+     * picture showed flat and the stereo sat in a box at the top left) */
+    const bool live = g_fg_round.seq == seq;
+    pc.rw = live ? g_fg_round.rw : FG_RW;
+    pc.rh = live ? g_fg_round.rh : FG_RH;
     pc.sx = (float)FG_OW / (float)pc.rw;
     pc.sy = (float)FG_OH / (float)pc.rh;
     pc.near_z = g_fg_block_near;
