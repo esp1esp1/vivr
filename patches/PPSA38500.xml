@@ -77,4 +77,9 @@
       <Line Type="bytes" Address="0x069743b2" Value="01" />
     </PatchList>
   </Metadata>
+  <Metadata Title="the game" Name="PSSR off, Pro mode kept (frame generation)" Note="PS5 Pro: the non-PSSR upscaler frame generation reads, with everything else the Pro gets (its quality settings, memory) left on - use instead of PSSR off. Experimental." Author="ps5-mvfg" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x066e5f1a" Value="0f1f00" />
+    </PatchList>
+  </Metadata>
 </Patch>

@@ -185,6 +185,10 @@ int one_patch_game(int pid) {
             return 0; /* the game's code is not readable yet */
     }
     const int pssr_live = pssr == GP_PSSR_LIVE || pssr == GP_PSSR_RESTORE;
+    /* PRO MODE (/data/ps5-fg-patch-pro-mode, experimental): the stub stays the game's, so it answers "a Pro" to all
+     * of its callers (quality tier, memory, ...); "pro-mode" takes PSSR alone out (make_xml.py pro_mode), and frame
+     * generation still gets the fallback upscaler. A Pro only; /data/ps5-fg-keep-pssr wins over it. */
+    const int pro = gp_on("pro-mode") && model == GP_MODEL_PRO && !keep;
     for (int i = 0; i < GP_COUNT; i++) {
         const char *id = GP_PATCHES[i].id;
         want[i] = gp_on(id);
@@ -212,12 +216,23 @@ int one_patch_game(int pid) {
         /* PSSR off, always (unless /data/ps5-fg-keep-pssr): frame generation reads its motion vectors from the
          * non-PSSR upscaler by default, and with PSSR live a Pro has ~1 GiB less free after the game's GPU block (a
          * tester's 13.00 Pro with the stock code: 24 MiB left, our module's memory failed, black screen). A copy that
-         * already has it (a backport, the PS Patch System) is left as it is. */
+         * already has it (a backport, the PS Patch System) is left as it is. With pro mode, "pro-mode" does it. */
+        if (strcmp(id, "pro-mode") == 0 && want[i] && !pro) {
+            if (!said)
+                out("game patches: \"%s\" is switched on, but %s - not applied\n", GP_PATCHES[i].name,
+                    keep ? "/data/ps5-fg-keep-pssr is there" : "this is not a PS5 Pro");
+            want[i] = 0;
+        }
         if (strcmp(id, "pssr-off") == 0) {
             if (keep) {
                 if (want[i] && !said)
                     out("game patches: \"%s\" is switched on, but /data/ps5-fg-keep-pssr is there - not applied\n",
                         GP_PATCHES[i].name);
+                want[i] = 0;
+            } else if (pro) {
+                if (!said)
+                    out("game patches: pro mode (/data/ps5-fg-patch-pro-mode): the Pro check stays the game's, \"%s\" "
+                        "is not applied - PSSR alone is taken out\n", GP_PATCHES[i].name);
                 want[i] = 0;
             } else if (!want[i]) {
                 want[i] = 1;

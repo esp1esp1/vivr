@@ -132,15 +132,24 @@ int one_verify_game(int pid, uintptr_t base, int native) {
      * After idarius's c795080 (#26 review). */
     struct stat ks;
     const int kept = stat("/data/ps5-fg-keep-pssr", &ks) == 0 && pssr == FP_PSSR_ORIG_HEAD;
+    /* pro mode (patches.inc): the stub and its cached answer are the game's "is this a Pro" for every Pro feature;
+     * PSSR alone is out by the launch-time "pro-mode" patch, so both stay as they are - only if that patch is really in
+     * (else PSSR would be live under frame generation): the PSSR resolver's "or byte [rbx],0x10" is a nop */
+    static const uint8_t PRO_NOP[3] = {0x0f, 0x1f, 0x00};
+    uint8_t pro_now[3] = {0};
+    const int pro = !kept && pssr == FP_PSSR_ORIG_HEAD && stat("/data/ps5-fg-patch-pro-mode", &ks) == 0 &&
+                    stat("/data/ps5-fg-keep-pssr", &ks) != 0 &&
+                    rd((pid_t)pid, base + 0x62e5f1au, pro_now, sizeof(pro_now)) == 0 &&
+                    memcmp(pro_now, PRO_NOP, sizeof(PRO_NOP)) == 0;
     uintptr_t at[2 + NTH];
     uint64_t val[2 + NTH], old[2 + NTH];
     size_t n = 0;
-    if (pssr == FP_PSSR_ORIG_HEAD && !kept) {
+    if (pssr == FP_PSSR_ORIG_HEAD && !kept && !pro) {
         at[n] = base + FP_PSSR_VA;
         old[n] = pssr;
         val[n++] = FP_PSSR_OFF_HEAD;
     }
-    if ((pssr_flag & 1) && !kept) {
+    if ((pssr_flag & 1) && !kept && !pro) {
         at[n] = base + FP_PSSR_FLAG_VA;
         old[n] = pssr_flag;
         val[n++] = pssr_flag & ~UINT64_C(0xff);
@@ -161,11 +170,12 @@ int one_verify_game(int pid, uintptr_t base, int native) {
     }
     if (!done) {
         out("game check: could not make the code changes (%s, TileHeap shrink): not touching the game further. "
-            "Close it before it gets further.\n", kept ? "PSSR kept" : "PSSR off");
+            "Close it before it gets further.\n", kept ? "PSSR kept" : pro ? "pro mode" : "PSSR off");
         return 0;
     }
-    out("game check: %s, TileHeap %ld -> %ld MiB (%zu code changes)\n", kept ? "PSSR kept" : "PSSR off",
-        (long)(th[0] >> 20), (long)(th_small >> 20), n);
+    out("game check: %s, TileHeap %ld -> %ld MiB (%zu code changes)\n",
+        kept ? "PSSR kept" : pro ? "pro mode (PSSR off, the Pro check kept)" : "PSSR off", (long)(th[0] >> 20),
+        (long)(th_small >> 20), n);
     return 1;
 }
 

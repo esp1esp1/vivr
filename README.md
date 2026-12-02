@@ -74,6 +74,7 @@ when frame generation loads.
 | `ps5-fg-vr-8bit` | present = 8-bit eye images instead of 10-bit | 10-bit | no |
 | `ps5-fg-vr-gen92` | present = upstream's frame generator in VR (more GPU time; for comparisons) | the VR generator | yes |
 | `ps5-fg-vr-timing` | present = per-stage GPU timings in the VR log | off | yes |
+| `ps5-fg-patch-pro-mode` | present (PS5 Pro) = the game keeps Pro mode (its Pro quality settings and memory) and only PSSR is taken out, instead of the default "PSSR off", which makes the whole game run as a base PS5. Experimental | off | no (next launch) |
 
 ## Pad
 

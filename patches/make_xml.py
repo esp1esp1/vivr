@@ -21,6 +21,11 @@ def flip(rate):  # sceVideoOutSetFlipRate(handle, interval-1) -> (handle, rate) 
 # the PSSR availability check's PLT stub -> "xor eax,eax; ret": what the 13.00 backport writes (found from its
 # fingerprint with native/tools/fp_solve.c). The game then uses the fallback upscaler the frame generation reads.
 pssr_off = [(0x09367550, "ff250a", "31c0c3")]
+# PSSR off with Pro mode kept: the stub above is the game's one "is this a Pro" answer (56 callers, cached in one byte
+# at 0xe0e7650 that ~100 places read: quality tier, memory, PSSR), so it turns every Pro feature off. The PSSR resolver
+# (0x62e5ee0) alone sets "PSSR available" (bit 0x10 of the capability mask 0xb3d212c, or byte [rbx],0x10); without it
+# the upscaler choice (0x64b0f40) takes the fallback, the one frame generation reads, and the rest stays Pro.
+pro_mode = [(0x066e5f1a, "800b10", "0f1f00")]
 # base PS5: the game reserves its GPU memory as ONE 6236 MiB (0x185c00000) direct-memory block, and the size is an
 # imm64 at exactly 10 places, all comparing it with one "used" counter (going over budget only raises a soft per-frame
 # flag). A base PS5 has ~76 MiB left after it - too little for the frame generation's 4 display buffers and memory -
@@ -58,6 +63,7 @@ variants = [
   ("Locked 40 FPS (120 Hz)", "Untested. Flip rate 2 with 120 HZ forced: every 3rd vblank = even 40 fps. Enable only one the game patch.", "Criminal + flip-rate edit", fps + flip(2)),
   ("Skip intro logos", "Skips the logo movie at startup.", "ZiZc3", skip_intro),
   ("Close game fix", "Fixes the hang and the CE-108255-1 error when you close the game from the PS menu after loading a save.", "Eizovoid", close_fix),
+  ("PSSR off, Pro mode kept (frame generation)", "PS5 Pro: the non-PSSR upscaler frame generation reads, with everything else the Pro gets (its quality settings, memory) left on - use instead of PSSR off. Experimental.", "ps5-mvfg", pro_mode),
 ]
 ok = True
 for name, note, author, lines in variants:
@@ -83,9 +89,9 @@ print("wrote", OUT)
 # optional 3rd argument: the same patches as a C table for the one payload, which applies the ones switched on
 # (/data/ps5-fg-patch-<id>, the in-game menu's "Game patches" page) at launch - no PS Patch System needed
 if len(sys.argv) > 3:
-    ids = {"60 FPS": "fps-unlock", "Full refresh": "fps-full", "PSSR off": "pssr-off", "GPU memory": "gpumem",
+    ids = {"60 FPS": "fps-unlock", "Full refresh": "fps-full", "PSSR off (": "pssr-off", "GPU memory": "gpumem",
            "Built-in FPS": "fpscounter", "Motion blur off": "noblur", "Locked 40": "fps-40",
-           "Skip intro": "skipintro", "Close game fix": "closefix"}
+           "Skip intro": "skipintro", "Close game fix": "closefix", "PSSR off, Pro": "pro-mode"}
     def pid_of(name):
         return next(v for k, v in ids.items() if name.startswith(k))
     def carr(h):
