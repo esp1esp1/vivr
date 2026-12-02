@@ -365,6 +365,7 @@ static void stop_loop(const char *why)
 }
 
 static void flog(const char *path, const char *fmt, ...); /* defined with the probes below */
+static void startup_stamp(const char *what);                    /* worker log: a start-up step's time */
 
 /* one command buffer, submitted alone and waited for (ps5vk's submission is synchronous) */
 static bool submit_wait(VkCommandBuffer cmd, const char *what)
@@ -661,6 +662,21 @@ static void flog(const char *path, const char *fmt, ...)
         (void)!write(fd, msg, (size_t)n);
         close(fd);
     }
+}
+
+/* start-up timing (console 2026-12-08: ~37 s from the module's load to frame generation running, unexplained):
+ * "startup: <step> at +N ms" in the worker log, from the module's start */
+#include <time.h>
+static struct timespec g_startup_t0;
+static void startup_stamp(const char *what)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    if (!g_startup_t0.tv_sec && !g_startup_t0.tv_nsec)
+        g_startup_t0 = now;
+    const long long ms = (long long)(now.tv_sec - g_startup_t0.tv_sec) * 1000 +
+                         (now.tv_nsec - g_startup_t0.tv_nsec) / 1000000;
+    flog("/data/ps5-worker.txt", "startup: %s at +%lld ms\n", what, ms);
 }
 
 static void ftrunc(const char *path)
@@ -1518,6 +1534,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         ftrunc("/data/ps5-isa-all.txt"); /* the driver appends every pipeline's ISA (patch_driver_isaall.py) */
         ftrunc("/data/ps5-chain.txt");
         ftrunc("/data/ps5-worker.txt");
+        startup_stamp("module start");
         ftrunc("/data/ps5-timing.txt");
         /* the loop's counters and the driver's hang files: empty unless THIS run writes them
          * (run 222708 read stale ones from the run before) */
@@ -1840,6 +1857,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
      * r8 storage declarations retyped - the port's designed path). 0 forced the R8
      * path and vkCreateImage refused it (VK_ERROR_FORMAT_NOT_SUPPORTED). */
     bool created = g_backend->Create(pd, device, allocator, modules, LSFG_W, LSFG_H, LSFG_FORMAT, g_flow, error, -1);
+    startup_stamp("LSFG backend created (its compute pipelines)");
 #if G6_ZEROCOPY
     if (!created && zc_wanted)
     {
@@ -1898,10 +1916,16 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
      * hangs in the hook). If they complete, the loop then continues at count 2 inside the hook,
      * so one launch shows both. -> /data/ps5-chain.txt
      * Off in the worker build: the worker runs the whole chain from a module thread anyway. ---- */
-    /* label build: ON again, for 3 frames (counts 0-2) - the warm-up, including the ~5 s first
-     * generation, has to happen here: once the hook replaces the game's flips, the game waits on
-     * every frame the worker has not flipped yet */
-    static const bool k_run_chain_test = true;
+    /* label build: ON for 3 frames (counts 0-2) - the warm-up, including the ~5 s first generation, has to happen
+     * here: once the hook replaces the game's flips, the game waits on every frame the worker has not flipped yet.
+     * Only when LSFG is the generator at start (/data/ps5-fg-lsfg): motion-vector generation, the default and VR's,
+     * never records LSFG's chain, and the warm-up was 6.4 s of a 21 s start (console 2026-12-08, startup_stamp).
+     * LSFG picked later in the session warms up then, a one-time stall */
+    struct stat lsfg_st;
+    const bool k_run_chain_test = stat("/data/ps5-fg-lsfg", &lsfg_st) == 0;
+    if (!k_run_chain_test)
+        flog("/data/ps5-worker.txt", "lsfg: warm-up skipped (motion-vector generation at start; LSFG warms up when "
+                                     "picked)\n");
     if (k_run_chain_test)
     {
         const char *const CHAIN_LOG = "/data/ps5-chain.txt";
@@ -1957,6 +1981,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         flog(CHAIN_LOG, "the chain's first two frames COMPLETED from the module's own thread; the frame loop "
                         "continues at count 2 inside the game's flip hook\n");
     }
+    startup_stamp("after the chain test");
 
     /* ---- M3d: arm the frame loop ---- */
     /* (a) the m2r reghook's struct: our registered display buffers + the game's own.
@@ -1996,6 +2021,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         g_buf_bytes = reg->buf_bytes;
         g_reg_handle = (int32_t)reg->last[0]; /* handle, set, start, count, attr of the game's call */
     }
+    startup_stamp("display buffers from the reghook");
     /* (b) the command pool/buffer and the queue */
     {
         VkCommandPoolCreateInfo pci = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
@@ -2100,17 +2126,20 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         g_period_ticks = (uint64_t)((double)FRAME_PERIOD_NS * (double)g_tsc_hz / 1e9);
         flog("/data/ps5-worker.txt", "tsc %llu Hz (kernel %llu): limiter period %llu ticks\n",
              (unsigned long long)g_tsc_hz, (unsigned long long)hz, (unsigned long long)g_period_ticks);
+        startup_stamp("output images, frame label");
 #if G6_MULTIGEN
         /* 40->120: 120 Hz -> 2 generated per real at a 40 fps base, 60 Hz -> 1 at 30 (loop_label_multi.inc) */
 #ifdef G6_HAS_MENU
         if (g_reg_handle >= 0)
             menu_hz_bringup(g_reg_handle); /* 120 Hz output (menu.inc), before the refresh is measured */
 #endif
+        startup_stamp("120 Hz output bring-up");
         if (g_reg_handle >= 0)
             measure_refresh(g_reg_handle);
         else
             flog("/data/ps5-worker.txt", "refresh: no game handle in m2inj's struct -> 1 generated per real, 30 fps\n");
 #endif
+        startup_stamp("refresh measured");
     }
     /* (b3) the frame worker: an 8 MiB stack, the pthread_attr_setstack + pthread_create pattern proven
      * at markers 81-83. It idles until the hook publishes a frame.
@@ -2148,16 +2177,20 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         /* the pipeline's present thread (loop_label_multi.inc): without it the worker presents itself */
         start_present_thread();
 #endif
+        startup_stamp("worker and present threads");
 #if G6_MVVIEW
         mvview_init(device, allocator); /* the motion-vector view (mvview.inc, inline loop only) */
 #endif
+        startup_stamp("worker and motion-vector view up");
 #if G6_MVFG
         mvfg_init(device, allocator); /* motion-vector frame generation (mvfg.inc), the default unless /data/ps5-fg-lsfg */
 #endif
+        startup_stamp("generators' pipelines");
 #if G6_VR
         vr_stereo_init(device, allocator); /* step 2's eye pairs (vr.inc), from mvfg's images */
         vr_start(); /* the PSVR2 output (vr.inc), idle until /data/ps5-fg-vr */
 #endif
+        startup_stamp("VR set up (eye buffers, output thread)");
 #ifdef G6_HAS_MENU
         menu_alloc_vma(allocator); /* the in-game menu's canvas + pictures (menu.inc), from the driver's pool */
 #endif
@@ -2179,6 +2212,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         g_loop_ready = true;
     }
     write_counters("armed");
+    startup_stamp("frame loop armed (module_start returns)");
     return 0;
 }
 

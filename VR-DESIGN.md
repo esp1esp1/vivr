@@ -445,9 +445,23 @@ images at any head angle, scale feels true in first person).
   1440p: over budget, Hmd2's catch-ups add their own GPU work and hold it there. `40 FPS` (frame target 40, cap
   removed) made the bad state worse and, at our 30 fps, most likely ran the game at three-quarters speed (the owner:
   "felt sped up" once it was off). VR's setting: 1296p, `40 FPS` off.
+- **The game's own GPU time (2026-12-08, the club, 1296p).** GTA's frame-time fields (decoded from Eizovoid's FPS
+  counter patch: GPU f32 at `[*0x0E7F1F50 + 0x38]`, CPU f32 at `[*0x0EAB70A8 + 0x18]`, read with ps5debug): GPU 26.4 ms
+  mean (median 25.8, p90 29.7), CPU 26.9 ms mean. With our block's ~7 ms that is the whole 33.3 ms: 1296p sits at the
+  edge, and 1440p's 1.23x pixels go over - the cliff. An in-between resolution (~1368p, 1.11x) is not expected to fit
+  without cutting the game's or our GPU time first [INFERENCE: the field not yet checked against another resolution].
+  `vr_game_time` (the game's span from our GPU stamps and the hand-in time) counted no frame in its first run; its
+  rejection reasons are now logged.
+- **Eye pass work groups 32x2 instead of 8x8 (2026-12-08, live A/B, 3 rounds of 25 s):** warp 1.17 vs 1.12 ms a
+  pair, block 7.16 vs 7.04 ms - no gain, removed. Coalescing the linear eye buffer's writes is not what bounds the warp.
+- **Start-up (2026-12-08, `startup:` lines):** from module start, LSFG backend (its 76 pipelines) +6.9 s, LSFG's
+  warm-up (the chain test) +6.4 s, 120 Hz bring-up and refresh measurement +2.0 s, our generators' pipelines +1.3 s,
+  VR set-up +0.9 s, headset output +3.5 s: 21 s. The warm-up now runs only when LSFG is the generator at start.
 - **Outside research (2026-12-08): what others do, ranked for us.** Sources: GTAVXR (LVL-VR, PC OpenXR, no licence:
   ideas only, no code), Ghost-VR (theghostonline.dev, GPL-3.0), HLA-PSVR2, upstream PRs #138/#141/#107/#123, LPZ
-  (GPL-3.0). No PS5 project extrapolates (space-warp), has a working async compute queue, or solves stick-turn smear.
+  (GPL-3.0). No PS5 project has a working async compute queue or solves stick-turn smear. HSgod's unlocker v1.30
+  (2026-12-01, GPL-3.0) extrapolates (the latest frame warped +0.5 x its motion, one pass, a velocity guard) and submits
+  its own command buffers through GTA's libSceAgcDriver GOT slot; testers report ghosting on every generated frame.
   - *Under load, step our own work down* (Ghost-VR `compose.c` 84-92): tried (bilinear, no sharpening), no effect
     with the game itself over budget; a lower eye scale is the remaining step (Ghost-VR measured +0.1-0.2 dB going
     from 1.3x to 1.6x the panel's density, for 1.5x the cost).
