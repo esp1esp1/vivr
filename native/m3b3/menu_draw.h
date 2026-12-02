@@ -91,6 +91,7 @@ enum
     IT_VRZOOM,
     IT_VRMOVE,
     IT_VRTILT,
+    IT_VRFP, /* start in first person (vr.inc vr_fp_tick) */
     IT_VRHZ, /* the headset's refresh: on the main page while VR is on */
     IT_COUNT
 };
@@ -229,6 +230,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "With Aim follows head GUN: run where your body\nfaces, or where you look (on foot). At once."},
     {"↻", "Tilt stereo", 2, {"ON", "OFF"},
      "ON: the 3D follows your eyes when you tilt your head.\nOFF: it stays level. Applies at once."},
+    {"◉", "First-person start", 2, {"ON", "OFF"},
+     "ON: on foot in third person, VR switches to first\nperson once (VI-Patch's First person). At once."},
     {"↻", "Headset refresh", 2, {"90 HZ", "120 HZ"},
      "120 HZ holds the game at 40 fps: over the GPU budget\nin busy places. At the next VR start (VR off and on)."},
 };
@@ -343,7 +346,7 @@ static void md_build_pages(const md_state &s)
     pic[npic++] = IT_VRSCALE;
     pic[npic++] = IT_VRLENS;
     static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRSIZE, IT_VRHEAD, IT_VRDEAD, IT_VRRAW};
-    static const int EYES[] = {IT_VRFOVEATE, IT_VRGAZE, IT_VRAIM, IT_VRZOOM, IT_VRMOVE, IT_VRTILT};
+    static const int EYES[] = {IT_VRFOVEATE, IT_VRGAZE, IT_VRAIM, IT_VRZOOM, IT_VRMOVE, IT_VRTILT, IT_VRFP};
     md_page_set(4, pic, npic, s);
     md_page_set(5, VR3D, (int)(sizeof(VR3D) / sizeof(VR3D[0])), s);
     md_page_set(6, EYES, (int)(sizeof(EYES) / sizeof(EYES[0])), s);

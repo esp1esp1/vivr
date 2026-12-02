@@ -726,7 +726,7 @@ static const struct
     const char *path;
 } MVR_ON[] = {{IT_VRFILTER, VR_BILINEAR_FLAG}, {IT_VRGAPS, VR_FILL_BLUR_FLAG}, {IT_VRHEAD, VR_HEAD_FLAG},
               {IT_VRRAW, VR_HEAD_RAW_FLAG},     {IT_VRGAZE, VR_GAZE_FLAG},      {IT_VRZOOM, VR_AIM_ZOOM_FLAG},
-              {IT_VRMOVE, VR_MOVE_HEAD_FLAG}, {IT_VRTILT, VR_TILT_OFF_FLAG}};
+              {IT_VRMOVE, VR_MOVE_HEAD_FLAG}, {IT_VRTILT, VR_TILT_OFF_FLAG}, {IT_VRFP, VR_FP_START_OFF_FLAG}};
 /* Aim follows head: VR_HEAD_AIM_FLAG absent = OFF, "2" (or empty) = AIM, "6" = GUN (vr.inc vr_look_hook) */
 static const char *const MVR_AIM[3] = {nullptr, "2", "6"};
 /* Screen size: VR_FLAG's text while VR is on ("auto" and a scale of the game's field of view) */
@@ -1208,6 +1208,8 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
         d[4] = to_byte(128.0f + x2);
         d[5] = to_byte(128.0f - u2);
     }
+    if (!mask && g_vr_fp_press_until && now < g_vr_fp_press_until) /* vr.inc vr_fp_tick: into first person */
+        *(uint32_t *)d |= 0x4u | MB_RIGHT;                           /* R3 + D-pad right */
 #endif
     return rc;
 }
