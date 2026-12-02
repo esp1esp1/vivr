@@ -50,7 +50,8 @@ layout(push_constant) uniform PC
     uint flags;   // bit 0: the frame holds packed 2:10:10:10 words (HDR output); bit 1: HUD boxes on; bit 2: the eye
                   // layer is 2:10:10:10 UNORM (else 8:8:8:8); bit 3: holes mirror the background (else blur it);
                   // bit 4: the frame read Catmull-Rom (else bilinear); bit 5: the HUD tag is upstream's generator's
-                  // (seq << 5, else the VR generator's seq << 2); bits 8-15: the eye images' gamma - 1,
+                  // (seq << 5, else the VR generator's seq << 2); bit 6: an overlay shows; bit 7: the foveation's
+                  // periphery tinted red (a check that it follows the eyes); bits 8-15: the eye images' gamma - 1,
                   // hundredths (0 = as the game shows it); bits 16-23: lens matching, hundredths (0 = rectilinear);
                   // bits 24-31: the window's edges fade to black over this many tenths of a degree
     uint phase;   // bits 0-1: 0 mark where each depth texel lands, 1 the eye pair, 2 clear the marks; bits 16-31: the
@@ -586,6 +587,8 @@ void main()
     const uint lift = (pc.flags >> 8u) & 0xffu;
     if (lift != 0u)
         c.rgb = pow(max(c.rgb, vec3(0.0)), vec3(1.0 / (1.0 + float(lift) * 0.01)));
+    if ((pc.flags & 128u) != 0u)
+        c.rgb *= mix(vec3(1.0, 0.45, 0.45), vec3(1.0), fovea(ray)); // the periphery red, the blend between
     c.rgb *= edge;
     c.rgb = c.rgb * (1.0 - ov.a) + ov.rgb;
     put(o, blk, eye_px(c));

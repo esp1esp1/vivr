@@ -107,6 +107,12 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
  * degrees of blend, then bilinear and unsharpened. Absent or 0 = off (everywhere full). Eye tracking runs while it is
  * on (the ring only with VR_GAZE_FLAG); a lost gaze holds ~0.1 s, then the middle of the view. Live */
 #define VR_FOVEATE_FLAG "/data/ps5-fg-vr-foveate"
+/* exists: the periphery past the foveation's circle is tinted red (vrstereo.comp flags bit 7), to see that it follows
+ * the eyes. Live */
+#define VR_FOVEATE_SHOW_FLAG "/data/ps5-fg-vr-foveate-show"
+/* exists: the eyes' baseline stays level when the head tilts (vrstereo.comp baseline(); the menu's Tilt stereo OFF).
+ * Live */
+#define VR_TILT_OFF_FLAG "/data/ps5-fg-vr-tilt-off"
 /* exists: aiming zooms (VI-Patch's "First person FOV (VR 70)" 2.0 otherwise holds first person at least 70 degrees
  * tall: no aim zoom), and the window keeps the unzoomed size, so the zoomed picture fills it. That patch reads
  * VR_VA_FOV_ZOOM (1 = let the zoom through) and leaves its unzoomed field of view (degrees tall; 0 = not first
@@ -331,6 +337,8 @@ static volatile float g_vr_cap = VR_CAP_DEFAULT;
 static volatile float g_vr_steady = VR_STEADY_DEFAULT; /* VR_STEADY_FLAG (mvfg.comp PASS 1); 1 = off */
 static volatile uint32_t g_vr_hold = VR_HOLD_DEFAULT;  /* VR_HOLD_FLAG (mvfg.comp PASS 1); 0 = off */
 static volatile bool g_vr_fill_mirror = true;          /* not VR_FILL_BLUR_FLAG: vrstereo.comp flags bit 3 */
+static volatile bool g_vr_fovea_show = false;          /* VR_FOVEATE_SHOW_FLAG: vrstereo.comp flags bit 7 */
+static volatile bool g_vr_tilt = true;                 /* not VR_TILT_OFF_FLAG: the baseline follows the head's roll */
 static uint64_t g_vr_frames = 0, g_vr_ok = 0, g_vr_begin_fails = 0, g_vr_queue_full = 0, g_vr_submit_fails = 0;
 static uint64_t g_vr_no_frame = 0, g_vr_device_restarts = 0, g_vr_starts = 0, g_vr_stereo_frames = 0;
 static int32_t g_vr_last_begin_rc = 0, g_vr_last_submit_rc = 0, g_vr_last_param_rc = 0;
@@ -1958,7 +1966,7 @@ static bool vr_record_begin(uint64_t seq)
     /* the largest disparity is in eye pixels of the scale-1 eye (1920 wide): the same angle at any eye scale */
     pc.cap = g_vr_cap * (float)g_vr_eye_w / 1920.0f;
     pc.flags = (g_fg_hdr ? 1u : 0u) | (g_fg_hud_mask ? 2u : 0u) | (g_vr_10bit ? 4u : 0u) | (g_vr_fill_mirror ? 8u : 0u) |
-               (g_vr_fine ? 16u : 0u) | (g_fg_block_classic ? 0u : 32u) |
+               (g_vr_fine ? 16u : 0u) | (g_fg_block_classic ? 0u : 32u) | (g_vr_fovea_show ? 128u : 0u) |
                /* the banner, the menu panel or the gaze ring shows: only then does each pixel look them up */
                ((g_vr_say && __atomic_load_n(&g_vr_say[0], __ATOMIC_ACQUIRE)) ||
                         (g_vr_panel && (__atomic_load_n(&g_vr_panel[0], __ATOMIC_ACQUIRE) ||
@@ -2008,7 +2016,7 @@ static bool vr_record_begin(uint64_t seq)
                 for (int j = 0; j < 3; j++)
                     rel[i * 3 + j] = rr[0 * 3 + i] * rn[0 * 3 + j] + rr[1 * 3 + i] * rn[1 * 3 + j] + rr[2 * 3 + i] * rn[2 * 3 + j];
         }
-        const float roll = (rel[0] != 0.0f || rel[3] != 0.0f) ? atan2f(rel[3], rel[0]) : 0.0f;
+        const float roll = g_vr_tilt && (rel[0] != 0.0f || rel[3] != 0.0f) ? atan2f(rel[3], rel[0]) : 0.0f;
         g_vr_roll_last = roll;
         pc.stab |= (uint32_t)(int32_t)fmaxf(-32767.0f, fminf(32767.0f, roundf(roll * (32768.0f / 3.14159265f)))) << 16;
     }
@@ -3740,6 +3748,8 @@ static bool vr_poll_flag(void)
     g_vr_gaze_dx = vr_read_number(VR_GAZE_DX_FLAG, 0.0f, -15.0f, 15.0f) * 0.017453293f;
     g_vr_gaze_dy = vr_read_number(VR_GAZE_DY_FLAG, 0.0f, -15.0f, 15.0f) * 0.017453293f;
     g_vr_foveate_deg = (uint32_t)(vr_read_number(VR_FOVEATE_FLAG, 0.0f, 0.0f, 90.0f) + 0.5f);
+    g_vr_fovea_show = sw_on(VR_FOVEATE_SHOW_FLAG);
+    g_vr_tilt = !sw_on(VR_TILT_OFF_FLAG);
     g_vr_aim_zoom = sw_on(VR_AIM_ZOOM_FLAG);
     g_vr_move_head = sw_on(VR_MOVE_HEAD_FLAG);
     g_vr_pitch_hold = sw_on(VR_PITCH_HOLD_FLAG) ? vr_read_number(VR_PITCH_HOLD_FLAG, 1.0f, 0.1f, 1.0f) : 0.0f;

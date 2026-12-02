@@ -716,7 +716,7 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRIPD, VR_IPD_FLAG, VR_IPD_DEFAULT, 5, {0.0f, 45.0f, 55.0f, 63.0f, 72.0f}},
     {IT_VRCAP, VR_CAP_FLAG, VR_CAP_DEFAULT, 4, {64.0f, 96.0f, 128.0f, 160.0f}},
     {IT_VRDEAD, VR_HEAD_DEAD_FLAG, VR_HEAD_DEAD_DEFAULT, 4, {0.0f, 0.5f, 1.0f, 2.0f}},
-    {IT_VRFOVEATE, VR_FOVEATE_FLAG, 0.0f, 4, {0.0f, 10.0f, 15.0f, 20.0f}},
+    {IT_VRFOVEATE, VR_FOVEATE_FLAG, 0.0f, 5, {0.0f, 5.0f, 10.0f, 15.0f, 20.0f}},
 };
 /* the on / off rows: the switch there = value 1 */
 static const struct
@@ -725,7 +725,7 @@ static const struct
     const char *path;
 } MVR_ON[] = {{IT_VRFILTER, VR_BILINEAR_FLAG}, {IT_VRGAPS, VR_FILL_BLUR_FLAG}, {IT_VRHEAD, VR_HEAD_FLAG},
               {IT_VRRAW, VR_HEAD_RAW_FLAG},     {IT_VRGAZE, VR_GAZE_FLAG},      {IT_VRZOOM, VR_AIM_ZOOM_FLAG},
-              {IT_VRMOVE, VR_MOVE_HEAD_FLAG}};
+              {IT_VRMOVE, VR_MOVE_HEAD_FLAG}, {IT_VRTILT, VR_TILT_OFF_FLAG}};
 /* Aim follows head: VR_HEAD_AIM_FLAG absent = OFF, "2" (or empty) = AIM, "6" = GUN (vr.inc vr_look_hook) */
 static const char *const MVR_AIM[3] = {nullptr, "2", "6"};
 /* Screen size: VR_FLAG's text while VR is on ("auto" and a scale of the game's field of view) */

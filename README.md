@@ -63,11 +63,13 @@ when frame generation loads.
 | `ps5-fg-vr-menu-scale` | the window's size while a pause menu or map shows, 0.3 .. 1 (`1` = no change) | 0.6 | yes |
 | `ps5-fg-vr-gaze` | present = eye tracking on: a green ring where you look and a `gaze:` line a second in the VR log | off | yes |
 | `ps5-fg-vr-gaze-dx`, `ps5-fg-vr-gaze-dy` | degrees added to where the eye tracker says you look (right +, up +), -15 .. 15 | 0 | yes |
-| `ps5-fg-vr-foveate` | degrees around where you look that the eye images are drawn at full quality; outside them they are drawn cheaper (bilinear, unsharpened). Turns eye tracking on; `0` = off | off | yes |
+| `ps5-fg-vr-foveate` | degrees around where you look that the eye images are drawn at full quality (a further 4° blends); outside them they are drawn cheaper (bilinear, unsharpened, one warp per 2x2 pixels). Turns eye tracking on; `0` = off. The menu offers 5, 10, 15, 20 | off | yes |
+| `ps5-fg-vr-foveate-show` | present = the cheaper periphery is tinted red, to check that the sharp circle follows your eyes | off | yes |
 | `ps5-fg-vr-aim-zoom` | present = aiming down sights zooms, and the window keeps its size so the zoomed picture fills it. Without it, VI-Patch's "First person FOV (VR 70)" 2.0 keeps first person at 70° or more: no aim zoom, true size | off | yes |
 | `ps5-fg-vr-move-head` | with aim mode 6 (GUN): present = on foot you run where you look; absent = you run where your body faces (the left stick is turned back by the head's yaw) | off | yes |
 | `ps5-fg-vr-pitch-hold` | with aim mode 6 (GUN): present = the game's own levelling of the view's pitch (while running) is taken back each frame, so the view stays where your head points. Its text is the share taken back, `0.1` .. `1` (empty = `1`). Also cancels weapon recoil's pitch kick | off | yes |
 | `ps5-fg-vr-6dof` | present = GTA's camera also moves with your head (lean, crouch, step), from where it was at the last recentre (L1+R1+Triangle), up to 50 cm. Its text scales the movement, `0.1` .. `3` (empty = `1`, true size). Needs `ps5-fg-vr-head-aim` (the camera moves where it is turned) | off | yes |
+| `ps5-fg-vr-tilt-off` | present = the 3D stays level when you tilt your head (by default the eyes' baseline follows the tilt) | off | yes |
 | `ps5-fg-vr-eye-scale` | eye image size, 1.0 .. 1.5 (higher is sharper and costs GPU time and memory; steps down to the largest that fits - 1.4 did not) | 1.25 | no |
 | `ps5-fg-vr-sharp` | sharpening, 0 .. 1 | 1.0 | yes |
 | `ps5-fg-vr-gamma` | headset brightness lift, 1 .. 2.5 | 1 | yes |
