@@ -457,6 +457,13 @@ images at any head angle, scale feels true in first person).
   the hand-in, the sign of the GPU being the limit.
 - **GPU cuts for VR (`patches/vr-headroom.xml`, HSgod's sites):** shadow maps 1280, soft-shadow filter low and
   half-size reflections applied on the console 2026-12-08; their saving not measurable from the flip (above).
+  - *1296p with the cuts (club):* 90-91 flips/s, 0 catch-ups; our block 0.33-0.70 ms (mean) after the hand-in,
+    over 0.5 ms in 8-14 of 30 frames (0.02-0.06 ms outside the club). Little room left.
+  - *1368p with the cuts (2026-12-08, `Render 1368p (VR)`, 2432x1368 targets confirmed in the loader's report; the
+    PS Patch System's 1296p entry off, else it overwrites ours after our loader):* 500 s, mean 89.7 flips/s, but two
+    busy stretches of ~50 s with catch-ups nearly every second (186 in 63 s) and our block up to 9.8 ms (mean) after
+    the hand-in; calm scenes clean. Over budget: back to 1296p. 1344p (`Render 1344p (VR)`, +7.5% pixels against
+    1368p's +11.4%) is untested.
 - **Eye pass work groups 32x2 instead of 8x8 (2026-12-08, live A/B, 3 rounds of 25 s):** warp 1.17 vs 1.12 ms a
   pair, block 7.16 vs 7.04 ms - no gain, removed. Coalescing the linear eye buffer's writes is not what bounds the warp.
 - **Start-up (2026-12-08, `startup:` lines):** from module start, LSFG backend (its 76 pipelines) +6.9 s, LSFG's
