@@ -3646,7 +3646,9 @@ static void vr_fp_tick(uint64_t now)
         flog(VR_LOG, "first person: %s\n", tries ? "on (our R3 + D-pad right)" : "already on");
         return;
     }
-    const bool on_foot = *(volatile float *)(uintptr_t)(GAME_BASE + 0xd8269d0ull) < 0.25f; /* vehicle blend (pad hook) */
+    /* on foot: the published camera frame's +0x54 (the near plane, it seems): 0.05 on foot in either view, 0.15 in a
+     * car (console 2026-12-10, read live). Not +0x60 (the pad hook's): 0.2 on foot in first person but 1.5 in third */
+    const bool on_foot = *(volatile float *)(uintptr_t)(GAME_BASE + 0xd826970ull + 0x54u) < 0.1f;
     if (mode != 0 || !on_foot)
     {
         since = 0;
