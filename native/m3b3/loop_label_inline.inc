@@ -119,7 +119,9 @@ enum blk_kind : uint8_t
     BLK_PYRAMIDS,
     BLK_RESOLVES,
     BLK_EXTRA,
-    BLK_PAIR,
+    BLK_MARK,  /* an eye pair's marks (vrstereo phase 0) */
+    BLK_PAIR,  /* an eye pair's warp (phase 1) */
+    BLK_CLEAR, /* the marks cleared (phase 2) */
     BLK_KINDS
 };
 static uint32_t g_blk_dispatches = 0;
@@ -1130,7 +1132,6 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
                     fr = vr_record_pair(cmd, target, 0, plan.t[i]);
                 else
                     continue;
-                blk_stage(BLK_PAIR);
                 if (vr_n++ == 0)
                     vr_first = fr;
             }

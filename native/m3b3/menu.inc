@@ -3,6 +3,8 @@
  *
  * Open / close: hold L1 + R1 and click the touchpad. In the menu: Up / Down select, Left / Right / Cross change,
  * Circle closes. While it is open (and while the shortcut's buttons stay held) the game gets a neutral pad.
+ * VR answers (vr.inc vr_say_poll): while the headset shows our pairs and the menu is shut, hold L1 + R1 and press
+ * Cross = YES or Circle = NO; the game gets a neutral pad from the chord until L1 / R1 are let go.
  *
  * Input: the game's scePadReadState GOT slot (eboot+0xa3ea780, libScePad NID YndgXqQVV7c) points to menu_pad_hook,
  * which calls the original and runs the menu on the buttons - on the game's input thread, memory only. The menu only
@@ -67,6 +69,12 @@ static volatile int g_mpad_lock = 0;
 static uint32_t g_mpad_prev = 0; /* the handles' buttons together, at the previous read */
 static uint64_t g_mpad_repeat_t = 0;
 static bool g_mpad_hold = false; /* the shortcut toggled: the game gets nothing until its buttons are released */
+#if G6_VR
+static inline bool vr_answer_chord(uint32_t b) /* the answer buttons held (vr.inc vr_answer_push) */
+{
+    return g_vr_mode_on && !g_menu_open && (b & (MB_L1 | MB_R1)) == (MB_L1 | MB_R1) && (b & (MB_CROSS | MB_CIRCLE)) != 0u;
+}
+#endif
 
 static bool flag_on(const char *name)
 {
@@ -397,6 +405,14 @@ static void menu_input(uint32_t b, uint64_t now)
             recent |= bit;
     }
     g_mpad_prev = b;
+#if G6_VR
+    if (vr_answer_chord(b) && (pressed & (MB_CROSS | MB_CIRCLE)))
+    {
+        vr_answer_push((pressed & MB_CROSS) != 0u);
+        g_mpad_hold = true; /* a neutral pad until L1 / R1 are let go, as after the menu's shortcut */
+        return;
+    }
+#endif
     const uint64_t last = g_menu_last_show;
     const bool live = last && (now < last || TSC_NS(last, now) < 300000000ull);
     if (!live) /* our loop is not on screen (stopped, or not a layout the menu fits): no menu */
@@ -521,7 +537,12 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
     const uint64_t now = tsc();
     const uint32_t b = menu_pad_merge(handle, own & 0x7fffffffu, now);
     menu_input(b, now);
-    const bool mask = g_menu_open || g_mpad_hold || (b & MENU_COMBO) == MENU_COMBO;
+#if G6_VR
+    const bool chord = vr_answer_chord(b);
+#else
+    const bool chord = false;
+#endif
+    const bool mask = g_menu_open || g_mpad_hold || (b & MENU_COMBO) == MENU_COMBO || chord;
     __atomic_store_n(&g_mpad_lock, 0, __ATOMIC_RELEASE);
     if (mask)
     {

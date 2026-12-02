@@ -279,7 +279,8 @@ struct vr_stereo_push
 {
     uint32_t seq, slot, rw, rh;
     float sx, sy, near_z, k, cap;
-    uint32_t flags, phase; /* phase: 0 = mark where each depth texel lands, 1 = the eye pair, 2 = clear the marks */
+    uint32_t flags, phase; /* phase: bits 0-1 0 = mark where each depth texel lands, 1 = the eye pair, 2 = clear the
+                            * marks; bits 16-31 the pair's tag (vr_land_tag), which its marks carry */
     float tw;      // the window's half-width tangent
     float fov[6];  // the headset's tangents: left temple, left nose, right temple, right nose, up, down
     float rot[9];  // the head's frame to the window's, rows
@@ -300,6 +301,30 @@ static VkImageView g_vr_dmap = VK_NULL_HANDLE; /* phase 0's disparity per depth 
 static float *g_vr_warp_tab = nullptr; /* Hmd2's tables: left across, left down, right across, right down, VR_WARP_TAB
                                         * floats apart; the mapping = the GPU address */
 static bool g_vr_warp_on = false;      /* the eye layers were registered with the tables (vr_output_start) */
+/* the message banner (vr_say_show): the eye buffer's tail, vrstereo.comp binding 7. VR_SAY_WORDS words: a header of 8,
+ * then VR_SAY_W x VR_SAY_H texels, two a word (premultiplied grey, alpha). VR_SAY_FLAG: a tester's text, shown in the
+ * headset for VR_SAY_NS after the file changes ("|" breaks the line); the pad's answers (menu.inc: L1 + R1 held,
+ * Cross = YES, Circle = NO) go to VR_ANSWERS_LOG as "<unix time> YES|NO" and show as "YES - sent" */
+#include "menu_font.h"
+#define VR_SAY_FLAG "/data/ps5-fg-vr-say"
+#define VR_ANSWERS_LOG "/data/ps5-fg-vr-answers.txt"
+#define VR_SAY_W 1024u
+#define VR_SAY_H 160u
+#define VR_SAY_WORDS (8u + VR_SAY_W * VR_SAY_H / 2u)
+#define VR_SAY_NS 8000000000ull
+static uint32_t *g_vr_say = nullptr;
+static uint64_t g_vr_say_until = 0; /* tsc the banner hides at; 0 = hidden */
+static int64_t g_vr_say_mtime = 0;  /* VR_SAY_FLAG's modification time last seen (ns; 0 = no file) */
+/* the answers: pushed on the game's input thread (menu_input), drained by the VR thread (vr_say_poll) */
+static volatile uint32_t g_vr_ans_w = 0;
+static uint32_t g_vr_ans_r = 0;
+static volatile uint8_t g_vr_ans[16];
+static void vr_answer_push(bool yes)
+{
+    const uint32_t w = g_vr_ans_w;
+    g_vr_ans[w & 15u] = yes ? 1u : 0u;
+    __atomic_store_n(&g_vr_ans_w, w + 1u, __ATOMIC_RELEASE);
+}
 /* runtime eye geometry, computed once at stereo init from VR_EYE_SCALE_FLAG (vr_compute_eye_geom); the source frame
  * (TV buffers, VideoOut attribute, flat layer) stays VR_FRAME_W x VR_FRAME_H whatever the scale */
 static float g_vr_eye_scale = 1.0f;
@@ -657,9 +682,9 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     }
     const VkDescriptorType CS = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, ST = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                            SB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    const VkDescriptorType types[7] = {CS, ST, SB, SB, SB, ST, ST};
-    VkDescriptorSetLayoutBinding b[7] = {};
-    for (uint32_t i = 0; i < 7; i++)
+    const VkDescriptorType types[8] = {CS, ST, SB, SB, SB, ST, ST, SB};
+    VkDescriptorSetLayoutBinding b[8] = {};
+    for (uint32_t i = 0; i < 8; i++)
     {
         b[i].binding = i;
         b[i].descriptorType = types[i];
@@ -667,7 +692,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         b[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     }
     VkDescriptorSetLayoutCreateInfo lci = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    lci.bindingCount = 7;
+    lci.bindingCount = 8;
     lci.pBindings = b;
     VkPushConstantRange range = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(vr_stereo_push)};
     VkPipelineLayoutCreateInfo pci = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -698,19 +723,20 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     /* the eye buffer (one dedicated host-visible allocation, its mapping = GPU address, 256-byte aligned) and the
      * landing marks (GPU-only, phase 0 -> phase 1). A failed allocation steps the scale down by 0.05 to 1.0: the
      * largest that fits (1.25's 457 MiB did, 1.4's 573 MiB did not, console 2026-12-05). */
-    VkDeviceSize eye_bytes = 0;
+    VkDeviceSize eye_bytes = 0, say_off = 0; /* the banner (VR_SAY_WORDS) after the slots, 256-byte aligned */
     VkBuffer eye = VK_NULL_HANDLE;
     void *mapped = nullptr;
     VmaAllocation eye_alloc = VK_NULL_HANDLE, land_alloc = VK_NULL_HANDLE;
     while (ok)
     {
         eye_bytes = (VkDeviceSize)g_vr_eye_bytes * VR_EYES;
+        say_off = (eye_bytes + 255u) & ~(VkDeviceSize)255u;
         flog(VR_LOG, "stereo: eye images %ux%u (scale %.2f), slot %llu MiB, %u slots = %llu MiB\n",
              (unsigned)g_vr_eye_w, (unsigned)g_vr_eye_h, (double)g_vr_eye_scale, (unsigned long long)(g_vr_eye_bytes >> 20),
              (unsigned)VR_EYES, (unsigned long long)(eye_bytes >> 20));
         vr_log_free_dmem("before eye buffer");
         VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        bci.size = eye_bytes;
+        bci.size = say_off + VR_SAY_WORDS * 4u;
         bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
         VmaAllocationCreateInfo aci = {};
         aci.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
@@ -767,6 +793,9 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
                         w[x] = 0xc0000000u; /* black as 8:8:8:8 and as 2:10:10:10 (VR_8BIT_FLAG) */
                     ps5vk_flush_cpu_cache(w, g_vr_guard * 4u);
                 }
+        uint32_t *const say = (uint32_t *)((uint8_t *)mapped + say_off);
+        memset(say, 0, VR_SAY_WORDS * 4u); /* nothing shown */
+        ps5vk_flush_cpu_cache(say, VR_SAY_WORDS * 4u);
         g_vr_dmap = fg_image(device, allocator, FG_RW, FG_RH, VK_FORMAT_R32_SFLOAT);
         ok = g_vr_dmap != VK_NULL_HANDLE;
     }
@@ -795,7 +824,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     VkDescriptorPool pool = VK_NULL_HANDLE;
     if (ok)
     {
-        VkDescriptorPoolSize ps[3] = {{CS, 7}, {ST, 21}, {SB, 21}};
+        VkDescriptorPoolSize ps[3] = {{CS, 7}, {ST, 21}, {SB, 28}};
         VkDescriptorPoolCreateInfo ci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         ci.maxSets = 7;
         ci.poolSizeCount = 3;
@@ -819,6 +848,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         w.buffer(g_vr_land, g_vr_land_bytes);
         w.image(ST, g_fg_stab_z);
         w.image(ST, g_vr_dmap);
+        w.buffer(eye, VR_SAY_WORDS * 4u, say_off);
         w.commit(device);
         return s;
     };
@@ -828,7 +858,10 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     for (int r = 0; ok && r < 3; r++)
         ok = (g_vr_st_real[r] = make_set(g_backend->FrameView((uint64_t)r), g_fg_dil)) != nullptr;
     if (ok)
+    {
         g_vr_eye = (uint8_t *)mapped;
+        g_vr_say = (uint32_t *)((uint8_t *)mapped + say_off);
+    }
     flog(VR_LOG, "stereo: pass + %llu MiB eye buffer at %p + 7 sets -> %s\n", (unsigned long long)(eye_bytes >> 20), mapped,
          ok ? "ready (eye pairs while VR is on and mvfg runs)" : "FAILED: flat only");
     vr_log_free_dmem("after setup"); /* the headroom left for a larger eye scale */
@@ -848,7 +881,8 @@ struct vr_plan
     float t[3]; /* their times; 1 = the real frame */
 };
 static uint64_t g_vr_cursor = 0, g_vr_last_block = 0;
-static uint64_t g_vr_plan_resets = 0, g_vr_plan_skips = 0, g_vr_plan_locked = 0, g_vr_plan_n[4] = {0, 0, 0, 0};
+static uint64_t g_vr_plan_resets = 0, g_vr_plan_skips = 0, g_vr_plan_locked = 0, g_vr_plan_shed = 0,
+                g_vr_plan_n[4] = {0, 0, 0, 0};
 
 static inline bool vr_active(void)
 {
@@ -1167,6 +1201,15 @@ static vr_plan vr_plan_block(uint64_t now)
         while (g_vr_cursor <= now)
             g_vr_cursor += period;
     }
+    /* the game slower than a third of the refresh (more than 3% over 3 refreshes): the GPU is over its budget, so three
+     * generated frames would need a second round (+1.55 ms a block at 1.40) and keep it there - the game never got back
+     * to its locked rate (console 2026-12-06: 36 of 90 flips; 90 of 90 whenever it fell back into the lock). The third
+     * grid point is dropped instead (the headset repeats a frame), and the time saved lets the lock come back */
+    if (p.n == 3u && p.t[2] < 1.0f && span > 3.09 * (double)period)
+    {
+        p.n = 2u;
+        g_vr_plan_shed++;
+    }
     g_vr_plan_n[p.n]++;
     return p;
 }
@@ -1268,6 +1311,28 @@ static bool vr_record_begin(uint64_t seq)
     return true;
 }
 
+/* the eye pass's marks carry their pair's tag (vrstereo.comp), 1 .. VR_LAND_TAGS, so they are not cleared after every
+ * pair (a 65 MB write a pair at eye scale 1.40). atomicMax keeps the larger tag, so none may outlast the wrap: the last
+ * VR_LAND_CLEAR_RUN pairs before it clear the marks after their warp (a run: a whole block can be missed on the GPU),
+ * and the first ones before their marks (the buffer starts as it was allocated) */
+#define VR_LAND_TAGS 65535u
+#define VR_LAND_CLEAR_RUN 16u
+static uint32_t vr_land_tag(uint64_t frame)
+{
+    return (uint32_t)(frame % VR_LAND_TAGS) + 1u;
+}
+
+/* one dispatch of the eye pass: its phase (with the pair's tag) into the push constants; the block stage it ends */
+static void vr_pair_phase(VkCommandBuffer cmd, vr_stereo_push &pc, uint32_t phase, uint32_t gx, uint32_t gy,
+                          blk_kind kind)
+{
+    pc.phase = phase;
+    vkCmdPushConstants(cmd, g_vr_st_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+    vkCmdDispatch(cmd, gx, gy, 1);
+    g_blk_dispatches++;
+    blk_stage(kind);
+}
+
 /* the next frame's eye pair, into its slot (frame % VR_EYES): from generated frame `gen` (its output image and
  * per-time depth: read before the generator's next round overwrites them), or the real frame (gen < 0: its ring
  * image and the dilated snapshot), at content time t (1 = the real frame). Its number; its render pose is the
@@ -1282,17 +1347,14 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
     pc.tg = gen >= 0 ? t : 1.0f;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vr_st_pipe);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vr_st_layout, 0, 1, &set, 0, nullptr);
-    /* the marks are this frame's: written (one thread per depth texel), read by the warp, cleared */
-    pc.phase = 0;
-    vkCmdPushConstants(cmd, g_vr_st_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
-    vkCmdDispatch(cmd, (pc.rw + 7u) / 8u, (pc.rh + 7u) / 8u, 1);
-    pc.phase = 1;
-    vkCmdPushConstants(cmd, g_vr_st_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
-    vkCmdDispatch(cmd, (2u * g_vr_eye_w) / 8u, g_vr_eye_h / 8u, 1); /* the eye images; the bands are black already */
-    pc.phase = 2;
-    vkCmdPushConstants(cmd, g_vr_st_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
-    vkCmdDispatch(cmd, (2u * g_vr_eye_w) / 8u, g_vr_eye_h / 8u, 1);
-    g_blk_dispatches += 3u; /* the three above (blk_stage's count) */
+    /* the marks are this frame's by their tag: written (one thread per depth texel), read by the warp */
+    const uint32_t tag = vr_land_tag(frame), eye_gx = (2u * g_vr_eye_w) / 8u, eye_gy = g_vr_eye_h / 8u;
+    if (frame < VR_LAND_CLEAR_RUN)
+        vr_pair_phase(cmd, pc, 2u | (tag << 16), eye_gx, eye_gy, BLK_CLEAR);
+    vr_pair_phase(cmd, pc, 0u | (tag << 16), (pc.rw + 7u) / 8u, (pc.rh + 7u) / 8u, BLK_MARK);
+    vr_pair_phase(cmd, pc, 1u | (tag << 16), eye_gx, eye_gy, BLK_PAIR); /* the eye images; the bands are black already */
+    if (tag > VR_LAND_TAGS - VR_LAND_CLEAR_RUN)
+        vr_pair_phase(cmd, pc, 2u | (tag << 16), eye_gx, eye_gy, BLK_CLEAR);
     return frame;
 }
 
@@ -1846,7 +1908,7 @@ static volatile uint32_t g_vr_phase_us = VR_BEGIN_PHASE_US;
  * measured on the console) goes into its words behind each of those dispatches - only when the words parse as whole
  * type-3 packets holding as many dispatches as were recorded, else the block runs as built. The present thread reads
  * the clocks once the block's marker is in (vr_prof_read) and sums each stage's time for the timing line */
-#define VR_PROF_MAX 16u
+#define VR_PROF_MAX 24u
 #define VR_PROF_RING 4u
 #define VR_PROF_OFF 0x1000u /* the clocks in the frame label's page (0x4000 bytes; label, copy flag, marker below 0x100) */
 struct vr_prof_plan
@@ -2049,11 +2111,11 @@ static void vr_timing_log(void)
         }
         s_b = b;
         flog(VR_LOG, "stages (GPU clock, ms a block, %llu blocks; unstamped %llu, unread %llu in all): snap %.2f prep %.2f "
-             "scatter %.2f pyramids %.2f resolves %.2f | second rounds %.2f (%.2f a block) | eye pairs %.2f (%.2f a "
-             "block) | first to last stamp %.2f\n",
+             "scatter %.2f pyramids %.2f resolves %.2f | second rounds %.2f (%.2f a block) | eye pairs: marks %.2f, "
+             "warp %.2f (%.2f a block), clears %.2f (%.2f a block) | first to last stamp %.2f\n",
              (unsigned long long)nb, (unsigned long long)g_vr_prof_unstamped, (unsigned long long)g_vr_prof_unread,
              ms[BLK_SNAP], ms[BLK_PREP], ms[BLK_SCATTER], ms[BLK_PYRAMIDS], ms[BLK_RESOLVES], ms[BLK_EXTRA],
-             per[BLK_EXTRA], ms[BLK_PAIR], per[BLK_PAIR], ms[BLK_START]);
+             per[BLK_EXTRA], ms[BLK_MARK], ms[BLK_PAIR], per[BLK_PAIR], ms[BLK_CLEAR], per[BLK_CLEAR], ms[BLK_START]);
     }
     flog(VR_LOG, "vr thread: prediction to flip max %.2f ms (SetParam %.2f, SubmitFlip %.2f), over 3 ms %llu | woke "
          "late > 2 ms %u (max %.2f ms), BeginFrame held > 2 ms %u (max %.2f ms)\n",
@@ -2333,6 +2395,153 @@ static float vr_read_number(const char *path, float dflt, float lo, float hi)
     return v >= lo && v <= hi ? v : dflt;
 }
 
+/* ---- the message banner, drawn here (the VR thread) into g_vr_say and composited by vrstereo.comp (say_at) into both
+ * eyes: fixed in the view, ~14 degrees below the centre, floating VR_SAY_DIST_M ahead. A pair recorded while it is
+ * being drawn may show it torn, once ---- */
+#define VR_SAY_FONT MF_ROWB /* DejaVu Sans Bold, 42 px: ~2 degrees tall at the banner's size */
+#define VR_SAY_HALF_W 0.45f /* the bitmap's half width in tangents: VR_SAY_W texels across 0.9, ~1140 a tangent */
+#define VR_SAY_Y (-0.25f)   /* its centre's tangent y */
+#define VR_SAY_DIST_M 1.0f  /* each eye's copy sits half the baseline / this (tangents) toward the nose */
+static const mf_glyph *vr_say_glyph(char ch)
+{
+    const uint32_t cp = (uint8_t)ch >= 0x20u && (uint8_t)ch < 0x7fu ? (uint8_t)ch : (uint32_t)'?';
+    const mf_font &f = g_mf_fonts[VR_SAY_FONT];
+    for (uint32_t i = f.first; i < (uint32_t)f.first + f.count; i++)
+        if (g_mf_glyphs[i].cp == cp)
+            return &g_mf_glyphs[i];
+    return nullptr;
+}
+static float vr_say_width(const char *s)
+{
+    float w = 0.0f;
+    for (; *s; s++)
+        if (const mf_glyph *g = vr_say_glyph(*s))
+            w += g->adv;
+    return w;
+}
+static void vr_say_hide(void)
+{
+    g_vr_say_until = 0;
+    if (!g_vr_say)
+        return;
+    __atomic_store_n(&g_vr_say[0], 0u, __ATOMIC_RELEASE);
+    ps5vk_flush_cpu_cache(g_vr_say, 4u);
+}
+/* text ("|" or a newline breaks it: two lines of ~40 characters) in a dark rounded box, shown for ns */
+static void vr_say_show(const char *text, uint64_t ns)
+{
+    uint32_t *const h = g_vr_say;
+    if (!h)
+        return;
+    char buf[160];
+    snprintf(buf, sizeof(buf), "%s", text);
+    size_t len = strlen(buf);
+    while (len && (buf[len - 1] == '\n' || buf[len - 1] == '\r' || buf[len - 1] == ' '))
+        buf[--len] = 0;
+    int nl = 1;
+    const char *ln[2] = {buf, nullptr};
+    for (char *p = buf; *p; p++)
+    {
+        if (*p != '|' && *p != '\n')
+            continue;
+        *p = 0;
+        if (nl == 2)
+            break;
+        ln[nl++] = p + 1;
+    }
+    if (nl == 2 && !*ln[1])
+        nl = 1;
+    const float LINE_H = 54.0f, PAD_X = 30.0f, PAD_Y = 16.0f, R = 22.0f;
+    float tw = 0.0f;
+    for (int i = 0; i < nl; i++)
+        tw = fmaxf(tw, vr_say_width(ln[i]));
+    const float bw = fminf(tw + 2.0f * PAD_X, (float)VR_SAY_W - 2.0f), bh = (float)nl * LINE_H + 2.0f * PAD_Y;
+    const float cx = (float)VR_SAY_W * 0.5f, cy = (float)VR_SAY_H * 0.5f;
+    __atomic_store_n(&h[0], 0u, __ATOMIC_RELEASE); /* hidden while it is drawn */
+    uint16_t *const tx = (uint16_t *)(h + 8);
+    /* the box: grey 0.06 at 0.85, its edge anti-aliased over a texel */
+    for (uint32_t y = 0; y < VR_SAY_H; y++)
+        for (uint32_t x = 0; x < VR_SAY_W; x++)
+        {
+            const float qx = fabsf((float)x + 0.5f - cx) - (bw * 0.5f - R);
+            const float qy = fabsf((float)y + 0.5f - cy) - (bh * 0.5f - R);
+            const float ox = fmaxf(qx, 0.0f), oy = fmaxf(qy, 0.0f);
+            const float d = sqrtf(ox * ox + oy * oy) + fminf(fmaxf(qx, qy), 0.0f) - R;
+            const float a = fminf(fmaxf(0.5f - d, 0.0f), 1.0f) * 0.85f;
+            tx[y * VR_SAY_W + x] = (uint16_t)((uint32_t)(0.06f * a * 255.0f + 0.5f) | (uint32_t)(a * 255.0f + 0.5f) << 8);
+        }
+    /* the text: white, centred line by line (a line too wide starts at the box's left and is cut at the bitmap's edge) */
+    for (int i = 0; i < nl; i++)
+    {
+        const float left = cx - bw * 0.5f + PAD_X;
+        const float pen0 = cx - vr_say_width(ln[i]) * 0.5f;
+        float pen = pen0 < left ? left : pen0;
+        const int top = (int)(cy - (float)nl * LINE_H * 0.5f + (float)i * LINE_H + 2.0f);
+        for (const char *s = ln[i]; *s; s++)
+        {
+            const mf_glyph *g = vr_say_glyph(*s);
+            if (!g)
+                continue;
+            for (int j = 0; j < g->h; j++)
+                for (int k = 0; k < g->w; k++)
+                {
+                    const int x = (int)(pen + 0.5f) + g->xoff + k, y = top + g->yoff + j;
+                    if (x < 0 || x >= (int)VR_SAY_W || y < 0 || y >= (int)VR_SAY_H)
+                        continue;
+                    const uint32_t n = (uint32_t)(j * g->w + k);
+                    const float cov = (float)((g_mf_bits[g->off + (n >> 1)] >> ((n & 1u) * 4u)) & 15u) * (1.0f / 15.0f);
+                    if (cov <= 0.0f)
+                        continue;
+                    uint16_t &t = tx[(uint32_t)y * VR_SAY_W + (uint32_t)x];
+                    const float g0 = (float)(t & 0xffu) * (1.0f / 255.0f), a0 = (float)(t >> 8) * (1.0f / 255.0f);
+                    const float g1 = cov + g0 * (1.0f - cov), a1 = cov + a0 * (1.0f - cov);
+                    t = (uint16_t)((uint32_t)(g1 * 255.0f + 0.5f) | (uint32_t)(a1 * 255.0f + 0.5f) << 8);
+                }
+            pen += g->adv;
+        }
+    }
+    const float ipd_m = g_vr_ipd_mm > 0.0f ? g_vr_ipd_mm * 0.001f : 0.0f;
+    const float hdr[4] = {ipd_m * 0.5f / VR_SAY_DIST_M, VR_SAY_Y, VR_SAY_HALF_W,
+                          VR_SAY_HALF_W * (float)VR_SAY_H / (float)VR_SAY_W};
+    memcpy(&h[1], hdr, sizeof(hdr));
+    h[5] = VR_SAY_W;
+    h[6] = VR_SAY_H;
+    h[7] = 0;
+    ps5vk_flush_cpu_cache(h, VR_SAY_WORDS * 4u);
+    __atomic_store_n(&h[0], 1u, __ATOMIC_RELEASE);
+    ps5vk_flush_cpu_cache(h, 4u);
+    g_vr_say_until = tsc() + NS_TO_TSC(ns);
+}
+/* the VR thread, every 0.5 s: VR_SAY_FLAG changed (not at start) -> its text; the pad's answers -> VR_ANSWERS_LOG and
+ * the banner for 2.5 s; the banner's time up -> hidden */
+static void vr_say_poll(void)
+{
+    static bool primed = false;
+    struct stat st;
+    const bool have = stat(VR_SAY_FLAG, &st) == 0;
+    const int64_t m = have ? (int64_t)st.st_mtim.tv_sec * 1000000000ll + (int64_t)st.st_mtim.tv_nsec : 0;
+    if (primed && have && m != g_vr_say_mtime)
+    {
+        char text[160];
+        if (vr_read_text(VR_SAY_FLAG, text, sizeof(text)) > 0)
+        {
+            vr_say_show(text, VR_SAY_NS);
+            flog(VR_LOG, "say: %s%s\n", text, g_vr_say ? "" : " (not shown: no eye pairs)");
+        }
+    }
+    primed = true;
+    g_vr_say_mtime = m;
+    for (const uint32_t w = __atomic_load_n(&g_vr_ans_w, __ATOMIC_ACQUIRE); g_vr_ans_r != w; g_vr_ans_r++)
+    {
+        const bool yes = g_vr_ans[g_vr_ans_r & 15u] != 0;
+        flog(VR_ANSWERS_LOG, "%lld %s\n", (long long)time(nullptr), yes ? "YES" : "NO");
+        flog(VR_LOG, "answer: %s\n", yes ? "YES" : "NO");
+        vr_say_show(yes ? "YES - sent" : "NO - sent", 2500000000ull);
+    }
+    if (g_vr_say_until && tsc() >= g_vr_say_until)
+        vr_say_hide();
+}
+
 /* the flag: exists = on; its content, a number = the window's half-width tangent, `auto` = the game's field of view
  * (vr_record). The baseline file's, the eye baseline in mm (0 = flat). */
 static bool vr_poll_flag(void)
@@ -2520,7 +2729,7 @@ static void vr_counters(const char *why)
          "hooks %llu, poses found %llu missing %llu, camera calls behind at flip 0/1/2/3+ %llu %llu %llu %llu, pose "
          "offset %d (not there %llu) | %u Hz, vblank "
          "%llu late %llu, queue drops %llu holds %llu trims %llu stale %llu | plans 1/2/3 frames %llu %llu %llu, "
-         "resets %llu skips %llu locked %llu, rounds+ %llu | flips vs game frame time %.2f ms, one behind %.2f ms (%llu)\n",
+         "resets %llu skips %llu shed %llu locked %llu, rounds+ %llu | flips vs game frame time %.2f ms, one behind %.2f ms (%llu)\n",
          why, g_vr_state, (int)g_vr_output, (unsigned long long)g_vr_starts, (unsigned long long)g_vr_frames,
          (unsigned long long)g_vr_ok, (unsigned long long)g_vr_stereo_frames, (unsigned long long)g_vr_begin_fails,
          (unsigned)g_vr_last_begin_rc, (unsigned long long)g_vr_queue_full, (unsigned long long)g_vr_no_frame,
@@ -2538,7 +2747,8 @@ static void vr_counters(const char *why)
          (unsigned long long)g_vr_q_dropped, (unsigned long long)g_vr_q_holds, (unsigned long long)g_vr_q_trims,
          (unsigned long long)g_vr_q_stale,
          (unsigned long long)g_vr_plan_n[1], (unsigned long long)g_vr_plan_n[2], (unsigned long long)g_vr_plan_n[3],
-         (unsigned long long)g_vr_plan_resets, (unsigned long long)g_vr_plan_skips, (unsigned long long)g_vr_plan_locked,
+         (unsigned long long)g_vr_plan_resets, (unsigned long long)g_vr_plan_skips, (unsigned long long)g_vr_plan_shed,
+         (unsigned long long)g_vr_plan_locked,
          (unsigned long long)g_fg_extra_rounds,
          g_fg_clock_n ? (double)g_fg_clock_err_us[0] / 1000.0 / (double)g_fg_clock_n : 0.0,
          g_fg_clock_n ? (double)g_fg_clock_err_us[1] / 1000.0 / (double)g_fg_clock_n : 0.0,
@@ -2574,6 +2784,7 @@ static void *vr_thread(void *arg)
             want = vr_poll_flag();
             g_fg_vr_wants = want;
             vr_head_arm(want);
+            vr_say_poll();
             next_poll = now + NS_TO_TSC(500000000ull);
         }
         if (!want || g_vr_state == VR_FAILED)

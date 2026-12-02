@@ -273,9 +273,9 @@ struct fg_writer
         w[n].pImageInfo = &ii[n];
         n++;
     }
-    void buffer(VkBuffer b, VkDeviceSize bytes)
+    void buffer(VkBuffer b, VkDeviceSize bytes, VkDeviceSize offset = 0)
     {
-        bi[n] = {b, 0, bytes};
+        bi[n] = {b, offset, bytes};
         w[n] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         w[n].dstSet = set;
         w[n].dstBinding = n;

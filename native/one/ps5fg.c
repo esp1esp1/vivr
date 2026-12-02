@@ -505,6 +505,32 @@ static void sensors_finish(void) {
 #define AV_REQ "/data/ps5-fg-vr-av"
 #define AV_ACK "/data/ps5-fg-vr-av-ok"
 #if !ONE_CONTROL
+/* VR: libSceHmd2 starts only for a PS VR2 app - attribute3 bit 0x400 in the game's app info, else sceHmd2Initialize
+ * returns 0x8a72001f. The bit comes from the system's app database at launch (VR-DESIGN.md: the appinfo.db edit, which
+ * a database refresh undoes - gone by 2026-12-06). Setting it in the running game's record does not work: the sysctl
+ * returns 0 and the record stays as it was (console 2026-12-06). So while /data/ps5-fg-vr exists the loader only reads
+ * the record (sysctl {CTL_KERN, KERN_PROC, 0x23, pid}, attribute3 at +0x4c of 0x58 bytes) and says what Hmd2 will do. */
+#define VR_ON_FLAG "/data/ps5-fg-vr"
+static void check_vr_app(pid_t pid) {
+    const int fd = open(VR_ON_FLAG, O_RDONLY);
+    if (fd < 0)
+        return;
+    close(fd);
+    int mib[4] = {CTL_KERN, KERN_PROC, 0x23, pid};
+    uint8_t ai[0x58] = {0};
+    size_t len = sizeof(ai);
+    if (sysctl(mib, 4, ai, &len, NULL, 0) != 0) {
+        out("VR: the game's app info could not be read (errno %d)\n", errno);
+        return;
+    }
+    uint32_t a3 = 0;
+    memcpy(&a3, ai + 0x4c, 4);
+    if (a3 & 0x400u)
+        out("VR: the game is a PS VR2 app (attribute3 %#x)\n", a3);
+    else
+        out("VR: the game is NOT a PS VR2 app (attribute3 %#x): the headset will refuse it - redo the appinfo.db edit "
+            "(VR-DESIGN.md), then start the game again\n", a3);
+}
 /* VR step 3 (reg_shared.h VR_VA_CAM_*): the jump into the camera stub. Inert until the module arms the slot, so it goes
  * in for every launch; a site or cave not as expected leaves the game untouched (head tracking then stays off). The
  * stub (S = VR_VA_CAM_STUB, code pages are execute-only: it reads only the slot, in our data):
@@ -816,6 +842,7 @@ int main(void) {
             (unsigned long)rs.seen_calls);
         return 1;
     }
+    check_vr_app(pid);           /* VR: will Hmd2 accept the game (its PS VR2 app bit)? */
     install_cam_hook(pid, base); /* VR step 3: inert until the module arms it */
     const int r = m3b3c_main();
     watch_registrations(pid, base, "during the module load");

@@ -99,9 +99,12 @@ flowchart LR
   Hmd2's device start (`+0x2b140`) again, then retry Open. This is what step 0 did; it means the headset can be
   switched on after the game starts.
 - **The VR-app bit:**
-  - Preferred: the resident payload sets attribute3 `0x400` on the game's live kernel app record at launch, through
-    the appinfo sysctl that `gta6-dump/inspector/appinfo.c` uses. No file on disk changes.
-  - If Hmd2 still refuses, the appinfo.db edit stays the fallback.
+  - Hmd2 needs attribute3 `0x400` in the game's app info. It comes from `/system_data/priv/mms/appinfo.db` at launch,
+    so the database edit is the fix. A database refresh undoes it: it was gone on 2026-12-06 (after a kstuff
+    reinstall) and was redone the same way (3 bytes, through the file-probe payload).
+  - Setting it in the running game's kernel record does not work. The sysctl that `gta6-dump/inspector/appinfo.c`
+    uses returned 0 but left the record unchanged (console 2026-12-06). The loader now only reads the record at
+    launch and logs whether Hmd2 will accept the game. tgovr has nothing to do with it.
 - **The functions:**
   - Hmd2 / VrTracker2 by module base + 13.60 offset, after a rodata anchor check, as in HLA.
   - The base: `sceSysmoduleGetModuleHandleInternal(id)` → `sceKernelGetModuleInfo(handle)`, lowest segment. HLA's
