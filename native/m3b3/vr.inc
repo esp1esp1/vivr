@@ -302,19 +302,21 @@ static float *g_vr_warp_tab = nullptr; /* Hmd2's tables: left across, left down,
                                         * floats apart; the mapping = the GPU address */
 static bool g_vr_warp_on = false;      /* the eye layers were registered with the tables (vr_output_start) */
 /* the message banner (vr_say_show): the eye buffer's tail, vrstereo.comp binding 7. VR_SAY_WORDS words: a header of 8,
- * then VR_SAY_W x VR_SAY_H texels, two a word (premultiplied grey, alpha). VR_SAY_FLAG: a tester's text, shown in the
- * headset for VR_SAY_NS after the file changes ("|" breaks the line); the pad's answers (menu.inc: L1 + R1 held,
- * Cross = YES, Circle = NO) go to VR_ANSWERS_LOG as "<unix time> YES|NO" and show as "YES - sent" */
+ * then up to VR_SAY_W x VR_SAY_H texels, two a word (premultiplied grey, alpha; the header gives the rows used).
+ * VR_SAY_FLAG: a tester's text, word-wrapped ("|" breaks the line too), shown in the headset for as long as the file
+ * exists; the pad's answers (menu.inc: L1 + R1 held, Cross = YES, Circle = NO) go to VR_ANSWERS_LOG as
+ * "<unix time> YES|NO", remove the file (the question is answered) and show as "YES - sent" */
 #include "menu_font.h"
 #define VR_SAY_FLAG "/data/ps5-fg-vr-say"
 #define VR_ANSWERS_LOG "/data/ps5-fg-vr-answers.txt"
 #define VR_SAY_W 1024u
-#define VR_SAY_H 160u
+#define VR_SAY_LINES 6
+#define VR_SAY_H 360u /* VR_SAY_LINES lines of 54 + the padding */
 #define VR_SAY_WORDS (8u + VR_SAY_W * VR_SAY_H / 2u)
-#define VR_SAY_NS 8000000000ull
 static uint32_t *g_vr_say = nullptr;
-static uint64_t g_vr_say_until = 0; /* tsc the banner hides at; 0 = hidden */
-static int64_t g_vr_say_mtime = 0;  /* VR_SAY_FLAG's modification time last seen (ns; 0 = no file) */
+static uint64_t g_vr_say_until = 0;       /* tsc the banner hides at; 0 = no timer */
+static int64_t g_vr_say_mtime = 0;        /* VR_SAY_FLAG's modification time last seen (ns; 0 = no file) */
+static bool g_vr_say_from_file = false;   /* the banner shows VR_SAY_FLAG's text */
 /* the answers: pushed on the game's input thread (menu_input), drained by the VR thread (vr_say_poll) */
 static volatile uint32_t g_vr_ans_w = 0;
 static uint32_t g_vr_ans_r = 0;
@@ -2443,11 +2445,11 @@ static const mf_glyph *vr_say_glyph(char ch)
             return &g_mf_glyphs[i];
     return nullptr;
 }
-static float vr_say_width(const char *s)
+static float vr_say_width(const char *s, size_t n)
 {
     float w = 0.0f;
-    for (; *s; s++)
-        if (const mf_glyph *g = vr_say_glyph(*s))
+    for (size_t i = 0; i < n && s[i]; i++)
+        if (const mf_glyph *g = vr_say_glyph(s[i]))
             w += g->adv;
     return w;
 }
@@ -2459,41 +2461,102 @@ static void vr_say_hide(void)
     __atomic_store_n(&g_vr_say[0], 0u, __ATOMIC_RELEASE);
     ps5vk_flush_cpu_cache(g_vr_say, 4u);
 }
-/* text ("|" or a newline breaks it: two lines of ~40 characters) in a dark rounded box, shown for ns */
+/* text in a dark rounded box, word-wrapped to the banner's width ("|" or a newline also breaks it; past VR_SAY_LINES
+ * lines the last ends in "..."); shown for ns, or until hidden (ns 0). The bitmap's rows follow the lines. */
 static void vr_say_show(const char *text, uint64_t ns)
 {
     uint32_t *const h = g_vr_say;
     if (!h)
         return;
-    char buf[160];
-    snprintf(buf, sizeof(buf), "%s", text);
-    size_t len = strlen(buf);
-    while (len && (buf[len - 1] == '\n' || buf[len - 1] == '\r' || buf[len - 1] == ' '))
-        buf[--len] = 0;
-    int nl = 1;
-    const char *ln[2] = {buf, nullptr};
-    for (char *p = buf; *p; p++)
-    {
-        if (*p != '|' && *p != '\n')
-            continue;
-        *p = 0;
-        if (nl == 2)
-            break;
-        ln[nl++] = p + 1;
-    }
-    if (nl == 2 && !*ln[1])
-        nl = 1;
     const float LINE_H = 54.0f, PAD_X = 30.0f, PAD_Y = 16.0f, R = 22.0f;
+    const float max_w = (float)VR_SAY_W - 2.0f * PAD_X - 4.0f;
+    static char ln[VR_SAY_LINES][128];
+    int nl = 0;
+    size_t cur = 0; /* the line being filled: ln[nl], cur characters */
+    bool more = false;
+    const auto flush = [&]() {
+        if (nl == VR_SAY_LINES)
+        {
+            more = true;
+            return;
+        }
+        ln[nl][cur] = 0;
+        nl++;
+        cur = 0;
+    };
+    for (const char *p = text; *p && !more;)
+    {
+        if (*p == '|' || *p == '\n')
+        {
+            flush();
+            p++;
+            continue;
+        }
+        if (*p == ' ' || *p == '\r' || *p == '\t')
+        {
+            p++;
+            continue;
+        }
+        size_t wl = 0; /* the next word */
+        while (p[wl] && p[wl] != ' ' && p[wl] != '|' && p[wl] != '\n' && p[wl] != '\r' && p[wl] != '\t')
+            wl++;
+        const size_t sep = cur ? 1u : 0u;
+        if (cur && (vr_say_width(ln[nl], cur) + vr_say_width(" ", 1) + vr_say_width(p, wl) > max_w ||
+                    cur + sep + wl >= sizeof(ln[0])))
+        {
+            flush();
+            continue; /* the word starts the next line */
+        }
+        if (nl == VR_SAY_LINES)
+        {
+            more = true; /* text left, no line for it */
+            break;
+        }
+        if (sep)
+            ln[nl][cur++] = ' ';
+        for (size_t i = 0; i < wl; i++) /* a word wider than a line breaks where it reaches the edge */
+        {
+            if (cur + 1u >= sizeof(ln[0]) || vr_say_width(ln[nl], cur) + vr_say_width(p + i, 1) > max_w)
+            {
+                flush();
+                if (more || nl == VR_SAY_LINES)
+                {
+                    more = true;
+                    break;
+                }
+            }
+            ln[nl][cur++] = p[i];
+        }
+        p += wl;
+    }
+    if (cur && !more)
+        flush();
+    if (more && nl > 0) /* cut: the last line ends in "..." */
+    {
+        char *last = ln[nl - 1];
+        size_t n = strlen(last);
+        while (n && vr_say_width(last, n) + vr_say_width("...", 3) > max_w)
+            n--;
+        snprintf(last + n, sizeof(ln[0]) - n, "...");
+    }
+    if (nl == 0)
+    {
+        vr_say_hide();
+        return;
+    }
     float tw = 0.0f;
     for (int i = 0; i < nl; i++)
-        tw = fmaxf(tw, vr_say_width(ln[i]));
+        tw = fmaxf(tw, vr_say_width(ln[i], sizeof(ln[0])));
     const float bw = fminf(tw + 2.0f * PAD_X, (float)VR_SAY_W - 2.0f), bh = (float)nl * LINE_H + 2.0f * PAD_Y;
-    const float cx = (float)VR_SAY_W * 0.5f, cy = (float)VR_SAY_H * 0.5f;
+    const uint32_t rows = (uint32_t)bh + 2u < VR_SAY_H ? (uint32_t)bh + 2u : VR_SAY_H;
+    const float cx = (float)VR_SAY_W * 0.5f, cy = (float)rows * 0.5f;
     __atomic_store_n(&h[0], 0u, __ATOMIC_RELEASE); /* hidden while it is drawn */
     uint16_t *const tx = (uint16_t *)(h + 8);
+    memset(tx, 0, (size_t)VR_SAY_W * rows * 2u);
     /* the box: grey 0.06 at 0.85, its edge anti-aliased over a texel */
-    for (uint32_t y = 0; y < VR_SAY_H; y++)
-        for (uint32_t x = 0; x < VR_SAY_W; x++)
+    const uint32_t x0 = (uint32_t)fmaxf(cx - bw * 0.5f - 1.0f, 0.0f), x1 = (uint32_t)fminf(cx + bw * 0.5f + 1.0f, (float)VR_SAY_W);
+    for (uint32_t y = 0; y < rows; y++)
+        for (uint32_t x = x0; x < x1; x++)
         {
             const float qx = fabsf((float)x + 0.5f - cx) - (bw * 0.5f - R);
             const float qy = fabsf((float)y + 0.5f - cy) - (bh * 0.5f - R);
@@ -2502,12 +2565,10 @@ static void vr_say_show(const char *text, uint64_t ns)
             const float a = fminf(fmaxf(0.5f - d, 0.0f), 1.0f) * 0.85f;
             tx[y * VR_SAY_W + x] = (uint16_t)((uint32_t)(0.06f * a * 255.0f + 0.5f) | (uint32_t)(a * 255.0f + 0.5f) << 8);
         }
-    /* the text: white, centred line by line (a line too wide starts at the box's left and is cut at the bitmap's edge) */
+    /* the text: white, centred line by line */
     for (int i = 0; i < nl; i++)
     {
-        const float left = cx - bw * 0.5f + PAD_X;
-        const float pen0 = cx - vr_say_width(ln[i]) * 0.5f;
-        float pen = pen0 < left ? left : pen0;
+        float pen = cx - vr_say_width(ln[i], sizeof(ln[0])) * 0.5f;
         const int top = (int)(cy - (float)nl * LINE_H * 0.5f + (float)i * LINE_H + 2.0f);
         for (const char *s = ln[i]; *s; s++)
         {
@@ -2518,7 +2579,7 @@ static void vr_say_show(const char *text, uint64_t ns)
                 for (int k = 0; k < g->w; k++)
                 {
                     const int x = (int)(pen + 0.5f) + g->xoff + k, y = top + g->yoff + j;
-                    if (x < 0 || x >= (int)VR_SAY_W || y < 0 || y >= (int)VR_SAY_H)
+                    if (x < 0 || x >= (int)VR_SAY_W || y < 0 || y >= (int)rows)
                         continue;
                     const uint32_t n = (uint32_t)(j * g->w + k);
                     const float cov = (float)((g_mf_bits[g->off + (n >> 1)] >> ((n & 1u) * 4u)) & 15u) * (1.0f / 15.0f);
@@ -2534,40 +2595,50 @@ static void vr_say_show(const char *text, uint64_t ns)
     }
     const float ipd_m = g_vr_ipd_mm > 0.0f ? g_vr_ipd_mm * 0.001f : 0.0f;
     const float hdr[4] = {ipd_m * 0.5f / VR_SAY_DIST_M, VR_SAY_Y, VR_SAY_HALF_W,
-                          VR_SAY_HALF_W * (float)VR_SAY_H / (float)VR_SAY_W};
+                          VR_SAY_HALF_W * (float)rows / (float)VR_SAY_W};
     memcpy(&h[1], hdr, sizeof(hdr));
     h[5] = VR_SAY_W;
-    h[6] = VR_SAY_H;
+    h[6] = rows;
     h[7] = 0;
-    ps5vk_flush_cpu_cache(h, VR_SAY_WORDS * 4u);
+    ps5vk_flush_cpu_cache(h, (8u + VR_SAY_W * rows / 2u) * 4u);
     __atomic_store_n(&h[0], 1u, __ATOMIC_RELEASE);
     ps5vk_flush_cpu_cache(h, 4u);
-    g_vr_say_until = tsc() + NS_TO_TSC(ns);
+    g_vr_say_until = ns ? tsc() + NS_TO_TSC(ns) : 0;
 }
-/* the VR thread, every 0.5 s: VR_SAY_FLAG changed (not at start) -> its text; the pad's answers -> VR_ANSWERS_LOG and
- * the banner for 2.5 s; the banner's time up -> hidden */
+/* the VR thread, every 0.5 s: VR_SAY_FLAG new or changed -> its text, shown until the file goes (or an answer removes
+ * it); the pad's answers -> VR_ANSWERS_LOG and the banner for 2.5 s; a timed banner's time up -> hidden */
 static void vr_say_poll(void)
 {
-    static bool primed = false;
     struct stat st;
     const bool have = stat(VR_SAY_FLAG, &st) == 0;
     const int64_t m = have ? (int64_t)st.st_mtim.tv_sec * 1000000000ll + (int64_t)st.st_mtim.tv_nsec : 0;
-    if (primed && have && m != g_vr_say_mtime)
+    if (have && m != g_vr_say_mtime)
     {
-        char text[160];
+        char text[512];
         if (vr_read_text(VR_SAY_FLAG, text, sizeof(text)) > 0)
         {
-            vr_say_show(text, VR_SAY_NS);
+            vr_say_show(text, 0);
+            g_vr_say_from_file = g_vr_say != nullptr;
             flog(VR_LOG, "say: %s%s\n", text, g_vr_say ? "" : " (not shown: no eye pairs)");
         }
     }
-    primed = true;
+    else if (!have && g_vr_say_from_file)
+    {
+        vr_say_hide();
+        g_vr_say_from_file = false;
+    }
     g_vr_say_mtime = m;
     for (const uint32_t w = __atomic_load_n(&g_vr_ans_w, __ATOMIC_ACQUIRE); g_vr_ans_r != w; g_vr_ans_r++)
     {
         const bool yes = g_vr_ans[g_vr_ans_r & 15u] != 0;
         flog(VR_ANSWERS_LOG, "%lld %s\n", (long long)time(nullptr), yes ? "YES" : "NO");
         flog(VR_LOG, "answer: %s\n", yes ? "YES" : "NO");
+        if (g_vr_say_from_file) /* the question is answered */
+        {
+            unlink(VR_SAY_FLAG);
+            g_vr_say_from_file = false;
+            g_vr_say_mtime = 0;
+        }
         vr_say_show(yes ? "YES - sent" : "NO - sent", 2500000000ull);
     }
     if (g_vr_say_until && tsc() >= g_vr_say_until)
