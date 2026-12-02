@@ -63,7 +63,7 @@ when frame generation loads.
 | `ps5-fg-vr-menu-scale` | the window's size while a pause menu or map shows, 0.3 .. 1 (`1` = no change) | 0.6 | yes |
 | `ps5-fg-vr-gaze` | present = eye tracking on: a green ring where you look and a `gaze:` line a second in the VR log | off | yes |
 | `ps5-fg-vr-gaze-dx`, `ps5-fg-vr-gaze-dy` | degrees added to where the eye tracker says you look (right +, up +), -15 .. 15 | 0 | yes |
-| `ps5-fg-vr-foveate` | degrees around where you look that the eye images are drawn at full quality; outside them they are drawn at a quarter of the pixels (one per 2×2 block), bilinear and unsharpened. Turns eye tracking on; `0` = off | off | yes |
+| `ps5-fg-vr-foveate` | degrees around where you look that the eye images are drawn at full quality; outside them they are drawn cheaper (bilinear, unsharpened). Turns eye tracking on; `0` = off | off | yes |
 | `ps5-fg-vr-aim-zoom` | present = aiming down sights zooms, and the window keeps its size so the zoomed picture fills it. Without it, VI-Patch's "First person FOV (VR 70)" 2.0 keeps first person at 70° or more: no aim zoom, true size | off | yes |
 | `ps5-fg-vr-move-head` | with aim mode 6 (GUN): present = on foot you run where you look; absent = you run where your body faces (the left stick is turned back by the head's yaw) | off | yes |
 | `ps5-fg-vr-vrs-probe` | experiment: forces the game's frames to coarse pixel shading (`2` or empty 2×2, `1` 2×1, `3` 1×2) through DB_VRS_OVERRIDE_CNTL, to test whether the PS5 Pro honours VRS for GTA; logs what the game's command buffer holds once. Remove to restore | off | yes |
