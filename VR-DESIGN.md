@@ -439,6 +439,12 @@ images at any head angle, scale feels true in first person).
   launch size. The 720p patch from launch: 91 flips/s, >= 85 in 97% of seconds, GPU wait 5.1 ms, no catch-ups, in the
   same place - the club is the game's GPU load at 1440p. At 720p the stereo pass read the depth as 2560x1440 (most of
   the picture flat, the stereo in a box at the top left): `pc.rw`/`rh` now take the block's live render size.
+  The ladder in the club, each from launch, `40 FPS` off unless noted (flips/s median, share of seconds >= 85, GPU
+  wait median, catch-ups/s): 720p 91, 97%, 5.1 ms, 0; 1080p 91, 96%, 6.3 ms, 0; 1296p 91, 98%, 7.0 ms (max 9.0), 0;
+  1440p 54, 15%, 25 ms, 28; 1440p with `40 FPS` on 40, ~0%, 29 ms, 44. Not a slope but a cliff between 1296p and
+  1440p: over budget, Hmd2's catch-ups add their own GPU work and hold it there. `40 FPS` (frame target 40, cap
+  removed) made the bad state worse and, at our 30 fps, most likely ran the game at three-quarters speed (the owner:
+  "felt sped up" once it was off). VR's setting: 1296p, `40 FPS` off.
 - **Outside research (2026-12-08): what others do, ranked for us.** Sources: GTAVXR (LVL-VR, PC OpenXR, no licence:
   ideas only, no code), Ghost-VR (theghostonline.dev, GPL-3.0), HLA-PSVR2, upstream PRs #138/#141/#107/#123, LPZ
   (GPL-3.0). No PS5 project extrapolates (space-warp), has a working async compute queue, or solves stick-turn smear.

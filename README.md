@@ -84,9 +84,13 @@ when frame generation loads.
 
 ## Known issues
 
-- **GPU budget.** Busy places (the club, dense downtown) can exceed it at the game's 1440p: the headset then gets
-  fewer new frames and judders. A lower render resolution fixes it: the PS Patch System's `720p` patch held 91 flips/s
-  with no catch-ups in the club where 1440p fell to 40. `1080p` and `1296p` sit in between. Turn on one of them only.
+- **GPU budget.** At the game's own 1440p, busy places (the club, dense downtown) go over it: the headset then gets
+  fewer new frames and judders (club: 54 flips/s, 28 catch-ups/s). Use the PS Patch System's `1296p` patch for VR:
+  91 flips/s and no catch-ups in the same place, with the GPU wait at 7 ms instead of 25. `1080p` and `720p` leave
+  even more room. Turn on only one of them.
+- **Frame-rate patches.** Leave `40 FPS` and `60 FPS` off in VR. VR runs the game at 30 frames a second on the
+  headset's 90 Hz; `40 FPS` sets the game's frame target to 40, and turning it off made the game feel faster - it
+  most likely ran at three-quarters speed with it on.
 - **Stick turns.** Turning with the right stick smears more than turning your head.
 - **HUD.** Only the minimap and compass are held flat. The rest of the HUD takes the depth of the scene behind it.
 - **Menus.** The in-game menu and the pause menu do not show in the headset yet.
