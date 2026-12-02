@@ -228,13 +228,48 @@ static void up_hex(char *s, size_t cap, const uint8_t *b, uint32_t n) {
         strcat(s, "..");
 }
 
+/* the entries switched off here whose bytes the game already has (another tool, e.g. the PS Patch System, applied
+ * them): logged only, so a log shows which of the player's patches are really active. Reads, never writes. */
+static void up_report_present(pid_t pid, uintptr_t base) {
+    static struct xp_line l;
+    static uint8_t cur[XP_LINE_MAX];
+    int present = 0;
+    for (int k = 0; k < up_n; k++) {
+        struct up_ent *u = &up_ents[k];
+        if (u->state != UP_OFF)
+            continue;
+        const char *b = up_files[u->file].buf;
+        char lwhy[XP_WHY_MAX];
+        size_t pos = u->e.body;
+        int line = 0, same = 0, bad = 0;
+        for (int r; (r = xp_next_line(b, u->e.body_end, &pos, &l, lwhy, sizeof(lwhy))) != XP_LINE_NONE; line++) {
+            if (r != XP_LINE_OK || l.addr < GP_BASE || l.addr - GP_BASE >= VA_EBOOT_END ||
+                l.len > VA_EBOOT_END - (l.addr - GP_BASE) || rd(pid, base + (l.addr - GP_BASE), cur, l.len) != 0) {
+                bad = 1;
+                break;
+            }
+            same += memcmp(cur, l.bytes, l.len) == 0;
+        }
+        if (bad)
+            continue;
+        if (line > 0 && same == line) {
+            out("your patch \"%s\": off here, but in place in the game (a built-in patch or another tool)\n", u->e.name);
+            present++;
+        } else if (same > 0)
+            out("your patch \"%s\": off here, %d of %d lines in place in the game\n", u->e.name, same, line);
+    }
+    out("your patches: %d switched off here but in place in the game\n", present);
+}
+
 /* the switched-on entries, with the game stopped, after the built-in patches (gp_want: the ones applied or kept at
  * this launch, whose sites a player's line may not change) */
 static void up_apply(pid_t pid, uintptr_t base, const int *gp_want) {
-    if (!up_want)
-        return;
     char gate[96];
     const int ours = up_game_is_ours(pid, base, gate, sizeof(gate));
+    if (ours)
+        up_report_present(pid, base);
+    if (!up_want)
+        return;
     static struct xp_line l;
     static uint8_t cur[XP_LINE_MAX];
     static struct {
