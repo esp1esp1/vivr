@@ -56,8 +56,8 @@ int m3b3c_main(void);
  * image's last 8 bytes: the PS Patch System's patches keep their data there (Weather cycle + menu, Prone, First person
  * FOV use 0xe7c7fe8..0xe7c7ffc), and their writes there kept the world wait from ever seeing the calls climb. */
 #define VA_COUNT 0xe7c5fe8u
-_Static_assert(0xe7c5500u + 0xd8u <= VA_COUNT && VA_COUNT + 8u <= VR_VA_CAM_SLOT,
-               "the world-wait counter is not between the published inputs and the VR camera slot");
+_Static_assert(0xe7c5500u + 0xd8u <= VA_COUNT && VR_VA_AIM_OK + 8u <= VA_COUNT && VA_COUNT + 8u <= VR_VA_CAM_SLOT,
+               "the world-wait counter is not between the aim hook's marker and the VR camera slot");
 #define LOG_PATH "/data/ps5-fg-loader.txt"
 #define LOG_PREV "/data/ps5-fg-loader-prev.txt" /* the last report, kept when a new one starts (a crash before the module
                                                    * loaded leaves its code-area lines there) */
@@ -564,7 +564,9 @@ static void check_vr_app(pid_t pid) {
  *   S+10  jmp qword [rip -> slot]        ff 25 rel32           the module's vr_cam_entry
  *   S+16  mov rax, [rbx+0x258]           48 8b 83 58 02 00 00  the replaced instruction
  *   S+23  jmp site+7                     e9 rel32
- * and the site: jmp S, nop, nop. The site goes in with the game stopped (an instruction half-written could run). */
+ * and the site: jmp S, nop, nop. The aim stub (reg_shared.h VR_VA_AIM_*) follows at S + VR_AIM_STUB_OFF, and the
+ * publisher's call at VR_VA_AIM_SITE becomes a call of it; that site not as expected leaves only the aim hook out.
+ * Both sites go in with the game stopped (an instruction half-written could run). */
 static void install_cam_hook(pid_t pid, uintptr_t base) {
     static const uint8_t ORIG[VR_CAM_SITE_LEN] = {0x48, 0x8b, 0x83, 0x58, 0x02, 0x00, 0x00};
     const uintptr_t stub = one_cave_cam(pid, base);
@@ -573,19 +575,35 @@ static void install_cam_hook(pid_t pid, uintptr_t base) {
         return;
     }
     const uintptr_t site = base + VR_VA_CAM_SITE, slot = base + VR_VA_CAM_SLOT;
+    const uintptr_t aim = stub + VR_AIM_STUB_OFF, aim_site = base + VR_VA_AIM_SITE, aim_slot = base + VR_VA_AIM_SLOT;
     uint8_t code[VR_CAM_STUB_LEN] = {0x48, 0x83, 0x3d, 0, 0, 0, 0, 0x00, 0x74, 0x06, 0xff, 0x25, 0, 0, 0, 0,
-                                     0x48, 0x8b, 0x83, 0x58, 0x02, 0x00, 0x00, 0xe9, 0, 0, 0, 0};
+                                     0x48, 0x8b, 0x83, 0x58, 0x02, 0x00, 0x00, 0xe9, 0, 0, 0, 0,
+                                     /* the aim stub */
+                                     0x50, 0xe8, 0, 0, 0, 0, 0x59, 0x48, 0x83, 0x3d, 0, 0, 0, 0, 0x00, 0x74, 0x06,
+                                     0xff, 0x25, 0, 0, 0, 0, 0xc3};
+    _Static_assert(VR_AIM_STUB_OFF + 24u == VR_CAM_STUB_LEN, "the aim stub is the piece's last 24 bytes");
     uint8_t jump[VR_CAM_SITE_LEN] = {0xe9, 0, 0, 0, 0, 0x90, 0x90};
     const int32_t r_cmp = (int32_t)((int64_t)slot - (int64_t)(stub + 8u));
     const int32_t r_jmp = (int32_t)((int64_t)slot - (int64_t)(stub + 16u));
-    const int32_t r_back = (int32_t)((int64_t)(site + VR_CAM_SITE_LEN) - (int64_t)(stub + VR_CAM_STUB_LEN));
+    const int32_t r_back = (int32_t)((int64_t)(site + VR_CAM_SITE_LEN) - (int64_t)(stub + VR_AIM_STUB_OFF));
     const int32_t r_site = (int32_t)((int64_t)stub - (int64_t)(site + 5u));
     memcpy(code + 3, &r_cmp, 4);
     memcpy(code + 12, &r_jmp, 4);
     memcpy(code + 24, &r_back, 4);
     memcpy(jump + 1, &r_site, 4);
-    uint8_t now_site[VR_CAM_SITE_LEN];
-    uint64_t now_slot = 0;
+    const int32_t a_set = (int32_t)((int64_t)(base + VR_AIM_SETTER) - (int64_t)(aim + 6u));
+    const int32_t a_cmp = (int32_t)((int64_t)aim_slot - (int64_t)(aim + 15u));
+    const int32_t a_jmp = (int32_t)((int64_t)aim_slot - (int64_t)(aim + 23u));
+    memcpy(code + VR_AIM_STUB_OFF + 2, &a_set, 4);
+    memcpy(code + VR_AIM_STUB_OFF + 10, &a_cmp, 4);
+    memcpy(code + VR_AIM_STUB_OFF + 19, &a_jmp, 4);
+    uint8_t aim_orig[VR_AIM_SITE_LEN] = {0xe8, 0, 0, 0, 0}, aim_call[VR_AIM_SITE_LEN] = {0xe8, 0, 0, 0, 0};
+    const int32_t r_orig = (int32_t)((int64_t)(base + VR_AIM_SETTER) - (int64_t)(aim_site + 5u));
+    const int32_t r_aim = (int32_t)((int64_t)aim - (int64_t)(aim_site + 5u));
+    memcpy(aim_orig + 1, &r_orig, 4);
+    memcpy(aim_call + 1, &r_aim, 4);
+    uint8_t now_site[VR_CAM_SITE_LEN], now_aim[VR_AIM_SITE_LEN];
+    uint64_t now_slot = 0, now_aim_slot = 0;
     if (rd(pid, site, now_site, sizeof(now_site)) != 0 || rd(pid, slot, &now_slot, 8) != 0) {
         out("head tracking: could not read the camera site: not installed\n");
         return;
@@ -596,6 +614,12 @@ static void install_cam_hook(pid_t pid, uintptr_t base) {
             now_site[0], now_site[1], now_site[2], (unsigned long)now_slot);
         return;
     }
+    const int aim_ok = rd(pid, aim_site, now_aim, sizeof(now_aim)) == 0 && rd(pid, aim_slot, &now_aim_slot, 8) == 0 &&
+                       memcmp(now_aim, aim_orig, sizeof(aim_orig)) == 0 && now_aim_slot == 0;
+    if (!aim_ok)
+        out("head tracking: the aim site (%02x %02x %02x ..) or slot (%#lx) is not as expected (another patch "
+            "there?): aim stays the game's\n",
+            now_aim[0], now_aim[1], now_aim[2], (unsigned long)now_aim_slot);
     if (wr(pid, stub, code, sizeof(code)) != 0) {
         out("head tracking: could not write the camera stub: not installed\n");
         return;
@@ -605,6 +629,7 @@ static void install_cam_hook(pid_t pid, uintptr_t base) {
         for (int i = 0; i < 50 && proc_stopped(pid) != 1; i++)
             sleep_ms(2);
     const int site_ok = wr(pid, site, jump, sizeof(jump)) == 0;
+    const int aim_in = aim_ok && wr(pid, aim_site, aim_call, sizeof(aim_call)) == 0;
     if (stopped)
         for (int i = 0; i < 10; i++) {
             kill(pid, SIGCONT);
@@ -612,6 +637,12 @@ static void install_cam_hook(pid_t pid, uintptr_t base) {
             if (proc_stopped(pid) == 0)
                 break;
         }
+    const uint64_t aim_magic = VR_AIM_OK_MAGIC;
+    if (aim_in && wr(pid, base + VR_VA_AIM_OK, &aim_magic, 8) == 0)
+        out("head tracking: aim hook in (site %#x -> stub %#lx, slot %#x; the module arms it while "
+            "/data/ps5-fg-vr-head-aim exists)\n", VR_VA_AIM_SITE, (unsigned long)(aim - base), VR_VA_AIM_SLOT);
+    else if (aim_ok)
+        out("head tracking: could not write the aim site or its marker: aim stays the game's\n");
     const uint64_t magic = VR_CAM_OK_MAGIC;
     if (!site_ok || wr(pid, base + VR_VA_CAM_OK, &magic, 8) != 0) {
         out("head tracking: could not write the camera site%s: off\n", site_ok ? "'s marker" : "");

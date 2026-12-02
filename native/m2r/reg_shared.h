@@ -64,12 +64,34 @@
 #define VR_VA_CAM_SITE 0xa784ccu   /* mov rax, [rbx+0x258] (7 bytes): the stack frame is complete, none of it used yet */
 #define VR_CAM_SITE_LEN 7u
 #define VR_CAM_STUB_PREF 0x8f6bf70u
-#define VR_CAM_STUB_LEN 28u
+#define VR_CAM_STUB_LEN 52u /* the camera stub (28 bytes), then the aim stub (VR_AIM_STUB_OFF) */
 #define VR_VA_CAM_SLOT 0xe7c5ff0u
 #define VR_VA_CAM_OK 0xe7c5ff8u
 #define VR_CAM_OK_MAGIC UINT64_C(0x314b4f4d41435256) /* "VRCAMOK1" */
 _Static_assert(0xe7c5500u + 0xd8u <= VR_VA_CAM_SLOT && VR_VA_CAM_OK + 8u <= 0xe7c6000u,
                "the camera hook's slot and marker are not between the published inputs and reg_shared");
+/* VR step 3b (aim follows the head): the camera system publishes its frame (GAME 0xd826970: rows right, forward, up,
+ * position; aiming, the weapon, the crosshair and the camera-to-viewport function read it) at VR_VA_AIM_SITE, a call of
+ * its matrix setter VR_AIM_SETTER (rdi = 0xd826970, rsi = its stack matrix). native/one points that call at the aim
+ * stub, after the camera stub in the same piece of the code area:
+ *   A+0   push rax                       50                    the setter's stack alignment
+ *   A+1   call setter                    e8 rel32
+ *   A+6   pop rcx                        59
+ *   A+7   cmp qword [rip -> slot], 0     48 83 3d rel32 00
+ *   A+15  je A+23                        74 06
+ *   A+17  jmp qword [rip -> slot]        ff 25 rel32           the module's vr_aim_hook (returns to the publisher)
+ *   A+23  ret                            c3
+ * The registers after the call are the setter's to change, so the module's hook is a plain function. VR_VA_AIM_OK
+ * holds VR_AIM_OK_MAGIC once the site is in. */
+#define VR_VA_AIM_SITE 0x4726d54u /* call 0xa77140 (e8 e7 03 35 fc) */
+#define VR_AIM_SITE_LEN 5u
+#define VR_AIM_SETTER 0xa77140u
+#define VR_AIM_STUB_OFF 28u
+#define VR_VA_AIM_SLOT 0xe7c5fd8u
+#define VR_VA_AIM_OK 0xe7c5fe0u
+#define VR_AIM_OK_MAGIC UINT64_C(0x314b4f4d49415256) /* "VRAIMOK1" */
+_Static_assert(0xe7c5500u + 0xd8u <= VR_VA_AIM_SLOT && VR_VA_AIM_OK + 8u <= VR_VA_CAM_SLOT,
+               "the aim hook's slot and marker are not between the published inputs and the camera slot");
 /* hook2's fixed offset in the reghook blob (reghook.ld places it, build.sh checks it, m2inj arms cave + this).
  * 0xC80, not the original 0xC00: reg_entry grew past 0xC00 with clang 21 (3082 bytes); hook2 (677) still ends
  * before native/one's world-wait stub at cave + 0xF80. */

@@ -81,6 +81,7 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_HEAD_RAW_FLAG "/data/ps5-fg-vr-head-raw" /* step 3: generated frames interpolate the head's turn too, live */
 #define VR_FREEZE_FLAG "/data/ps5-fg-vr-freeze" /* the headset keeps one pair: Hmd2's correction alone moves it, live */
 #define VR_HEAD_DIRECT_FLAG "/data/ps5-fg-vr-head-direct" /* step 3: GTA's camera thread asks the tracker itself, live */
+#define VR_HEAD_AIM_FLAG "/data/ps5-fg-vr-head-aim" /* step 3b: the camera system's own frame turns: aim follows the head, live */
 #define VR_HEAD_DEAD_FLAG "/data/ps5-fg-vr-head-dead" /* step 3: degrees the head moves before the game camera does, live */
 /* off by default: in a first A/B the block GPU wait went 6.1 -> 13.1 ms at 1 degree (Hmd2 catch-ups 0.16 -> 3.8/s,
  * "lots of judder", console 2026-12-05), but the windows moved between scenes and heavy stretches came with it off
@@ -967,12 +968,11 @@ static volatile float g_vr_head_dead = VR_HEAD_DEAD_DEFAULT * 0.017453293f; /* V
 static volatile bool g_vr_freeze = false;   /* VR_FREEZE_FLAG: no new pairs (the worker records none) */
 static_assert(GAME_BASE + VR_VA_CAM_SITE + VR_CAM_SITE_LEN == 0xe784d3ull, "vr_cam_entry's return address");
 
-/* GTA's thread, in its camera function: frame = its stack copy of the camera frame */
-extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
+/* the head's turn since the reference facing, applied to a camera frame (rows right, forward, up of x y z w; w stays):
+ * *head_out gets the pose it stands for; returns the game camera's pitch (radians, up +) before the turn, which the
+ * turn was conjugated by */
+static float vr_cam_turn(float *row, vr_pose *head_out)
 {
-    if (!g_vr_head_on || !vr_active())
-        return;
-    g_vr_cam_calls++;
     vr_pose head;
     float rel[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     const uint64_t p0 = tsc();
@@ -1036,7 +1036,6 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
     vr_quat_matrix(rel, m);
     static const int P[3] = {0, 2, 1};
     static const float S[3] = {1.0f, -1.0f, 1.0f};
-    float *row = (float *)frame; /* 3 rows of x y z w; w stays */
     float a[3][3];
     for (int j = 0; j < 3; j++)
         for (int c = 0; c < 3; c++)
@@ -1058,6 +1057,56 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
     for (int i = 0; i < 3; i++)
         for (int c = 0; c < 3; c++)
             row[i * 4 + c] = h[0][i] * a[0][c] + h[1][i] * a[1][c] + h[2][i] * a[2][c];
+    *head_out = head;
+    return asinf(fz);
+}
+
+/* step 3b (VR_HEAD_AIM_FLAG): the camera system's frame (GAME 0xd826970) turns where it is published, so aiming, the
+ * weapon and the crosshair follow the head. The loader's aim stub (reg_shared.h VR_VA_AIM_*) runs the publisher's own
+ * call of the setter and then this, while VR_VA_AIM_SLOT holds it; the camera function then draws that turned frame
+ * as it is, and vr_cam_hook only tags it with the pose used here. The publisher writes the frame afresh at each call
+ * (console 2026-12-06: it changed with every frame read), so the turn does not build up [INFERENCE: unless the game
+ * derives the next frame from it] */
+#define VR_AIM_FRAME (GAME_BASE + 0xd826970ull)
+static volatile bool g_vr_aim_on = false; /* VR_HEAD_AIM_FLAG exists, head tracking is on and the aim hook is in */
+struct vr_aim_rec
+{
+    vr_pose head;
+    float pitch;
+};
+static vr_aim_rec g_vr_aim_ring[2]; /* the newest two turns at the publisher; g_vr_aim_seq's is [seq & 1] */
+static uint32_t g_vr_aim_seq = 0;
+static uint64_t g_vr_aim_calls = 0;
+extern "C" __attribute__((used)) void vr_aim_hook(void)
+{
+    if (!g_vr_head_on || !g_vr_aim_on || !vr_active())
+        return;
+    g_vr_aim_calls++;
+    vr_aim_rec r;
+    r.pitch = vr_cam_turn((float *)(uintptr_t)VR_AIM_FRAME, &r.head);
+    const uint32_t n = __atomic_load_n(&g_vr_aim_seq, __ATOMIC_RELAXED) + 1u;
+    g_vr_aim_ring[n & 1u] = r;
+    __atomic_store_n(&g_vr_aim_seq, n, __ATOMIC_RELEASE);
+}
+
+/* GTA's thread, in its camera function: frame = its stack copy of the camera frame. Turned here, or (step 3b) read
+ * from the frame the publisher's hook turned: then tagged with the pose used there */
+extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
+{
+    if (!g_vr_head_on || !vr_active())
+        return;
+    g_vr_cam_calls++;
+    vr_pose head;
+    float pitch;
+    const uint32_t an = __atomic_load_n(&g_vr_aim_seq, __ATOMIC_ACQUIRE);
+    if (g_vr_aim_on && an)
+    {
+        const vr_aim_rec a = g_vr_aim_ring[an & 1u];
+        head = a.head;
+        pitch = a.pitch;
+    }
+    else
+        pitch = vr_cam_turn((float *)frame, &head);
     /* the tag (rbp - 0xe2c: the near plane) and the pose it stands for */
     const uint32_t cseq = __atomic_add_fetch(&g_vr_cam_seq, 1u, __ATOMIC_RELAXED);
     const uint32_t tag = cseq & (VR_CAM_TAGS - 1u);
@@ -1070,7 +1119,7 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     r.seq = cseq;
     r.pose = head;
-    r.pitch = asinf(fz);
+    r.pitch = pitch;
     __atomic_store_n(&r.near_bits, nb, __ATOMIC_RELEASE);
 }
 
@@ -1204,33 +1253,59 @@ __asm__(".pushsection .text.vr_cam_entry,\"ax\",@progbits\n"
         ".popsection\n");
 
 /* the VR thread, at each flag poll: the hook's slot holds vr_cam_entry while VR runs, VR_HEAD_FLAG exists and the
- * loader put the jump in (VR_VA_CAM_OK); each switch-on takes the head's facing then as straight ahead */
+ * loader put the jump in (VR_VA_CAM_OK); the aim slot holds vr_aim_hook while head tracking is on, VR_HEAD_AIM_FLAG
+ * exists and the aim site is in (VR_VA_AIM_OK). Each switch-on takes the head's facing then as straight ahead */
 static void vr_head_arm(bool vr_on)
 {
     const bool want = vr_on && sw_on(VR_HEAD_FLAG);
     const bool hook = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_CAM_OK) == VR_CAM_OK_MAGIC;
     const bool on = want && hook;
-    static bool s_told = false;
+    static bool s_told = false, s_aim_told = false;
     if (want && !hook && !s_told)
     {
         s_told = true;
         flog(VR_LOG, "head tracking: asked for, but the loader's camera hook is not in (see ps5-fg-loader.txt)\n");
     }
-    if (on == g_vr_head_on)
-        return;
-    volatile uint64_t *slot = (volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_CAM_SLOT);
-    if (on)
+    const bool want_aim = on && sw_on(VR_HEAD_AIM_FLAG);
+    const bool aim_hook = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_AIM_OK) == VR_AIM_OK_MAGIC;
+    const bool aim = want_aim && aim_hook;
+    if (want_aim && !aim_hook && !s_aim_told)
+    {
+        s_aim_told = true;
+        flog(VR_LOG, "head tracking: aim asked for, but the loader's aim hook is not in (see ps5-fg-loader.txt)\n");
+    }
+    volatile uint64_t *aim_slot = (volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_AIM_SLOT);
+    if (!aim && g_vr_aim_on)
+    { /* first: the camera function turns its copy again once the publisher's turn is gone */
+        *aim_slot = 0;
+        g_vr_aim_on = false;
+        flog(VR_LOG, "head tracking: aim off (only the picture turns; aiming stays the game camera's)\n");
+    }
+    if (on != g_vr_head_on)
+    {
+        volatile uint64_t *slot = (volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_CAM_SLOT);
+        if (on)
+        {
+            g_vr_head_recenter = true;
+            g_vr_head_on = true;
+            *slot = (uint64_t)(uintptr_t)&vr_cam_entry;
+        }
+        else
+        {
+            g_vr_head_on = false;
+            *slot = 0;
+        }
+        flog(VR_LOG, "head tracking: %s\n",
+             on ? "on (the game camera follows the head; the facing now is straight ahead)" : "off");
+    }
+    if (aim && !g_vr_aim_on)
     {
         g_vr_head_recenter = true;
-        g_vr_head_on = true;
-        *slot = (uint64_t)(uintptr_t)&vr_cam_entry;
+        g_vr_aim_on = true;
+        *aim_slot = (uint64_t)(uintptr_t)&vr_aim_hook;
+        flog(VR_LOG, "head tracking: aim on (the camera system's frame turns: aiming follows the head; the facing now "
+             "is straight ahead)\n");
     }
-    else
-    {
-        g_vr_head_on = false;
-        *slot = 0;
-    }
-    flog(VR_LOG, "head tracking: %s\n", on ? "on (the game camera follows the head; the facing now is straight ahead)" : "off");
 }
 
 static vr_plan vr_plan_block(uint64_t now)
@@ -3200,6 +3275,9 @@ static void *vr_thread(void *arg)
         if (tsc() >= next_log)
         {
             vr_counters("running");
+            if (g_vr_aim_on)
+                flog(VR_LOG, "aim: publisher turns %llu, camera calls %llu\n", (unsigned long long)g_vr_aim_calls,
+                     (unsigned long long)g_vr_cam_calls);
             next_log = tsc() + NS_TO_TSC(10000000000ull);
         }
     }
