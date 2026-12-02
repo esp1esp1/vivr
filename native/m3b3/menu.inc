@@ -6,6 +6,8 @@
  * held) the game gets a neutral pad.
  * VR answers (vr.inc vr_say_poll): while the headset shows our pairs and the menu is shut, hold L1 + R1 and press
  * Cross = YES or Circle = NO; the game gets a neutral pad from the chord until L1 / R1 are let go.
+ * In VR (G6_VR builds): while the headset shows our pairs the menu shows there too, as a panel in both eyes (vr.inc
+ * vr_panel_show); the main page then has the VR row and the VR picture and VR 3D & head pages (vr.inc's switches).
  *
  * Input: the game's scePadReadState GOT slot (eboot+0xa3ea780, libScePad NID YndgXqQVV7c) points to menu_pad_hook,
  * which calls the original and runs the menu on the buttons - on the game's input thread, memory only. The menu only
@@ -686,6 +688,120 @@ static void mp_save(void)
     flog("/data/ps5-worker.txt", "presets: saved %s (%s)\n", path, p.name);
 }
 
+#if G6_VR
+static_assert(VR_PANEL_W == (unsigned)MD_W && VR_PANEL_H == (unsigned)MD_H, "the headset's menu panel is the canvas");
+/* ---- the VR rows <-> vr.inc's switches. A number row: the number in its file, the default's value = no file; a
+ * number no value stands for shows OTHER and stays until the row is changed. Each row is written only when it changed
+ * (the menu reads the switches once, at the game's start: a value set by hand since then stays). ---- */
+struct mvr_num
+{
+    int id;
+    const char *path;
+    float dflt;
+    int n;
+    float v[6]; /* the row's values, MD_IT's names in order */
+};
+static const mvr_num MVR_NUM[] = {
+    {IT_VRSHARP, VR_SHARP_FLAG, VR_SHARP_DEFAULT, 4, {0.0f, 0.35f, 0.7f, 1.0f}},
+    {IT_VRLIFT, VR_GAMMA_FLAG, VR_GAMMA_DEFAULT, 4, {1.0f, 1.2f, 1.4f, 1.7f}},
+    {IT_VRWHITE, VR_WHITE_FLAG, VR_WHITE_DEFAULT, 5, {100.0f, 150.0f, 200.0f, 300.0f, 400.0f}},
+    {IT_VREDGE, VR_EDGE_FADE_FLAG, VR_EDGE_FADE_DEFAULT, 4, {0.0f, 3.0f, 6.0f, 10.0f}},
+    {IT_VRSCALE, VR_EYE_SCALE_FLAG, VR_EYE_SCALE_DEFAULT, 5, {1.0f, 1.1f, 1.25f, 1.35f, 1.5f}},
+    {IT_VRLENS, VR_WARP_FLAG, VR_WARP_DEFAULT, 3, {0.0f, 1.0f, 1.3f}},
+    {IT_VRIPD, VR_IPD_FLAG, VR_IPD_DEFAULT, 5, {0.0f, 45.0f, 55.0f, 63.0f, 72.0f}},
+    {IT_VRCAP, VR_CAP_FLAG, VR_CAP_DEFAULT, 4, {64.0f, 96.0f, 128.0f, 160.0f}},
+    {IT_VRDEAD, VR_HEAD_DEAD_FLAG, VR_HEAD_DEAD_DEFAULT, 4, {0.0f, 0.5f, 1.0f, 2.0f}},
+};
+/* the on / off rows: the switch there = value 1 */
+static const struct
+{
+    int id;
+    const char *path;
+} MVR_ON[] = {{IT_VRFILTER, VR_BILINEAR_FLAG}, {IT_VRGAPS, VR_FILL_BLUR_FLAG}, {IT_VRHEAD, VR_HEAD_FLAG}, {IT_VRRAW, VR_HEAD_RAW_FLAG}};
+/* Screen size: VR_FLAG's text while VR is on ("auto" and a scale of the game's field of view) */
+static const char *const MVR_SIZE[3] = {"auto0.9", "auto", "auto1.1"};
+static int g_mvr_last[IT_COUNT]; /* the values last read or written */
+static int mvr_index(float x, const float *v, int n)
+{
+    for (int i = 0; i < n; i++)
+        if (x - v[i] < 1e-3f && v[i] - x < 1e-3f)
+            return i;
+    return n; /* OTHER */
+}
+/* the switch holding text (nullptr: no file), written only if it differs */
+static void mvr_put(const char *path, const char *text)
+{
+    char t[SW_TEXT_MAX];
+    const int n = sw_text(path, t, sizeof(t));
+    if (!text)
+    {
+        if (n >= 0)
+            sw_set(path, false);
+    }
+    else if (n < 0 || strcmp(t, text) != 0)
+        sw_set_text(path, text);
+}
+static void mvr_read(void)
+{
+    char t[SW_TEXT_MAX];
+    for (const mvr_num &r : MVR_NUM)
+    {
+        const int n = sw_text(r.path, t, sizeof(t));
+        g_ival[r.id] = mvr_index(n > 0 ? strtof(t, nullptr) : r.dflt, r.v, r.n);
+    }
+    for (const auto &r : MVR_ON)
+        g_ival[r.id] = sw_on(r.path) ? 1 : 0;
+    const int vn = sw_text(VR_FLAG, t, sizeof(t));
+    g_ival[IT_VRSIZE] = 1;
+    if (vn >= 0)
+    {
+        g_ival[IT_VRSIZE] = 3; /* OTHER: a fixed size, or a scale no value stands for */
+        if (!strncmp(t, "auto", 4))
+        {
+            static const float SC[3] = {0.9f, 1.0f, 1.1f};
+            g_ival[IT_VRSIZE] = mvr_index(t[4] ? strtof(t + 4, nullptr) : 1.0f, SC, 3);
+        }
+    }
+    char h[SW_TEXT_MAX];
+    const bool hz120 = sw_text(VR_HZ_FLAG, h, sizeof(h)) > 0 && strtof(h, nullptr) >= 119.0f;
+    g_ival[IT_VR] = vn < 0 ? 0 : hz120 ? 2 : 1;
+    for (int id = IT_VR; id < IT_COUNT; id++)
+        g_mvr_last[id] = g_ival[id];
+}
+static void mvr_write(void)
+{
+    char s[24];
+    for (const mvr_num &r : MVR_NUM)
+    {
+        const int v = g_ival[r.id];
+        if (v == g_mvr_last[r.id] || v < 0 || v >= r.n)
+            continue;
+        g_mvr_last[r.id] = v;
+        snprintf(s, sizeof(s), "%g", (double)r.v[v]);
+        mvr_put(r.path, r.v[v] == r.dflt ? nullptr : s);
+    }
+    for (const auto &r : MVR_ON)
+        if (g_ival[r.id] != g_mvr_last[r.id])
+        {
+            g_mvr_last[r.id] = g_ival[r.id];
+            sw_set(r.path, g_ival[r.id] == 1);
+        }
+    const int vr = g_ival[IT_VR], size = g_ival[IT_VRSIZE];
+    if (vr == g_mvr_last[IT_VR] && size == g_mvr_last[IT_VRSIZE])
+        return;
+    g_mvr_last[IT_VR] = vr, g_mvr_last[IT_VRSIZE] = size;
+    if (vr == 0)
+    {
+        mvr_put(VR_FLAG, nullptr);
+        return;
+    }
+    char t[SW_TEXT_MAX];
+    const bool had = sw_text(VR_FLAG, t, sizeof(t)) >= 0;
+    mvr_put(VR_FLAG, size >= 0 && size < 3 ? MVR_SIZE[size] : had ? t : "auto"); /* OTHER: its text as it is */
+    mvr_put(VR_HZ_FLAG, vr == 2 ? "120" : nullptr);
+}
+#endif
+
 /* ---- the rows <-> the switches ---- */
 /* Mode from the frame-generation, frame-rate and 120 Hz switches */
 static int menu_mode_from_switches(void)
@@ -733,6 +849,9 @@ static void menu_read_switches(void)
     g_ival[IT_OVERLAY] = (flag_on("stats") ? OVL_STATS : 0) | (flag_on("patch-fpscounter") ? OVL_GAME : 0);
     g_ival[IT_BLUR] = flag_on("patch-noblur") ? BLUR_OFF : BLUR_ON;
     g_ival[IT_SKIPINTRO] = flag_on("patch-skipintro") ? 1 : 0;
+#if G6_VR
+    mvr_read();
+#endif
     mp_load_user();
 }
 /* the worker: the switches from the rows' values (a row showing OTHER / MIXED leaves its switches alone) */
@@ -788,6 +907,9 @@ static void menu_write_switches(void)
     flag_set("patch-fpscounter", (g_ival[IT_OVERLAY] & OVL_GAME) != 0);
     flag_set("patch-noblur", g_ival[IT_BLUR] == BLUR_OFF);
     flag_set("patch-skipintro", g_ival[IT_SKIPINTRO] == 1);
+#if G6_VR
+    mvr_write(); /* the VR rows (on the VR pages) */
+#endif
     /* the players' own XML patches (page 3): applied at the next launch (native/one/user_patches.inc) */
     for (int k = 0; k < g_mx_n; k++)
         if (g_mx[k].usable)
@@ -934,8 +1056,12 @@ static void menu_input(uint32_t b, uint64_t now)
     };
     if (pressed & MB_CIRCLE) /* back a page, or close */
     {
-        if (page == 3)
+        if (page == MD_XML_PAGE)
             go_to(2, md_row_of(2, IT_XML));
+        else if (page == 5)
+            go_to(0, md_row_of(0, IT_VR3D));
+        else if (page == 4)
+            go_to(0, md_row_of(0, IT_VRPIC));
         else if (page == 2)
             go_to(0, md_row_of(0, IT_PATCHES));
         else if (page == 1)
@@ -944,7 +1070,7 @@ static void menu_input(uint32_t b, uint64_t now)
             g_menu_open = false, g_menu_change++;
         return;
     }
-    if (page == 3) /* your XML patches */
+    if (page == MD_XML_PAGE) /* your XML patches */
     {
         mx_pad(s, pressed);
         return;
@@ -957,6 +1083,10 @@ static void menu_input(uint32_t b, uint64_t now)
             go_to(1, 0);
         else if (id == IT_PATCHES && go)
             go_to(2, 0);
+        else if (id == IT_VRPIC && go)
+            go_to(4, 0);
+        else if (id == IT_VR3D && go)
+            go_to(5, 0);
         else if (id == IT_XML && go)
         {
             g_mx_off = 0;
@@ -1335,6 +1465,14 @@ static void *menu_thread(void *arg)
     for (;;)
     {
         const bool open = g_menu_open, stats = menu_stats_on();
+#if G6_VR
+        /* in the headset too, as a panel in both eyes (vr.inc vr_panel_show), while it shows our pairs */
+        const bool vr_panel = open && vr_panel_wanted();
+        if (!vr_panel)
+            vr_panel_hide();
+#else
+        const bool vr_panel = false;
+#endif
         if (!open)
             pic_hide(g_mpic), drawn_hdr = -1;
         if (!stats)
@@ -1379,7 +1517,7 @@ static void *menu_thread(void *arg)
         /* the menu: when something on it changed */
         const uint32_t ch = g_menu_change;
         if (open && (__atomic_load_n(&g_mpic.front, __ATOMIC_SEQ_CST) < 0 || ch != drawn_change || st != drawn_stat ||
-                     (int)hdr != drawn_hdr))
+                     (int)hdr != drawn_hdr || (vr_panel && !vr_panel_shown())))
         {
             md_view v = {};
             v.page = g_menu_page >= 0 && g_menu_page < MD_PAGES ? g_menu_page : 0;
@@ -1388,13 +1526,17 @@ static void *menu_thread(void *arg)
             (void)md_page_items(v.page, &count);
             for (int i = 0; i < count && i < MD_MAX_ITEMS; i++)
             {
-                const int id = v.page < 3 ? g_md_rowid[v.page][i] : -1;
-                v.vals[i] = v.page == 3 ? mx_row_val(i) : id >= 0 && id < IT_COUNT ? g_ival[id] : 0;
+                const int id = v.page != MD_XML_PAGE ? g_md_rowid[v.page][i] : -1;
+                v.vals[i] = v.page == MD_XML_PAGE ? mx_row_val(i) : id >= 0 && id < IT_COUNT ? g_ival[id] : 0;
             }
             v.real_fps = g_mstat_real, v.gen_fps = g_mstat_gen;
             v.hdr = hdr;
             const uint64_t t0 = tsc();
             md_render(g_mpic.cv, v);
+#if G6_VR
+            if (vr_panel)
+                vr_panel_show(g_mpic.cv, MD_W, MD_H);
+#endif
             const uint64_t t1 = tsc();
             const int back = pic_back(g_mpic);
             md_convert(g_mpic.cv, g_mpic.col[back], g_mpic.alpha[back], hdr);

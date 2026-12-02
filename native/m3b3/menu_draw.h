@@ -39,6 +39,9 @@
 #ifndef G6_FSR3
 #define G6_FSR3 1 /* PC menu_preview.cpp builds without g6_build_config.h */
 #endif
+#ifndef G6_VR
+#define G6_VR 1 /* the same: the preview shows the VR rows */
+#endif
 
 /* ---- the items: each one maps to /data/ps5-fg-* switches (menu.inc). Three pages of them - the main page, Tuning and
  * Game patches, each showing only the rows that apply now (md_build_pages) - and a fourth with the players' own XML
@@ -62,6 +65,23 @@ enum
     IT_BLUR,
     IT_SKIPINTRO,
     IT_XML, /* -> the players' own XML patches */
+    IT_VR,  /* the headset: on the main page while it is on, else on game patches (G6_VR builds) */
+    IT_VRPIC, /* -> the VR picture page */
+    IT_VR3D,  /* -> the VR 3D & head page */
+    IT_VRSHARP, /* VR picture */
+    IT_VRLIFT,
+    IT_VRWHITE,
+    IT_VRFILTER,
+    IT_VREDGE,
+    IT_VRSCALE,
+    IT_VRLENS,
+    IT_VRIPD, /* VR 3D & head */
+    IT_VRCAP,
+    IT_VRGAPS,
+    IT_VRSIZE,
+    IT_VRHEAD,
+    IT_VRDEAD,
+    IT_VRRAW,
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -112,7 +132,8 @@ enum
     OVL_GAME,  /* bit 1: the game's own FPS counter (next launch) */
     OVL_BOTH
 };
-#define MD_PAGES 4     /* 0 main, 1 tuning, 2 game patches, 3 your XML patches */
+#define MD_PAGES 6 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head */
+#define MD_XML_PAGE 3 /* built at run time (menu.inc); the others from the values (md_build_pages) */
 #define MD_MAX_ITEMS 7 /* rows on a page, at most */
 #define MD_MAX_VALS 16
 struct md_item
@@ -150,6 +171,38 @@ static const md_item MD_IT[IT_COUNT] = {
      "Skips the logo movie at startup (ZiZc3’s patch).\nApplies at the next launch."},
     {"◈", "Your XML patches", 0, {},
      "Your own patches in the PS Patch System's XML format,\nfrom /data/ps5-fg-patches/ or its xml_prospero folder."},
+    {"◉", "VR headset", 3, {"OFF", "90 HZ", "120 HZ"},
+     "GTA VI in the PS VR2 headset, this menu too. 120 HZ: the\ngame at 40 fps. The refresh: at the next VR start."},
+    {"◈", "VR picture", 0, {}, "The headset's sharpening, dark areas, the lens and\nthe eye resolution."},
+    {"▦", "VR 3D & head", 0, {}, "3D strength, the nearest depth, gaps beside near\nthings, the screen's size and head tracking."},
+    {"◈", "Sharpening", 4, {"OFF", "LOW", "MED", "HIGH", "OTHER"},
+     "The headset's own sharpening (not the TV's Sharpness).\nApplies at once."},
+    {"☀", "Dark-area lift", 4, {"OFF", "LOW", "MED", "HIGH", "OTHER"},
+     "Lifts the darks the headset's deep blacks swallow\n(dusk, night). Applies at once."},
+    {"☀", "HDR white", 5, {"100", "150", "200", "300", "400", "OTHER"},
+     "The nits shown as the headset's white: higher is\ndimmer. HDR only. Applies at once."},
+    {"≋", "Filtering", 2, {"SHARP", "SOFT"},
+     "SHARP: Catmull-Rom. SOFT: bilinear, a little blurrier\nand cheaper. Applies at once."},
+    {"▣", "Edge fade", 4, {"OFF", "3°", "6°", "10°", "OTHER"},
+     "The picture's edges fade to black over this many\ndegrees. Applies at once."},
+    {"▦", "Eye resolution", 5, {"1.00×", "1.10×", "1.25×", "1.35×", "1.50×", "OTHER"},
+     "Sharper picture for more GPU time and memory (steps\ndown when it does not fit). At the next game start."},
+    {"◉", "Lens matching", 3, {"OFF", "1.0", "1.3", "OTHER"},
+     "How far the picture is pre-warped for the lens. The\nstrength: at once; OFF / back on: next VR start."},
+    {"▦", "3D strength", 5, {"FLAT", "45 MM", "55 MM", "63 MM", "72 MM", "OTHER"},
+     "The eyes' distance the depth is made for; FLAT is the\nTV picture in both eyes. Applies at once."},
+    {"◷", "Nearest depth", 4, {"64", "96", "128", "160", "OTHER"},
+     "How near things may come out of the screen (eye\npixels): lower is calmer. Applies at once."},
+    {"≈", "Gaps", 2, {"MIRROR", "BLUR"},
+     "What fills the gaps beside near things: the background\nmirrored, or blurred. Applies at once."},
+    {"▣", "Screen size", 3, {"90%", "100%", "110%", "OTHER"},
+     "The screen against the game's field of view: 100% is\ntrue size. Applies at once."},
+    {"↻", "Head turns camera", 2, {"OFF", "ON"},
+     "Turning your head turns the game's camera.\nApplies at once."},
+    {"◷", "Head dead zone", 4, {"OFF", "0.5°", "1°", "2°", "OTHER"},
+     "How far the head turns before the camera follows:\nsteadier when still. Applies at once."},
+    {"⚡", "Head in gen. frames", 2, {"OFF", "ON"},
+     "Generated frames follow the head's turn too:\nsmoother turns, more edge artifacts. At once."},
 };
 /* the help of the rows whose values differ most: one a value */
 static const char *const MD_MODE_HELP[6] = {
@@ -179,10 +232,10 @@ struct md_state
     const char *preset_names[MD_MAX_VALS]; /* [npresets]: the shown-only name (CUSTOM / STOCK) */
     const char *preset_help, *save_help;
 };
-/* pages 0-2: the rows that apply now (md_build_pages), with the item each one is */
-static md_item g_md_rows[3][MD_MAX_ITEMS];
-static int g_md_rowid[3][MD_MAX_ITEMS];
-static volatile int g_md_rcount[3] = {};
+/* the built pages (all but 3): the rows that apply now (md_build_pages), with the item each one is */
+static md_item g_md_rows[MD_PAGES][MD_MAX_ITEMS];
+static int g_md_rowid[MD_PAGES][MD_MAX_ITEMS];
+static volatile int g_md_rcount[MD_PAGES] = {};
 /* page 3, the players' own XML patches: rows built at run time from the list the payload writes at launch (menu.inc
  * mx_build_rows; menu_preview.cpp fills samples). Every vals[] slot always points at a string. */
 static md_item g_md_xitems[MD_MAX_ITEMS];
@@ -215,12 +268,12 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
     }
     g_md_rcount[page] = n < MD_MAX_ITEMS ? n : MD_MAX_ITEMS;
 }
-/* the three pages from the values: rows that do not apply now are left out (the character guard runs with MOTION and
- * LSFG in SDR, LSFG's rows show with LSFG, "LSFG in HDR" in HDR only) */
+/* the built pages from the values: rows that do not apply now are left out (the character guard runs with MOTION and
+ * LSFG in SDR, LSFG's rows show with LSFG, "LSFG in HDR" in HDR only). While VR is on, the main page has the VR rows
+ * where the generator, Sharpness and Color are (the headset has its own generator and picture) */
 static void md_build_pages(const md_state &s)
 {
     static const int MAIN[] = {IT_PRESET, IT_MODE, IT_GEN, IT_RCAS, IT_COLOR, IT_TUNING, IT_PATCHES};
-    static const int PATCHES[] = {IT_OVERLAY, IT_BLUR, IT_SKIPINTRO, IT_XML};
     const int gen = s.v[IT_GEN];
     int tuning[MD_MAX_ITEMS], n = 0;
     tuning[n++] = IT_HUD;
@@ -232,14 +285,38 @@ static void md_build_pages(const md_state &s)
     if (gen == GEN_LSFG && s.hdr)
         tuning[n++] = IT_LSFGHDR;
     tuning[n++] = IT_SAVE;
-    md_page_set(0, MAIN, (int)(sizeof(MAIN) / sizeof(MAIN[0])), s);
+    int patches[MD_MAX_ITEMS] = {IT_OVERLAY, IT_BLUR, IT_SKIPINTRO, IT_XML}, np = 4;
+    const bool vr = G6_VR && s.v[IT_VR] != 0;
+    if (vr)
+    {
+        static const int MAIN_VR[] = {IT_PRESET, IT_MODE, IT_VR, IT_VRPIC, IT_VR3D, IT_TUNING, IT_PATCHES};
+        md_page_set(0, MAIN_VR, (int)(sizeof(MAIN_VR) / sizeof(MAIN_VR[0])), s);
+    }
+    else
+    {
+        md_page_set(0, MAIN, (int)(sizeof(MAIN) / sizeof(MAIN[0])), s);
+        if (G6_VR)
+            patches[np++] = IT_VR;
+    }
     md_page_set(1, tuning, n, s);
-    md_page_set(2, PATCHES, (int)(sizeof(PATCHES) / sizeof(PATCHES[0])), s);
+    md_page_set(2, patches, np, s);
+    int pic[MD_MAX_ITEMS], npic = 0;
+    pic[npic++] = IT_VRSHARP;
+    pic[npic++] = IT_VRLIFT;
+    if (s.hdr)
+        pic[npic++] = IT_VRWHITE;
+    pic[npic++] = IT_VRFILTER;
+    pic[npic++] = IT_VREDGE;
+    pic[npic++] = IT_VRSCALE;
+    pic[npic++] = IT_VRLENS;
+    static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRSIZE, IT_VRHEAD, IT_VRDEAD, IT_VRRAW};
+    md_page_set(4, pic, npic, s);
+    md_page_set(5, VR3D, (int)(sizeof(VR3D) / sizeof(VR3D[0])), s);
 }
 /* the row an item is on (-1: not on that page now) */
 static inline int md_row_of(int page, int id)
 {
-    for (int i = 0; page >= 0 && page < 3 && i < g_md_rcount[page]; i++)
+    for (int i = 0; page >= 0 && page < MD_PAGES && page != MD_XML_PAGE && i < g_md_rcount[page]; i++)
         if (g_md_rowid[page][i] == id)
             return i;
     return -1;
@@ -248,7 +325,7 @@ static inline int md_row_of(int page, int id)
 /* what one picture of the menu shows */
 struct md_view
 {
-    int page; /* 0 the main page, 1 tuning, 2 game patches, 3 your XML patches */
+    int page; /* 0 the main page, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head */
     int sel;
     int vals[MD_MAX_ITEMS]; /* the page's values, a row each */
     int real_fps, gen_fps;  /* < 0: still measuring */
@@ -256,12 +333,12 @@ struct md_view
 };
 static inline const md_item *md_page_items(int page, int *count)
 {
-    if (page == 3)
+    if (page == MD_XML_PAGE)
     {
         *count = g_md_xcount;
         return g_md_xitems;
     }
-    const int p = page >= 0 && page < 3 ? page : 0;
+    const int p = page >= 0 && page < MD_PAGES && page != MD_XML_PAGE ? page : 0;
     *count = g_md_rcount[p];
     return g_md_rows[p];
 }
@@ -573,7 +650,9 @@ static void md_render(uint16_t *cv, const md_view &v)
     const float L = MD_L;
     md_text(cv, MF_TITLE, L, MD_INSET + 34, "FRAME GEN", MD_WHITE, 3.f, MD_TITLE_GRAD);
     md_text(cv, MF_SUB, L + 2, MD_INSET + 136,
-            v.page == 3   ? "YOUR XML PATCHES"
+            v.page == 5   ? "VR 3D & HEAD"
+            : v.page == 4 ? "VR PICTURE"
+            : v.page == 3 ? "YOUR XML PATCHES"
             : v.page == 2 ? "GAME PATCHES"
             : v.page == 1 ? "TUNING"
                           : "PS5-MVFG  ·  " MD_VERSION,

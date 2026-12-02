@@ -125,6 +125,8 @@ struct sw_ent
     volatile uint32_t text_seq;     /* odd while the text is being replaced */
     volatile int text_len;          /* its length, -1 = could not be read */
     char text[SW_TEXT_MAX];
+    volatile int want_text; /* 1: write wtext into the file (sw_set_text), the housekeeping thread does */
+    char wtext[SW_TEXT_MAX];
 };
 static sw_ent g_sw[SW_MAX];
 static volatile int g_sw_n = 0;
@@ -152,6 +154,7 @@ static int sw_add(const char *path, int on)
         g_sw[i].on = on;
         g_sw[i].want = -1;
         g_sw[i].text_on = 0;
+        g_sw[i].want_text = 0;
         __atomic_store_n(&g_sw_n, i + 1, __ATOMIC_RELEASE);
     }
     __atomic_store_n(&g_sw_lock, 0, __ATOMIC_RELEASE);
@@ -232,6 +235,43 @@ static int sw_text(const char *path, char *out, size_t cap)
     out[cap - 1] = 0;
     return (int)strlen(out);
 }
+/* the file holding text (a folder in its way removed first); 0 = written */
+static int sw_write_file(const char *path, const char *text)
+{
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0777);
+    if (fd < 0 && rmdir(path) == 0) /* sw_set made it a folder */
+        fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0777);
+    if (fd < 0)
+        return -1;
+    const size_t n = strlen(text);
+    const bool ok = write(fd, text, n) == (ssize_t)n;
+    close(fd);
+    return ok ? 0 : -1;
+}
+/* a switch that holds text (vr.inc's numbers): written with this text, at once in the cache (sw_on, sw_text), on /data
+ * by the housekeeping thread. sw_set(path, false) removes it. */
+static void sw_set_text(const char *path, const char *text)
+{
+    char t[SW_TEXT_MAX] = {};
+    snprintf(t, sizeof(t), "%s", text);
+    int i = sw_find(path);
+    if (i < 0)
+        i = sw_add(path, 1);
+    if (i >= 0)
+    {
+        __atomic_store_n(&g_sw[i].want, -1, __ATOMIC_RELEASE); /* a folder asked for before: this wins */
+        g_sw[i].on = 1;
+        sw_text_store(i, t, (int)strlen(t));
+        __atomic_store_n(&g_sw[i].text_on, 1, __ATOMIC_RELEASE);
+    }
+    if (i < 0 || __atomic_load_n(&g_hk_failed, __ATOMIC_ACQUIRE))
+    {
+        (void)sw_write_file(path, t);
+        return;
+    }
+    memcpy(g_sw[i].wtext, t, sizeof(t));
+    __atomic_store_n(&g_sw[i].want_text, 1, __ATOMIC_RELEASE);
+}
 /* set it (a folder) or clear it: at once in the cache, on /data by the housekeeping thread */
 static void sw_set(const char *path, bool on)
 {
@@ -249,6 +289,7 @@ static void sw_set(const char *path, bool on)
         return;
     }
     g_sw[i].on = on ? 1 : 0;
+    __atomic_store_n(&g_sw[i].want_text, 0, __ATOMIC_RELEASE); /* a text asked for before: this wins */
     __atomic_store_n(&g_sw[i].want, on ? 1 : 0, __ATOMIC_RELEASE);
 }
 static volatile bool g_hk_counters = false; /* the worker asks for the counters file */
@@ -269,6 +310,13 @@ static void *hk_thread(void *arg)
                 (void)mkdir(g_sw[i].path, 0777);
             else if (w == 0 && rmdir(g_sw[i].path) != 0)
                 (void)unlink(g_sw[i].path);
+            if (__atomic_exchange_n(&g_sw[i].want_text, 0, __ATOMIC_ACQ_REL))
+            {
+                char t[SW_TEXT_MAX];
+                memcpy(t, g_sw[i].wtext, sizeof(t));
+                t[SW_TEXT_MAX - 1] = 0;
+                (void)sw_write_file(g_sw[i].path, t);
+            }
         }
         if (now >= next)
         {
@@ -276,8 +324,10 @@ static void *hk_thread(void *arg)
             {
                 struct stat st;
                 const int on = stat(g_sw[i].path, &st) == 0 ? 1 : 0;
-                if (__atomic_load_n(&g_sw[i].want, __ATOMIC_ACQUIRE) < 0) /* a write the menu asked for wins */
-                    g_sw[i].on = on;
+                if (__atomic_load_n(&g_sw[i].want, __ATOMIC_ACQUIRE) >= 0 ||
+                    __atomic_load_n(&g_sw[i].want_text, __ATOMIC_ACQUIRE)) /* a write the menu asked for wins */
+                    continue;
+                g_sw[i].on = on;
                 if (on && __atomic_load_n(&g_sw[i].text_on, __ATOMIC_ACQUIRE))
                 {
                     char t[SW_TEXT_MAX];

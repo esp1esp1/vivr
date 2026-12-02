@@ -94,9 +94,9 @@ int main(int argc, char **argv)
     v.sel = atoi(argv[1]);
     v.hdr = atoi(argv[2]) != 0;
     v.page = argc > 6 ? atoi(argv[6]) : 0;
-    xml_samples(v.page == 4);
-    if (v.page == 4)
-        v.page = 3;
+    xml_samples(v.page == 6); /* 6: the XML page with sample rows */
+    if (v.page == 6)
+        v.page = MD_XML_PAGE;
     int ival[IT_COUNT] = {};
     for (int i = 0; i < IT_COUNT && argv[3][i]; i++)
         ival[i] = argv[3][i] - '0';
@@ -104,7 +104,7 @@ int main(int argc, char **argv)
     int count = 0;
     (void)md_page_items(v.page, &count);
     for (int i = 0; i < count; i++)
-        v.vals[i] = v.page == 3 ? (i == 0 || i == 4) : ival[g_md_rowid[v.page][i]];
+        v.vals[i] = v.page == MD_XML_PAGE ? (i == 0 || i == 4) : ival[g_md_rowid[v.page][i]];
     v.real_fps = 40, v.gen_fps = 80;
 
     /* the help lines must fit between the panel's margins: every item's, every value's */
@@ -126,12 +126,12 @@ int main(int argc, char **argv)
         check("mode", i, MD_MODE_HELP[i]);
     for (int i = 0; i < 4; i++)
         check("generator", i, MD_GEN_HELP[i]), check("hud", i, MD_HUD_HELP[i]);
-    for (int page = 0; page < 4; page++)
+    for (int page = 0; page < MD_PAGES; page++)
     {
         int n = 0;
         const md_item *items = md_page_items(page, &n);
         for (int i = 0; i < n; i++)
-            check(page == 3 ? "xml row" : "row", i, items[i].help);
+            check(page == MD_XML_PAGE ? "xml row" : "row", i, items[i].help);
     }
 
     const size_t bytes = (size_t)FW * FH * 4u;

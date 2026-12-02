@@ -59,7 +59,7 @@ when frame generation loads.
 | `ps5-fg-vr` | `auto` (the window matches the game's field of view), or a number (a fixed half-width tangent). Delete the file to turn VR off. | — | yes |
 | `ps5-fg-vr-ipd` | eye baseline in mm (`0` = flat image) | 63 | yes |
 | `ps5-fg-vr-head` | `1` = your head turns the game's camera | off | yes |
-| `ps5-fg-vr-eye-scale` | eye image size, 1.0 .. 1.5 (1.4 is the tested setting; higher is sharper and costs GPU time) | 1.25 | no |
+| `ps5-fg-vr-eye-scale` | eye image size, 1.0 .. 1.5 (higher is sharper and costs GPU time and memory; steps down to the largest that fits - 1.4 did not) | 1.25 | no |
 | `ps5-fg-vr-sharp` | sharpening, 0 .. 1 | 1.0 | yes |
 | `ps5-fg-vr-gamma` | headset brightness lift, 1 .. 2.5 | 1 | yes |
 | `ps5-fg-vr-warp` | lens matching | 1.3 | yes |
@@ -71,7 +71,11 @@ when frame generation loads.
 
 ## Pad
 
-- **Menu:** L1 + R1 + touchpad opens the in-game menu, as upstream. It does not show in the headset yet.
+- **Menu:** L1 + R1 + touchpad opens the in-game menu, as upstream. In VR it shows in the headset as a panel in front
+  of you, and its main page has the VR rows: VR on / off and the refresh, the **VR picture** page (sharpening, dark-area
+  lift, HDR white, filtering, edge fade, eye resolution, lens matching) and the **VR 3D & head** page (3D strength,
+  nearest depth, gaps, screen size, head tracking and its dead zone). They write the files above. With VR off, the VR
+  row is on the Game patches page.
 - **Answers:** L1 + R1 + ✕ = yes, L1 + R1 + ◯ = no. This answers questions shown in the headset; the answers go to
   `/data/ps5-fg-vr-answers.txt`. Both combinations are hidden from the game.
 
@@ -95,7 +99,7 @@ when frame generation loads.
   most likely ran at three-quarters speed with it on.
 - **Stick turns.** Turning with the right stick smears more than turning your head.
 - **HUD.** Only the minimap and compass are held flat. The rest of the HUD takes the depth of the scene behind it.
-- **Menus.** The in-game menu and the pause menu do not show in the headset yet.
+- **Pause menu.** The game's own pause menu does not show in the headset yet.
 
 ## Uninstall
 

@@ -314,6 +314,15 @@ static bool g_vr_warp_on = false;      /* the eye layers were registered with th
 #define VR_SAY_H 360u /* VR_SAY_LINES lines of 54 + the padding */
 #define VR_SAY_WORDS (8u + VR_SAY_W * VR_SAY_H / 2u)
 static uint32_t *g_vr_say = nullptr;
+/* the menu panel (vr_panel_show): after the banner in the eye buffer, vrstereo.comp binding 8. A header of 8 words (the
+ * banner's), then VR_PANEL_W x VR_PANEL_H premultiplied RGBA8 texels: the in-game menu's canvas (menu_draw.h MD_W x
+ * MD_H), handed over by menu.inc's drawing thread each time it draws the menu while the headset shows our pairs */
+#define VR_PANEL_W 1024u
+#define VR_PANEL_H 1152u
+#define VR_PANEL_WORDS (8u + VR_PANEL_W * VR_PANEL_H)
+#define VR_PANEL_HALF_W 0.40f /* tangents: ~44 degrees across, 1280 texels a tangent - about the panel's density */
+#define VR_PANEL_Y (-0.04f)   /* its centre's tangent y, a little below straight ahead */
+static uint32_t *g_vr_panel = nullptr;
 static uint64_t g_vr_say_until = 0;       /* tsc the banner hides at; 0 = no timer */
 static int64_t g_vr_say_mtime = 0;        /* VR_SAY_FLAG's modification time last seen (ns; 0 = no file) */
 static bool g_vr_say_from_file = false;   /* the banner shows VR_SAY_FLAG's text */
@@ -684,9 +693,9 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     }
     const VkDescriptorType CS = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, ST = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                            SB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    const VkDescriptorType types[8] = {CS, ST, SB, SB, SB, ST, ST, SB};
-    VkDescriptorSetLayoutBinding b[8] = {};
-    for (uint32_t i = 0; i < 8; i++)
+    const VkDescriptorType types[9] = {CS, ST, SB, SB, SB, ST, ST, SB, SB};
+    VkDescriptorSetLayoutBinding b[9] = {};
+    for (uint32_t i = 0; i < 9; i++)
     {
         b[i].binding = i;
         b[i].descriptorType = types[i];
@@ -694,7 +703,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         b[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     }
     VkDescriptorSetLayoutCreateInfo lci = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    lci.bindingCount = 8;
+    lci.bindingCount = 9;
     lci.pBindings = b;
     VkPushConstantRange range = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(vr_stereo_push)};
     VkPipelineLayoutCreateInfo pci = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -725,7 +734,8 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     /* the eye buffer (one dedicated host-visible allocation, its mapping = GPU address, 256-byte aligned) and the
      * landing marks (GPU-only, phase 0 -> phase 1). A failed allocation steps the scale down by 0.05 to 1.0: the
      * largest that fits (1.25's 457 MiB did, 1.4's 573 MiB did not, console 2026-12-05). */
-    VkDeviceSize eye_bytes = 0, say_off = 0; /* the banner (VR_SAY_WORDS) after the slots, 256-byte aligned */
+    VkDeviceSize eye_bytes = 0, say_off = 0, panel_off = 0; /* the banner (VR_SAY_WORDS) after the slots, then the menu
+                                                             * panel (VR_PANEL_WORDS), each 256-byte aligned */
     VkBuffer eye = VK_NULL_HANDLE;
     void *mapped = nullptr;
     VmaAllocation eye_alloc = VK_NULL_HANDLE, land_alloc = VK_NULL_HANDLE;
@@ -733,12 +743,13 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     {
         eye_bytes = (VkDeviceSize)g_vr_eye_bytes * VR_EYES;
         say_off = (eye_bytes + 255u) & ~(VkDeviceSize)255u;
+        panel_off = (say_off + VR_SAY_WORDS * 4u + 255u) & ~(VkDeviceSize)255u;
         flog(VR_LOG, "stereo: eye images %ux%u (scale %.2f), slot %llu MiB, %u slots = %llu MiB\n",
              (unsigned)g_vr_eye_w, (unsigned)g_vr_eye_h, (double)g_vr_eye_scale, (unsigned long long)(g_vr_eye_bytes >> 20),
              (unsigned)VR_EYES, (unsigned long long)(eye_bytes >> 20));
         vr_log_free_dmem("before eye buffer");
         VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        bci.size = say_off + VR_SAY_WORDS * 4u;
+        bci.size = panel_off + VR_PANEL_WORDS * 4u;
         bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
         VmaAllocationCreateInfo aci = {};
         aci.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
@@ -798,6 +809,9 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         uint32_t *const say = (uint32_t *)((uint8_t *)mapped + say_off);
         memset(say, 0, VR_SAY_WORDS * 4u); /* nothing shown */
         ps5vk_flush_cpu_cache(say, VR_SAY_WORDS * 4u);
+        uint32_t *const panel = (uint32_t *)((uint8_t *)mapped + panel_off);
+        memset(panel, 0, 8u * 4u); /* its header: nothing shown */
+        ps5vk_flush_cpu_cache(panel, 8u * 4u);
         g_vr_dmap = fg_image(device, allocator, FG_RW, FG_RH, VK_FORMAT_R32_SFLOAT);
         ok = g_vr_dmap != VK_NULL_HANDLE;
     }
@@ -826,7 +840,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     VkDescriptorPool pool = VK_NULL_HANDLE;
     if (ok)
     {
-        VkDescriptorPoolSize ps[3] = {{CS, 7}, {ST, 21}, {SB, 28}};
+        VkDescriptorPoolSize ps[3] = {{CS, 7}, {ST, 21}, {SB, 35}};
         VkDescriptorPoolCreateInfo ci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         ci.maxSets = 7;
         ci.poolSizeCount = 3;
@@ -851,6 +865,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         w.image(ST, g_fg_stab_z);
         w.image(ST, g_vr_dmap);
         w.buffer(eye, VR_SAY_WORDS * 4u, say_off);
+        w.buffer(eye, VR_PANEL_WORDS * 4u, panel_off);
         w.commit(device);
         return s;
     };
@@ -863,6 +878,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     {
         g_vr_eye = (uint8_t *)mapped;
         g_vr_say = (uint32_t *)((uint8_t *)mapped + say_off);
+        g_vr_panel = (uint32_t *)((uint8_t *)mapped + panel_off);
     }
     flog(VR_LOG, "stereo: pass + %llu MiB eye buffer at %p + 7 sets -> %s\n", (unsigned long long)(eye_bytes >> 20), mapped,
          ok ? "ready (eye pairs while VR is on and mvfg runs)" : "FAILED: flat only");
@@ -2555,6 +2571,47 @@ static void vr_say_hide(void)
         return;
     __atomic_store_n(&g_vr_say[0], 0u, __ATOMIC_RELEASE);
     ps5vk_flush_cpu_cache(g_vr_say, 4u);
+}
+/* the menu panel (menu.inc menu_thread): wanted while the headset shows our pairs */
+static bool vr_panel_wanted(void)
+{
+    return g_vr_panel != nullptr && vr_active();
+}
+static bool vr_panel_shown(void)
+{
+    return g_vr_panel != nullptr && __atomic_load_n(&g_vr_panel[0], __ATOMIC_ACQUIRE) != 0u;
+}
+/* the menu's canvas (w x h, premultiplied RGBA, 16 bits a channel) into the panel, shown fixed in the view in both eyes
+ * at the banner's distance. Written while the previous picture may still be read: a pair can show it half new, once */
+static void vr_panel_show(const uint16_t *cv, uint32_t w, uint32_t h)
+{
+    uint32_t *const p = g_vr_panel;
+    if (!p || w != VR_PANEL_W || h != VR_PANEL_H)
+        return;
+    uint32_t *const tx = p + 8;
+    for (uint32_t i = 0; i < w * h; i++)
+    {
+        const uint16_t *c = cv + (size_t)i * 4u;
+        tx[i] = (uint32_t)((c[0] * 255u + 32767u) / 65535u) | (uint32_t)((c[1] * 255u + 32767u) / 65535u) << 8 |
+                (uint32_t)((c[2] * 255u + 32767u) / 65535u) << 16 | (uint32_t)((c[3] * 255u + 32767u) / 65535u) << 24;
+    }
+    const float ipd_m = g_vr_ipd_mm > 0.0f ? g_vr_ipd_mm * 0.001f : 0.0f;
+    const float hdr[4] = {ipd_m * 0.5f / VR_SAY_DIST_M, VR_PANEL_Y, VR_PANEL_HALF_W,
+                          VR_PANEL_HALF_W * (float)h / (float)w};
+    memcpy(&p[1], hdr, sizeof(hdr));
+    p[5] = w;
+    p[6] = h;
+    p[7] = 0;
+    ps5vk_flush_cpu_cache(p, (size_t)VR_PANEL_WORDS * 4u);
+    __atomic_store_n(&p[0], 1u, __ATOMIC_RELEASE);
+    ps5vk_flush_cpu_cache(p, 4u);
+}
+static void vr_panel_hide(void)
+{
+    if (!g_vr_panel || !g_vr_panel[0])
+        return;
+    __atomic_store_n(&g_vr_panel[0], 0u, __ATOMIC_RELEASE);
+    ps5vk_flush_cpu_cache(g_vr_panel, 4u);
 }
 /* text in a dark rounded box, word-wrapped to the banner's width ("|" or a newline also breaks it; past VR_SAY_LINES
  * lines the last ends in "..."); shown for ns, or until hidden (ns 0). The bitmap's rows follow the lines. */
