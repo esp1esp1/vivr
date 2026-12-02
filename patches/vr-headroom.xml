@@ -38,4 +38,14 @@
       <Line Type="bytes" Address="0x066eadc0" Value="c787900000002222223fc787940000002222223fc3" />
     </PatchList>
   </Metadata>
+  <Metadata Title="the game" Name="Pro look: ray-traced sun shadows (test)" Note="Experimental: the PS5 Pro preset's ray-traced sun shadows (RtDirectionalShadows tier 2) on the base preset - sharper, accurate shadows from the sun. Costs GPU time (unmeasured) and may glitch: the Pro preset also loads its own ray-tracing data. Its six readers load 2 instead of the setting. Applies at game start." Author="ps5-vi-vr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0332dc61" Value="41be0200000090" />
+      <Line Type="bytes" Address="0x0332e066" Value="4885e40f1f4000" />
+      <Line Type="bytes" Address="0x0332f0a4" Value="be0200000090" />
+      <Line Type="bytes" Address="0x0332f0bb" Value="be0200000090" />
+      <Line Type="bytes" Address="0x0332fae2" Value="41b90200000090" />
+      <Line Type="bytes" Address="0x04639630" Value="b8020000006690" />
+    </PatchList>
+  </Metadata>
 </Patch>
