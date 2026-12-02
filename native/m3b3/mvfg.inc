@@ -182,6 +182,9 @@ static VkDescriptorSetLayout g_fg_dsl[FG_PASSES] = {};
 static VkPipeline g_fgc_pipe[FG_PASSES] = {};
 static VkPipelineLayout g_fgc_playout[FG_PASSES] = {};
 static bool g_fgc_ok = false;
+/* its passes: upstream's 0..7 (8, the Guard, and 9, the hybrid's UI, are upstream's alone) */
+#define FGC_PASSES ((int)(sizeof(g_mvfgc_spv) / sizeof(g_mvfgc_spv[0])))
+static_assert(FGC_PASSES <= FG_PASSES, "the VR generator has more passes than upstream's layouts");
 static volatile bool g_fg_vr_gen92 = false;
 static bool g_fg_block_classic = false;
 #endif
@@ -319,12 +322,13 @@ static bool fgc_pass(VkDevice device, int pass)
 }
 #endif
 
-/* descriptor writing: up to 8 bindings of one set */
+/* descriptor writing: up to FG_WRITER_MAX bindings of one set (more are dropped: the arrays never overflow) */
+#define FG_WRITER_MAX 12u
 struct fg_writer
 {
-    VkWriteDescriptorSet w[8];
-    VkDescriptorImageInfo ii[8];
-    VkDescriptorBufferInfo bi[8];
+    VkWriteDescriptorSet w[FG_WRITER_MAX];
+    VkDescriptorImageInfo ii[FG_WRITER_MAX];
+    VkDescriptorBufferInfo bi[FG_WRITER_MAX];
     uint32_t n;
     VkDescriptorSet set;
     void begin(VkDescriptorSet s)
@@ -334,6 +338,8 @@ struct fg_writer
     }
     void image(VkDescriptorType type, VkImageView view, VkSampler sampler = VK_NULL_HANDLE)
     {
+        if (n >= FG_WRITER_MAX)
+            return;
         ii[n] = {sampler, view, VK_IMAGE_LAYOUT_GENERAL};
         w[n] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         w[n].dstSet = set;
@@ -345,6 +351,8 @@ struct fg_writer
     }
     void buffer(VkBuffer b, VkDeviceSize bytes, VkDeviceSize offset = 0)
     {
+        if (n >= FG_WRITER_MAX)
+            return;
         bi[n] = {b, offset, bytes};
         w[n] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         w[n].dstSet = set;
@@ -381,9 +389,9 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
     {
         const uint64_t c1 = tsc();
         g_fgc_ok = true;
-        for (int p = 0; p < FG_PASSES && g_fgc_ok; p++)
+        for (int p = 0; p < FGC_PASSES && g_fgc_ok; p++)
             g_fgc_ok = fgc_pass(device, p);
-        flog(L, "mvfg: the VR generator's 8 pipelines (mvfg_classic.comp) -> %s (%llu ms)\n",
+        flog(L, "mvfg: the VR generator's %d pipelines (mvfg_classic.comp) -> %s (%llu ms)\n", FGC_PASSES,
              g_fgc_ok ? "ok" : "FAILED: VR records upstream's", (unsigned long long)(TSC_NS(c1, tsc()) / 1000000ull));
     }
 #endif
