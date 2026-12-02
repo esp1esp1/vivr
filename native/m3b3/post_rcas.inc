@@ -385,6 +385,7 @@ static void post_dispatch(VkCommandBuffer cmd, int pass, VkDescriptorSet set, co
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_post_playout[pass], 0, 1, &set, 0, nullptr);
     vkCmdPushConstants(cmd, g_post_playout[pass], VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
     vkCmdDispatch(cmd, (POST_W + 7u) / 8u, (POST_H + 7u) / 8u, 1u);
+    g_blk_dispatches++; /* vr.inc's stage clocks count the block's dispatches */
 }
 
 /* Called inside worker_frame()'s inline command buffer right AFTER the active generator recorded its passes.

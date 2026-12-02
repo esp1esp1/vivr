@@ -82,6 +82,7 @@ enum
     IT_VRHEAD,
     IT_VRDEAD,
     IT_VRRAW,
+    IT_VRHZ, /* the headset's refresh: on the main page while VR is on */
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -171,8 +172,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "Skips the logo movie at startup (ZiZc3’s patch).\nApplies at the next launch."},
     {"◈", "Your XML patches", 0, {},
      "Your own patches in the PS Patch System's XML format,\nfrom /data/ps5-fg-patches/ or its xml_prospero folder."},
-    {"◉", "VR headset", 3, {"OFF", "90 HZ", "120 HZ"},
-     "GTA VI in the PS VR2 headset, this menu too. 120 HZ: the\ngame at 40 fps. The refresh: at the next VR start."},
+    {"◉", "VR headset", 2, {"OFF", "ON"},
+     "GTA VI in the PS VR2 headset, this menu too.\nCross turns it on or off (left / right do not)."},
     {"◈", "VR picture", 0, {}, "The headset's sharpening, dark areas, the lens and\nthe eye resolution."},
     {"▦", "VR 3D & head", 0, {}, "3D strength, the nearest depth, gaps beside near\nthings, the screen's size and head tracking."},
     {"◈", "Sharpening", 4, {"OFF", "LOW", "MED", "HIGH", "OTHER"},
@@ -203,6 +204,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "How far the head turns before the camera follows:\nsteadier when still. Applies at once."},
     {"⚡", "Head in gen. frames", 2, {"OFF", "ON"},
      "Generated frames follow the head's turn too:\nsmoother turns, more edge artifacts. At once."},
+    {"↻", "Headset refresh", 2, {"90 HZ", "120 HZ"},
+     "120 HZ holds the game at 40 fps: over the GPU budget\nin busy places. At the next VR start (VR off and on)."},
 };
 /* the help of the rows whose values differ most: one a value */
 static const char *const MD_MODE_HELP[6] = {
@@ -269,8 +272,9 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
     g_md_rcount[page] = n < MD_MAX_ITEMS ? n : MD_MAX_ITEMS;
 }
 /* the built pages from the values: rows that do not apply now are left out (the character guard runs with MOTION and
- * LSFG in SDR, LSFG's rows show with LSFG, "LSFG in HDR" in HDR only). While VR is on, the main page has the VR rows
- * where the generator, Sharpness and Color are (the headset has its own generator and picture) */
+ * LSFG in SDR, LSFG's rows show with LSFG, "LSFG in HDR" in HDR only). While VR is on, the main page is the VR rows,
+ * Tuning and Game patches: no Preset, Mode, generator, Sharpness or Color (the headset holds the game at 30 fps and has
+ * its own generator and picture; a preset's or Mode's 40 -> 120 is not for it) */
 static void md_build_pages(const md_state &s)
 {
     static const int MAIN[] = {IT_PRESET, IT_MODE, IT_GEN, IT_RCAS, IT_COLOR, IT_TUNING, IT_PATCHES};
@@ -287,9 +291,9 @@ static void md_build_pages(const md_state &s)
     tuning[n++] = IT_SAVE;
     int patches[MD_MAX_ITEMS] = {IT_OVERLAY, IT_BLUR, IT_SKIPINTRO, IT_XML}, np = 4;
     const bool vr = G6_VR && s.v[IT_VR] != 0;
-    if (vr)
+    if (vr) /* no Preset or Mode: their frame rates (40 -> 120) are not for the headset, which holds the game at 30 */
     {
-        static const int MAIN_VR[] = {IT_PRESET, IT_MODE, IT_VR, IT_VRPIC, IT_VR3D, IT_TUNING, IT_PATCHES};
+        static const int MAIN_VR[] = {IT_VR, IT_VRPIC, IT_VR3D, IT_VRHZ, IT_TUNING, IT_PATCHES};
         md_page_set(0, MAIN_VR, (int)(sizeof(MAIN_VR) / sizeof(MAIN_VR[0])), s);
     }
     else

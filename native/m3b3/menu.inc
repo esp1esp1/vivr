@@ -7,7 +7,9 @@
  * VR answers (vr.inc vr_say_poll): while the headset shows our pairs and the menu is shut, hold L1 + R1 and press
  * Cross = YES or Circle = NO; the game gets a neutral pad from the chord until L1 / R1 are let go.
  * In VR (G6_VR builds): while the headset shows our pairs the menu shows there too, as a panel in both eyes (vr.inc
- * vr_panel_show); the main page then has the VR row and the VR picture and VR 3D & head pages (vr.inc's switches).
+ * vr_panel_show); its main page is then the VR rows (VR on / off with Cross only, the headset refresh, the VR picture and
+ * VR 3D & head pages: vr.inc's switches), Tuning and Game patches - no Preset or Mode. Opening it reads the VR switches
+ * again.
  *
  * Input: the game's scePadReadState GOT slot (eboot+0xa3ea780, libScePad NID YndgXqQVV7c) points to menu_pad_hook,
  * which calls the original and runs the menu on the buttons - on the game's input thread, memory only. The menu only
@@ -763,8 +765,8 @@ static void mvr_read(void)
         }
     }
     char h[SW_TEXT_MAX];
-    const bool hz120 = sw_text(VR_HZ_FLAG, h, sizeof(h)) > 0 && strtof(h, nullptr) >= 119.0f;
-    g_ival[IT_VR] = vn < 0 ? 0 : hz120 ? 2 : 1;
+    g_ival[IT_VRHZ] = sw_text(VR_HZ_FLAG, h, sizeof(h)) > 0 && strtof(h, nullptr) >= 119.0f ? 1 : 0;
+    g_ival[IT_VR] = vn < 0 ? 0 : 1;
     for (int id = IT_VR; id < IT_COUNT; id++)
         g_mvr_last[id] = g_ival[id];
 }
@@ -786,6 +788,11 @@ static void mvr_write(void)
             g_mvr_last[r.id] = g_ival[r.id];
             sw_set(r.path, g_ival[r.id] == 1);
         }
+    if (g_ival[IT_VRHZ] != g_mvr_last[IT_VRHZ])
+    {
+        g_mvr_last[IT_VRHZ] = g_ival[IT_VRHZ];
+        mvr_put(VR_HZ_FLAG, g_ival[IT_VRHZ] == 1 ? "120" : nullptr); /* read when the output starts */
+    }
     const int vr = g_ival[IT_VR], size = g_ival[IT_VRSIZE];
     if (vr == g_mvr_last[IT_VR] && size == g_mvr_last[IT_VRSIZE])
         return;
@@ -798,7 +805,6 @@ static void mvr_write(void)
     char t[SW_TEXT_MAX];
     const bool had = sw_text(VR_FLAG, t, sizeof(t)) >= 0;
     mvr_put(VR_FLAG, size >= 0 && size < 3 ? MVR_SIZE[size] : had ? t : "auto"); /* OTHER: its text as it is */
-    mvr_put(VR_HZ_FLAG, vr == 2 ? "120" : nullptr);
 }
 #endif
 
@@ -1097,6 +1103,8 @@ static void menu_input(uint32_t b, uint64_t now)
             g_mp_save_req++; /* the worker writes the file (menu_poll) */
         return;
     }
+    if (id == IT_VR && !(pressed & MB_CROSS)) /* VR on / off: Cross only, so a stray left / right never turns it off */
+        return;
     const int d = (pressed & (MB_RIGHT | MB_CROSS)) ? 1 : (pressed & MB_LEFT) ? -1 : 0;
     if (!d || id < 0 || id >= IT_COUNT)
         return;
@@ -1700,6 +1708,18 @@ static void menu_poll(void)
     if (open != g_menu_was_open)
     {
         g_menu_was_open = open;
+#if G6_VR
+        /* opened: the VR rows from the switches as they are now (set by hand or by another tool since the start),
+         * unless a change of the menu's own is still to be written */
+        if (open && g_menu_values == g_menu_values_applied)
+        {
+            mpad_lock();
+            mvr_read();
+            menu_refresh();
+            mpad_unlock();
+            g_menu_change++;
+        }
+#endif
         char pads[160] = "";
         for (int i = 0, n = 0; i < g_mnpads && n < (int)sizeof(pads) - 40; i++)
             n += snprintf(pads + n, sizeof(pads) - (size_t)n, " %#x:%llu", (unsigned)g_mpads[i].handle,

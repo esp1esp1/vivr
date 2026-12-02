@@ -1560,7 +1560,12 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
         if (!(g_fg_ready && g_fg_copy) && !g_fg_on)
             lsfg_guard_record(cmd, seq, gens, target, has_gens);
 #endif
+#if G6_VR
+        /* a headset block: no RCAS / color on the TV's frames - the TV only mirrors, the headset has its own sharpening */
+        post_real = !vr && post_rcas_record(cmd, seq, ring_idx, has_gens ? round_gens : 0u, target);
+#else
         post_real = post_rcas_record(cmd, seq, ring_idx, has_gens ? round_gens : 0u, target);
+#endif
 #if G6_VR
         /* step 2: the eye pairs of the planned frames, from the generator's depth, in their order: the generated ones
          * before the second round overwrites output 0 */

@@ -343,7 +343,7 @@ void main()
     const vec3 ray = vec3(-left_t + wu.x * (left_t + right_t), pc.top - wu.y * (pc.top + pc.bottom), -1.0);
     const vec3 wr = vec3(dot(vec3(pc.rot[0], pc.rot[1], pc.rot[2]), ray), dot(vec3(pc.rot[3], pc.rot[4], pc.rot[5]), ray),
                          dot(vec3(pc.rot[6], pc.rot[7], pc.rot[8]), ray));
-    const vec4 ov = overlay_at(ray, e);
+    const vec4 ov = (pc.flags & 64u) != 0u ? overlay_at(ray, e) : vec4(0.0); // 64: the banner or the menu panel shows
     const float th = pc.tw * 0.5625;
     const vec2 t = vec2(wr.x, -wr.y) / max(-wr.z, 1e-6); // the window's tangents, y down
     if (wr.z > -1e-4 || abs(t.x) >= pc.tw || abs(t.y) >= th)

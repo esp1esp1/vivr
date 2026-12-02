@@ -1331,6 +1331,11 @@ static bool vr_record_begin(uint64_t seq)
     pc.cap = g_vr_cap * (float)g_vr_eye_w / 1920.0f;
     pc.flags = (g_fg_hdr ? 1u : 0u) | (g_fg_hud_mask ? 2u : 0u) | (g_vr_10bit ? 4u : 0u) | (g_vr_fill_mirror ? 8u : 0u) |
                (g_vr_fine ? 16u : 0u) | (g_fg_block_classic ? 0u : 32u) |
+               /* the banner or the menu panel shows: only then does each pixel look them up */
+               ((g_vr_say && __atomic_load_n(&g_vr_say[0], __ATOMIC_ACQUIRE)) ||
+                        (g_vr_panel && __atomic_load_n(&g_vr_panel[0], __ATOMIC_ACQUIRE))
+                    ? 64u
+                    : 0u) |
                ((uint32_t)((g_vr_gamma - 1.0f) * 100.0f + 0.5f) << 8) |
                ((uint32_t)(g_vr_warp * 100.0f + 0.5f) << 16) | ((uint32_t)(g_vr_edge_fade * 10.0f + 0.5f) << 24);
     pc.tw = tw;
