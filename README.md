@@ -59,9 +59,11 @@ when frame generation loads.
 | `ps5-fg-vr` | `auto` (the window matches the game's field of view), or a number (a fixed half-width tangent). Delete the file to turn VR off. | — | yes |
 | `ps5-fg-vr-ipd` | eye baseline in mm (`0` = flat image) | 63 | yes |
 | `ps5-fg-vr-head` | `1` = your head turns the game's camera | off | yes |
-| `ps5-fg-vr-head-aim` | present (with head tracking on) = the camera system's own frame turns, so aiming and the crosshair follow your head. Works with the First person FOV patches. Experimental | off | yes |
+| `ps5-fg-vr-head-aim` | present (with head tracking on) = aiming follows your head. `2` (or empty): the camera system's own frame turns, so aiming, shots and the crosshair follow; `6`: your head turns the game's own look input, so the first-person gun turns too and the stick still works. Works with the First person FOV patches. Experimental | off | yes |
 | `ps5-fg-vr-menu-scale` | the window's size while a pause menu or map shows, 0.3 .. 1 (`1` = no change) | 0.6 | yes |
 | `ps5-fg-vr-gaze` | present = eye tracking on: a green ring where you look and a `gaze:` line a second in the VR log | off | yes |
+| `ps5-fg-vr-gaze-dx`, `ps5-fg-vr-gaze-dy` | degrees added to where the eye tracker says you look (right +, up +), -15 .. 15 | 0 | yes |
+| `ps5-fg-vr-foveate` | degrees around where you look that the eye images are drawn at full quality; outside them they are drawn cheaper (bilinear, unsharpened). Turns eye tracking on; `0` = off | off | yes |
 | `ps5-fg-vr-eye-scale` | eye image size, 1.0 .. 1.5 (higher is sharper and costs GPU time and memory; steps down to the largest that fits - 1.4 did not) | 1.25 | no |
 | `ps5-fg-vr-sharp` | sharpening, 0 .. 1 | 1.0 | yes |
 | `ps5-fg-vr-gamma` | headset brightness lift, 1 .. 2.5 | 1 | yes |

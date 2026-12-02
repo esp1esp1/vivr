@@ -103,6 +103,10 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
  * looked (console 2026-12-08) */
 #define VR_GAZE_DX_FLAG "/data/ps5-fg-vr-gaze-dx"
 #define VR_GAZE_DY_FLAG "/data/ps5-fg-vr-gaze-dy"
+/* degrees around where the eyes look that the eye pass draws at full quality (Catmull-Rom + sharpening); past it, 4
+ * degrees of blend, then bilinear and unsharpened. Absent or 0 = off (everywhere full). Eye tracking runs while it is
+ * on (the ring only with VR_GAZE_FLAG); a lost gaze holds ~0.1 s, then the middle of the view. Live */
+#define VR_FOVEATE_FLAG "/data/ps5-fg-vr-foveate"
 #define VR_QUEUE_FULL ((int32_t)0x8a72001a)
 #define VR_NO_DEVICE ((int32_t)0x8a720007) /* sceHmd2Open: the device fds are -1 (Hmd2 loaded before the headset) */
 #define VO_BUSY ((int32_t)0x80290009)
@@ -2963,13 +2967,22 @@ static void vr_panel_hide(void)
     __atomic_store_n(&g_vr_panel[0], 0u, __ATOMIC_RELEASE);
     ps5vk_flush_cpu_cache(g_vr_panel, 4u);
 }
-/* the eye-tracking probe (VR_GAZE_FLAG), in the VR thread after each frame: the gaze stream on, the newest sample
- * read, a green ring at its direction (the panel header's word 7: x, y tangents, 16 bits each, t x 8192 + 32768;
- * 0 = none) and a `gaze:` line a second */
+/* the eye-tracking probe (VR_GAZE_FLAG) and foveation (VR_FOVEATE_FLAG), in the VR thread after each frame: the gaze
+ * stream on, the newest sample read, a green ring at its direction (the panel header's word 7: x, y tangents, 16 bits
+ * each, t x 8192 + 32768; 0 = none), the foveation's centre (the banner header's word 7: vrstereo.comp fovea()) and a
+ * `gaze:` line a second */
 static bool g_vr_gaze_on = false;
 static volatile float g_vr_gaze_dx = 0.0f, g_vr_gaze_dy = 0.0f; /* radians */
+static volatile uint32_t g_vr_foveate_deg = 0;
 static void vr_gaze_poll(void)
 {
+    static uint32_t s_lost = 0, s_fovea = 0;
+    const auto set_fovea = [](uint32_t v) {
+        if (!g_vr_say || g_vr_say[7] == v)
+            return;
+        __atomic_store_n(&g_vr_say[7], v, __ATOMIC_RELEASE);
+        ps5vk_flush_cpu_cache(&g_vr_say[7], 4u);
+    };
     static bool s_started = false;
     static uint64_t s_next_us = 0;
     static uint32_t s_reads = 0, s_valid = 0;
@@ -2979,8 +2992,10 @@ static void vr_gaze_poll(void)
         __atomic_store_n(&g_vr_panel[7], v, __ATOMIC_RELEASE);
         ps5vk_flush_cpu_cache(&g_vr_panel[7], 4u);
     };
-    if (!g_vr_gaze_on)
+    const uint32_t fov_deg = g_vr_foveate_deg;
+    if (!g_vr_gaze_on && !fov_deg)
     {
+        set_fovea(0u);
         if (s_started)
         {
             const int rc = g_vr.gaze_stop();
@@ -3013,7 +3028,17 @@ static void vr_gaze_poll(void)
         tx = fmaxf(-3.9f, fminf(3.9f, tanf(fmaxf(-1.3f, fminf(1.3f, yaw)))));
         ty = fmaxf(-3.9f, fminf(3.9f, tanf(fmaxf(-1.3f, fminf(1.3f, pitch))) / cosf(yaw)));
     }
-    set_ring(ok ? (uint32_t)(tx * 8192.0f + 32768.5f) | (uint32_t)(ty * 8192.0f + 32768.5f) << 16 : 0u);
+    set_ring(ok && g_vr_gaze_on ? (uint32_t)(tx * 8192.0f + 32768.5f) | (uint32_t)(ty * 8192.0f + 32768.5f) << 16
+                                : 0u);
+    if (ok)
+    {
+        s_lost = 0;
+        s_fovea = (uint32_t)(fmaxf(-3.99f, fminf(3.99f, tx)) * 512.0f + 2048.5f) |
+                  (uint32_t)(fmaxf(-3.99f, fminf(3.99f, ty)) * 512.0f + 2048.5f) << 12;
+    }
+    else if (++s_lost > 10u) /* a blink holds the last; a lost gaze: the middle of the view */
+        s_fovea = 2048u | 2048u << 12;
+    set_fovea(fov_deg ? (fov_deg > 255u ? 255u : fov_deg) << 24 | (s_fovea ? s_fovea : 2048u | 2048u << 12) : 0u);
     const uint64_t now = sceKernelGetProcessTime();
     if (now < s_next_us)
         return;
@@ -3166,7 +3191,7 @@ static void vr_say_show(const char *text, uint64_t ns)
     memcpy(&h[1], hdr, sizeof(hdr));
     h[5] = VR_SAY_W;
     h[6] = rows;
-    h[7] = 0;
+    /* h[7] is the foveation's (vr_gaze_poll) */
     ps5vk_flush_cpu_cache(h, (8u + VR_SAY_W * rows / 2u) * 4u);
     __atomic_store_n(&h[0], 1u, __ATOMIC_RELEASE);
     ps5vk_flush_cpu_cache(h, 4u);
@@ -3363,6 +3388,7 @@ static bool vr_poll_flag(void)
     g_vr_gaze_on = sw_on(VR_GAZE_FLAG);
     g_vr_gaze_dx = vr_read_number(VR_GAZE_DX_FLAG, 0.0f, -15.0f, 15.0f) * 0.017453293f;
     g_vr_gaze_dy = vr_read_number(VR_GAZE_DY_FLAG, 0.0f, -15.0f, 15.0f) * 0.017453293f;
+    g_vr_foveate_deg = (uint32_t)(vr_read_number(VR_FOVEATE_FLAG, 0.0f, 0.0f, 90.0f) + 0.5f);
     g_vr_aim_mode = (int)(vr_read_number(VR_HEAD_AIM_FLAG, 2.0f, 1.0f, (float)VR_AIM_MODE_MAX) + 0.5f);
     const uint32_t ph = (uint32_t)vr_read_number(VR_PHASE_FLAG, (float)VR_BEGIN_PHASE_US, 0.0f, 11000.0f);
     if (ph != g_vr_phase_us)

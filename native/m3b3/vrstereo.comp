@@ -150,6 +150,19 @@ vec4 gaze_at(vec3 ray)
     const float a = 1.0 - smoothstep(0.002, 0.004, abs(length(ray.xy - c) - 0.017)); // a ring ~1 degree out
     return vec4(0.0, a, 0.0, a);
 }
+// foveation (vr.inc vr_gaze_poll; the say header's word 7: x, y tangents, 12 bits each, t x 512 + 2048; bits 24-31
+// the radius in degrees, 0 = off): 1 within that many degrees of where the eyes look, 0 past 4 more. Out there the
+// frame is read bilinear and not sharpened, the expensive part of this pass; the depth warp stays everywhere
+float fovea(vec3 ray)
+{
+    const uint w = say.h[7];
+    const float r = float(w >> 24u);
+    if (r == 0.0)
+        return 1.0;
+    const vec2 g = (vec2(float(w & 0xfffu), float((w >> 12u) & 0xfffu)) - 2048.0) / 512.0;
+    const float a = degrees(acos(clamp(dot(normalize(ray), normalize(vec3(g, -1.0))), -1.0, 1.0)));
+    return 1.0 - smoothstep(r, r + 4.0, a);
+}
 // what floats over the picture at this eye pixel: the gaze ring over the banner over the menu panel, premultiplied
 // (rgb, alpha)
 vec4 overlay_at(vec3 ray, int e)
@@ -242,15 +255,18 @@ vec4 catmull_rom(vec2 q)
 
 // the frame at q for an eye pixel spanning spp frame px. Where it spans many (lens matching squeezes the edges) the
 // mean of 4 bilinear taps over its footprint, as one tap would shimmer; else Catmull-Rom (bit 4): bilinear blurred the
-// frame once more before Hmd2's own resampling, and lens matching enlarges the middle
-vec4 frame_fine(vec2 q, vec2 spp)
+// frame once more before Hmd2's own resampling, and lens matching enlarges the middle. fw (fovea): 0 = bilinear only,
+// between 0 and 1 the two mixed
+vec4 frame_fine(vec2 q, vec2 spp, float fw)
 {
     if (max(spp.x, spp.y) > 1.5)
     {
         const vec2 d = 0.25 * spp;
         return 0.25 * (frame_at(q - d) + frame_at(q + vec2(d.x, -d.y)) + frame_at(q + vec2(-d.x, d.y)) + frame_at(q + d));
     }
-    return (pc.flags & 17u) == 16u ? catmull_rom(q) : frame_at(q); // HDR words are unpacked by hand: bilinear
+    if ((pc.flags & 17u) != 16u || fw <= 0.0) // HDR words are unpacked by hand: bilinear
+        return frame_at(q);
+    return fw >= 1.0 ? catmull_rom(q) : mix(frame_at(q), catmull_rom(q), fw);
 }
 
 // lens-matched eye images (vr.inc vr_warp_fill, Hmd2's lookup tables): stored position w (0..1 along an axis) -> the
@@ -492,8 +508,9 @@ void main()
         // the frame px one stored eye pixel spans here: the window's middle's, times the lens matching's stretch
         const vec2 spp = wfp * vec2(float(SRC_W) / (2.0 * pc.tw) / (float(ew()) / (left_t + right_t)),
                                     float(SRC_H) / (2.0 * th) / (float(eh()) / (pc.top + pc.bottom)));
-        c = frame_fine(q, spp);
-        if (pc.sharp > 0.0)
+        const float fw = fovea(ray);
+        c = frame_fine(q, spp, fw);
+        if (pc.sharp > 0.0 && fw > 0.0)
         {
             // AMD's contrast-adaptive sharpening (FidelityFX CAS, its light form): the neighbours one eye pixel away
             // in the frame, weighted by the room the local contrast leaves
@@ -503,7 +520,7 @@ void main()
             const vec3 mn = min(c.rgb, min(min(n, so), min(we, ea)));
             const vec3 mx = max(c.rgb, max(max(n, so), max(we, ea)));
             const vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-5)), 0.0, 1.0));
-            const vec3 wgt = amp * (-1.0 / mix(8.0, 5.0, clamp(pc.sharp, 0.0, 1.0)));
+            const vec3 wgt = amp * (-fw / mix(8.0, 5.0, clamp(pc.sharp, 0.0, 1.0)));
             c.rgb = clamp((c.rgb + (n + so + we + ea) * wgt) / (1.0 + 4.0 * wgt), 0.0, 1.0);
         }
     }
