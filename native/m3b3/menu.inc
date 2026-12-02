@@ -5,7 +5,8 @@
  * Circle goes back a page (closes the menu on the main page). While it is open (and while the shortcut's buttons stay
  * held) the game gets a neutral pad.
  * VR answers (vr.inc vr_say_poll): while the headset shows our pairs and the menu is shut, hold L1 + R1 and press
- * Cross = YES or Circle = NO; the game gets a neutral pad from the chord until L1 / R1 are let go.
+ * Cross = YES or Circle = NO; Triangle recentres the view (the head's facing becomes straight ahead). The game gets a
+ * neutral pad from the chord until L1 / R1 are let go.
  * In VR (G6_VR builds): while the headset shows our pairs the menu shows there too, as a panel in both eyes (vr.inc
  * vr_panel_show); its main page is then the VR rows (VR on / off with Cross only, the headset refresh, the VR picture and
  * VR 3D & head pages: vr.inc's switches), Tuning and Game patches - no Preset or Mode. Opening it reads the VR switches
@@ -42,6 +43,7 @@
 #define MB_LEFT 0x80u
 #define MB_L1 0x400u
 #define MB_R1 0x800u
+#define MB_TRIANGLE 0x1000u
 #define MB_CIRCLE 0x2000u
 #define MB_CROSS 0x4000u
 #define MB_TOUCHPAD 0x100000u
@@ -81,9 +83,10 @@ static uint32_t g_mpad_prev = 0;     /* the handles' buttons together, at the pr
 static uint64_t g_mpad_repeat_t = 0;
 static bool g_mpad_hold = false; /* the shortcut toggled: the game gets nothing until its buttons are released */
 #if G6_VR
-static inline bool vr_answer_chord(uint32_t b) /* the answer buttons held (vr.inc vr_answer_push) */
+static inline bool vr_answer_chord(uint32_t b) /* the answer / recentre buttons held (vr.inc vr_answer_push) */
 {
-    return g_vr_mode_on && !g_menu_open && (b & (MB_L1 | MB_R1)) == (MB_L1 | MB_R1) && (b & (MB_CROSS | MB_CIRCLE)) != 0u;
+    return g_vr_mode_on && !g_menu_open && (b & (MB_L1 | MB_R1)) == (MB_L1 | MB_R1) &&
+           (b & (MB_CROSS | MB_CIRCLE | MB_TRIANGLE)) != 0u;
 }
 #endif
 
@@ -1000,9 +1003,12 @@ static void menu_input(uint32_t b, uint64_t now)
     }
     g_mpad_prev = b;
 #if G6_VR
-    if (vr_answer_chord(b) && (pressed & (MB_CROSS | MB_CIRCLE)))
+    if (vr_answer_chord(b) && (pressed & (MB_CROSS | MB_CIRCLE | MB_TRIANGLE)))
     {
-        vr_answer_push((pressed & MB_CROSS) != 0u);
+        if (pressed & MB_TRIANGLE)
+            __atomic_add_fetch(&g_vr_recenter_w, 1u, __ATOMIC_RELEASE);
+        else
+            vr_answer_push((pressed & MB_CROSS) != 0u);
         g_mpad_hold = true; /* a neutral pad until L1 / R1 are let go, as after the menu's shortcut */
         return;
     }

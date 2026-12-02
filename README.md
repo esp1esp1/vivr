@@ -84,6 +84,8 @@ when frame generation loads.
   40 -> 120 frame rate is not for the headset. With VR off, the VR row is on the Game patches page.
 - **Answers:** L1 + R1 + ✕ = yes, L1 + R1 + ◯ = no. This answers questions shown in the headset; the answers go to
   `/data/ps5-fg-vr-answers.txt`. Both combinations are hidden from the game.
+- **Recenter:** L1 + R1 + △ makes the way you face now straight ahead (head tracking), with a short "View recentred"
+  note in the headset. Hidden from the game too.
 
 ## Logs
 

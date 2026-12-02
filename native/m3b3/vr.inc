@@ -382,6 +382,10 @@ static void vr_answer_push(bool yes)
     g_vr_ans[w & 15u] = yes ? 1u : 0u;
     __atomic_store_n(&g_vr_ans_w, w + 1u, __ATOMIC_RELEASE);
 }
+/* L1 + R1 + Triangle (menu.inc menu_input): the head's facing now becomes straight ahead. Counted on the game's input
+ * thread, acted on by the VR thread (vr_say_poll) */
+static volatile uint32_t g_vr_recenter_w = 0;
+static uint32_t g_vr_recenter_r = 0;
 /* runtime eye geometry, computed once at stereo init from VR_EYE_SCALE_FLAG (vr_compute_eye_geom); the source frame
  * (TV buffers, VideoOut attribute, flat layer) stays VR_FRAME_W x VR_FRAME_H whatever the scale */
 static float g_vr_eye_scale = 1.0f;
@@ -3220,6 +3224,15 @@ static void vr_say_poll(void)
         g_vr_say_from_file = false;
     }
     g_vr_say_mtime = m;
+    const uint32_t rw = __atomic_load_n(&g_vr_recenter_w, __ATOMIC_ACQUIRE);
+    if (rw != g_vr_recenter_r)
+    {
+        g_vr_recenter_r = rw;
+        g_vr_head_recenter = true;
+        flog(VR_LOG, "recenter: L1 + R1 + Triangle (head tracking %s)\n", g_vr_head_on ? "on" : "off");
+        if (!g_vr_say_from_file)
+            vr_say_show("View recentred", 1500000000ull);
+    }
     for (const uint32_t w = __atomic_load_n(&g_vr_ans_w, __ATOMIC_ACQUIRE); g_vr_ans_r != w; g_vr_ans_r++)
     {
         const bool yes = g_vr_ans[g_vr_ans_r & 15u] != 0;
