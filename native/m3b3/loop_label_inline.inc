@@ -114,12 +114,17 @@ static uint64_t g_cmd_ring_switches = 0;
  * it: a hitch, or "worker too far behind" and a pause). The housekeeping thread stats every switch seen so far every
  * 250 ms, writes the ones the menu set, and writes the counters file; the worker only reads the cache. A switch looked
  * up for the first time is stat'ed once, right there. */
-#define SW_MAX 64
+#define SW_MAX 128 /* upstream's ~35 switches, vr.inc's 29, the menu's presets: a full cache falls back to direct I/O */
+#define SW_TEXT_MAX 32 /* the text kept for a switch read with sw_text (vr.inc's settings: a size, a number) */
 struct sw_ent
 {
     char path[64];
     volatile int on;
     volatile int want; /* -1: nothing to write; 0 / 1: the menu set it, the housekeeping thread writes it */
+    volatile int text_on;           /* sw_text asked for its text: the housekeeping thread re-reads it with the stat */
+    volatile uint32_t text_seq;     /* odd while the text is being replaced */
+    volatile int text_len;          /* its length, -1 = could not be read */
+    char text[SW_TEXT_MAX];
 };
 static sw_ent g_sw[SW_MAX];
 static volatile int g_sw_n = 0;
@@ -146,6 +151,7 @@ static int sw_add(const char *path, int on)
         strcpy(g_sw[i].path, path);
         g_sw[i].on = on;
         g_sw[i].want = -1;
+        g_sw[i].text_on = 0;
         __atomic_store_n(&g_sw_n, i + 1, __ATOMIC_RELEASE);
     }
     __atomic_store_n(&g_sw_lock, 0, __ATOMIC_RELEASE);
@@ -166,6 +172,65 @@ static bool sw_on(const char *path)
     const bool on = stat(path, &st) == 0;
     (void)sw_add(path, on ? 1 : 0);
     return on;
+}
+/* a file's first cap - 1 bytes into out (NUL-terminated): its length, -1 = no file */
+static int sw_read_file(const char *path, char *out, size_t cap)
+{
+    const int fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return -1;
+    const ssize_t n = read(fd, out, cap - 1);
+    close(fd);
+    out[n > 0 ? n : 0] = 0;
+    return n > 0 ? (int)n : 0;
+}
+static void sw_text_store(int i, const char *t, int n)
+{
+    __atomic_add_fetch(&g_sw[i].text_seq, 1u, __ATOMIC_ACQ_REL);
+    memcpy(g_sw[i].text, t, SW_TEXT_MAX);
+    g_sw[i].text_len = n;
+    __atomic_add_fetch(&g_sw[i].text_seq, 1u, __ATOMIC_ACQ_REL);
+}
+/* the switch's text (at most SW_TEXT_MAX - 1 bytes): its length, -1 = no file. Read here the first time, then by the
+ * housekeeping thread every 250 ms with its stat: no file I/O on the asking thread (vr.inc's headset thread asks
+ * every 0.5 s) */
+static int sw_text(const char *path, char *out, size_t cap)
+{
+    if (cap > SW_TEXT_MAX)
+        cap = SW_TEXT_MAX;
+    if (__atomic_load_n(&g_hk_failed, __ATOMIC_ACQUIRE))
+        return sw_read_file(path, out, cap);
+    int i = sw_find(path);
+    char t[SW_TEXT_MAX];
+    int n;
+    if (i < 0 || !__atomic_load_n(&g_sw[i].text_on, __ATOMIC_ACQUIRE))
+    {
+        n = sw_read_file(path, t, sizeof(t));
+        if (i < 0)
+            i = sw_add(path, n >= 0 ? 1 : 0);
+        if (i >= 0)
+        {
+            sw_text_store(i, t, n);
+            __atomic_store_n(&g_sw[i].text_on, 1, __ATOMIC_RELEASE);
+        }
+    }
+    else
+    {
+        if (!g_sw[i].on)
+            return -1;
+        uint32_t s;
+        do
+        {
+            s = __atomic_load_n(&g_sw[i].text_seq, __ATOMIC_ACQUIRE);
+            memcpy(t, g_sw[i].text, sizeof(t));
+            n = g_sw[i].text_len;
+        } while ((s & 1u) || __atomic_load_n(&g_sw[i].text_seq, __ATOMIC_ACQUIRE) != s);
+    }
+    if (n < 0)
+        return -1;
+    memcpy(out, t, cap - 1);
+    out[cap - 1] = 0;
+    return (int)strlen(out);
 }
 /* set it (a folder) or clear it: at once in the cache, on /data by the housekeeping thread */
 static void sw_set(const char *path, bool on)
@@ -213,6 +278,11 @@ static void *hk_thread(void *arg)
                 const int on = stat(g_sw[i].path, &st) == 0 ? 1 : 0;
                 if (__atomic_load_n(&g_sw[i].want, __ATOMIC_ACQUIRE) < 0) /* a write the menu asked for wins */
                     g_sw[i].on = on;
+                if (on && __atomic_load_n(&g_sw[i].text_on, __ATOMIC_ACQUIRE))
+                {
+                    char t[SW_TEXT_MAX];
+                    sw_text_store(i, t, sw_read_file(g_sw[i].path, t, sizeof(t)));
+                }
             }
             next = now + NS_TO_TSC(250000000ull);
         }

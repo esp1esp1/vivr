@@ -1163,8 +1163,7 @@ __asm__(".pushsection .text.vr_cam_entry,\"ax\",@progbits\n"
  * loader put the jump in (VR_VA_CAM_OK); each switch-on takes the head's facing then as straight ahead */
 static void vr_head_arm(bool vr_on)
 {
-    struct stat st;
-    const bool want = vr_on && stat(VR_HEAD_FLAG, &st) == 0;
+    const bool want = vr_on && sw_on(VR_HEAD_FLAG);
     const bool hook = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_CAM_OK) == VR_CAM_OK_MAGIC;
     const bool on = want && hook;
     static bool s_told = false;
@@ -1748,12 +1747,11 @@ static bool vr_av_gate(bool restore)
 
 static bool vr_output_start(void)
 {
-    struct stat st;
-    const bool swap_rb = stat(VR_SWAPRB_FLAG, &st) == 0;
+    const bool swap_rb = sw_on(VR_SWAPRB_FLAG);
     /* the eye layers' format: Hmd2 takes the T# with the registration below (the per-frame SetParam layer carries
      * none; a live rewrite of it showed the pass's 10-bit words as 8-bit, rainbow, console 2026-12-05), so it is set
      * here, with the pass's packing (vrstereo.comp flags bit 2). 10-bit: smoother gradients, the same colours */
-    g_vr_10bit = stat(VR_8BIT_FLAG, &st) != 0;
+    g_vr_10bit = !sw_on(VR_8BIT_FLAG);
     flog(VR_LOG, "output: eye layers %s\n", g_vr_10bit ? "10-bit (2:10:10:10)" : "8-bit (VR_8BIT_FLAG)");
     /* lens-matched eye images: Hmd2 takes the tables with the registration too, so whether it has them is decided
      * here; the strength stays live (vr_poll_flag refills the tables) */
@@ -2497,9 +2495,15 @@ static void vr_frame(uint64_t frame)
     vr_grab_frame(pair, s_last.frame, rp, disp);
 }
 
-/* a file's text: -1 = no file, else its length (0 = empty) */
+/* a file's text: -1 = no file, else its length (0 = empty). Up to SW_TEXT_MAX - 1 bytes from the switch cache
+ * (loop_label_inline.inc sw_text: the housekeeping thread reads it, not this headset thread); longer (the banner's)
+ * read here, only while the file is there */
 static int vr_read_text(const char *path, char *text, size_t size)
 {
+    if (size <= SW_TEXT_MAX)
+        return sw_text(path, text, size);
+    if (!sw_on(path))
+        return -1;
     const int fd = open(path, O_RDONLY);
     if (fd < 0)
         return -1;
@@ -2701,7 +2705,7 @@ static void vr_say_show(const char *text, uint64_t ns)
 static void vr_say_poll(void)
 {
     struct stat st;
-    const bool have = stat(VR_SAY_FLAG, &st) == 0;
+    const bool have = sw_on(VR_SAY_FLAG) && stat(VR_SAY_FLAG, &st) == 0; /* stat only while it is there (its time) */
     const int64_t m = have ? (int64_t)st.st_mtim.tv_sec * 1000000000ll + (int64_t)st.st_mtim.tv_nsec : 0;
     if (have && m != g_vr_say_mtime)
     {
@@ -2826,8 +2830,7 @@ static bool vr_poll_flag(void)
         flog(VR_LOG, "stereo: window edges fade over %.1f degrees\n", (double)fv);
     }
     {
-        struct stat bst;
-        const bool fine = stat(VR_BILINEAR_FLAG, &bst) != 0;
+        const bool fine = !sw_on(VR_BILINEAR_FLAG);
         if (fine != g_vr_fine)
         {
             g_vr_fine = fine;
@@ -2849,14 +2852,13 @@ static bool vr_poll_flag(void)
         g_vr_hold = hv;
         flog(VR_LOG, "stereo: a thin line's depth held through %u missed frames%s\n", (unsigned)hv, hv ? "" : " (off)");
     }
-    struct stat st;
-    const bool mirror = stat(VR_FILL_BLUR_FLAG, &st) != 0;
+    const bool mirror = !sw_on(VR_FILL_BLUR_FLAG);
     if (mirror != g_vr_fill_mirror)
     {
         g_vr_fill_mirror = mirror;
         flog(VR_LOG, "stereo: holes beside near objects %s\n", mirror ? "mirror the background" : "blur the background");
     }
-    if (!g_vr_grab_armed && stat(VR_GRAB_FLAG, &st) == 0)
+    if (!g_vr_grab_armed && sw_on(VR_GRAB_FLAG))
         vr_grab_arm();
     char lt[16];
     const long lv = vr_read_text(VR_HEAD_LAG_FLAG, lt, sizeof(lt)) > 0 ? strtol(lt, nullptr, 10) : 0;
@@ -2867,7 +2869,7 @@ static bool vr_poll_flag(void)
         flog(VR_LOG, "head tracking: submitting the pose %d camera calls %s the tag's\n", lg < 0 ? -lg : lg,
              lg < 0 ? "after" : "before");
     }
-    const bool raw = stat(VR_HEAD_RAW_FLAG, &st) == 0;
+    const bool raw = sw_on(VR_HEAD_RAW_FLAG);
     if (raw != g_vr_head_raw)
     {
         g_vr_head_raw = raw;
@@ -2882,20 +2884,20 @@ static bool vr_poll_flag(void)
         flog(VR_LOG, "head tracking: the game camera holds still within %.2f degrees of the head%s\n",
              (double)(dzr / 0.017453293f), dzr > 0.0f ? "" : " (off: it follows every movement)");
     }
-    const bool freeze = stat(VR_FREEZE_FLAG, &st) == 0;
+    const bool freeze = sw_on(VR_FREEZE_FLAG);
     if (freeze != g_vr_freeze)
     {
         g_vr_freeze = freeze;
         flog(VR_LOG, "freeze: %s\n", freeze ? "on (the last pair stays, Hmd2's correction alone moves it)" : "off");
     }
-    const bool direct = stat(VR_HEAD_DIRECT_FLAG, &st) == 0;
+    const bool direct = sw_on(VR_HEAD_DIRECT_FLAG);
     if (direct != g_vr_head_direct)
     {
         g_vr_head_direct = direct;
         flog(VR_LOG, "head tracking: the camera's pose %s\n",
              direct ? "asked of the tracker in the game's thread" : "published by the VR thread");
     }
-    g_vr_timing_on = stat(VR_TIMING_FLAG, &st) == 0;
+    g_vr_timing_on = sw_on(VR_TIMING_FLAG);
     const float phase = vr_read_number(VR_PHASE_FLAG, (float)VR_BEGIN_PHASE_US, 0.0f, 11000.0f);
     const uint32_t ph = phase < 0.0f ? VR_BEGIN_PHASE_US : (uint32_t)phase;
     if (ph != g_vr_phase_us)
