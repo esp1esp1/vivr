@@ -1255,7 +1255,7 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
     const float hy = 0.5f * yaw_abs, hp = 0.5f * pitch;
     const float qy[4] = {0.0f, sinf(hy), 0.0f, cosf(hy)}, qp[4] = {sinf(hp), 0.0f, 0.0f, cosf(hp)};
     vr_quat_mul(qy, qp, r.head.quat);
-    r.pitch = 0.0f;
+    r.pitch = -pitch; /* vr_cam_hook adds the game camera's pitch: the stick's share, which the turn is conjugated by */
     const uint32_t n = __atomic_load_n(&g_vr_aim_seq, __ATOMIC_RELAXED) + 1u;
     g_vr_aim_ring[n & 1u] = r;
     __atomic_store_n(&g_vr_aim_seq, n, __ATOMIC_RELEASE);
@@ -1275,7 +1275,10 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
     {
         const vr_aim_rec a = g_vr_aim_ring[an & 1u];
         head = a.head;
-        pitch = a.pitch;
+        /* look mode: the frame's pitch is the stick's plus the head's; the generator's head turn (g_fg_head) is
+         * conjugated by the stick's alone. Else the publisher's hook gave the game's pitch before the head's turn */
+        const float fz = ((const float *)frame)[6]; /* the forward row's z */
+        pitch = g_vr_look_on ? asinf(fz > 1.0f ? 1.0f : (fz < -1.0f ? -1.0f : fz)) + a.pitch : a.pitch;
     }
     else
         pitch = vr_cam_turn((float *)frame, &head);
@@ -1366,7 +1369,7 @@ static void vr_block_head(uint64_t seq, uint32_t near_bits, uint32_t cam_latest)
     g_vr_pose_cur = head;
     g_vr_pose_seq = seq;
     s_run++;
-    if (s_run < 2u || g_vr_head_raw || g_vr_look_on) /* look mode: the head's turn is the game camera's own motion */
+    if (s_run < 2u || g_vr_head_raw)
         return;
     /* the drawn frame is the camera's pitch P after the head's turn (vr_cam_hook: C P^T H P), so the image turns by
      * the head's turn conjugated by P: P^-1 (A^-1 B) P, P a turn about the tracker's +x (forward -z up to +y) */
