@@ -3041,7 +3041,9 @@ static void vr_gaze_poll(void)
     r.size = sizeof(r);
     const int rc = g_vr.gaze_result(&prm, &r);
     s_reads++;
-    const bool ok = rc == 0 && r.status == 0 && r.dir[2] < -0.1f;
+    /* eyes = both eyes seen (0 on a blink, and in a stream that never got going: status 0, the direction straight
+     * ahead and every eye field 0 - console 2026-12-09, the stream started with VR at the game's start) */
+    const bool ok = rc == 0 && r.status == 0 && r.eyes != 0 && r.dir[2] < -0.1f;
     float tx = 0.0f, ty = 0.0f;
     if (ok)
     {
@@ -3061,6 +3063,16 @@ static void vr_gaze_poll(void)
     }
     else if (++s_lost > 10u) /* a blink holds the last; a lost gaze: the middle of the view */
         s_fovea = 2048u | 2048u << 12;
+    if (s_lost >= 270u)
+    { /* 3 s with no eyes: the stream again, from the next poll (it does not recover by itself) */
+        static uint32_t s_restarts = 0;
+        const int src = g_vr.gaze_stop();
+        s_started = false;
+        s_lost = 0;
+        if (++s_restarts <= 20u)
+            flog(VR_LOG, "gaze: no eyes for 3 s - restarting the stream (InternalGazeStop -> 0x%08x, %u)\n",
+                 (unsigned)src, s_restarts);
+    }
     set_fovea(fov_deg ? (fov_deg > 255u ? 255u : fov_deg) << 24 | (s_fovea ? s_fovea : 2048u | 2048u << 12) : 0u);
     const uint64_t now = sceKernelGetProcessTime();
     if (now < s_next_us)
