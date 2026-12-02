@@ -790,6 +790,9 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     smi.codeSize = g_vrstereo_spv_words * 4u;
     smi.pCode = g_vrstereo_spv;
     VkShaderModule module = VK_NULL_HANDLE;
+    /* the compiler's small blocks from our own arena, not the game's heap (heap.cpp): two 2x2-periphery versions of
+     * the shader ran the game's heap out at VR start (console 2026-12-09, nir_opt_copy_prop_vars) */
+    lsfg_heap_scope(1);
     bool ok = vkCreateDescriptorSetLayout(device, &lci, nullptr, &g_vr_st_dsl) == VK_SUCCESS &&
               vkCreatePipelineLayout(device, &pci, nullptr, &g_vr_st_layout) == VK_SUCCESS &&
               vkCreateShaderModule(device, &smi, nullptr, &module) == VK_SUCCESS;
@@ -803,6 +806,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         ci.layout = g_vr_st_layout;
         ok = vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &g_vr_st_pipe) == VK_SUCCESS;
     }
+    lsfg_heap_scope(-1);
     /* the eye image resolution, read once at module init (a change applies at GTA's next start): bigger = sharper.
      * Hmd2 takes its 129 MiB (32 + 1 + 96) after this, at output start: leave it room (vr_log_free_dmem below) */
     vr_compute_eye_geom(vr_read_number(VR_EYE_SCALE_FLAG, VR_EYE_SCALE_DEFAULT, 1.0f, 1.5f));
