@@ -1342,11 +1342,15 @@ static float g_vr_6dof_last[3];            /* the offset applied in the last fra
  * draws relative to the camera, and parts of the frame read their camera's position from them - with only the drawn
  * copy moved, NPCs' hair stayed with the view as the head moved (console 2026-12-09). A copy the game left as written
  * starts from its position before, so the offset never builds up; at = nullptr puts every one we moved back */
+/* the published frame itself (VR_AIM_FRAME), after the copies: hair still came off with those alone (console
+ * 2026-12-09) */
+static vr_aim_target g_vr_6dof_pub = {0u, 0u, 0, 0, {}, {}, 0, 0, 0, {}, {}};
+/* per log interval: publisher calls, publisher moves, published frame moved; camera calls whose drawn frame had the
+ * publisher's move, and those it was added to (the drawn frame came from elsewhere, or the publisher did not run) */
+static uint32_t g_vr_6dof_n[5]; /* GTA's thread; read by the log as a sample */
 static void vr_cam_move_copies(const float w[3], const float *at)
 {
-    /* the published frame itself (VR_AIM_FRAME), after the copies: hair still came off with those alone (console
-     * 2026-12-09) */
-    static vr_aim_target s_pub = {0u, 0u, 0, 0, {}, {}, 0, 0, 0, {}, {}};
+    vr_aim_target &s_pub = g_vr_6dof_pub;
     const size_t n = sizeof(g_vr_aim_tg) / sizeof(g_vr_aim_tg[0]);
     for (size_t i = 0; i <= n; i++)
     {
@@ -1433,6 +1437,7 @@ static bool vr_6dof_hold(vr_pose *head)
  * 2026-12-09); the turn has always been made here, and hair stayed on with it */
 static void vr_6dof_publish(float *frame, vr_pose head)
 {
+    g_vr_6dof_n[0]++;
     if (!g_vr_6dof_cam || !vr_6dof_hold(&head))
         return;
     float l[3];
@@ -1446,6 +1451,9 @@ static void vr_6dof_publish(float *frame, vr_pose head)
     }
     vr_cam_move_copies(w, at); /* the published frame is the last of them */
     g_vr_6dof_moved = true;
+    g_vr_6dof_n[1]++;
+    if (g_vr_6dof_pub.pp)
+        g_vr_6dof_n[2]++;
 }
 /* GTA's thread, each camera call: the render pose takes the held position; without the aim hook (VR_HEAD_AIM_FLAG
  * absent) the drawn frame and the copies move here, late */
@@ -1464,9 +1472,27 @@ static void vr_cam_move(uint8_t *frame, vr_pose *head)
         g_vr_6dof_moved = false;
         return;
     }
-    if (g_vr_aim_on)
-        return; /* moved at the publisher (vr_6dof_publish); the drawn frame is its copy */
     float *const f = (float *)frame;
+    if (g_vr_aim_on)
+    { /* moved at the publisher (vr_6dof_publish): the drawn frame is its copy if it is nearer the moved position than
+       * the one before; otherwise (the camera function drew from another source) it moves here too */
+        const vr_aim_target &p = g_vr_6dof_pub;
+        float dw = 0.0f, dorig = 0.0f;
+        for (int c = 0; c < 3; c++)
+        {
+            dw += (f[12 + c] - p.pwrit[c]) * (f[12 + c] - p.pwrit[c]);
+            dorig += (f[12 + c] - p.porig[c]) * (f[12 + c] - p.porig[c]);
+        }
+        if (p.pp && dw < dorig)
+        {
+            g_vr_6dof_n[3]++;
+            return;
+        }
+        g_vr_6dof_n[4]++;
+        for (int c = 0; c < 3; c++)
+            f[12 + c] += l[0] * f[0 + c] - l[2] * f[4 + c] + l[1] * f[8 + c];
+        return;
+    }
     float w[3], at[3];
     for (int c = 0; c < 3; c++)
     {
@@ -2856,9 +2882,15 @@ static void vr_timing_log(void)
         s_sum = sum;
     }
     if (g_vr_6dof > 0.0f) /* VR_6DOF_FLAG: the head's offset in the last camera call (read across threads: a sample) */
-        flog(VR_LOG, "6dof (x%.2f, %s): the head %.1f cm right, %.1f cm up, %.1f cm back of the recentre point\n",
+    {
+        flog(VR_LOG, "6dof (x%.2f, %s): the head %.1f cm right, %.1f cm up, %.1f cm back of the recentre point | "
+             "publisher calls %u, moves %u (published frame %u) | camera: drawn frame had the move %u, moved here %u\n",
              g_vr_6dof, g_vr_6dof_cam ? "GTA's camera moves" : "the eye pass moves the picture sideways",
-             g_vr_6dof_last[0] * 100.0f, g_vr_6dof_last[1] * 100.0f, g_vr_6dof_last[2] * 100.0f);
+             g_vr_6dof_last[0] * 100.0f, g_vr_6dof_last[1] * 100.0f, g_vr_6dof_last[2] * 100.0f, g_vr_6dof_n[0],
+             g_vr_6dof_n[1], g_vr_6dof_n[2], g_vr_6dof_n[3], g_vr_6dof_n[4]);
+        for (int i = 0; i < 5; i++)
+            g_vr_6dof_n[i] = 0;
+    }
     flog(VR_LOG, "hmd2 catch-ups %llu: a block of ours on the GPU 0-4 ms before %llu, 4-8 %llu, 8-12 %llu | all frames "
          "%llu: %llu, %llu, %llu\n", (unsigned long long)g_vr_cu[0][0], (unsigned long long)g_vr_cu[0][1],
          (unsigned long long)g_vr_cu[0][2], (unsigned long long)g_vr_cu[0][3], (unsigned long long)g_vr_cu[1][0],
