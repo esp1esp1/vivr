@@ -80,6 +80,13 @@ fov_vr70 = [(0x0936a300, "00" * 192, "4883ec08e837ceb0f74883c408488b05e4dc850548
             (0x0936a3c0, "00" * 18, "48893d31dc8505554889e54157e9542fc5fb"),
             (0x04b26d54, "e8e70335fc", "e8a7358404"),
             (0x04fbd320, "554889e54157", "e99bd03a0490")]
+# render resolution: TAA2U::Update (0x66eadc0) sets the render scale (two floats at +0x90 / +0x94, of 2160p) from a
+# constant, 0.6667 (1440p) as shipped; a fixed scale goes there instead (mov dword [rdi+0x90], s; mov [rdi+0x94], s;
+# ret, into the int3 padding after it). ZiZc3 and HSgod's 1080p / 720p patches (VI-Patch), 1296p at scale 0.6.
+def render(scale):
+    import struct as _s
+    s = _s.pack("<f", scale).hex()
+    return [(0x066eadc0, "c4e2791805230c9903c5f8138790000000c3cccccc", "c78790000000" + s + "c78794000000" + s + "c3")]
 variants = [
   ("60 FPS", "Criminal's original. Requires 120 HZ screen and 120 HZ forced on in settings menu of PS Patch System.", "Criminal", fps),
   ("Full refresh (60 Hz: 60 cap, 120 Hz: uncapped)", "Untested. Flip rate 0 instead of 1: caps at the screen refresh. 60 Hz screen = 60 without forcing 120 Hz; 120 HZ forced = no cap below 120, use with VRR (Apply to Unsupported Games). Enable only one the game patch.", "Criminal + flip-rate edit", fps + flip(0)),
@@ -96,6 +103,9 @@ variants = [
   ("Ray-traced sun shadows (PS5 Pro look)", "PS5 Pro: ray-traced shadows from the sun (the Pro preset's, one tier lower) on the base preset - sharper, accurate shadows. Costs GPU time in busy places. Experimental.", "ps5-vi-vr", rt_sun),
   ("First person (R3 + D-pad right)", "Press R3 + D-pad Right to switch between first and third person on foot. On by itself with VR.", "ZiZc3", first_person),
   ("First person FOV (VR 70)", "First person 70 degrees tall on foot (54 as shipped), at least 74.3 in a vehicle, no aim zoom (the VR menu's Aim zoom brings it back): the headset shows the game at true size. On by itself with VR.", "nayr (VI-Patch)", fov_vr70),
+  ("Render 1296p", "Renders at 2304x1296 instead of 1440p: GPU headroom (VR: heavy scenes). Enable only one render resolution patch.", "nayr (ZiZc3 / HSgod's 1080p patch)", render(0.6)),
+  ("Render 1080p", "Renders at 1920x1080 instead of 1440p. Enable only one render resolution patch.", "ZiZc3, HSgod", render(0.5)),
+  ("Render 720p", "Renders at 1280x720 instead of 1440p (softer picture). Enable only one render resolution patch.", "ZiZc3, HSgod", render(1.0 / 3.0)),
 ]
 ok = True
 for name, note, author, lines in variants:
@@ -125,7 +135,8 @@ if len(sys.argv) > 3:
            "Built-in FPS": "fpscounter", "Motion blur off": "noblur", "Locked 40": "fps-40",
            "Skip intro": "skipintro", "Close game fix": "closefix", "PSSR off, Pro": "pro-mode",
            "Draw distance 75": "lod-75", "Draw distance 50": "lod-50", "Ray-traced sun": "rt-sun",
-           "First person (": "fp-toggle", "First person FOV": "fp-fov-vr"}
+           "First person (": "fp-toggle", "First person FOV": "fp-fov-vr",
+           "Render 1296": "res-1296", "Render 1080": "res-1080", "Render 720": "res-720"}
     def pid_of(name):
         return next(v for k, v in ids.items() if name.startswith(k))
     def carr(h):

@@ -2,8 +2,9 @@
  * the PS Patch System is not needed for them. Each one is switched on by /data/ps5-fg-patch-<id> (the in-game menu's
  * "Game patches" page writes them; they apply at the next launch):
  *   fps-unlock | fps-40 | fps-full (one of the three), noblur, pssr-off, fpscounter, gpumem (base PS5), lod-75 | lod-50
- *   (one of the two), rt-sun (a PS5 Pro, without pro-mode), fp-toggle and fp-fov-vr (on by themselves while VR is on,
- *   unless /data/ps5-fg-patch-<id>-off); closefix is on unless /data/ps5-fg-patch-closefix-off (v0.7: no menu row).
+ *   (one of the two), res-1296 | res-1080 | res-720 (one of the three; none = the game's 1440p), rt-sun (a PS5 Pro,
+ *   without pro-mode), fp-toggle and fp-fov-vr (on by themselves while VR is on, unless /data/ps5-fg-patch-<id>-off);
+ *   closefix is on unless /data/ps5-fg-patch-closefix-off (v0.7: no menu row).
  * Then the players' own XML patches (user_patches.inc), in the same stop.
  * m2inj calls one_patch_game (M2INJ_PATCH) once for a new game process, before anything else - before the game check,
  * which then sees "PSSR off" as the 13.00 backport has it (as native/patch/pssroff.elf does).
@@ -183,7 +184,7 @@ int one_patch_game(int pid) {
         gp_list_presets();
         loaded_for = pid;
     }
-    int want[GP_COUNT], n = 0, fps = 0;
+    int want[GP_COUNT], n = 0, fps = 0, res = 0;
     int64_t dms_mib = 0;
     const int model = gp_model(&dms_mib);
     const int keep = gp_keep_pssr();
@@ -242,6 +243,22 @@ int one_patch_game(int pid) {
                 out("game patches: \"%s\" also switched on - only one draw distance at a time, 75%% kept\n",
                     GP_PATCHES[i].name);
             want[i] = 0;
+        }
+        /* one render resolution at a time (the same site): the first in the table (the highest) wins. The PS Patch
+         * System's own resolution entries write the same site after us, and theirs is what the game gets */
+        if (strncmp(id, "res-", 4) == 0 && want[i]) {
+            if (res++) {
+                if (!said)
+                    out("game patches: \"%s\" also switched on - only one render resolution at a time, skipped\n",
+                        GP_PATCHES[i].name);
+                want[i] = 0;
+            } else if (!said) {
+                uint32_t pva[4], plen[4];
+                const uint32_t site = GP_PATCHES[i].lines[0].addr - GP_BASE;
+                if (up_psp_ranges(site, site + GP_PATCHES[i].lines[0].len, pva, plen, 4) > 0)
+                    out("game patches: \"%s\" - but a PS Patch System entry on the same site is switched on and writes "
+                        "after us: turn it off there, or its resolution is the one the game gets\n", GP_PATCHES[i].name);
+            }
         }
         /* the PS5 Pro look: a Pro's GPU time only (the club: the game ~3 ms over its frame on a Pro), and not with pro
          * mode, whose preset has its own tier (2) that this would lower */
@@ -345,13 +362,20 @@ int one_patch_game(int pid) {
         } else if (orig + already != p->nlines)
             what = "SKIPPED: the game's bytes differ (another build or another patch)";
         else {
+            /* every line in 64-byte pieces (up_write: wr() refuses more), and all of it put back when one fails - a
+             * hook written without its code in the padding would crash the game (console 2026-12-10: the first-person
+             * code lines, 156 and 192 bytes, failed whole while their jumps went in) */
             uint32_t ok = 0;
-            for (uint32_t l = 0; l < p->nlines; l++) {
-                const struct gp_line *ln = &p->lines[l];
-                ok += memcmp(ln->orig, ln->patch, ln->len) == 0 ||
-                      wr((pid_t)pid, base + ln->addr - GP_BASE, ln->patch, ln->len) == 0;
+            for (; ok < p->nlines; ok++) {
+                const struct gp_line *ln = &p->lines[ok];
+                if (memcmp(ln->orig, ln->patch, ln->len) != 0 &&
+                    up_write((pid_t)pid, base + ln->addr - GP_BASE, ln->patch, ln->len) != 0)
+                    break;
             }
-            what = ok == p->nlines ? "applied" : "FAILED to write (partly applied)";
+            if (ok != p->nlines)
+                for (uint32_t l = 0; l <= ok && l < p->nlines; l++)
+                    (void)up_write((pid_t)pid, base + p->lines[l].addr - GP_BASE, p->lines[l].orig, p->lines[l].len);
+            what = ok == p->nlines ? "applied" : "FAILED to write (the game's bytes put back)";
             if (ok == p->nlines) {
                 g_gp_in[i] = 1;
                 applied++;

@@ -116,4 +116,19 @@
       <Line Type="bytes" Address="0x04fbd320" Value="e99bd03a0490" />
     </PatchList>
   </Metadata>
+  <Metadata Title="the game" Name="Render 1296p" Note="Renders at 2304x1296 instead of 1440p: GPU headroom (VR: heavy scenes). Enable only one render resolution patch." Author="nayr (ZiZc3 / HSgod's 1080p patch)" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x066eadc0" Value="c787900000009a99193fc787940000009a99193fc3" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Render 1080p" Note="Renders at 1920x1080 instead of 1440p. Enable only one render resolution patch." Author="ZiZc3, HSgod" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x066eadc0" Value="c787900000000000003fc787940000000000003fc3" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Render 720p" Note="Renders at 1280x720 instead of 1440p (softer picture). Enable only one render resolution patch." Author="ZiZc3, HSgod" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x066eadc0" Value="c78790000000abaaaa3ec78794000000abaaaa3ec3" />
+    </PatchList>
+  </Metadata>
 </Patch>

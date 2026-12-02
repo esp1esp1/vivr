@@ -64,6 +64,8 @@ enum
     IT_OVERLAY, /* game patches */
     IT_BLUR,
     IT_SKIPINTRO,
+    IT_GFX,      /* -> the graphics page */
+    IT_RES,      /* graphics: render resolution, patch-res-1296 / -1080 / -720 */
     IT_DRAWDIST, /* draw distance: patch-lod-75 / patch-lod-50 */
     IT_PROLOOK,  /* the PS5 Pro look: patch-rt-sun (a Pro only) */
     IT_XML, /* -> the players' own XML patches */
@@ -143,7 +145,7 @@ enum
     OVL_GAME,  /* bit 1: the game's own FPS counter (next launch) */
     OVL_BOTH
 };
-#define MD_PAGES 7 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes & aim */
+#define MD_PAGES 8 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes & aim, 7 graphics */
 #define MD_XML_PAGE 3 /* built at run time (menu.inc); the others from the values (md_build_pages) */
 #define MD_MAX_ITEMS 7 /* rows on a page, at most */
 #define MD_MAX_VALS 16
@@ -165,7 +167,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"☀", "Color & contrast", 4, {"OFF", "SUBTLE", "VIVID", "CINEMA"},
      "Vibrance & highlight-safe contrast in the RCAS pass.\nApplies at once (SDR + HDR; free when RCAS is on)."},
     {"☰", "Tuning", 0, {}, "The HUD, scene changes, the character guard, LSFG’s\nsettings - and saving your own preset."},
-    {"⚙", "Game patches", 0, {}, "The overlay, motion blur, skip intro, draw distance\nand your own XML patches: no PS Patch System needed."},
+    {"⚙", "Game patches", 0, {}, "The overlay, motion blur, skip intro, graphics and\nyour own XML patches: no PS Patch System needed."},
     {"▣", "HUD", 3, {"DETECT", "ALWAYS", "SOFT", "OTHER"}, ""}, /* help: MD_HUD_HELP */
     {"✂", "Scene changes", 2, {"REAL", "BLEND", "MIXED"},
      "Menus, pauses and camera cuts: REAL shows the real\nframe, BLEND generates frames across them anyway."},
@@ -180,6 +182,9 @@ static const md_item MD_IT[IT_COUNT] = {
     {"≈", "Motion blur", 2, {"ON", "OFF"}, "OFF: no blur smearing the generated frames.\nApplies at the next launch."},
     {"⇥", "Skip intro logos", 2, {"OFF", "ON"},
      "Skips the logo movie at startup (ZiZc3’s patch).\nApplies at the next launch."},
+    {"▦", "Graphics", 0, {}, "Render resolution, draw distance and (PS5 Pro) the\nPro look. Applies at the next launch."},
+    {"▦", "Render resolution", 4, {"1440P", "1296P", "1080P", "720P"},
+     "Lower: less GPU time, a softer picture. 1440P is the\ngame's own. Applies at the next launch."},
     {"◷", "Draw distance", 3, {"FULL", "75%", "50%"},
      "Lower: less CPU and GPU time, simpler far models\n(50%: visible pop-in). Applies at the next launch."},
     {"☀", "PS5 Pro look", 2, {"OFF", "ON"},
@@ -318,10 +323,10 @@ static void md_build_pages(const md_state &s)
     if (gen == GEN_LSFG && s.hdr)
         tuning[n++] = IT_LSFGHDR;
     tuning[n++] = IT_SAVE;
-    int patches[MD_MAX_ITEMS] = {IT_OVERLAY, IT_BLUR, IT_SKIPINTRO, IT_DRAWDIST}, np = 4;
+    int patches[MD_MAX_ITEMS] = {IT_OVERLAY, IT_BLUR, IT_SKIPINTRO, IT_GFX, IT_XML}, np = 5;
+    int gfx[MD_MAX_ITEMS] = {IT_RES, IT_DRAWDIST}, ng = 2;
     if (s.pro)
-        patches[np++] = IT_PROLOOK;
-    patches[np++] = IT_XML;
+        gfx[ng++] = IT_PROLOOK;
     const bool vr = G6_VR && s.v[IT_VR] != 0;
     if (vr) /* no Preset or Mode: their frame rates (40 -> 120) are not for the headset, which holds the game at 30 */
     {
@@ -350,6 +355,7 @@ static void md_build_pages(const md_state &s)
     md_page_set(4, pic, npic, s);
     md_page_set(5, VR3D, (int)(sizeof(VR3D) / sizeof(VR3D[0])), s);
     md_page_set(6, EYES, (int)(sizeof(EYES) / sizeof(EYES[0])), s);
+    md_page_set(7, gfx, ng, s);
 }
 /* the row an item is on (-1: not on that page now) */
 static inline int md_row_of(int page, int id)
@@ -688,7 +694,8 @@ static void md_render(uint16_t *cv, const md_view &v)
     const float L = MD_L;
     md_text(cv, MF_TITLE, L, MD_INSET + 34, "FRAME GEN", MD_WHITE, 3.f, MD_TITLE_GRAD);
     md_text(cv, MF_SUB, L + 2, MD_INSET + 136,
-            v.page == 6   ? "VR EYES & AIM"
+            v.page == 7   ? "GRAPHICS"
+            : v.page == 6 ? "VR EYES & AIM"
             : v.page == 5 ? "VR 3D & HEAD"
             : v.page == 4 ? "VR PICTURE"
             : v.page == 3 ? "YOUR XML PATCHES"

@@ -871,6 +871,7 @@ static void menu_read_switches(void)
     g_ival[IT_OVERLAY] = (flag_on("stats") ? OVL_STATS : 0) | (flag_on("patch-fpscounter") ? OVL_GAME : 0);
     g_ival[IT_BLUR] = flag_on("patch-noblur") ? BLUR_OFF : BLUR_ON;
     g_ival[IT_SKIPINTRO] = flag_on("patch-skipintro") ? 1 : 0;
+    g_ival[IT_RES] = flag_on("patch-res-1296") ? 1 : flag_on("patch-res-1080") ? 2 : flag_on("patch-res-720") ? 3 : 0;
     g_ival[IT_DRAWDIST] = flag_on("patch-lod-75") ? 1 : flag_on("patch-lod-50") ? 2 : 0; /* 75% wins (patches.inc) */
     g_ival[IT_PROLOOK] = flag_on("patch-rt-sun") ? 1 : 0;
 #if G6_VR
@@ -931,6 +932,9 @@ static void menu_write_switches(void)
     flag_set("patch-fpscounter", (g_ival[IT_OVERLAY] & OVL_GAME) != 0);
     flag_set("patch-noblur", g_ival[IT_BLUR] == BLUR_OFF);
     flag_set("patch-skipintro", g_ival[IT_SKIPINTRO] == 1);
+    flag_set("patch-res-1296", g_ival[IT_RES] == 1); /* none: the game's 1440p */
+    flag_set("patch-res-1080", g_ival[IT_RES] == 2);
+    flag_set("patch-res-720", g_ival[IT_RES] == 3);
     flag_set("patch-lod-75", g_ival[IT_DRAWDIST] == 1);
     flag_set("patch-lod-50", g_ival[IT_DRAWDIST] == 2);
     flag_set("patch-rt-sun", g_ival[IT_PROLOOK] == 1); /* the payload applies it on a Pro only */
@@ -1088,6 +1092,8 @@ static void menu_input(uint32_t b, uint64_t now)
     {
         if (page == MD_XML_PAGE)
             go_to(2, md_row_of(2, IT_XML));
+        else if (page == 7)
+            go_to(2, md_row_of(2, IT_GFX));
         else if (page == 6)
             go_to(0, md_row_of(0, IT_VREYES));
         else if (page == 5)
@@ -1115,6 +1121,8 @@ static void menu_input(uint32_t b, uint64_t now)
             go_to(1, 0);
         else if (id == IT_PATCHES && go)
             go_to(2, 0);
+        else if (id == IT_GFX && go)
+            go_to(7, 0);
         else if (id == IT_VRPIC && go)
             go_to(4, 0);
         else if (id == IT_VR3D && go)
@@ -1815,9 +1823,10 @@ static void menu_poll(void)
     const int pr = g_ival[IT_PRESET];
     flog("/data/ps5-worker.txt",
          "menu: switches written (preset %s | mode %d generator %d sharpness %d color %d | hud %d scenes %d guard %d "
-         "flow %d lsfghdr %d | overlay %d noblur %d skipintro %d drawdist %d prolook %d | your XML patches on %d of %d)\n",
+         "flow %d lsfghdr %d | overlay %d noblur %d skipintro %d res %d drawdist %d prolook %d | your XML patches on %d "
+         "of %d)\n",
          pr >= 0 && pr < g_mp_n ? g_mp[pr].name : "CUSTOM / STOCK", g_ival[IT_MODE], g_ival[IT_GEN], g_ival[IT_RCAS],
          g_ival[IT_COLOR], g_ival[IT_HUD], g_ival[IT_SCENE], g_ival[IT_GUARD], g_ival[IT_FLOW], g_ival[IT_LSFGHDR],
-         g_ival[IT_OVERLAY], g_ival[IT_BLUR], g_ival[IT_SKIPINTRO], g_ival[IT_DRAWDIST], g_ival[IT_PROLOOK],
-         mx_count_on(), g_mx_n);
+         g_ival[IT_OVERLAY], g_ival[IT_BLUR], g_ival[IT_SKIPINTRO], g_ival[IT_RES], g_ival[IT_DRAWDIST],
+         g_ival[IT_PROLOOK], mx_count_on(), g_mx_n);
 }
