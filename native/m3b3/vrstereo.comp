@@ -10,7 +10,8 @@
 // frame (pc.rot), lands on it or misses (black). Hmd2 then corrects only the head's motion until the display.
 // Parallel cameras: a point at depth z moves by d = k / z eye pixels between the eyes (k = the window's focal length
 // in eye pixels x the baseline; an eye pixel is half a 4K pixel), half each way, so infinity stays put.
-// Backward warp: an eye pixel e shows the frame pixel p with p = e + s * d(p) / 2 (s = -1 left, +1 right): the nearest
+// Backward warp: an eye pixel e shows the frame pixel p with p = e + s * d(p) / 2 (s = -1 left, +1 right; plus the
+// head's sideways offset, head_x()): the nearest
 // surface that lands there (below). The minimap / compass boxes, while up, stay at zero disparity.
 // Depth is reversed-Z (metres = near / d, 0 = sky) at render resolution: the generator's level 0 at time t (holes
 // filled from the background) for a generated frame, its dilated snapshot of the real frame for the real one.
@@ -59,7 +60,7 @@ layout(push_constant) uniform PC
     float rot[9]; // the head's frame to the window's, rows (x right, y up, -z ahead)
     float sharp;  // contrast-adaptive sharpening, 0 = off .. 1
     float white;  // HDR output: the nits shown as the headset's white
-    uint stab;    // bit 0: B's depth steadied over frames (mvfg.comp PASS 1) is in stabz
+    uint stab;    // bit 0: B's depth steadied over frames (mvfg.comp PASS 1) is in stabz; bits 16-31: head_x()'s
     float tg;     // this pair's content time (1 = the real frame)
     uint eye_geom; // packed: bits 0-9 eye_w/32, 10-19 eye_h/8, 20-29 guard/32 (tex_w = 2*eye_w + 3*guard)
 } pc;
@@ -300,9 +301,14 @@ vec3 hdr_to_sdr(vec3 e)
 
 // the window cell of eye e (window eye px x 4K row) in the marks
 uint land_index(int e, int col, int row) { return uint(row) * 2u * ew() + uint(e) * ew() + uint(col); }
+// the head's sideways offset from where GTA's camera is (vr.inc VR_6DOF_FLAG), in baselines (IPDs), + = right: signed,
+// 1/4096ths, in pc.stab's top half (the push constants are at the 128 bytes the driver allows). Each eye's
+// pixel e shows the frame pixel p = e + (s / 2 + head_x()) d(p): a head moved right sees near things move left
+float head_x() { return float(int(pc.stab) >> 16) * (1.0 / 4096.0); }
 
 // phase 0: the depth texel (r.x, r.y) covers 4K pixels [x0, x0 + sx) x [y0, y0 + sy): window eye px [x0 / 2, ...) and
-// rows [y0, ...); each eye sees it moved by half its disparity, away from the nose: left eye +, right eye -
+// rows [y0, ...); each eye sees it moved by -(s / 2 + head_x()) times its disparity: away from the nose, and against
+// the head's sideways offset
 void splat()
 {
     const ivec2 r = ivec2(gl_GlobalInvocationID.xy);
@@ -310,8 +316,8 @@ void splat()
         return;
     const float d = texel_disparity(r);
     imageStore(dmap, r, vec4(d));
-    if (d < 1.0)
-        return; // no depth (the sky), or it lands within its own footprint
+    if (d <= 0.0)
+        return; // no depth (the sky)
     // the pair's tag above the disparity, which is truncated (never above the texel's own, so a mark of the surface the
     // warp settles on does not count as nearer); within one tag the larger disparity wins
     const uint bits = (pc.phase & 0xffff0000u) | min(uint(d * 128.0), 0xffffu);
@@ -321,7 +327,9 @@ void splat()
     const float sy2e = float(eh()) / float(SRC_H); // source row -> eye row
     for (int e = 0; e < 2; e++)
     {
-        const float sh = e == 0 ? 0.5 * d : -0.5 * d;
+        const float sh = -((e == 0 ? -0.5 : 0.5) + head_x()) * d;
+        if (abs(sh) < 0.5)
+            continue; // it lands within its own footprint
         // only over something farther: where the frame at its landing spot is as near, the warp's own steps find it
         // (most of the frame, whose atomics were most of this pass)
         if (texel_disparity(texel_at(vec2((f0.x + f1.x) * 0.5 + e2s * sh, (f0.y + f1.y) * 0.5))) >= d - 0.5)
@@ -402,6 +410,7 @@ void main()
     const float s2e = float(ew()) / float(SRC_W);  // source x -> eye col
     const float sy2e = float(eh()) / float(SRC_H); // source row -> eye row (land)
     const float s = e == 0 ? -1.0 : 1.0;
+    const float fe = 0.5 * s + head_x(); // the frame pixel shown: p = e + fe d(p)
     // this eye pixel's ray in the head's frame: the image spans [-left, right] x [top, -bottom] in tangents, the left
     // eye's left edge its temple, the right eye's its nose. Lens matching stores pixel w at rectilinear position wu
     // (Hmd2 looks it up in the tables), and one stored pixel spans wfp rectilinear ones
@@ -446,7 +455,7 @@ void main()
     float hole_d = 0.0;               // how far behind the edge the farther surface's own (hidden) pixel is, eye px
     if (!hud_box)
     {
-        // 1. fixed-point steps: m = e + s * d(m) / 2 until two steps in a row agree (none where there is no depth:
+        // 1. fixed-point steps: m = e + fe * d(m) until two steps in a row agree (none where there is no depth:
         //    the sky stays put)
         const float pd = disparity(vec2(ex * e2s, y));
         if (pd > 0.0)
@@ -457,7 +466,7 @@ void main()
             {
                 pm = mm;
                 pdm = dm;
-                mm = ex + s * 0.5 * dm;
+                mm = ex + fe * dm;
                 dm = disparity(vec2(mm * e2s, y));
             }
             if (abs(dm - pdm) <= 0.5)
@@ -471,7 +480,7 @@ void main()
                 //    copied from the nearer surface's disparity away) showed as a "transparent clone" beside every
                 //    near object, left of it in the left eye and right of it in the right.
                 const float far_d = min(dm, pdm), cut = 0.5 * (far_d + max(dm, pdm));
-                const float pf = ex + s * 0.5 * far_d;
+                const float pf = ex + fe * far_d;
                 shown = far_d;
                 if (abs(disparity(vec2(pf * e2s, y)) - far_d) <= 0.5)
                     mm = pf;
@@ -496,7 +505,7 @@ void main()
         // 3. a nearer surface landing here from the side the picture moves away from: phase 0 marked it
         if (landed > shown)
         {
-            const float pl = ex + s * 0.5 * landed; // where its pixel is, within the pixel it marked
+            const float pl = ex + fe * landed; // where its pixel is, within the pixel it marked
             if (abs(disparity(vec2(pl * e2s, y)) - landed) <= 2.0)
             {
                 mm = pl;
