@@ -1330,9 +1330,15 @@ static float g_vr_6dof_last[3];        /* the offset applied in the last frame (
  * starts from its position before, so the offset never builds up; at = nullptr puts every one we moved back */
 static void vr_cam_move_copies(const float w[3], const float *at)
 {
-    for (vr_aim_target &t : g_vr_aim_tg)
+    /* the published frame itself (VR_AIM_FRAME), after the copies: hair still came off with those alone (console
+     * 2026-12-09) */
+    static vr_aim_target s_pub = {0u, 0u, 0, 0, {}, {}, 0, 0, 0, {}, {}};
+    const size_t n = sizeof(g_vr_aim_tg) / sizeof(g_vr_aim_tg[0]);
+    for (size_t i = 0; i <= n; i++)
     {
-        const uintptr_t p = (uintptr_t)*(volatile uint64_t *)(uintptr_t)(GAME_BASE + t.ptr_va);
+        vr_aim_target &t = i < n ? g_vr_aim_tg[i] : s_pub;
+        const uintptr_t p = i < n ? (uintptr_t)*(volatile uint64_t *)(uintptr_t)(GAME_BASE + t.ptr_va)
+                                  : (uintptr_t)VR_AIM_FRAME;
         if (p < 0x100000000ull || p >= 0x80000000000ull)
             continue;
         float *const o = (float *)(p + t.off) + 12;
