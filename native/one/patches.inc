@@ -260,6 +260,16 @@ int one_patch_game(int pid) {
                     GP_PATCHES[i].name);
             want[i] = 0;
         }
+        /* a base PS5 renders at 1080p unless a resolution is chosen: /data/ps5-fg-patch-res-1296 / -720, or -1440 for
+         * the game's own 1440p (the menu writes it there). Its GPU has ~60% of a Pro's for the game and, in VR, the
+         * eye images (owner 2026-12-10) */
+        if (strcmp(id, "res-1080") == 0 && !want[i] && model == GP_MODEL_BASE && !gp_on("res-1296") &&
+            !gp_on("res-720") && !gp_on("res-1440")) {
+            want[i] = 1;
+            if (!said)
+                out("game patches: base PS5: \"%s\" switched on automatically (/data/ps5-fg-patch-res-1440 keeps the "
+                    "game's 1440p)\n", GP_PATCHES[i].name);
+        }
         /* one render resolution at a time (the same site): the first in the table (the highest) wins. The PS Patch
          * System's own resolution entries write the same site after us, and theirs is what the game gets */
         if (strncmp(id, "res-", 4) == 0 && want[i]) {

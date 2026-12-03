@@ -897,7 +897,12 @@ static void menu_read_switches(void)
     g_ival[IT_OVERLAY] = (flag_on("stats") ? OVL_STATS : 0) | (flag_on("patch-fpscounter") ? OVL_GAME : 0);
     g_ival[IT_BLUR] = flag_on("patch-noblur") ? BLUR_OFF : BLUR_ON;
     g_ival[IT_SKIPINTRO] = flag_on("patch-skipintro") ? 1 : 0;
-    g_ival[IT_RES] = flag_on("patch-res-1296") ? 1 : flag_on("patch-res-1080") ? 2 : flag_on("patch-res-720") ? 3 : 0;
+    /* none: the game's 1440p - but a base PS5 gets 1080p unless /data/ps5-fg-patch-res-1440 (native/one/patches.inc) */
+    g_ival[IT_RES] = flag_on("patch-res-1296")   ? 1
+                     : flag_on("patch-res-1080") ? 2
+                     : flag_on("patch-res-720")  ? 3
+                     : g_menu_model == 1 && !flag_on("patch-res-1440") ? 2
+                                                                       : 0;
     g_ival[IT_DRAWDIST] = flag_on("patch-lod-75") ? 1 : flag_on("patch-lod-50") ? 2 : 0; /* 75% wins (patches.inc) */
     g_ival[IT_PROLOOK] = flag_on("patch-rt-sun") ? 1 : 0;
 #if G6_VR
@@ -961,6 +966,7 @@ static void menu_write_switches(void)
     flag_set("patch-res-1296", g_ival[IT_RES] == 1); /* none: the game's 1440p */
     flag_set("patch-res-1080", g_ival[IT_RES] == 2);
     flag_set("patch-res-720", g_ival[IT_RES] == 3);
+    flag_set("patch-res-1440", g_ival[IT_RES] == 0 && g_menu_model == 1); /* a base PS5's choice of 1440p */
     flag_set("patch-lod-75", g_ival[IT_DRAWDIST] == 1);
     flag_set("patch-lod-50", g_ival[IT_DRAWDIST] == 2);
     flag_set("patch-rt-sun", g_ival[IT_PROLOOK] == 1); /* the payload applies it on a Pro only */
