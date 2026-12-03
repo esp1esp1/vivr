@@ -192,6 +192,7 @@ static bool g_vr_fp_patch = false; /* the "First person" patch (fp-toggle) is in
 #define VR_FRAME_H 2160u
 #define VR_EYE_BASE 4 /* VR buffers 0..3: our TV buffers; 4..10: the eye pairs */
 #define VR_EYES 7 /* eye-pair slots, one per frame in turn: 7 keep a queued frame's slot (vr_enqueue_block) */
+#define VR_HMD2_RESERVE (UINT64_C(160) << 20) /* left free by the eye buffer: Hmd2's 32 + 1 + 96 MiB at output start */
 #define VR_NBUF (VR_EYE_BASE + VR_EYES)
 #define VR_EYE_SCALE_FLAG "/data/ps5-fg-vr-eye-scale" /* eye image resolution, 1.0 .. 1.5 (bigger = sharper); read once at stereo init */
 #define VR_EYE_SCALE_DEFAULT 1.4f /* console 2026-12-10: 1.40 (573 MiB) fits with and without Pro mode, the club at 90 flips */
@@ -898,8 +899,9 @@ static void vr_compute_eye_geom(float s)
 
 /* log the free direct memory: the sum of all free extents and the largest, 2 MiB aligned. sceKernelAvailableDirectMemorySize
  * returns the largest free region in [start, total); walk by advancing the search start past each found block (bounded to
- * 64 extents). This finds the disjoint free blocks from the largest rightward, so the sum is a lower bound. */
-static void vr_log_free_dmem(const char *when)
+ * 64 extents). This finds the disjoint free blocks from the largest rightward, so the sum is a lower bound. Returns the
+ * largest */
+static uint64_t vr_log_free_dmem(const char *when)
 {
     const int64_t total = sceKernelGetDirectMemorySize();
     uint64_t sum = 0, largest = 0, start = 0;
@@ -921,6 +923,7 @@ static void vr_log_free_dmem(const char *when)
     }
     flog(VR_LOG, "stereo: direct memory %lld MiB in all; %d free extents from the largest, sum %llu MiB, largest %llu MiB (%s)\n",
          (long long)(total >> 20), n, (unsigned long long)(sum >> 20), (unsigned long long)(largest >> 20), when);
+    return largest;
 }
 
 /* the eye-pair pass, its buffer and its descriptor sets (after mvfg_init: it reads the generator's images) */
@@ -1012,10 +1015,25 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
             laci.usage = VMA_MEMORY_USAGE_GPU_ONLY;
             land_ok = vmaCreateBuffer(allocator, &lbci, &laci, &g_vr_land, &land_alloc, nullptr) == VK_SUCCESS;
         }
+        /* Hmd2's 32 + 1 + 96 MiB come after this, at output start: on a base PS5 at 1.20 the eye buffer left 88 MiB,
+         * the 96 MiB failed (0x80020023), reprojection never started and the headset stayed in Cinematic Mode
+         * (2026-12-10, a friend's console). Too little left: the scale steps down as for a failed allocation */
         if (eye_ok && land_ok)
-            break;
-        flog(VR_LOG, "stereo: eye/land allocation FAILED at scale %.2f (eye %s, land %s)\n", (double)g_vr_eye_scale,
-             eye_ok ? "ok" : "no", land_ok ? "ok" : "no");
+        {
+            const uint64_t left = vr_log_free_dmem("after eye buffer");
+            if (left >= VR_HMD2_RESERVE || g_vr_eye_scale <= 1.0f)
+            {
+                if (left < VR_HMD2_RESERVE)
+                    flog(VR_LOG, "stereo: only %llu MiB left for the headset's %llu at scale 1.00 - its output may not "
+                         "start\n", (unsigned long long)(left >> 20), (unsigned long long)(VR_HMD2_RESERVE >> 20));
+                break;
+            }
+            flog(VR_LOG, "stereo: scale %.2f leaves %llu MiB, the headset needs %llu - a smaller scale\n",
+                 (double)g_vr_eye_scale, (unsigned long long)(left >> 20), (unsigned long long)(VR_HMD2_RESERVE >> 20));
+        }
+        else
+            flog(VR_LOG, "stereo: eye/land allocation FAILED at scale %.2f (eye %s, land %s)\n",
+                 (double)g_vr_eye_scale, eye_ok ? "ok" : "no", land_ok ? "ok" : "no");
         if (eye)
         {
             vmaDestroyBuffer(allocator, eye, eye_alloc);
