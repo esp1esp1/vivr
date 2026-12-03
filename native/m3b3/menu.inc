@@ -719,6 +719,7 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRDEAD, VR_HEAD_DEAD_FLAG, VR_HEAD_DEAD_DEFAULT, 4, {0.0f, 0.5f, 1.0f, 2.0f}},
     {IT_VRFOVEATE, VR_FOVEATE_FLAG, 0.0f, 5, {0.0f, 5.0f, 10.0f, 15.0f, 20.0f}},
     {IT_VRWIDE, VR_MIN_FOV_FLAG, VR_MIN_FOV_DEFAULT, 4, {0.0f, 60.0f, 70.0f, 80.0f}},
+    {IT_VRTURN, VR_TURN_FLAG, 1.0f, 3, {0.0f, 1.0f, 2.0f}},
 };
 /* the on / off rows: the switch there = value 1 */
 static const struct

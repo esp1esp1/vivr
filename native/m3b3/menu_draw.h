@@ -85,6 +85,7 @@ enum
     IT_VRGAPS,
     IT_VRSIZE,
     IT_VRWIDE, /* the least field of view outside first person: VR_MIN_FOV_FLAG (vr.inc vr_cam_hook) */
+    IT_VRTURN, /* the camera's turns: VR_TURN_FLAG (vr.inc vr_block_head) */
     IT_VRHEAD,
     IT_VRDEAD,
     IT_VRRAW,
@@ -228,6 +229,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "The screen against the game's field of view: 100% is\ntrue size. Applies at once."},
     {"▣", "Wide 3rd person", 4, {"OFF", "60°", "70°", "80°", "OTHER"},
      "Third person and cut scenes drawn at least this wide\n(degrees tall), to fill the headset. At once."},
+    {"↺", "Stick turns", 3, {"FRAMEGEN", "ROTATE", "ROTATE ALL", "OTHER"},
+     "Turning the camera with the stick: FRAMEGEN interpolates\nit; ROTATE (first person) turns the picture exactly."},
     {"↻", "Head turns camera", 2, {"OFF", "ON"},
      "Turning your head turns the game's camera.\nApplies at once."},
     {"◷", "Head dead zone", 4, {"OFF", "0.5°", "1°", "2°", "OTHER"},
@@ -374,7 +377,7 @@ static void md_build_pages(const md_state &s)
     pic[npic++] = IT_VRSCALE;
     pic[npic++] = IT_VRLENS;
     pic[npic++] = IT_VRHUD;
-    static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRSIZE, IT_VRWIDE, IT_VRHEAD, IT_VRDEAD, IT_VRRAW};
+    static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRSIZE, IT_VRWIDE, IT_VRTURN, IT_VRHEAD, IT_VRDEAD, IT_VRRAW};
     static const int EYES[] = {IT_VRFOVEATE, IT_VRGAZE, IT_VRAIM, IT_VRAIM3, IT_VRZOOM, IT_VRMOVE, IT_VRTILT, IT_VRFP};
     md_page_set(4, pic, npic, s);
     md_page_set(5, VR3D, (int)(sizeof(VR3D) / sizeof(VR3D[0])), s);

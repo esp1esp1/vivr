@@ -478,7 +478,15 @@ void main()
                          dot(vec3(pc.rot[6], pc.rot[7], pc.rot[8]), ray));
     const vec4 ov = (pc.flags & 64u) != 0u ? overlay_at(ray, e) : vec4(0.0); // 64: the banner or the menu panel shows
     const float th = pc.tw * 0.5625;
-    const vec2 t = vec2(wr.x, -wr.y) / max(-wr.z, 1e-6); // the window's tangents, y down
+    vec2 t = vec2(wr.x, -wr.y) / max(-wr.z, 1e-6); // the window's tangents, y down
+    // a generated frame turned back by the camera's turn (pc.phase bit 4, vr.inc vr_record_pair: the stick's turn taken
+    // out of the motion): its edges where the unturned window's are, the head's own view (they stayed put; turned with
+    // the frame, a strip at the trailing edge flickered black, owner 2026-12-11), and a ray past the turned window
+    // but inside those takes the window's nearest pixel
+    const bool turned = (pc.phase & 16u) != 0u;
+    const vec2 t0 = turned ? vec2(ray.x, -ray.y) / max(-ray.z, 1e-6) : t;
+    if (turned && wr.z <= -1e-4 && abs(t0.x) < pc.tw && abs(t0.y) < th)
+        t = clamp(t, -0.999 * vec2(pc.tw, th), 0.999 * vec2(pc.tw, th));
     if (wr.z > -1e-4 || abs(t.x) >= pc.tw || abs(t.y) >= th)
     {
         put(o, blk, ov.a > 0.0 ? eye_px(vec4(ov.rgb, 1.0)) : black_px()); // beside, behind
@@ -487,8 +495,8 @@ void main()
     // the window's edges fade to black over the last (flags bits 24-31) tenths of a degree: an edge is where GTA's
     // camera looked some frames ago, and a hard one swimming against the head's motion catches the eye
     const float fade = radians(float(pc.flags >> 24u) * 0.1);
-    const float edge = fade > 0.0 ? smoothstep(0.0, fade, atan(pc.tw) - atan(abs(t.x))) *
-                                        smoothstep(0.0, fade, atan(th) - atan(abs(t.y)))
+    const float edge = fade > 0.0 ? smoothstep(0.0, fade, atan(pc.tw) - atan(abs(t0.x))) *
+                                        smoothstep(0.0, fade, atan(th) - atan(abs(t0.y)))
                                   : 1.0;
     // where this eye pixel looks into the window with no disparity: eye px (half 4K px) and 4K rows
     const vec2 f = (t / vec2(pc.tw, th) + 1.0) * 0.5 * vec2(float(SRC_W), float(SRC_H));
