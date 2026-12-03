@@ -153,6 +153,28 @@ static bool g_vr_ph_have_prev = false;
  * correction fighting itself) */
 static uint64_t g_vr_ph_frames = 0, g_vr_ph_fixes = 0, g_vr_ph_level = 0, g_vr_ph_flips = 0;
 static double g_vr_ph_sum = 0.0; /* radians taken back */
+static float g_vr_yw_sent = 0.0f; /* the yaw the look input sends this frame (stick; mode 6 also the head), radians */
+/* COMFORT: first person -> third person while the game turns the camera itself (a hijack, a fight, a locked
+ * animation: owner 2026-12-10 "switch to showing those animations in third person"). The game has no flag for it (the
+ * view-mode controller's +0xd0..+0xd6 stayed 0 through a hijack, a vehicle exit and a fight, console 2026-12-10), and
+ * the camera's raw turn rate is no use (running with the head in mode 6: 200-400 degrees/s, as fast as the hijack's).
+ * So vr_cf_measure takes each game frame's turn of the game camera less what the look input sent (stick, head) - the
+ * turn nobody asked for - and 3 frames above the threshold in first person on foot switch the view to third the way
+ * the "First person" patch does (controller +0x98 = mode 0, +0x9c = 2), once first person on foot has held for 3 s.
+ * 2.5 s of calm ends it (back with R3 + D-pad right); leaving that
+ * controller (a vehicle) or switching by hand hands it back. Mode 6 and aim off only (AIM: not
+ * measured). The flag's text: the threshold in degrees/s (empty: VR_COMFORT_DEFAULT). Live */
+#define VR_COMFORT_FLAG "/data/ps5-fg-vr-comfort-3p"
+#define VR_COMFORT_DEFAULT 150.0f
+static volatile float g_vr_comfort_thr = 0.0f; /* radians/s; 0 = off */
+static float g_vr_cf_yaw = 0.0f, g_vr_cf_pitch = 0.0f; /* game thread */
+static uint32_t g_vr_cf_time = 0;
+static bool g_vr_cf_have = false;
+static volatile float g_vr_cf_peak = 0.0f; /* the largest unexplained turn since the last log line, radians/s */
+static uint32_t g_vr_cf_hot = 0; /* game frames above the threshold since the last log line */
+static uint32_t g_vr_cf_n = 0;   /* game frames measured since the last log line */
+static uint32_t g_vr_cf_to3 = 0, g_vr_cf_back = 0;
+static bool g_vr_fp_patch = false; /* the "First person" patch (fp-toggle) is in the game: VR_GAME_PATCHES_FILE */
 #define VR_QUEUE_FULL ((int32_t)0x8a72001a)
 #define VR_NO_DEVICE ((int32_t)0x8a720007) /* sceHmd2Open: the device fds are -1 (Hmd2 loaded before the headset) */
 #define VO_BUSY ((int32_t)0x80290009)
@@ -407,6 +429,7 @@ static VkDescriptorSet g_vr_st_real[3] = {};   /* [frame count % 3] */
  * overrides it, and is the only way on other setups. The GPU must never read unmapped memory: the layer's range is
  * queried every poll, and the HUD is drawn only while all of it is mapped. (2026-12-10: the display alpha as the
  * mark instead, upstream's rule for base consoles, passed the whole strips on this Pro.) */
+extern "C" int64_t sceKernelGetDirectMemorySize(void); /* libkernel: tells a Pro from a base PS5 */
 extern "C" int sceKernelQueryMemoryProtection(void *addr, void **start, void **end, uint32_t *prot) __attribute__((weak));
 #define VR_UIDESC_FILE "/data/ps5-fg-uidesc.txt"
 #define VR_GAME_PATCHES_FILE "/data/ps5-fg-game-patches.txt" /* native/one/patches.inc gp_write_state */
@@ -1055,19 +1078,24 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         const bool from_file = vr_ui_read_file(w);
         if (from_file)
             memcpy(g_vr_ui_words, w, sizeof(w));
-        /* the default only where it was found: the launcher's pssr-off in the game (a PS5 Pro) */
+        /* the default only where it was found: the launcher's pssr-off in the game on a PS5 Pro. The launcher puts
+         * pssr-off in on a base PS5 too (it changes nothing there), and there the layer is other memory (PR #138:
+         * 0xfbdd080000) - so the console too, by the game's direct memory (12438 MiB base, 13654 MiB Pro; the line
+         * native/one/patches.inc and menu.inc draw) */
         char gp[1024] = {};
         if (FILE *const pf = fopen(VR_GAME_PATCHES_FILE, "r"))
         {
             gp[fread(gp, 1, sizeof(gp) - 1, pf)] = 0;
             fclose(pf);
         }
-        g_vr_ui_known = from_file || strstr(gp, "\npssr-off\n") != nullptr;
+        const int64_t dms = sceKernelGetDirectMemorySize();
+        g_vr_ui_known = from_file || (strstr(gp, "\npssr-off\n") != nullptr && dms >= (INT64_C(13056) << 20));
+        g_vr_fp_patch = strstr(gp, "\nfp-toggle\n") != nullptr;
         g_vr_ui_view = mv_dummy_view(device, allocator, VK_FORMAT_R8G8B8A8_UNORM);
         if (g_vr_ui_view)
             ps5vk_ps5_set_raw_view(g_vr_ui_view, g_vr_ui_words);
         flog(VR_LOG, "hud: the UI layer's view (%#llx, %s) -> %s\n", (unsigned long long)vr_ui_base(),
-             from_file ? "from " VR_UIDESC_FILE : g_vr_ui_known ? "built in: pssr-off is in" : "built in, not this setup's",
+             from_file ? "from " VR_UIDESC_FILE : g_vr_ui_known ? "built in: a Pro, pssr-off is in" : "built in, not this setup's",
              g_vr_ui_view ? "ok" : "FAILED: no HUD in view");
     }
     VkDescriptorPool pool = VK_NULL_HANDLE;
@@ -1390,6 +1418,16 @@ extern "C" __attribute__((used)) void vr_aim_hook(void)
  * the same delta. Roll stays out (the game camera has none); the pairs are tagged with the head's yaw and pitch only,
  * so Hmd2 corrects the roll and the latency */
 #define VR_CAM_TIME_MS (GAME_BASE + 0xe799610ull)
+#define VR_SEAT_FREE_MS 2000u /* vr_look_hook: after sitting down in a vehicle, the game's auto-centre runs this long */
+/* seated in a vehicle: the local player's vehicle (Kuroosh's vice-mod-menu-ps5 offsets.hpp LocalPlayerVeh), set
+ * while seated - a car and a helicopter alike - and 0 again on getting out (console 2026-12-10, a guided run, read
+ * live). Not the camera frame's near plane (+0x54): 0.15 in some cars' first person, but 0.05 in that run's car and
+ * helicopter as on foot - so the comfort switch fired in a helicopter */
+#define VR_VA_PLAYER_VEHICLE 0xdcebce0ull
+static inline bool vr_seated(void)
+{
+    return *(volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_PLAYER_VEHICLE) != 0;
+}
 static uint64_t g_vr_look_calls = 0, g_vr_look_frames = 0;
 /* the head's yaw from the straight-ahead facing (radians, + = left) while look mode runs, else 0: the game's input
  * thread turns the left stick back by it (menu.inc, VR_MOVE_HEAD_FLAG absent), so running goes where the body faces */
@@ -1405,12 +1443,35 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
         g_vr_look_yaw = 0.0f;
         return;
     }
+    const uint32_t now = *(volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
+    /* seated in a vehicle (vr_seated): for VR_SEAT_FREE_MS the game's own auto-centre runs and the head sends nothing,
+     * so the vehicle's camera turns to face forward; then the head's facing becomes straight ahead. Else the turn the
+     * head had given the camera on foot stayed - seated looking aside, where the door was (console 2026-12-10, with
+     * the auto-centre held off below) */
+    static bool s_seated = false;
+    static uint32_t s_free_until = 0;
+    const bool seated = vr_seated();
+    if (seated != s_seated)
+    {
+        s_seated = seated;
+        s_free_until = seated ? (now + VR_SEAT_FREE_MS) | 1u : 0u;
+    }
+    if (s_free_until)
+    {
+        if ((int32_t)(now - s_free_until) < 0)
+        {
+            s_seeded = false;
+            g_vr_look_yaw = 0.0f;
+            return;
+        }
+        s_free_until = 0;
+        g_vr_head_recenter = true;
+    }
     /* the look input stays "active" every frame, in every aim mode: with the head still the game's auto-centre (its
      * timers run while the stick's magnitude is 0) pulled the pitch back to level while running (console 2026-12-09,
      * mode 6; 2026-12-10 with aim off: "i start sprinting forward while tilting my head upwards, the game
      * automatically recenters my view back down") */
     helper[0x3c0 / 4] = 1.0f;
-    const uint32_t now = *(volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
     if (!g_vr_look_on)
     { /* aim off or AIM: the head turns the matrices, not this input; the input carries the stick and, aim off, the
        * pitch hold's correction (vr_cam_hook measures it), once a game frame */
@@ -1426,6 +1487,7 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
             g_vr_ph_corr = 0.0f;
         }
         g_vr_ph_sent = helper[1];
+        g_vr_yw_sent = helper[0];
         g_vr_ph_sent_time = now;
         return;
     }
@@ -1444,6 +1506,7 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
         g_vr_ph_corr = 0.0f;
     }
     g_vr_ph_sent = helper[1]; /* the pitch the look input sends this frame (stick, correction; the head's below) */
+    g_vr_yw_sent = helper[0];
     g_vr_ph_sent_time = now;
     vr_pose head;
     const bool got = g_vr_head_direct ? vr_head_pose(sceKernelGetProcessTime() + VR_RENDER_AHEAD_US, &head)
@@ -1475,6 +1538,7 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
         helper[0] += s_d[0];
         helper[1] += s_d[1];
         g_vr_ph_sent = helper[1];
+        g_vr_yw_sent = helper[0];
     }
     s_last[0] = yaw;
     g_vr_look_yaw = yaw;
@@ -1666,6 +1730,86 @@ static void vr_cam_move(uint8_t *frame, vr_pose *head)
     g_vr_6dof_moved = true;
 }
 
+static uint64_t vr_fp_ctrl(void);
+/* COMFORT (VR_COMFORT_FLAG): f = the game's own camera frame (rows right, forward, up of x y z w) */
+static void vr_cf_measure(const float *f)
+{
+    const uint32_t now = *(volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
+    if (now == g_vr_cf_time)
+        return;
+    const float yaw = atan2f(-f[4], f[5]), pitch = asinf(f[6] > 1.0f ? 1.0f : (f[6] < -1.0f ? -1.0f : f[6]));
+    const uint32_t dt_ms = now - g_vr_cf_time;
+    float rate = 0.0f;
+    bool got = false;
+    if (g_vr_cf_have && g_vr_ph_sent_time == now && dt_ms > 0u && dt_ms < 100u)
+    {
+        float dy = yaw - g_vr_cf_yaw;
+        dy = dy > 3.14159265f ? dy - 6.2831853f : (dy < -3.14159265f ? dy + 6.2831853f : dy);
+        /* the look input's yaw as the heading's, + = left [its sign unverified: whichever explains more] */
+        const float ey = fminf(fabsf(dy - g_vr_yw_sent), fabsf(dy + g_vr_yw_sent));
+        const float ep = (pitch - g_vr_cf_pitch) - g_vr_ph_sent;
+        const float e = sqrtf(ey * ey + ep * ep);
+        if (e < 0.7854f) /* 45 degrees in a frame: a camera cut, not motion */
+        {
+            rate = e / ((float)dt_ms * 0.001f);
+            got = true;
+            g_vr_cf_n++;
+            if (rate > g_vr_cf_peak)
+                g_vr_cf_peak = rate;
+        }
+    }
+    g_vr_cf_yaw = yaw;
+    g_vr_cf_pitch = pitch;
+    g_vr_cf_time = now;
+    g_vr_cf_have = true;
+    const float thr = g_vr_comfort_thr;
+    static uint32_t s_hot = 0, s_calm_ms = 0, s_fp_ms = 0;
+    static bool s_auto = false;
+    static uint64_t s_ctrl = 0;
+    if (thr <= 0.0f || !got)
+        return;
+    if (rate > thr)
+        g_vr_cf_hot++;
+    if (!g_vr_fp_patch || g_vr_paused)
+        return;
+    const uint64_t ctrl = vr_fp_ctrl();
+    if (!ctrl)
+        return;
+    volatile int32_t *const mode = (volatile int32_t *)(uintptr_t)(ctrl + 0x98u);
+    const bool on_foot = !vr_seated();
+    if (!s_auto)
+    { /* armed after 3 s of first person on foot: the switch back's own camera swing (and any view change, a vehicle
+       * left) measured 200-1000 degrees/s and switched again at once - 21 times in a session (console 2026-12-10) */
+        s_fp_ms = *mode == 2 && on_foot ? s_fp_ms + dt_ms : 0u;
+        s_hot = s_fp_ms >= 3000u && rate > thr ? s_hot + 1u : 0u;
+        if (s_hot >= 3u)
+        { /* the "First person" patch's own switch to third: mode 0, coming from 2 */
+            *(volatile uint64_t *)(uintptr_t)(ctrl + 0x98u) = 0x200000000ull;
+            s_auto = true;
+            s_ctrl = ctrl;
+            s_calm_ms = 0;
+            s_hot = 0;
+            g_vr_cf_to3++;
+        }
+        return;
+    }
+    if (ctrl != s_ctrl || *mode != 0 || !on_foot)
+    { /* a vehicle (a new controller), or the view switched by hand: theirs now */
+        s_auto = false;
+        return;
+    }
+    /* back after 2.5 s of calm: 1.5 s let a car entry's still moments switch back to first person and again to third
+     * before the seat (console 2026-12-10). Not by the camera frame's +0x60 (towards 1 in a vehicle): it is 1.5 in
+     * third person on foot, and that check never let it switch back (console 2026-12-10) */
+    s_calm_ms = rate < 0.5f * thr ? s_calm_ms + dt_ms : 0u;
+    if (s_calm_ms >= 2500u)
+    {
+        g_vr_fp_press_until = tsc() + NS_TO_TSC(150000000ull);
+        s_auto = false;
+        g_vr_cf_back++;
+    }
+}
+
 /* VR_PITCH_HOLD_FLAG: the first camera call of a game frame measures the pull the look hook takes back. fz = the
  * forward row's z of the game's own frame (mode 6: its pitch includes the head's, which the input sent) */
 static void vr_ph_measure(float fz)
@@ -1714,12 +1858,16 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
         const float fz = ((const float *)frame)[6]; /* the forward row's z */
         pitch = g_vr_look_on ? asinf(fz > 1.0f ? 1.0f : (fz < -1.0f ? -1.0f : fz)) + a.pitch : a.pitch;
         if (g_vr_look_on)
+        {
+            vr_cf_measure((const float *)frame);
             vr_ph_measure(fz);
+        }
     }
     else
     { /* aim off: the game's pitch moves with the stick alone, and the pull is held as in mode 6 (console 2026-12-10:
        * "view is still recentering when i have aim off" - sprinting levelled the game's camera under the head's
        * pitch) */
+        vr_cf_measure((const float *)frame);
         vr_ph_measure(((const float *)frame)[6]);
         pitch = vr_cam_turn((float *)frame, &head);
     }
@@ -3069,6 +3217,18 @@ static void vr_timing_log(void)
         s_fl = fl;
         s_sum = sum;
     }
+    if (g_vr_comfort_thr > 0.0f)
+    { /* VR_COMFORT_FLAG, since the last line (read across threads: a frame's skew at most) */
+        const float peak = g_vr_cf_peak;
+        const uint32_t n = g_vr_cf_n, hot = g_vr_cf_hot;
+        g_vr_cf_peak = 0.0f;
+        g_vr_cf_n = 0;
+        g_vr_cf_hot = 0;
+        flog(VR_LOG, "comfort (third person over %.0f degrees/s): %u frames measured, %u over, the largest unexplained "
+             "turn %.0f degrees/s | switched to third %u times, back %u%s\n", (double)(g_vr_comfort_thr * 57.29578f), n,
+             hot, (double)(peak * 57.29578f), (unsigned)g_vr_cf_to3, (unsigned)g_vr_cf_back,
+             g_vr_fp_patch ? "" : " (the \"First person\" patch is not in: measured only)");
+    }
     flog(VR_LOG, "tilt stereo: the eyes' baseline at the last block rolled %.1f degrees\n", (double)(g_vr_roll_last * 57.29578f));
     if (g_vr_6dof > 0.0f) /* VR_6DOF_FLAG: the head's offset in the last camera call (read across threads: a sample) */
     {
@@ -3823,9 +3983,9 @@ static void vr_fp_tick(uint64_t now)
         flog(VR_LOG, "first person: %s\n", tries ? "on (our R3 + D-pad right)" : "already on");
         return;
     }
-    /* on foot: the published camera frame's +0x54 (the near plane, it seems): 0.05 on foot in either view, 0.15 in a
-     * car (console 2026-12-10, read live). Not +0x60 (the pad hook's): 0.2 on foot in first person but 1.5 in third */
-    const bool on_foot = *(volatile float *)(uintptr_t)(GAME_BASE + 0xd826970ull + 0x54u) < 0.1f;
+    /* on foot: not seated in a vehicle (vr_seated). Not +0x60 of the camera frame (the pad hook's): 0.2 on foot in
+     * first person but 1.5 in third */
+    const bool on_foot = !vr_seated();
     if (mode != 0 || !on_foot)
     {
         since = 0;
@@ -4020,6 +4180,9 @@ static bool vr_poll_flag(void)
     g_vr_pitch_hold = sw_on(VR_PITCH_HOLD_OFF_FLAG) ? 0.0f
                       : sw_on(VR_PITCH_HOLD_FLAG) ? vr_read_number(VR_PITCH_HOLD_FLAG, 1.0f, 0.1f, 1.0f)
                                                    : 1.0f;
+    g_vr_comfort_thr = sw_on(VR_COMFORT_FLAG)
+                           ? vr_read_number(VR_COMFORT_FLAG, VR_COMFORT_DEFAULT, 30.0f, 2000.0f) * 0.017453293f
+                           : 0.0f;
     g_vr_6dof = sw_on(VR_6DOF_FLAG) ? vr_read_number(VR_6DOF_FLAG, 1.0f, 0.1f, 3.0f) : 0.0f;
     *(volatile uint32_t *)(uintptr_t)(GAME_BASE + VR_VA_FOV_ZOOM) = g_vr_aim_zoom ? 1u : 0u; /* the FOV patch reads it */
     { /* the aim mode of the view now: third person's own (VR_HEAD_AIM_3P_FLAG) when set, else VR_HEAD_AIM_FLAG */
