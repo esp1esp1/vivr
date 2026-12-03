@@ -718,6 +718,7 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRCAP, VR_CAP_FLAG, VR_CAP_DEFAULT, 4, {64.0f, 96.0f, 128.0f, 160.0f}},
     {IT_VRDEAD, VR_HEAD_DEAD_FLAG, VR_HEAD_DEAD_DEFAULT, 4, {0.0f, 0.5f, 1.0f, 2.0f}},
     {IT_VRFOVEATE, VR_FOVEATE_FLAG, 0.0f, 5, {0.0f, 5.0f, 10.0f, 15.0f, 20.0f}},
+    {IT_VRWIDE, VR_MIN_FOV_FLAG, VR_MIN_FOV_DEFAULT, 4, {0.0f, 60.0f, 70.0f, 80.0f}},
 };
 /* the on / off rows: the switch there = value 1 */
 static const struct
@@ -1148,44 +1149,113 @@ static void spawn_step(uint64_t now)
          *(volatile uint32_t *)(uintptr_t)(GAME_BASE + SPAWN_VA_LAST_CHEAT));
 }
 
-/* ---- FLY LIKE SUPERMAN (page 8, memory only; owner 2026-12-10 "a cheat that enables us to fly like superman"). The
- * game has no such cheat (its cheat table: 8 vehicles, heal, wanted up / down, weather, 3 others), so each pad read
- * holds the player where it was and moves it along the camera's forward row by the triggers: R2 where you look, L2
- * back, FLY_SPEED at full pull (looking up climbs). The position is written where it was found to live (console
- * 2026-12-10, read only: these three tracked the camera within 0.3 m over 1.1 km of play): the player's matrix
- * translation (the local player at FLY_VA_PLAYER - Kuroosh's vice-mod-menu-ps5 offsets.hpp - +0x70) and its two
- * physics copies (*(+0x28) +0x190 / +0x210, *(+0x38) +0x80). Not while seated (the local player's vehicle, set while
- * seated: vr.inc vr_seated) or with the menu open. Off: gravity again ---- */
+/* ---- FLY LIKE SUPERMAN (page 8; owner 2026-12-10 "a cheat that enables us to fly like superman"). The game has no
+ * such cheat (its cheat table: 8 vehicles, heal, wanted up / down, weather, 3 others), so each pad read holds the
+ * player where it was and moves it along the camera's forward row by the triggers: R2 where you look, L2 back,
+ * FLY_SPEED at full pull (looking up climbs). The rotation stays the game's (the matrix's rows as they are): turned to
+ * the camera's heading each frame, the body fought the look - the camera turns with the body in first person and
+ * follows it in third (owner 2026-12-10: "I can't really look around to where I want to fly").
+ * Through the engine's own calls, as voidgrain's vice-suite no-clip does on 01.002.001 (facts from its Offsets.h /
+ * EnginePlayer.cpp, CC BY-NC-SA - no code taken): the entity's transform method (vtable +0x178: entity, 0x40-byte
+ * matrix, 1, 1, 0) under the physics lock, its velocity zeroed through its collider, and the fall-protection flag
+ * (0x419) while flying and FLY_PROTECT_MS after. The position is split by the engine into a 32 m map cell (int16 at
+ * +0x7c / +0x7e) and the float within it (+0x70 / +0x74, z at +0x78): the first fly wrote the floats alone, which
+ * broke past a cell's edge. Not while seated (the local player's vehicle, set while seated: vr.inc vr_seated) or
+ * with the menu open (held still then). Off: gravity again ---- */
 #define FLY_VA_PLAYER 0xdcdbcb0ull
 #define FLY_VA_VEHICLE 0xdcebce0ull /* vice-mod-menu-ps5 LocalPlayerVeh */
 #define FLY_VA_CAMERA 0xd826970ull /* the camera frame: +0x10 its forward row */
 #define FLY_VA_TIME_MS 0xe799610ull /* game time, ms (vr.inc VR_CAM_TIME_MS) */
-#define FLY_SPEED 25.0f            /* metres a second at a full trigger */
+#define FLY_VA_PHYS_LOCK 0x1050ull   /* (the lock object) */
+#define FLY_VA_PHYS_UNLOCK 0x1000ull /* (the lock object) */
+#define FLY_VA_PHYS_LOCK_OBJ 0xe6b6f10ull
+#define FLY_VA_COLLIDER 0x497140ull  /* (the entity's handle, +0x9c) -> its collider */
+#define FLY_VA_SUB_VEL 0x1e7c8a0ull  /* (the collider's body, velocity) */
+#define FLY_VA_SET_FLAG 0x1fd29e0ull /* (entity, flag, value) */
+#define FLY_FLAG_NO_FALL 0x419u
+#define FLY_SPEED 25.0f        /* metres a second at a full trigger */
+#define FLY_PROTECT_MS 6000u   /* fall protection kept after flying: a landing from the sky */
+typedef float fly_v4 __attribute__((vector_size(16)));
+typedef void (*fly_lock_fn)(void *);
+typedef uint8_t *(*fly_collider_fn)(uint32_t);
+typedef void (*fly_vel_fn)(uint8_t *, fly_v4);
+typedef void (*fly_xform_fn)(uint8_t *, uint8_t *, int, int, int);
+typedef void (*fly_flag_fn)(uint8_t *, uint32_t, int);
 static bool g_fly_have = false;
-static float g_fly_pos[3];
+static float g_fly_pos[3]; /* world metres */
 static uint32_t g_fly_t = 0;
 static uint64_t g_fly_ped = 0;
+static uint64_t g_fly_protected = 0; /* the ped the flag is set on, until g_fly_protect_until */
+static uint32_t g_fly_protect_until = 0;
+static void fly_lock(bool on)
+{
+    ((fly_lock_fn)(uintptr_t)(GAME_BASE + (on ? FLY_VA_PHYS_LOCK : FLY_VA_PHYS_UNLOCK)))(
+        (void *)(uintptr_t)(GAME_BASE + FLY_VA_PHYS_LOCK_OBJ));
+}
+static void fly_world_pos(uint64_t e, float *w)
+{
+    w[0] = (float)*(volatile int16_t *)(uintptr_t)(e + 0x7c) * 32.0f + *(volatile float *)(uintptr_t)(e + 0x70);
+    w[1] = (float)*(volatile int16_t *)(uintptr_t)(e + 0x7e) * 32.0f + *(volatile float *)(uintptr_t)(e + 0x74);
+    w[2] = *(volatile float *)(uintptr_t)(e + 0x78);
+}
+/* the matrix at +0x40 (rows right, forward, up, then the cell's position): the game's rows, moved to g_fly_pos;
+ * velocity nothing. Under the physics lock: the engine's own path for both */
+static void fly_place(uint64_t ped)
+{
+    alignas(16) uint8_t m[0x40];
+    memcpy(m, (const void *)(uintptr_t)(ped + 0x40), sizeof(m));
+    float *const r = (float *)m;
+    const float cx = floorf(g_fly_pos[0] * (1.0f / 32.0f)), cy = floorf(g_fly_pos[1] * (1.0f / 32.0f));
+    r[12] = g_fly_pos[0] - cx * 32.0f, r[13] = g_fly_pos[1] - cy * 32.0f, r[14] = g_fly_pos[2];
+    *(int16_t *)(m + 0x3c) = (int16_t)cx, *(int16_t *)(m + 0x3e) = (int16_t)cy;
+    fly_lock(true);
+    uint8_t *const e = (uint8_t *)(uintptr_t)ped;
+    (*(fly_xform_fn *)(*(uintptr_t *)(uintptr_t)ped + 0x178))(e, m, 1, 1, 0);
+    uint8_t *const c = ((fly_collider_fn)(uintptr_t)(GAME_BASE + FLY_VA_COLLIDER))(*(volatile uint32_t *)(uintptr_t)(ped + 0x9c));
+    if (c)
+    {
+        const fly_v4 still = {0.0f, 0.0f, 0.0f, 0.0f};
+        const uint64_t body = *(volatile uint64_t *)(uintptr_t)(c + 8) & ~0xfull;
+        uint8_t *const sub = body ? *(uint8_t *volatile *)(uintptr_t)(body + 0x38) : nullptr;
+        if (sub && *(volatile int32_t *)(uintptr_t)(sub + 0x10) != 0)
+            ((fly_vel_fn)(uintptr_t)(GAME_BASE + FLY_VA_SUB_VEL))(sub, still);
+        (*(fly_vel_fn *)(*(uintptr_t *)(uintptr_t)c + 0x150))(c, still);
+    }
+    fly_lock(false);
+}
+static void fly_protect(uint64_t ped, bool on)
+{
+    ((fly_flag_fn)(uintptr_t)(GAME_BASE + FLY_VA_SET_FLAG))((uint8_t *)(uintptr_t)ped, FLY_FLAG_NO_FALL, on ? 1 : 0);
+    g_fly_protected = on ? ped : 0;
+}
 /* each pad read, before the pad is masked: true while flying (the triggers are then hidden from the game) */
 static bool fly_step(const uint8_t *d)
 {
     const uint8_t *const cam = (const uint8_t *)(uintptr_t)(GAME_BASE + FLY_VA_CAMERA);
     const uint64_t ped = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + FLY_VA_PLAYER);
+    const uint32_t now = *(volatile uint32_t *)(uintptr_t)(GAME_BASE + FLY_VA_TIME_MS);
     if (g_ival[IT_FLY] != 1 || !ped || *(volatile uint64_t *)(uintptr_t)(GAME_BASE + FLY_VA_VEHICLE))
     {
-        g_fly_have = false;
+        if (g_fly_have)
+            g_fly_protect_until = now + FLY_PROTECT_MS, g_fly_have = false;
+        /* the landing protected a while, then the flag back: only on the ped it was set on, while it is the player */
+        if (g_fly_protected && (g_fly_protected != ped || (int32_t)(now - g_fly_protect_until) >= 0))
+        {
+            if (g_fly_protected == ped)
+                fly_protect(ped, false);
+            g_fly_protected = 0;
+        }
         return false;
     }
-    const uint64_t p1 = *(volatile uint64_t *)(uintptr_t)(ped + 0x28), p2 = *(volatile uint64_t *)(uintptr_t)(ped + 0x38);
-    float *const slot[4] = {(float *)(uintptr_t)(ped + 0x70), p1 ? (float *)(uintptr_t)(p1 + 0x190) : nullptr,
-                            p1 ? (float *)(uintptr_t)(p1 + 0x210) : nullptr, p2 ? (float *)(uintptr_t)(p2 + 0x80) : nullptr};
-    const uint32_t now = *(volatile uint32_t *)(uintptr_t)(GAME_BASE + FLY_VA_TIME_MS);
     if (!g_fly_have || ped != g_fly_ped)
     {
-        memcpy(g_fly_pos, slot[0], sizeof(g_fly_pos));
+        fly_world_pos(ped, g_fly_pos);
         g_fly_have = true, g_fly_ped = ped, g_fly_t = now;
         flog("/data/ps5-worker.txt", "fly: on at %.1f %.1f %.1f\n", (double)g_fly_pos[0], (double)g_fly_pos[1],
              (double)g_fly_pos[2]);
     }
+    if (g_fly_protected != ped)
+        fly_protect(ped, true);
     const uint32_t dt_ms = now - g_fly_t;
     g_fly_t = now;
     const float dt = dt_ms < 200u ? (float)dt_ms * 0.001f : 0.0f; /* a pause or a load: no jump */
@@ -1193,9 +1263,7 @@ static bool fly_step(const uint8_t *d)
     const float *const f = (const float *)(cam + 0x10);
     for (int i = 0; i < 3; i++)
         g_fly_pos[i] += f[i] * go * FLY_SPEED * dt;
-    for (float *s : slot)
-        if (s)
-            memcpy(s, g_fly_pos, sizeof(g_fly_pos));
+    fly_place(ped);
     return true;
 }
 
@@ -1404,6 +1472,15 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
     menu_input(b, now);
     spawn_step(now);
     const bool flying = fly_step(d);
+#if G6_VR
+    { /* comfort (vr.inc vr_cf_measure): a Triangle press, the game's enter-a-vehicle button, and the fly */
+        static uint32_t s_prev_b = 0;
+        if ((b & ~s_prev_b & MB_TRIANGLE) && !g_menu_open && !flying)
+            g_vr_cf_tri_tsc = now;
+        s_prev_b = b;
+        g_vr_cf_flying = flying;
+    }
+#endif
 #if G6_VR
     const bool chord = vr_answer_chord(b);
 #else

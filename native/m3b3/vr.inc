@@ -132,6 +132,11 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_VA_FOV_UNZOOMED 0xe7c5fc4u
 static_assert(VR_VA_FOV_UNZOOMED + 4u <= VR_VA_LOOK_SLOT, "the aim zoom's words overlap the look hook's slot");
 static volatile bool g_vr_aim_zoom = false; /* VR_AIM_ZOOM_FLAG */
+/* the least field of view (degrees tall) outside first person (vr_cam_hook): third person and cut scenes drawn wider,
+ * to fill more of the headset. Absent = VR_MIN_FOV_DEFAULT; 0 = the game's own. Live */
+#define VR_MIN_FOV_FLAG "/data/ps5-fg-vr-min-fov"
+#define VR_MIN_FOV_DEFAULT 70.0f
+static volatile float g_vr_min_fov = VR_MIN_FOV_DEFAULT;
 /* exists: in look mode (aim mode 6) running goes where the head looks; else where the body faces (the left stick is
  * turned back by the head's yaw, menu.inc menu_pad_hook). Live */
 #define VR_MOVE_HEAD_FLAG "/data/ps5-fg-vr-move-head"
@@ -174,6 +179,11 @@ static volatile float g_vr_cf_peak = 0.0f; /* the largest unexplained turn since
 static uint32_t g_vr_cf_hot = 0; /* game frames above the threshold since the last log line */
 static uint32_t g_vr_cf_n = 0;   /* game frames measured since the last log line */
 static uint32_t g_vr_cf_to3 = 0, g_vr_cf_back = 0;
+static volatile int g_vr_cf_car = 0, g_vr_cf_mode = -1; /* the car step (vr_cf_measure) and the view mode, for the log */
+/* set by the menu's pad hook (menu.inc): the last Triangle press on foot (tsc; the game's enter-a-vehicle button), and
+ * whether the Superman fly holds the player - its turns are no forced camera, and comfort leaves them alone */
+static volatile uint64_t g_vr_cf_tri_tsc = 0;
+static volatile bool g_vr_cf_flying = false;
 static bool g_vr_fp_patch = false; /* the "First person" patch (fp-toggle) is in the game: VR_GAME_PATCHES_FILE */
 #define VR_QUEUE_FULL ((int32_t)0x8a72001a)
 #define VR_NO_DEVICE ((int32_t)0x8a720007) /* sceHmd2Open: the device fds are -1 (Hmd2 loaded before the headset) */
@@ -1779,21 +1789,131 @@ static void vr_cf_measure(const float *f)
     static uint32_t s_hot = 0, s_calm_ms = 0, s_fp_ms = 0;
     static bool s_auto = false;
     static uint64_t s_ctrl = 0;
-    if (thr <= 0.0f || !got)
+    /* a car (owner 2026-12-10): Triangle to get in - third person through the walk, the unlock or break-in, the
+     * Square to steal, the NPCs, until seated; first person in the seat; Triangle to get out - third person through
+     * the exit and 2 s on foot, then first again. In the seat, each switch is the "First person" patch's own toggle
+     * (R3 + D-pad right, as the start in first person), one press a switch: a press flips, so none is repeated */
+    enum { CAR_NONE, CAR_ENTER, CAR_SEATED, CAR_LEAVING, CAR_OUT };
+    static int s_car = CAR_NONE;
+    static uint32_t s_car_ms = 0;
+    static bool s_car_pressed = false;
+    if (thr <= 0.0f)
         return;
-    if (rate > thr)
-        g_vr_cf_hot++;
+    if (g_vr_cf_flying)
+    { /* flying: the camera turns with the flight, measured as forced - it switched again and again (console
+       * 2026-12-10). Nothing armed until 3 s of first person after */
+        s_hot = 0, s_fp_ms = 0;
+        g_vr_cf_tri_tsc = 0;
+        return;
+    }
+    const uint64_t tri = g_vr_cf_tri_tsc;
+    const bool button = tri && tsc() - tri < NS_TO_TSC(300000000ull);
+    if (tri && !button)
+        g_vr_cf_tri_tsc = 0;
     if (!g_vr_fp_patch || g_vr_paused)
         return;
     const uint64_t ctrl = vr_fp_ctrl();
     if (!ctrl)
         return;
     volatile int32_t *const mode = (volatile int32_t *)(uintptr_t)(ctrl + 0x98u);
-    const bool on_foot = !vr_seated();
+    const bool seated = vr_seated();
+    const uint32_t step = dt_ms < 100u ? dt_ms : 0u; /* a pause or a load: no time counted across it */
+    const auto press = [&]() { /* the patch's toggle, as the start in first person */
+        g_vr_fp_press_until = tsc() + NS_TO_TSC(150000000ull);
+    };
+    if (button)
+        g_vr_cf_tri_tsc = 0;
+    if (seated && s_car != CAR_SEATED && s_car != CAR_LEAVING)
+    { /* in the seat (from an entry, or any other way in): first person after a moment */
+        s_car = CAR_SEATED, s_car_ms = 0, s_car_pressed = false;
+        s_auto = false;
+    }
+    g_vr_cf_car = s_car;
+    g_vr_cf_mode = *mode;
+    switch (s_car)
+    {
+    case CAR_NONE:
+        if (button && *mode == 2)
+        { /* the "First person" patch's own switch to third: mode 0, coming from 2 */
+            *(volatile uint64_t *)(uintptr_t)(ctrl + 0x98u) = 0x200000000ull;
+            s_car = CAR_ENTER, s_car_ms = 0;
+            s_auto = false;
+            g_vr_cf_to3++;
+            return;
+        }
+        break;
+    case CAR_ENTER: /* not seated yet: an unlock, a break-in, a steal take their time */
+        s_car_ms += step;
+        if (*mode == 2)
+            s_car = CAR_NONE; /* first person again by hand */
+        else if (s_car_ms >= 20000u)
+        { /* no seat in 20 s: Triangle was for something else, or the entry gave up */
+            press();
+            s_car = CAR_NONE, s_fp_ms = 0;
+            g_vr_cf_back++;
+        }
+        return;
+    case CAR_SEATED:
+        if (!seated)
+        { /* out without the button (thrown out, a cut scene): third on foot a moment, as an exit */
+            if (*mode == 2)
+                *(volatile uint64_t *)(uintptr_t)(ctrl + 0x98u) = 0x200000000ull;
+            s_car = CAR_OUT, s_car_ms = 0;
+            return;
+        }
+        s_car_ms += step;
+        if (!s_car_pressed && s_car_ms >= 500u)
+        {
+            s_car_pressed = true;
+            if (*mode != 2)
+            {
+                press();
+                g_vr_cf_back++;
+            }
+        }
+        else if (s_car_pressed && button && s_car_ms >= 1500u)
+        { /* Triangle in the seat: getting out - third person for the exit */
+            if (*mode == 2)
+                press();
+            s_car = CAR_LEAVING, s_car_ms = 0;
+            g_vr_cf_to3++;
+        }
+        return;
+    case CAR_LEAVING:
+        if (!seated)
+        {
+            s_car = CAR_OUT, s_car_ms = 0;
+            return;
+        }
+        s_car_ms += step;
+        if (s_car_ms >= 5000u)
+            s_car = CAR_SEATED, s_car_ms = 0, s_car_pressed = false; /* still seated: Triangle did something else */
+        return;
+    case CAR_OUT: /* on foot: 2 s of third person, then first */
+        s_car_ms += step;
+        if (s_car_ms >= 2000u)
+        {
+            if (*mode != 2)
+            {
+                press();
+                g_vr_cf_back++;
+            }
+            s_car = CAR_NONE, s_fp_ms = 0;
+        }
+        return;
+    }
+    /* forced camera on foot (a stumble, a fight): measured frames only. In third person the look hook sends no head
+     * input (head-aim-3p 0), so the way back counts an unmeasured frame as calm (console 2026-12-10) */
+    if (!got && !s_auto)
+        return;
+    if (!got)
+        rate = 0.0f;
+    else if (rate > thr)
+        g_vr_cf_hot++;
     if (!s_auto)
     { /* armed after 3 s of first person on foot: the switch back's own camera swing (and any view change, a vehicle
        * left) measured 200-1000 degrees/s and switched again at once - 21 times in a session (console 2026-12-10) */
-        s_fp_ms = *mode == 2 && on_foot ? s_fp_ms + dt_ms : 0u;
+        s_fp_ms = *mode == 2 ? s_fp_ms + step : 0u;
         s_hot = s_fp_ms >= 3000u && rate > thr ? s_hot + 1u : 0u;
         if (s_hot >= 3u)
         { /* the "First person" patch's own switch to third: mode 0, coming from 2 */
@@ -1802,22 +1922,23 @@ static void vr_cf_measure(const float *f)
             s_ctrl = ctrl;
             s_calm_ms = 0;
             s_hot = 0;
+            s_fp_ms = 0; /* armed again only after 3 s more of first person: left full, a view the game put back
+                          * at once switched again the next frame - twice in a second (console 2026-12-10) */
             g_vr_cf_to3++;
         }
         return;
     }
-    if (ctrl != s_ctrl || *mode != 0 || !on_foot)
-    { /* a vehicle (a new controller), or the view switched by hand: theirs now */
+    if (ctrl != s_ctrl || *mode != 0)
+    { /* the view switched by hand, or a new controller: theirs now */
         s_auto = false;
         return;
     }
     /* back after 2.5 s of calm: 1.5 s let a car entry's still moments switch back to first person and again to third
-     * before the seat (console 2026-12-10). Not by the camera frame's +0x60 (towards 1 in a vehicle): it is 1.5 in
-     * third person on foot, and that check never let it switch back (console 2026-12-10) */
-    s_calm_ms = rate < 0.5f * thr ? s_calm_ms + dt_ms : 0u;
+     * before the seat (console 2026-12-10) */
+    s_calm_ms = rate < 0.5f * thr ? s_calm_ms + step : 0u;
     if (s_calm_ms >= 2500u)
     {
-        g_vr_fp_press_until = tsc() + NS_TO_TSC(150000000ull);
+        press();
         s_auto = false;
         g_vr_cf_back++;
     }
@@ -1859,6 +1980,9 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
     if (!g_vr_head_on || !vr_active())
         return;
     g_vr_cam_calls++;
+    /* comfort in every aim mode: its car steps run in AIM too (GUN drops to AIM in a vehicle); it measures only
+     * frames the look hook sent input for (vr_cf_measure) */
+    vr_cf_measure((const float *)frame);
     vr_pose head;
     float pitch;
     const uint32_t an = __atomic_load_n(&g_vr_aim_seq, __ATOMIC_ACQUIRE);
@@ -1871,20 +1995,35 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
         const float fz = ((const float *)frame)[6]; /* the forward row's z */
         pitch = g_vr_look_on ? asinf(fz > 1.0f ? 1.0f : (fz < -1.0f ? -1.0f : fz)) + a.pitch : a.pitch;
         if (g_vr_look_on)
-        {
-            vr_cf_measure((const float *)frame);
             vr_ph_measure(fz);
-        }
     }
     else
     { /* aim off: the game's pitch moves with the stick alone, and the pull is held as in mode 6 (console 2026-12-10:
        * "view is still recentering when i have aim off" - sprinting levelled the game's camera under the head's
        * pitch) */
-        vr_cf_measure((const float *)frame);
         vr_ph_measure(((const float *)frame)[6]);
         pitch = vr_cam_turn((float *)frame, &head);
     }
     vr_cam_move(frame, &head);
+    /* a field of view at least VR_MIN_FOV_FLAG's (degrees tall) outside first person: third person (about 49) and cut
+     * scenes (28-45) drew a narrow window in the headset, black round it (owner 2026-12-10). The frame's +0x50 is the
+     * field of view every camera draws with: the camera function stores the game's (0xdc269c0, clamped 1..130) there
+     * and builds the projection from it after this point (tan of +0x50 * pi / 360). First person is the "First
+     * person FOV (VR 70)" patch's, with the aim zoom: left alone */
+    if (g_vr_min_fov > 1.0f)
+    {
+        float fv;
+        memcpy(&fv, frame + 0x50, sizeof(fv));
+        if (fv > 1.0f && fv < g_vr_min_fov)
+        {
+            const uint64_t vc = vr_fp_ctrl();
+            if (!vc || *(volatile int32_t *)(uintptr_t)(vc + 0x98u) != 2)
+            {
+                fv = g_vr_min_fov;
+                memcpy(frame + 0x50, &fv, sizeof(fv));
+            }
+        }
+    }
     /* the tag (rbp - 0xe2c: the near plane) and the pose it stands for */
     const uint32_t cseq = __atomic_add_fetch(&g_vr_cam_seq, 1u, __ATOMIC_RELAXED);
     const uint32_t tag = cseq & (VR_CAM_TAGS - 1u);
@@ -3237,9 +3376,12 @@ static void vr_timing_log(void)
         g_vr_cf_peak = 0.0f;
         g_vr_cf_n = 0;
         g_vr_cf_hot = 0;
+        static const char *const car[] = {"none", "getting in", "seated", "getting out", "out"};
+        const int cs = g_vr_cf_car;
         flog(VR_LOG, "comfort (third person over %.0f degrees/s): %u frames measured, %u over, the largest unexplained "
-             "turn %.0f degrees/s | switched to third %u times, back %u%s\n", (double)(g_vr_comfort_thr * 57.29578f), n,
-             hot, (double)(peak * 57.29578f), (unsigned)g_vr_cf_to3, (unsigned)g_vr_cf_back,
+             "turn %.0f degrees/s | switched to third %u times, back %u | car: %s, view mode %d%s\n",
+             (double)(g_vr_comfort_thr * 57.29578f), n, hot, (double)(peak * 57.29578f), (unsigned)g_vr_cf_to3,
+             (unsigned)g_vr_cf_back, cs >= 0 && cs <= 4 ? car[cs] : "?", (int)g_vr_cf_mode,
              g_vr_fp_patch ? "" : " (the \"First person\" patch is not in: measured only)");
     }
     flog(VR_LOG, "tilt stereo: the eyes' baseline at the last block rolled %.1f degrees\n", (double)(g_vr_roll_last * 57.29578f));
@@ -4197,6 +4339,18 @@ static bool vr_poll_flag(void)
                            ? vr_read_number(VR_COMFORT_FLAG, VR_COMFORT_DEFAULT, 30.0f, 2000.0f) * 0.017453293f
                            : 0.0f;
     g_vr_6dof = sw_on(VR_6DOF_FLAG) ? vr_read_number(VR_6DOF_FLAG, 1.0f, 0.1f, 3.0f) : 0.0f;
+    {
+        const float mf = sw_on(VR_MIN_FOV_FLAG) ? vr_read_number(VR_MIN_FOV_FLAG, VR_MIN_FOV_DEFAULT, 0.0f, 100.0f)
+                                                : VR_MIN_FOV_DEFAULT;
+        if (mf != g_vr_min_fov)
+        {
+            if (mf > 1.0f)
+                flog(VR_LOG, "field of view: third person and cut scenes at least %.0f degrees tall\n", (double)mf);
+            else
+                flog(VR_LOG, "field of view: third person and cut scenes the game's own\n");
+        }
+        g_vr_min_fov = mf;
+    }
     *(volatile uint32_t *)(uintptr_t)(GAME_BASE + VR_VA_FOV_ZOOM) = g_vr_aim_zoom ? 1u : 0u; /* the FOV patch reads it */
     { /* the aim mode of the view now: third person's own (VR_HEAD_AIM_3P_FLAG) when set, else VR_HEAD_AIM_FLAG */
         const uint64_t vc = vr_fp_ctrl();
@@ -4222,6 +4376,17 @@ static bool vr_poll_flag(void)
             s_said = want ? mode : 0;
             flog(VR_LOG, "head tracking: %s view - aim mode %d%s\n", third ? "third-person" : "first-person", s_said,
                  n3 >= 0 ? " (its own, VR_HEAD_AIM_3P_FLAG)" : "");
+        }
+        /* GUN (mode 6: the head drives the game's own look input) not in a vehicle: slow there (owner 2026-12-10 "bad
+         * performance especially when I get in a vehicle"). AIM instead while seated, GUN again on foot */
+        const bool seat_drop = want && mode == VR_AIM_LOOK && vr_seated();
+        if (seat_drop)
+            mode = 2;
+        static bool s_seat_drop = false;
+        if (seat_drop != s_seat_drop)
+        {
+            s_seat_drop = seat_drop;
+            flog(VR_LOG, "head tracking: %s\n", seat_drop ? "in a vehicle - GUN aim off, AIM until on foot" : "GUN aim again");
         }
         g_vr_aim_mode = mode;
         g_vr_aim_want = want;

@@ -629,10 +629,48 @@ static uint64_t period_for(uint32_t gens, uint64_t vb)
     const uint64_t k = game_vblanks(vb);
     return vb * (k > gens + 1 ? k : (uint64_t)gens + 1);
 }
+/* the headset on a TV under 100 Hz: the TV's count (1 at 60 Hz) gave the headset's 90 Hz 60 frames a second, but it
+ * needs 2 generated per real at 30 fps (owner 2026-12-10: a friend's 60 Hz TV). While the headset output runs there,
+ * 2 generated, and the game's frame two vblanks (33 ms) - (gens + 1) vblanks would hold it to 20 fps. 120 Hz: as ever */
+static bool vr_low_tv(void)
+{
+#if G6_VR
+    return g_fg_vr_wants && g_vr_mode_on && g_vblank_ticks && (double)g_tsc_hz / (double)g_vblank_ticks < 100.0;
+#else
+    return false;
+#endif
+}
+static uint64_t limiter_period(uint32_t gens, uint64_t vb)
+{
+    return vr_low_tv() ? period_for(1u, vb) : period_for(gens, vb);
+}
+/* a TV's refresh, within 1.5 %: one reading counted the headset port's vblanks too while its output was starting
+ * (console 2026-12-10: 4.608 ms = 217 Hz, about 120 + 90; the limiter's period came out 13.8 ms, the present thread
+ * gave a 30 fps game 20 ms to take each block, and the headset got 18 eye pairs in 3 minutes) */
+static bool refresh_plausible(double hz)
+{
+    static const double TV[] = {50.0, 59.94, 60.0, 100.0, 119.88, 120.0};
+    for (double r : TV)
+        if (hz > r * 0.985 && hz < r * 1.015)
+            return true;
+    return false;
+}
 static void measure_refresh(int32_t handle)
 {
     int32_t rc = 0;
-    const uint64_t vb = fit_vblank(handle, 240, &rc);
+    uint64_t vb = fit_vblank(handle, 240, &rc);
+    for (int t = 0; t < 2 && rc == 0 && vb && !refresh_plausible((double)g_tsc_hz / (double)vb); t++)
+    {
+        flog("/data/ps5-worker.txt", "refresh: %.2f Hz is no TV's rate (another display's vblanks counted?) - measured "
+             "again\n", (double)g_tsc_hz / (double)vb);
+        vb = fit_vblank(handle, 240, &rc);
+    }
+    if (rc == 0 && vb && !refresh_plausible((double)g_tsc_hz / (double)vb))
+    {
+        const double got = (double)g_tsc_hz / (double)vb, use = got >= 90.0 ? 120.0 : 60.0;
+        vb = (uint64_t)((double)g_tsc_hz / use);
+        flog("/data/ps5-worker.txt", "refresh: still %.2f Hz - taken as %.0f Hz\n", got, use);
+    }
     g_refresh_rc = rc;
     const double hz = vb ? (double)g_tsc_hz / (double)vb : 0.0;
     game_fps_read();
@@ -722,10 +760,15 @@ static void poll_live_switches(void)
         want = 0;
     else if (!vr && sw_on("/data/ps5-fg-gens1"))
         want = 1;
-    if (want != g_gens)
+    const bool low_tv = vr_low_tv();
+    if (low_tv)
+        want = 2;
+    static bool s_low_tv = false;
+    if (want != g_gens || low_tv != s_low_tv)
     {
         const uint32_t was = g_gens;
-        g_period_ticks = period_for(want, g_vblank_ticks); /* never faster than the game's frame (game_fps_read) */
+        s_low_tv = low_tv;
+        g_period_ticks = limiter_period(want, g_vblank_ticks); /* never faster than the game's frame (game_fps_read) */
         g_gens = want;
         g_gens_changes++;
         if (was == 0 && g_backend)
@@ -1910,7 +1953,7 @@ static void refresh_track(void)
         return;
     const uint64_t nv = (cur * 3 + vb) / 4; /* a quarter of the way: steady against one noisy reading */
     g_vblank_ticks = nv;
-    g_period_ticks = period_for(g_gens, nv);
+    g_period_ticks = limiter_period(g_gens, nv);
     if (logged < 12)
     {
         logged++;
