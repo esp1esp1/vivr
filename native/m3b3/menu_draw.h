@@ -79,6 +79,7 @@ enum
     IT_VREDGE,
     IT_VRSCALE,
     IT_VRLENS,
+    IT_VRHUD, /* the HUD pulled into view (vrstereo.comp hud_at): VR_HUD_OFF_FLAG */
     IT_VRIPD, /* VR 3D & head */
     IT_VRCAP,
     IT_VRGAPS,
@@ -210,6 +211,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "Sharper picture for more GPU time and memory (steps\ndown when it does not fit). At the next game start."},
     {"◉", "Lens matching", 3, {"OFF", "1.0", "1.3", "OTHER"},
      "How far the picture is pre-warped for the lens. The\nstrength: at once; OFF / back on: next VR start."},
+    {"▣", "HUD in view", 4, {"OFF", "NEAR", "MID", "EDGE", "OTHER"},
+     "The minimap, bars, money and phone drawn again where\nyou can see them; NEAR is the closest. At once."},
     {"▦", "3D strength", 5, {"FLAT", "45 MM", "55 MM", "63 MM", "72 MM", "OTHER"},
      "The eyes' distance the depth is made for; FLAT is the\nTV picture in both eyes. Applies at once."},
     {"◷", "Nearest depth", 4, {"64", "96", "128", "160", "OTHER"},
@@ -353,6 +356,7 @@ static void md_build_pages(const md_state &s)
     pic[npic++] = IT_VREDGE;
     pic[npic++] = IT_VRSCALE;
     pic[npic++] = IT_VRLENS;
+    pic[npic++] = IT_VRHUD;
     static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRSIZE, IT_VRHEAD, IT_VRDEAD, IT_VRRAW};
     static const int EYES[] = {IT_VRFOVEATE, IT_VRGAZE, IT_VRAIM, IT_VRAIM3, IT_VRZOOM, IT_VRMOVE, IT_VRTILT, IT_VRFP};
     md_page_set(4, pic, npic, s);

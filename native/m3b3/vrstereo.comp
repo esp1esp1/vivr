@@ -180,6 +180,39 @@ const uint HUD_MAP = 1u, HUD_COMPASS = 2u;
 bool on_minimap(vec2 q) { return distance(q, clamp(q, vec2(94.0, 1797.0), vec2(638.0, 2075.0))) <= 32.5; }
 bool on_compass(vec2 q) { return q.x >= 1320.0 && q.x < 2520.0 && q.y >= 30.0 && q.y < 170.0; }
 
+// THE HUD PULLED IN (pc.stab bit 1: vr.inc, while the UI layer is mapped and /data/ps5-fg-vr-hud-off is not there).
+// The game draws its HUD at the frame's sides: the minimap, health / energy / focus bars and the vehicle popup left;
+// money, stars, notifications and the phone right. The window shows the frame at its true size, and with a wide field
+// of view (First person FOV (VR 70): tw 2.0) those sides lie past what the lenses show (owner 2026-12-10: no minimap,
+// no bars in the headset). So the UI of the frame's left and right strips is drawn again inside the view, at zero
+// disparity: each strip scaled (<= 1) to fit the frame's height into 70 % of the headset's vertical view, its outer
+// edge at 85 % of the nose-side tangent (both eyes see it). The UI comes from the game's own UI layer (binding 9,
+// premultiplied RGBA8, upstream PR #138), drawn over the picture as the game blends it. The originals stay where they
+// were, past the view or at its rim.
+layout(set = 0, binding = 9) uniform sampler2D ui;
+const float HUD_STRIP_L = 720.0, HUD_STRIP_R = 880.0; // 4K px from each side: the minimap and bars to x ~700, the phone from 2980
+// the pulled-in HUD at window position f (4K px, no disparity): premultiplied colour and opacity, 0 where none. How far
+// in (pc.stab bits 8-15, hundredths; vr.inc VR_HUD_PULL_FLAG): the strips' outer edges at that share of the nose-side
+// tangent, the frame's height in 0.82 x that share of the vertical view - nearer the middle is smaller too (owner
+// 2026-12-10: "bring them all in closer"; 0.85 was the first placement)
+vec4 hud_at(vec2 f, float th)
+{
+    const uint pull_c = (pc.stab >> 8u) & 0xffu;
+    const float pull = pull_c != 0u ? float(pull_c) * 0.01 : 0.85;
+    const float v = pull * min(pc.in_l, pc.in_r);
+    if (pc.tw <= v)
+        return vec4(0.0); // the sides are in view
+    const float sc = min(1.0, 0.82 * pull * min(pc.top, pc.bottom) / th);
+    const vec2 t = (f / vec2(0.5 * float(SRC_W), 0.5 * float(SRC_H)) - 1.0) * vec2(pc.tw, th); // window tangents, y down
+    const float ty = t.y / sc;
+    const float tx = t.x < 0.0 ? -pc.tw + (t.x + v) / sc : pc.tw - (v - t.x) / sc;
+    const float strip = (t.x < 0.0 ? HUD_STRIP_L : HUD_STRIP_R) / (0.5 * float(SRC_W)) * pc.tw;
+    if (abs(ty) >= th || abs(tx) >= pc.tw || abs(tx) < pc.tw - strip)
+        return vec4(0.0);
+    const vec2 g = (vec2(tx, ty) / vec2(pc.tw, th) + 1.0) * vec2(0.5 * float(SRC_W), 0.5 * float(SRC_H));
+    return textureLod(ui, g / vec2(float(SRC_W), float(SRC_H)), 0.0);
+}
+
 // the reversed-Z depth at render texel r (0: none). Steadied (pc.stab): the real frame's is B's steadied depth there;
 // a generated frame's is that of B's texel the scatter moved here ((1 - t) x its motion, which dep.xy holds), so all
 // three frames of a block keep the same steadied edges
@@ -525,6 +558,9 @@ void main()
         put(o, blk, ov.a > 0.0 ? eye_px(vec4(ov.rgb, 1.0)) : black_px()); // the frame's edge
         return;
     }
+    // the frame px one stored eye pixel spans here: the window's middle's, times the lens matching's stretch
+    const vec2 spp = wfp * vec2(float(SRC_W) / (2.0 * pc.tw) / (float(ew()) / (left_t + right_t)),
+                                float(SRC_H) / (2.0 * th) / (float(eh()) / (pc.top + pc.bottom)));
     vec4 c;
     if (hole != 0.0 && (pc.flags & 8u) != 0u)
     {
@@ -561,9 +597,6 @@ void main()
     }
     else
     {
-        // the frame px one stored eye pixel spans here: the window's middle's, times the lens matching's stretch
-        const vec2 spp = wfp * vec2(float(SRC_W) / (2.0 * pc.tw) / (float(ew()) / (left_t + right_t)),
-                                    float(SRC_H) / (2.0 * th) / (float(eh()) / (pc.top + pc.bottom)));
         const float fw = fovea(ray);
         c = frame_fine(q, spp, fw);
         if (pc.sharp > 0.0 && fw > 0.0)
@@ -590,6 +623,18 @@ void main()
     if ((pc.flags & 128u) != 0u)
         c.rgb *= mix(vec3(1.0, 0.45, 0.45), vec3(1.0), fovea(ray)); // the periphery red, the blend between
     c.rgb *= edge;
+    if ((pc.stab & 2u) != 0u)
+    {
+        // the pulled-in HUD over the picture and under the menu panel / banner: a pixel at a time, also in a foveated
+        // block (its text would be the block's one pixel four times otherwise)
+        for (uint j = 0u; j < (blk ? 4u : 1u); j++)
+        {
+            const vec4 h = hud_at(f + vec2(float(j & 1u), float(j >> 1u)) * spp, th);
+            const vec3 cj = c.rgb * (1.0 - h.a) + h.rgb;
+            put(o + uvec2(j & 1u, j >> 1u), false, eye_px(vec4(cj * (1.0 - ov.a) + ov.rgb, c.a)));
+        }
+        return;
+    }
     c.rgb = c.rgb * (1.0 - ov.a) + ov.rgb;
     put(o, blk, eye_px(c));
 }

@@ -14,6 +14,9 @@ generator runs in place of upstream's FSR3 and LSFG generators (the eye images n
   of real ones, which gives 90 frames a second for the headset.
 - **Stereo 3D.** Each frame is turned into a left and a right eye image from the game's depth (a depth-based
   reprojection of the one rendered view). The minimap and compass are held flat at screen depth.
+- **HUD in view.** The game's HUD sits at the picture's edges, past what the lenses show with the wide first-person
+  view. The minimap, bars, money, notifications and phone are drawn again nearer the middle, flat, from the game's own
+  UI layer (menu: VR picture > HUD in view, NEAR / MID / EDGE / OFF).
 - **Output.** The eye images go to the headset through the system's own PS VR2 library (`libSceHmd2`), the way a VR
   title drives it. The headset's reprojection keeps head turns smooth between frames.
 - **Head tracking (optional).** Your head can turn the game's camera.
@@ -61,6 +64,10 @@ when frame generation loads.
 | `ps5-fg-vr-head` | `1` = your head turns the game's camera | off | yes |
 | `ps5-fg-vr-head-aim` | present (with head tracking on) = aiming follows your head. `2` (or empty): the camera system's own frame turns, so aiming, shots and the crosshair follow; `6`: your head turns the game's own look input, so the first-person gun turns too and the stick still works. Works with the First person FOV patches. Experimental | off | yes |
 | `ps5-fg-vr-head-aim-3p` | the aim mode in third person (menu: VR eyes & aim > Aim in 3rd person). Absent = as `ps5-fg-vr-head-aim`; `0` = off (your head turns only the picture: plain head tracking); `2` = AIM; `6` = GUN. Follows the view as you switch (R3 + D-pad Right) | absent | yes |
+| `ps5-fg-vr-hud-off` | present = the HUD is not drawn again in view (menu: HUD in view OFF) | absent | yes |
+| `ps5-fg-vr-hud-pull` | how far in the HUD is drawn: the outer edges at this share of the view to the nose side, `0.3` .. `0.95` (menu NEAR `0.55`, MID `0.7`, EDGE `0.85`) | 0.55 | yes |
+| `ps5-fg-uidesc.txt` | the game's UI layer's image descriptor, 8 hex words. Built in for a PS5 Pro with the launcher's PSSR off; anywhere else find it with `ps5-fg-dcbdump` (below) | built in | at HUD in view ON |
+| `ps5-fg-dcbdump` | create it in game: a one-shot dump of one frame's GPU commands to `/data/ps5-dcb.bin` / `.txt` (one hitch). `python3 native/tools/dcb_probe_decode.py ps5-dcb.bin ps5-dcb.txt` names the pass that draws into the display buffer from a 3840x2160 fmt 56 layer: that layer is the UI's | absent | yes |
 | `ps5-fg-vr-menu-scale` | the window's size while a pause menu or map shows, 0.3 .. 1 (`1` = no change) | 0.6 | yes |
 | `ps5-fg-vr-gaze` | present = eye tracking on: a green ring where you look and a `gaze:` line a second in the VR log | off | yes |
 | `ps5-fg-vr-gaze-dx`, `ps5-fg-vr-gaze-dy` | degrees added to where the eye tracker says you look (right +, up +), -15 .. 15 | 0 | yes |
@@ -120,7 +127,8 @@ when frame generation loads.
   headset's 90 Hz; `40 FPS` sets the game's frame target to 40, and turning it off made the game feel faster - it
   most likely ran at three-quarters speed with it on.
 - **Stick turns.** Turning with the right stick smears more than turning your head.
-- **HUD.** Only the minimap and compass are held flat. The rest of the HUD takes the depth of the scene behind it.
+- **HUD.** Only the minimap and compass are held flat where the game draws them; the rest of the HUD there takes the
+  depth of the scene behind it. The copies drawn in view (HUD in view) are flat.
 - **Pause menu.** While GTA is paused the picture goes flat (no depth) and smaller (`ps5-fg-vr-menu-scale`), so the
   menu reads. The pause is seen only while GTA renders no new 3D frame; tabs that keep the world or map rendering stay
   in depth at full size.

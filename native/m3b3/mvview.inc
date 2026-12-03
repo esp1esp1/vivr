@@ -152,7 +152,11 @@ static uint64_t mv_apply_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, ui
         __atomic_thread_fence(__ATOMIC_RELEASE);
         pub->seq = (ps | 1u) + 1u;
     }
-    return ((mv_fn6_t)g_mv_orig)(a, b, c, d, e, f);
+    /* dcbprobe (armed only): where the render thread's command buffer stands before / after the upscaler records */
+    dcbp_apply_before();
+    const uint64_t r = ((mv_fn6_t)g_mv_orig)(a, b, c, d, e, f);
+    dcbp_apply_after();
+    return r;
 }
 
 /* the latest descriptors, consistent (false: none yet, or one of them missing) */

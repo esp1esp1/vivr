@@ -727,6 +727,8 @@ static const struct
 } MVR_ON[] = {{IT_VRFILTER, VR_BILINEAR_FLAG}, {IT_VRGAPS, VR_FILL_BLUR_FLAG}, {IT_VRHEAD, VR_HEAD_FLAG},
               {IT_VRRAW, VR_HEAD_RAW_FLAG},     {IT_VRGAZE, VR_GAZE_FLAG},      {IT_VRZOOM, VR_AIM_ZOOM_FLAG},
               {IT_VRMOVE, VR_MOVE_HEAD_FLAG}, {IT_VRTILT, VR_TILT_OFF_FLAG}, {IT_VRFP, VR_FP_START_OFF_FLAG}};
+/* HUD in view: OFF = VR_HUD_OFF_FLAG; NEAR / MID / EDGE = VR_HUD_PULL_FLAG absent (0.55) / "0.7" / "0.85" */
+static const char *const MVR_HUD[4] = {nullptr, nullptr, "0.7", "0.85"};
 /* Aim follows head: VR_HEAD_AIM_FLAG absent = OFF, "2" (or empty) = AIM, "6" = GUN (vr.inc vr_look_hook) */
 static const char *const MVR_AIM[3] = {nullptr, "2", "6"};
 /* Aim in 3rd person: VR_HEAD_AIM_3P_FLAG absent = SAME (as Aim follows head), "0" = OFF, "2" = AIM, "6" = GUN */
@@ -781,6 +783,14 @@ static void mvr_read(void)
     g_ival[IT_VRAIM] = an < 0 ? 0 : an == 0 || !strcmp(h, "2") ? 1 : !strcmp(h, "6") ? 2 : 3;
     const int a3 = sw_text(VR_HEAD_AIM_3P_FLAG, h, sizeof(h));
     g_ival[IT_VRAIM3] = a3 < 0 ? 0 : a3 == 0 || !strcmp(h, "0") ? 1 : !strcmp(h, "2") ? 2 : !strcmp(h, "6") ? 3 : 4;
+    if (sw_on(VR_HUD_OFF_FLAG))
+        g_ival[IT_VRHUD] = 0;
+    else
+    {
+        const int pn = sw_text(VR_HUD_PULL_FLAG, h, sizeof(h));
+        const float p = pn > 0 ? strtof(h, nullptr) : VR_HUD_PULL_DEFAULT;
+        g_ival[IT_VRHUD] = fabsf(p - 0.55f) < 0.01f ? 1 : fabsf(p - 0.7f) < 0.01f ? 2 : fabsf(p - 0.85f) < 0.01f ? 3 : 4;
+    }
     g_ival[IT_VR] = vn < 0 ? 0 : 1;
     for (int id = IT_VR; id < IT_COUNT; id++)
         g_mvr_last[id] = g_ival[id];
@@ -817,6 +827,13 @@ static void mvr_write(void)
     {
         g_mvr_last[IT_VRAIM3] = g_ival[IT_VRAIM3];
         mvr_put(VR_HEAD_AIM_3P_FLAG, MVR_AIM3[g_ival[IT_VRAIM3]]);
+    }
+    if (g_ival[IT_VRHUD] != g_mvr_last[IT_VRHUD] && g_ival[IT_VRHUD] >= 0 && g_ival[IT_VRHUD] < 4)
+    {
+        g_mvr_last[IT_VRHUD] = g_ival[IT_VRHUD];
+        sw_set(VR_HUD_OFF_FLAG, g_ival[IT_VRHUD] == 0);
+        if (g_ival[IT_VRHUD] != 0)
+            mvr_put(VR_HUD_PULL_FLAG, MVR_HUD[g_ival[IT_VRHUD]]);
     }
     const int vr = g_ival[IT_VR], size = g_ival[IT_VRSIZE];
     if (vr == g_mvr_last[IT_VR] && size == g_mvr_last[IT_VRSIZE])

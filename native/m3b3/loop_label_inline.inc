@@ -399,6 +399,7 @@ static void blk_stage(blk_kind kind); /* vr.inc */
 static inline void blk_stage(blk_kind) {}
 #endif
 
+#include "dcbprobe.inc" /* one-shot dump of the game's frame command buffer (/data/ps5-fg-dcbdump; upstream PR #138) */
 #if G6_MVVIEW
 #include "mvview.inc" /* the motion-vector view (item 45): the game's motion/depth read through its own descriptors */
 #endif
@@ -707,6 +708,7 @@ static void poll_live_switches(void)
 {
     struct stat st;
     menu_poll(); /* the menu's changed values -> the switches read below (they apply at once) */
+    dcbp_poll(); /* dcbprobe: arm on /data/ps5-fg-dcbdump, write the dump once captured */
     uint32_t want = g_gens_auto;
     if (sw_on("/data/ps5-fg-gens0"))
         want = 0;
@@ -1728,6 +1730,7 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
 {
     if (g_loop_ready && !g_stopped)
     {
+        dcbp_at_flip(a, b, c); /* dcbprobe (armed only): the game's frame, before our label and chain go in */
         /* our base-rate lock (the handle's flip rate is every vblank while the loop runs) */
         const uint64_t now = tsc();
         if (g_loop_start_tsc == 0)

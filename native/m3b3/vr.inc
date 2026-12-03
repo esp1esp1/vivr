@@ -118,6 +118,11 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
  * Live */
 #define VR_TILT_OFF_FLAG "/data/ps5-fg-vr-tilt-off"
 #define VR_FP_START_OFF_FLAG "/data/ps5-fg-vr-fp-start-off" /* exists: no first person at the start (vr_fp_tick) */
+#define VR_HUD_OFF_FLAG "/data/ps5-fg-vr-hud-off" /* exists: the HUD is not pulled into view (vrstereo.comp hud_at) */
+/* how far in the HUD is drawn (vrstereo.comp hud_at): the strips' outer edges at this share of the nose-side tangent,
+ * 0.3 .. 0.95; absent = 0.55 (menu NEAR; owner 2026-12-10 asked for it nearer than the first 0.85, now EDGE). Live */
+#define VR_HUD_PULL_FLAG "/data/ps5-fg-vr-hud-pull"
+#define VR_HUD_PULL_DEFAULT 0.55f
 /* exists: aiming zooms ("First person FOV (VR 70)" 2.0, built in while VR is on, otherwise holds first person at least 70 degrees
  * tall: no aim zoom), and the window keeps the unzoomed size, so the zoomed picture fills it. That patch reads
  * VR_VA_FOV_ZOOM (1 = let the zoom through) and leaves its unzoomed field of view (degrees tall; 0 = not first
@@ -345,6 +350,8 @@ static volatile bool g_vr_fill_mirror = true;          /* not VR_FILL_BLUR_FLAG:
 static volatile bool g_vr_fovea_show = false;          /* VR_FOVEATE_SHOW_FLAG: vrstereo.comp flags bit 7 */
 static volatile bool g_vr_tilt = true;                 /* not VR_TILT_OFF_FLAG: the baseline follows the head's roll */
 static volatile bool g_vr_fp_start = true;              /* not VR_FP_START_OFF_FLAG: vr_fp_tick presses into first person */
+static volatile bool g_vr_hud = true;                   /* not VR_HUD_OFF_FLAG: the HUD's sides drawn again in view */
+static volatile uint32_t g_vr_hud_pull = 55;            /* VR_HUD_PULL_FLAG in hundredths (pc.stab bits 8-15) */
 static volatile uint64_t g_vr_fp_press_until = 0;       /* tsc: until then the pad hook adds R3 + D-pad right */
 static uint64_t g_vr_frames = 0, g_vr_ok = 0, g_vr_begin_fails = 0, g_vr_queue_full = 0, g_vr_submit_fails = 0;
 static uint64_t g_vr_no_frame = 0, g_vr_device_restarts = 0, g_vr_starts = 0, g_vr_stereo_frames = 0;
@@ -386,6 +393,109 @@ static VkPipelineLayout g_vr_st_layout = VK_NULL_HANDLE;
 static VkDescriptorSetLayout g_vr_st_dsl = VK_NULL_HANDLE;
 static VkDescriptorSet g_vr_st_gen[2][2] = {}; /* [generation][output set] */
 static VkDescriptorSet g_vr_st_real[3] = {};   /* [frame count % 3] */
+/* THE HUD PULLED INTO VIEW (vrstereo.comp hud_at). The game draws its whole UI into its own 3840x2160 RGBA8 layer
+ * (premultiplied) and blends it onto the picture (upstream PR #138, idarius: found with its command-buffer probe). The
+ * eye pass reads that layer through the game's own image descriptor, installed on a dummy view of ours (mvview.inc's
+ * driver hook), at binding 9, and draws the UI of the frame's left and right strips again where the lenses show
+ * them. The descriptor: found on a PS5 Pro, 13.60, with our launcher's built-in pssr-off and TileHeap 4700 MiB, by
+ * PR #138's command-buffer probe (dcbprobe.inc, console 2026-12-10: the one draw blending a 3840x2160 layer onto the
+ * display buffer samples 0xfbdfda0000) - used only when the launcher put pssr-off in the game (it lists it in
+ * VR_GAME_PATCHES_FILE; PR #138 found 0xfbdd080000 on a base PS5 and 0xfbdbf80000 on a Pro with PSSR kept, both of
+ * them other memory here: "colored square pixels"). /data/ps5-fg-uidesc.txt (8 hex words, as PR #138 reads it)
+ * overrides it, and is the only way on other setups. The GPU must never read unmapped memory: the layer's range is
+ * queried every poll, and the HUD is drawn only while all of it is mapped. (2026-12-10: the display alpha as the
+ * mark instead, upstream's rule for base consoles, passed the whole strips on this Pro.) */
+extern "C" int sceKernelQueryMemoryProtection(void *addr, void **start, void **end, uint32_t *prot) __attribute__((weak));
+#define VR_UIDESC_FILE "/data/ps5-fg-uidesc.txt"
+#define VR_GAME_PATCHES_FILE "/data/ps5-fg-game-patches.txt" /* native/one/patches.inc gp_write_state */
+static uint32_t g_vr_ui_words[8] = {0xfbdfda00u, 0xc3800000u, 0x021bc3bfu, 0x91b00facu,
+                                    0x00000000u, 0x00700000u, 0x006b0000u, 0x00fbe1d8u};
+static VkImageView g_vr_ui_view = VK_NULL_HANDLE;
+static volatile bool g_vr_ui_mapped = false; /* the layer's whole range mapped (vr_ui_poll) */
+static volatile bool g_vr_ui_known = false;  /* the words are this setup's: the file's, or the default with pssr-off */
+static uint64_t vr_ui_base(void) { return ((uint64_t)(g_vr_ui_words[1] & 0xffu) << 32 | g_vr_ui_words[0]) << 8; }
+/* is [base, base + 3840 x 2160 x 4) mapped? Mappings that each start where the last ended, up to 16 (PR #138 e324503:
+ * on a Pro the layer spans several); a gap or a failed query is "no" */
+static bool vr_ui_range_mapped(uint64_t base)
+{
+    if (!sceKernelQueryMemoryProtection || !base)
+        return false;
+    const uint64_t end = base + 3840ull * 2160ull * 4ull;
+    uint64_t at = base;
+    for (int i = 0; i < 16 && at < end; i++)
+    {
+        void *s = nullptr, *e = nullptr;
+        uint32_t prot = 0;
+        if (sceKernelQueryMemoryProtection((void *)(uintptr_t)at, &s, &e, &prot) != 0 || (uint64_t)(uintptr_t)s > at ||
+            (uint64_t)(uintptr_t)e <= at)
+            return false;
+        at = (uint64_t)(uintptr_t)e;
+    }
+    return at >= end;
+}
+/* /data/ps5-fg-uidesc.txt's 8 hex words, if it holds a 3840x2160 RGBA8 descriptor like ours (words 2 and 3) */
+static bool vr_ui_read_file(uint32_t w[8])
+{
+    FILE *const f = fopen(VR_UIDESC_FILE, "r");
+    if (!f)
+        return false;
+    const bool ok = fscanf(f, "%x %x %x %x %x %x %x %x", &w[0], &w[1], &w[2], &w[3], &w[4], &w[5], &w[6], &w[7]) == 8 &&
+                    w[2] == g_vr_ui_words[2] && w[3] == g_vr_ui_words[3];
+    fclose(f);
+    return ok;
+}
+/* a new descriptor from the file, for the worker to install between eye passes (vr_ui_take): the VR thread never
+ * changes the view's words itself - the worker records the eye pass with them, and half-new words could point the GPU
+ * at unmapped memory. Only a descriptor whose whole range is mapped is handed over. */
+static uint32_t g_vr_ui_next[8];
+static volatile bool g_vr_ui_next_ready = false;
+static uint64_t vr_ui_base_of(const uint32_t w[8]) { return ((uint64_t)(w[1] & 0xffu) << 32 | w[0]) << 8; }
+/* the worker, before it records an eye pass: install a new descriptor, if one is waiting */
+static void vr_ui_take(void)
+{
+    if (!__atomic_load_n(&g_vr_ui_next_ready, __ATOMIC_ACQUIRE))
+        return;
+    memcpy(g_vr_ui_words, g_vr_ui_next, sizeof(g_vr_ui_words));
+    ps5vk_ps5_set_raw_view(g_vr_ui_view, g_vr_ui_words);
+    g_vr_ui_known = true;
+    __atomic_store_n(&g_vr_ui_next_ready, false, __ATOMIC_RELEASE);
+    flog(VR_LOG, "hud: the UI layer's view now %#llx (from " VR_UIDESC_FILE ")\n", (unsigned long long)vr_ui_base());
+}
+/* the poll: each time HUD in view is switched on, the file again (a new descriptor without a restart); then the
+ * mapping now, said when it changes. No HUD while a new descriptor waits for the worker. */
+static void vr_ui_poll(bool hud)
+{
+    static bool s_hud = false;
+    if (hud && !s_hud && g_vr_ui_view && !__atomic_load_n(&g_vr_ui_next_ready, __ATOMIC_ACQUIRE))
+    {
+        uint32_t w[8];
+        if (vr_ui_read_file(w) && memcmp(w, g_vr_ui_words, sizeof(w)) != 0)
+        {
+            const bool m = vr_ui_range_mapped(vr_ui_base_of(w));
+            flog(VR_LOG, "hud: " VR_UIDESC_FILE " names %#llx: %s\n", (unsigned long long)vr_ui_base_of(w),
+                 m ? "mapped, installing it" : "NOT mapped, kept the one before");
+            if (m)
+            {
+                memcpy(g_vr_ui_next, w, sizeof(w));
+                __atomic_store_n(&g_vr_ui_next_ready, true, __ATOMIC_RELEASE);
+            }
+        }
+    }
+    s_hud = hud;
+    const bool waiting = __atomic_load_n(&g_vr_ui_next_ready, __ATOMIC_ACQUIRE);
+    const bool m = g_vr_ui_view != VK_NULL_HANDLE && g_vr_ui_known && !waiting && vr_ui_range_mapped(vr_ui_base());
+    static int s_said = -1;
+    if ((int)m != s_said && !waiting)
+    {
+        s_said = m;
+        flog(VR_LOG, "hud: the UI layer at %#llx is %s\n", (unsigned long long)vr_ui_base(),
+             m                ? "mapped: the HUD is drawn in view"
+             : !g_vr_ui_view  ? "not set up: no HUD in view"
+             : !g_vr_ui_known ? "not known for this setup (no pssr-off, no " VR_UIDESC_FILE "): no HUD in view"
+                              : "NOT mapped: no HUD in view");
+    }
+    g_vr_ui_mapped = m;
+}
 static uint8_t *g_vr_eye = nullptr;            /* the buffer's mapping = its GPU address */
 static VkBuffer g_vr_land = VK_NULL_HANDLE;    /* phase 0's marks, one uint per window cell of each eye */
 static VkImageView g_vr_dmap = VK_NULL_HANDLE; /* phase 0's disparity per depth texel, read by phase 1 */
@@ -788,9 +898,9 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     }
     const VkDescriptorType CS = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, ST = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                            SB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    const VkDescriptorType types[9] = {CS, ST, SB, SB, SB, ST, ST, SB, SB};
-    VkDescriptorSetLayoutBinding b[9] = {};
-    for (uint32_t i = 0; i < 9; i++)
+    const VkDescriptorType types[10] = {CS, ST, SB, SB, SB, ST, ST, SB, SB, CS};
+    VkDescriptorSetLayoutBinding b[10] = {};
+    for (uint32_t i = 0; i < 10; i++)
     {
         b[i].binding = i;
         b[i].descriptorType = types[i];
@@ -798,7 +908,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         b[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     }
     VkDescriptorSetLayoutCreateInfo lci = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    lci.bindingCount = 9;
+    lci.bindingCount = 10;
     lci.pBindings = b;
     VkPushConstantRange range = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(vr_stereo_push)};
     VkPipelineLayoutCreateInfo pci = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -936,10 +1046,32 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         if (!g_vr_warp_tab)
             flog(VR_LOG, "stereo: no memory for the lens-matching tables: rectilinear eye images only\n");
     }
+    /* the UI layer's view (binding 9): a dummy of ours carrying the game's descriptor (g_vr_ui_words) */
+    if (ok)
+    {
+        uint32_t w[8];
+        const bool from_file = vr_ui_read_file(w);
+        if (from_file)
+            memcpy(g_vr_ui_words, w, sizeof(w));
+        /* the default only where it was found: the launcher's pssr-off in the game (a PS5 Pro) */
+        char gp[1024] = {};
+        if (FILE *const pf = fopen(VR_GAME_PATCHES_FILE, "r"))
+        {
+            gp[fread(gp, 1, sizeof(gp) - 1, pf)] = 0;
+            fclose(pf);
+        }
+        g_vr_ui_known = from_file || strstr(gp, "\npssr-off\n") != nullptr;
+        g_vr_ui_view = mv_dummy_view(device, allocator, VK_FORMAT_R8G8B8A8_UNORM);
+        if (g_vr_ui_view)
+            ps5vk_ps5_set_raw_view(g_vr_ui_view, g_vr_ui_words);
+        flog(VR_LOG, "hud: the UI layer's view (%#llx, %s) -> %s\n", (unsigned long long)vr_ui_base(),
+             from_file ? "from " VR_UIDESC_FILE : g_vr_ui_known ? "built in: pssr-off is in" : "built in, not this setup's",
+             g_vr_ui_view ? "ok" : "FAILED: no HUD in view");
+    }
     VkDescriptorPool pool = VK_NULL_HANDLE;
     if (ok)
     {
-        VkDescriptorPoolSize ps[3] = {{CS, 7}, {ST, 21}, {SB, 35}};
+        VkDescriptorPoolSize ps[3] = {{CS, 14}, {ST, 21}, {SB, 35}};
         VkDescriptorPoolCreateInfo ci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         ci.maxSets = 7;
         ci.poolSizeCount = 3;
@@ -965,6 +1097,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         w.image(ST, g_vr_dmap);
         w.buffer(eye, VR_SAY_WORDS * 4u, say_off);
         w.buffer(eye, VR_PANEL_WORDS * 4u, panel_off);
+        w.image(CS, g_vr_ui_view ? g_vr_ui_view : src, g_fg_sampler); /* without the UI view: never read (stab bit 1) */
         w.commit(device);
         return s;
     };
@@ -1992,7 +2125,8 @@ static bool vr_record_begin(uint64_t seq)
     pc.fov[5] = g_vr_fov[3];
     pc.sharp = g_vr_sharp;
     pc.white = g_vr_white;
-    pc.stab = g_fg_stab_seq == seq ? 1u : 0u;
+    vr_ui_take(); /* a new UI-layer descriptor, installed here on the recording thread (vr_ui_poll) */
+    pc.stab = (g_fg_stab_seq == seq ? 1u : 0u) | (g_vr_hud && g_vr_ui_mapped ? 2u : 0u) | (g_vr_hud_pull << 8);
     pc.eye_geom = (g_vr_eye_w / 32u) | ((g_vr_eye_h / 8u) << 10) | ((g_vr_guard / 32u) << 20);
     if (head_cam)
     { /* the window is the view drawn: no turn */
@@ -3842,6 +3976,9 @@ static bool vr_poll_flag(void)
     g_vr_fovea_show = sw_on(VR_FOVEATE_SHOW_FLAG);
     g_vr_tilt = !sw_on(VR_TILT_OFF_FLAG);
     g_vr_fp_start = !sw_on(VR_FP_START_OFF_FLAG);
+    g_vr_hud = !sw_on(VR_HUD_OFF_FLAG);
+    vr_ui_poll(g_vr_hud);
+    g_vr_hud_pull = (uint32_t)(vr_read_number(VR_HUD_PULL_FLAG, VR_HUD_PULL_DEFAULT, 0.3f, 0.95f) * 100.0f + 0.5f);
     g_vr_aim_zoom = sw_on(VR_AIM_ZOOM_FLAG);
     g_vr_move_head = sw_on(VR_MOVE_HEAD_FLAG);
     g_vr_pitch_hold = sw_on(VR_PITCH_HOLD_FLAG) ? vr_read_number(VR_PITCH_HOLD_FLAG, 1.0f, 0.1f, 1.0f) : 0.0f;

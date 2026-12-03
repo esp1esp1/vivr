@@ -309,12 +309,45 @@ static inline uint64_t tsc(void)
 
 /* the eboot's .got is RELRO (read-only) at runtime - the loader payload writes it via
  * kernel_proc_copyin, but user code must lift the page first (the rtld did the same). */
+/* sceAgcDriverSubmitDcb's GOT slot (NID UglJIZjGssM), on the same page as SetFlip's: dcbprobe.inc's hook goes in with
+ * the flip hook, in the one RELRO lift (a second lift at runtime faulted, PR #138 run 191246). It only forwards unless
+ * the probe is capturing. (Upstream PR #138, idarius / VibePorter: the probe that found the game's UI layer.) */
+#define SUBMITDCB_GOT_ADDR (GAME_BASE + 0xa3eb480)
+/* the build switches: the header is included again before loop_label.inc (identical defines); without it the
+ * #if G6_MVVIEW blocks here compile out silently and the hook never goes in */
+#include "g6_build_config.h"
+#ifndef G6_MVVIEW
+#error "g6_build_config.h does not define G6_MVVIEW"
+#endif
+static uint64_t g_orig_submitdcb = 0;       /* the game's SubmitDcb (0: the hook is not installed) */
+static uint64_t g_submitdcb_slot_value = 0; /* what the slot held at install (logged) */
+extern "C" int32_t sceAgcDriverSubmitDcb(void *description); /* this module's own import: the slot must match it */
+#if G6_MVVIEW
+static uint64_t dcbp_submit_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f);
+#endif
 static bool write_setflip_got(uint64_t value)
 {
     const uint64_t page = SETFLIP_GOT_ADDR & ~0x3fffull; /* 16 KiB PS5 page */
     if (mprotect((void *)(uintptr_t)page, 0x4000, 0x3 /* PROT_READ|PROT_WRITE */) != 0)
         return false;
     *(volatile uint64_t *)SETFLIP_GOT_ADDR = value;
+#if G6_MVVIEW
+    /* the SubmitDcb hook, only if its slot is on the page just made writable and holds what this module's own import
+     * resolved to - or nothing yet (PR #138's census: bound to exactly that later in the session; an empty slot is
+     * installed too, forwarding to our own import, the same library function; if the loader binds it afterwards it
+     * overwrites the hook, and the probe sees no submissions) */
+    if ((SUBMITDCB_GOT_ADDR & ~0x3fffull) == page)
+    {
+        const uint64_t cur = *(volatile uint64_t *)SUBMITDCB_GOT_ADDR;
+        const uint64_t mine = (uint64_t)(uintptr_t)&sceAgcDriverSubmitDcb;
+        g_submitdcb_slot_value = cur;
+        if (mine && (cur == 0 || cur == mine))
+        {
+            g_orig_submitdcb = mine;
+            *(volatile uint64_t *)SUBMITDCB_GOT_ADDR = (uint64_t)(uintptr_t)&dcbp_submit_hook;
+        }
+    }
+#endif
     mprotect((void *)(uintptr_t)page, 0x4000, 0x1 /* PROT_READ: RELRO back */);
     return true;
 }
@@ -2301,6 +2334,10 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         g_orig_setflip = orig;
         if (!write_setflip_got((uint64_t)(uintptr_t)&flip_hook))
             return 17; /* mprotect refused the RELRO lift */
+        flog("/data/ps5-worker.txt", "dcbprobe: SubmitDcb hook %s (slot %#llx held %#llx, our import %#llx)\n",
+             g_orig_submitdcb ? "installed" : "NOT installed (the slot does not match our import)",
+             (unsigned long long)SUBMITDCB_GOT_ADDR, (unsigned long long)g_submitdcb_slot_value,
+             (unsigned long long)(uintptr_t)&sceAgcDriverSubmitDcb);
         g_loop_ready = true;
     }
     write_counters("armed");
