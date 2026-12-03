@@ -1027,6 +1027,172 @@ static void menu_hz_bringup(int32_t handle)
     }
 }
 
+/* ---- SPAWN VEHICLE (page 8; owner 2026-12-10: "spawning in some cars or planes in VR"). The game's own cheat-code
+ * vehicle spawner, run on the game's pad-read thread (menu_pad_hook) as the GTA VI menus do: the model's archetype
+ * looked up, streamed in (request, then two ready checks over the following reads, at most 6 s), the last cheat
+ * vehicle's handle set to 0x1ffff so the one before is kept, the spawner called with the model's hash, the request
+ * released. Addresses (eboot offsets, + GAME_BASE) from Kuroosh's vice-mod-menu-ps5 (include/offsets.hpp, src/
+ * cheats.cpp); checked here 2026-12-10: the five functions' prologues in the 01.002.001 eboot, the cheat table live.
+ * The hashes: MurmurHash3 x64-128 of the lower-case model name, seed 0, its low 64 bits (computed for this list) ---- */
+#define SPAWN_VA_VEHICLE 0x5378380ull
+#define SPAWN_VA_REQUEST 0x1908520ull
+#define SPAWN_VA_READY_A 0x693730ull
+#define SPAWN_VA_READY_B 0x685df0ull
+#define SPAWN_VA_RELEASE 0x6b9da0ull
+#define SPAWN_VA_CTX 0xcc64b30ull
+#define SPAWN_VA_ARCHETYPES 0xe561800ull
+#define SPAWN_VA_LAST_CHEAT 0xa753e4cull
+/* MD_IT[IT_SPAWNAIR / IT_SPAWNCAR].vals, in their order */
+static const uint64_t SPAWN_AIR[15] = {
+    0x7261f9eaa39b720eull /* maverick */,  0x964e35f77d2e6f77ull /* buzzard */,     0x82db2b6c2c21a79aull /* swift */,
+    0xd1ac77f0e14dbc67ull /* volatus */,   0x1b71d2901009eb57ull /* supervolito */, 0x58fc7079f9a30abaull /* polmav */,
+    0xa71a14de62abc578ull /* seasparrow */, 0x27169b29eb40b641ull /* cargobob */,  0x8be72b3190f3264eull /* valkyrie */,
+    0xa44599a225b944eeull /* duster */,    0xf9c61f0e90752bedull /* mallard */,     0x67a1cbfe0addfd54ull /* mammatus */,
+    0xe083106878133705ull /* nimbus */,    0xa12d0adfb58e0bc1ull /* shamal */,      0x6c0088be0b1440a1ull /* lazer */};
+static const uint64_t SPAWN_CAR[15] = {
+    0x541613f9417c82baull /* infernus2 */, 0xa7f6af9f0637077cull /* cheetah2 */, 0x9132b1fa6b156c7cull /* emerus */,
+    0xfc18ef4cce88602dull /* italirsx */,  0x4892be1f9e76de37ull /* banshee */,  0xeaaf21f38026627dull /* coquette */,
+    0xd3a19cece719c563ull /* elegy */,     0x17e47fd641c94862ull /* sultan */,   0x01a1ae9ab2380f78ull /* dominator */,
+    0x7d409a35dad5745bull /* phoenix */,   0x42dc813eb4c33611ull /* kamacho */,  0xbfb1b6cf400d352aull /* mesa */,
+    0x10d323d555ac74dbull /* sanchez */,   0xc63881012176a9d4ull /* enduro */,   0x074c429dde950bc5ull /* sfb1000 */};
+typedef void (*spawn_request_fn)(uint16_t *, uint32_t *, void *, int, int, int, int, uint8_t *);
+typedef bool (*spawn_req_fn)(uint16_t *);
+typedef void (*spawn_vehicle_fn)(uint64_t);
+struct spawn_state
+{
+    bool active;
+    uint16_t req; /* the stream request's handle (its low 14 bits: a slot) */
+    uint32_t model;
+    uint8_t aux[16];
+    uint64_t hash, t0;
+    const char *name;
+};
+static spawn_state g_spawn = {};
+/* the archetype map (a bucket each hash % count, 0x58 bytes: +4 the count and +8 the keys, +0x18 the values; +0x48 /
+ * +0x50 more pairs of 16 bytes; +0x24 / +0x28 excluded values, low 22 bits): the model's value, or false */
+static bool spawn_model(uint64_t hash, uint32_t *out)
+{
+    const uint8_t *const map = (const uint8_t *)(uintptr_t)(GAME_BASE + SPAWN_VA_ARCHETYPES);
+    const uint32_t buckets = *(const volatile uint32_t *)(map + 4);
+    if (!buckets)
+        return false;
+    const uint8_t *const b = map + 8 + (hash % buckets) * 0x58u;
+    const uint32_t n = *(const uint32_t *)(b + 4);
+    const uint64_t *const keys = *(uint64_t *const *)(b + 8);
+    const uint32_t *const vals = *(uint32_t *const *)(b + 0x18);
+    bool found = false;
+    uint32_t v = 0;
+    for (uint32_t i = 0; keys && vals && n < 4096u && i < n && !found; i++)
+        if (keys[i] == hash)
+            v = vals[i], found = true;
+    const uint8_t *const more = *(const uint8_t *const *)(b + 0x48);
+    const uint16_t nmore = *(const uint16_t *)(b + 0x50);
+    for (uint32_t i = 0; more && nmore < 4096u && i < nmore && !found; i++)
+        if (*(const uint64_t *)(more + 16u * i) == hash)
+            v = *(const uint32_t *)(more + 16u * i + 8u), found = true;
+    if (!found)
+        return false;
+    const uint32_t nex = *(const uint32_t *)(b + 0x24);
+    const uint32_t *const ex = *(uint32_t *const *)(b + 0x28);
+    for (uint32_t i = 0; ex && nex < 4096u && i < nex; i++)
+        if (((v ^ ex[i]) & 0x3fffffu) == 0)
+            return false;
+    *out = v;
+    return true;
+}
+static void spawn_start(uint64_t hash, const char *name, uint64_t now)
+{
+    if (g_spawn.active)
+        return;
+    uint32_t model = 0;
+    if (!spawn_model(hash, &model))
+    {
+        flog("/data/ps5-worker.txt", "spawn: %s is not one of the game's models (hash %016llx)\n", name,
+             (unsigned long long)hash);
+        return;
+    }
+    g_spawn = {};
+    g_spawn.active = true, g_spawn.model = model, g_spawn.hash = hash, g_spawn.t0 = now, g_spawn.name = name;
+    ((spawn_request_fn)(uintptr_t)(GAME_BASE + SPAWN_VA_REQUEST))(&g_spawn.req, &g_spawn.model,
+                                                                   (void *)(uintptr_t)(GAME_BASE + SPAWN_VA_CTX), 0,
+                                                                   9, 1, 0, g_spawn.aux);
+    flog("/data/ps5-worker.txt", "spawn: %s (model %08x) requested, stream handle %04x\n", name, model, g_spawn.req);
+}
+/* each pad read: the model streamed in yet? then the spawner, and the request released */
+static void spawn_step(uint64_t now)
+{
+    if (!g_spawn.active)
+        return;
+    const bool slot = (g_spawn.req & 0x3fffu) != 0;
+    const bool ready = slot && ((spawn_req_fn)(uintptr_t)(GAME_BASE + SPAWN_VA_READY_A))(&g_spawn.req) &&
+                       ((spawn_req_fn)(uintptr_t)(GAME_BASE + SPAWN_VA_READY_B))(&g_spawn.req);
+    const uint64_t ms = TSC_NS(g_spawn.t0, now) / 1000000ull;
+    if (!ready && ms < 6000u)
+        return;
+    if (ready)
+    {
+        *(volatile uint32_t *)(uintptr_t)(GAME_BASE + SPAWN_VA_LAST_CHEAT) = 0x1ffffu; /* keep the one before */
+        ((spawn_vehicle_fn)(uintptr_t)(GAME_BASE + SPAWN_VA_VEHICLE))(g_spawn.hash);
+    }
+    if (slot)
+        ((spawn_req_fn)(uintptr_t)(GAME_BASE + SPAWN_VA_RELEASE))(&g_spawn.req);
+    g_spawn.active = false;
+    flog("/data/ps5-worker.txt", "spawn: %s %s after %llu ms (the vehicle's handle %08x)\n", g_spawn.name,
+         ready ? "made" : "NOT made: the model did not stream in", (unsigned long long)ms,
+         *(volatile uint32_t *)(uintptr_t)(GAME_BASE + SPAWN_VA_LAST_CHEAT));
+}
+
+/* ---- FLY LIKE SUPERMAN (page 8, memory only; owner 2026-12-10 "a cheat that enables us to fly like superman"). The
+ * game has no such cheat (its cheat table: 8 vehicles, heal, wanted up / down, weather, 3 others), so each pad read
+ * holds the player where it was and moves it along the camera's forward row by the triggers: R2 where you look, L2
+ * back, FLY_SPEED at full pull (looking up climbs). The position is written where it was found to live (console
+ * 2026-12-10, read only: these three tracked the camera within 0.3 m over 1.1 km of play): the player's matrix
+ * translation (the local player at FLY_VA_PLAYER - Kuroosh's vice-mod-menu-ps5 offsets.hpp - +0x70) and its two
+ * physics copies (*(+0x28) +0x190 / +0x210, *(+0x38) +0x80). Not while seated (the local player's vehicle, set while
+ * seated: vr.inc vr_seated) or with the menu open. Off: gravity again ---- */
+#define FLY_VA_PLAYER 0xdcdbcb0ull
+#define FLY_VA_VEHICLE 0xdcebce0ull /* vice-mod-menu-ps5 LocalPlayerVeh */
+#define FLY_VA_CAMERA 0xd826970ull /* the camera frame: +0x10 its forward row */
+#define FLY_VA_TIME_MS 0xe799610ull /* game time, ms (vr.inc VR_CAM_TIME_MS) */
+#define FLY_SPEED 25.0f            /* metres a second at a full trigger */
+static bool g_fly_have = false;
+static float g_fly_pos[3];
+static uint32_t g_fly_t = 0;
+static uint64_t g_fly_ped = 0;
+/* each pad read, before the pad is masked: true while flying (the triggers are then hidden from the game) */
+static bool fly_step(const uint8_t *d)
+{
+    const uint8_t *const cam = (const uint8_t *)(uintptr_t)(GAME_BASE + FLY_VA_CAMERA);
+    const uint64_t ped = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + FLY_VA_PLAYER);
+    if (g_ival[IT_FLY] != 1 || !ped || *(volatile uint64_t *)(uintptr_t)(GAME_BASE + FLY_VA_VEHICLE))
+    {
+        g_fly_have = false;
+        return false;
+    }
+    const uint64_t p1 = *(volatile uint64_t *)(uintptr_t)(ped + 0x28), p2 = *(volatile uint64_t *)(uintptr_t)(ped + 0x38);
+    float *const slot[4] = {(float *)(uintptr_t)(ped + 0x70), p1 ? (float *)(uintptr_t)(p1 + 0x190) : nullptr,
+                            p1 ? (float *)(uintptr_t)(p1 + 0x210) : nullptr, p2 ? (float *)(uintptr_t)(p2 + 0x80) : nullptr};
+    const uint32_t now = *(volatile uint32_t *)(uintptr_t)(GAME_BASE + FLY_VA_TIME_MS);
+    if (!g_fly_have || ped != g_fly_ped)
+    {
+        memcpy(g_fly_pos, slot[0], sizeof(g_fly_pos));
+        g_fly_have = true, g_fly_ped = ped, g_fly_t = now;
+        flog("/data/ps5-worker.txt", "fly: on at %.1f %.1f %.1f\n", (double)g_fly_pos[0], (double)g_fly_pos[1],
+             (double)g_fly_pos[2]);
+    }
+    const uint32_t dt_ms = now - g_fly_t;
+    g_fly_t = now;
+    const float dt = dt_ms < 200u ? (float)dt_ms * 0.001f : 0.0f; /* a pause or a load: no jump */
+    const float go = g_menu_open ? 0.0f : ((float)d[9] - (float)d[8]) * (1.0f / 255.0f);
+    const float *const f = (const float *)(cam + 0x10);
+    for (int i = 0; i < 3; i++)
+        g_fly_pos[i] += f[i] * go * FLY_SPEED * dt;
+    for (float *s : slot)
+        if (s)
+            memcpy(s, g_fly_pos, sizeof(g_fly_pos));
+    return true;
+}
+
 /* ---- the game's scePadReadState, through us ---- */
 typedef int32_t (*pad_read_fn)(int32_t, void *);
 static uint64_t g_mbtn_seen[31]; /* each button: the last read it was down at */
@@ -1118,6 +1284,8 @@ static void menu_input(uint32_t b, uint64_t now)
     {
         if (page == MD_XML_PAGE)
             go_to(2, md_row_of(2, IT_XML));
+        else if (page == 8)
+            go_to(0, md_row_of(0, IT_SPAWN));
         else if (page == 7)
             go_to(2, md_row_of(2, IT_GFX));
         else if (page == 6)
@@ -1155,6 +1323,8 @@ static void menu_input(uint32_t b, uint64_t now)
             go_to(5, 0);
         else if (id == IT_VREYES && go)
             go_to(6, 0);
+        else if (id == IT_SPAWN && go)
+            go_to(8, 0);
         else if (id == IT_XML && go)
         {
             g_mx_off = 0;
@@ -1163,6 +1333,19 @@ static void menu_input(uint32_t b, uint64_t now)
         }
         else if (id == IT_SAVE && (pressed & MB_CROSS))
             g_mp_save_req++; /* the worker writes the file (menu_poll) */
+        return;
+    }
+    if (id == IT_SPAWNAIR || id == IT_SPAWNCAR)
+    { /* left / right pick, Cross makes it */
+        const int n = items[s].nvals, cur = g_ival[id] >= 0 && g_ival[id] < n ? g_ival[id] : 0;
+        if (pressed & MB_CROSS)
+            spawn_start((id == IT_SPAWNAIR ? SPAWN_AIR : SPAWN_CAR)[cur], MD_IT[id].vals[cur], now);
+        else if (pressed & (MB_LEFT | MB_RIGHT))
+        {
+            g_ival[id] = (cur + n + ((pressed & MB_RIGHT) ? 1 : -1)) % n;
+            g_menu_values++;
+            menu_refresh();
+        }
         return;
     }
     if (id == IT_VR && !(pressed & MB_CROSS)) /* VR on / off: Cross only, so a stray left / right never turns it off */
@@ -1213,6 +1396,8 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
     const uint64_t now = tsc();
     const uint32_t b = menu_pad_merge(handle, own & 0x7fffffffu, now);
     menu_input(b, now);
+    spawn_step(now);
+    const bool flying = fly_step(d);
 #if G6_VR
     const bool chord = vr_answer_chord(b);
 #else
@@ -1227,6 +1412,11 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
         d[8] = d[9] = 0;                  /* triggers released */
         d[52] = 0;                        /* ScePadData.touchData.touchNum: no touches */
         g_menu_masked++;
+    }
+    else if (flying)
+    { /* the triggers fly: not the game's aim and shot */
+        *(uint32_t *)d &= ~0x300u; /* L2, R2 */
+        d[8] = d[9] = 0;
     }
 #if G6_VR
     else if (g_vr_look_on && !g_vr_move_head && *(volatile float *)(uintptr_t)(GAME_BASE + 0xd8269d0ull) < 0.25f)

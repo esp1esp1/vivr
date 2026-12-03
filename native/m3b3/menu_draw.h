@@ -97,6 +97,10 @@ enum
     IT_VRTILT,
     IT_VRFP, /* start in first person (vr.inc vr_fp_tick) */
     IT_VRHZ, /* the headset's refresh: on the main page while VR is on */
+    IT_SPAWN,    /* -> the spawn vehicle page (menu.inc spawn_*) */
+    IT_SPAWNAIR, /* spawn vehicle: Cross spawns the one shown (SPAWN_AIR) */
+    IT_SPAWNCAR, /* the same (SPAWN_CAR) */
+    IT_FLY,      /* fly like Superman (menu.inc fly_step): memory only, off at every start */
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -147,7 +151,7 @@ enum
     OVL_GAME,  /* bit 1: the game's own FPS counter (next launch) */
     OVL_BOTH
 };
-#define MD_PAGES 8 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes & aim, 7 graphics */
+#define MD_PAGES 9 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes & aim, 7 graphics, 8 spawn vehicle */
 #define MD_XML_PAGE 3 /* built at run time (menu.inc); the others from the values (md_build_pages) */
 #define MD_MAX_ITEMS 8 /* rows on a page, at most */
 #define MD_MAX_VALS 16
@@ -245,6 +249,16 @@ static const md_item MD_IT[IT_COUNT] = {
      "ON: on foot in third person, VR switches to first\nperson once (R3 + D-pad right). At once."},
     {"↻", "Headset refresh", 2, {"90 HZ", "120 HZ"},
      "120 HZ holds the game at 40 fps: over the GPU budget\nin busy places. At the next VR start (VR off and on)."},
+    {"✚", "Spawn & fly", 0, {}, "Helicopters, planes, cars and bikes made next to you,\nand flying like Superman."},
+    /* the names of menu.inc SPAWN_AIR / SPAWN_CAR, in their order (15: vals[nvals] is the shown-only slot) */
+    {"✦", "Aircraft", 15, {"MAVERICK", "BUZZARD", "SWIFT", "VOLATUS", "SUPERVOLITO", "POLICE MAV", "SEA SPARROW", "CARGOBOB",
+                           "VALKYRIE", "DUSTER", "MALLARD", "MAMMATUS", "NIMBUS", "SHAMAL", "LAZER"},
+     "Left / right picks one, Cross makes it next to you.\nPlanes need room: an airfield or a long road."},
+    {"⚡", "Cars & bikes", 15, {"INFERNUS", "CHEETAH", "EMERUS", "ITALI RSX", "BANSHEE", "COQUETTE", "ELEGY", "SULTAN",
+                               "DOMINATOR", "PHOENIX", "KAMACHO", "MESA", "SANCHEZ", "ENDURO", "SFB1000"},
+     "Left / right picks one, Cross makes it next to you.\nThe last one made stays when you make another."},
+    {"↻", "Fly like Superman", 2, {"OFF", "ON"},
+     "ON: you hover; R2 flies where you look, L2 back. Land\nbefore OFF: a high fall can kill. Experimental."},
 };
 /* the help of the rows whose values differ most: one a value */
 static const char *const MD_MODE_HELP[6] = {
@@ -317,7 +331,7 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
  * its own generator and picture; a preset's or Mode's 40 -> 120 is not for it) */
 static void md_build_pages(const md_state &s)
 {
-    static const int MAIN[] = {IT_PRESET, IT_MODE, IT_GEN, IT_RCAS, IT_COLOR, IT_TUNING, IT_PATCHES};
+    static const int MAIN[] = {IT_PRESET, IT_MODE, IT_GEN, IT_RCAS, IT_COLOR, IT_TUNING, IT_PATCHES, IT_SPAWN};
     const int gen = s.v[IT_GEN];
     int tuning[MD_MAX_ITEMS], n = 0;
     tuning[n++] = IT_HUD;
@@ -336,7 +350,7 @@ static void md_build_pages(const md_state &s)
     const bool vr = G6_VR && s.v[IT_VR] != 0;
     if (vr) /* no Preset or Mode: their frame rates (40 -> 120) are not for the headset, which holds the game at 30 */
     {
-        static const int MAIN_VR[] = {IT_VR, IT_VRPIC, IT_VR3D, IT_VREYES, IT_VRHZ, IT_TUNING, IT_PATCHES};
+        static const int MAIN_VR[] = {IT_VR, IT_VRPIC, IT_VR3D, IT_VREYES, IT_VRHZ, IT_TUNING, IT_PATCHES, IT_SPAWN};
         md_page_set(0, MAIN_VR, (int)(sizeof(MAIN_VR) / sizeof(MAIN_VR[0])), s);
     }
     else
@@ -363,6 +377,8 @@ static void md_build_pages(const md_state &s)
     md_page_set(5, VR3D, (int)(sizeof(VR3D) / sizeof(VR3D[0])), s);
     md_page_set(6, EYES, (int)(sizeof(EYES) / sizeof(EYES[0])), s);
     md_page_set(7, gfx, ng, s);
+    static const int SPAWN[] = {IT_SPAWNAIR, IT_SPAWNCAR, IT_FLY};
+    md_page_set(8, SPAWN, (int)(sizeof(SPAWN) / sizeof(SPAWN[0])), s);
 }
 /* the row an item is on (-1: not on that page now) */
 static inline int md_row_of(int page, int id)
@@ -701,7 +717,8 @@ static void md_render(uint16_t *cv, const md_view &v)
     const float L = MD_L;
     md_text(cv, MF_TITLE, L, MD_INSET + 34, "FRAME GEN", MD_WHITE, 3.f, MD_TITLE_GRAD);
     md_text(cv, MF_SUB, L + 2, MD_INSET + 136,
-            v.page == 7   ? "GRAPHICS"
+            v.page == 8   ? "SPAWN & FLY"
+            : v.page == 7 ? "GRAPHICS"
             : v.page == 6 ? "VR EYES & AIM"
             : v.page == 5 ? "VR 3D & HEAD"
             : v.page == 4 ? "VR PICTURE"
