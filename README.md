@@ -119,14 +119,10 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   frames and Bike eye height) and the **VR eyes & aim** page (foveation, the gaze ring, aim follows
   head: AIM = mode 2, GUN = mode 6, and aim zoom). They write the files above. Preset and Mode are hidden in VR: their
   40 -> 120 frame rate is not for the headset. With VR off, the VR row is on the Game patches page.
-- **Spawn & fly** (main page): helicopters, planes, cars and motorcycles (a row each), made next to you by the game's own cheat spawner.
-  Left / right picks one, Cross makes it; the one made before stays. Each spawn writes a `spawn:` line to
-  `/data/ps5-worker.txt`. Use it in free roam (a vehicle made during a mission may break it). A spawned vehicle can
-  hang in the air until something touches it.
-  **Fly like Superman** (ON / OFF, off at every start): on foot you hover; R2 flies where you look (up to 25 m/s),
-  L2 backwards; the triggers do not reach the game meanwhile. It moves you through the game's own entity calls (the
-  32 m map cells handled), with fall protection while flying and for 6 s after OFF. The game plays its falling
-  animation meanwhile. Experimental.
+- **Spawn vehicles** (main page): helicopters, planes, cars and motorcycles (a row each), made next to you by the
+  game's own cheat spawner. Left / right picks one, Cross makes it; the one made before stays. Each spawn writes a
+  `spawn:` line to `/data/ps5-worker.txt`. Use it in free roam (a vehicle made during a mission may break it). A
+  spawned vehicle can hang in the air until something touches it. (Fly like Superman is hidden for now: `TODO.md`.)
 - **Answers:** L1 + R1 + ✕ = yes, L1 + R1 + ◯ = no. This answers questions shown in the headset; the answers go to
   `/data/ps5-fg-vr-answers.txt`. Both combinations are hidden from the game.
 - **Recenter:** L1 + R1 + △, or holding Options for 0.6 s, makes the way you face now straight ahead (head tracking),

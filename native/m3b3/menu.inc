@@ -1167,7 +1167,7 @@ static void spawn_step(uint64_t now)
          *(volatile uint32_t *)(uintptr_t)(GAME_BASE + SPAWN_VA_LAST_CHEAT));
 }
 
-/* ---- FLY LIKE SUPERMAN (page 8; owner 2026-12-10 "a cheat that enables us to fly like superman"). The game has no
+/* ---- FLY LIKE SUPERMAN (on no page for now - TODO.md; owner 2026-12-10 "a cheat that enables us to fly like superman"). The game has no
  * such cheat (its cheat table: 8 vehicles, heal, wanted up / down, weather, 3 others), so each pad read holds the
  * player where it was and moves it along the camera's forward row by the triggers: R2 where you look, L2 back,
  * FLY_SPEED at full pull (looking up climbs). The rotation stays the game's (the matrix's rows as they are): turned to

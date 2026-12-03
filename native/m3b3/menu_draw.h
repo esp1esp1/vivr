@@ -106,7 +106,7 @@ enum
     IT_SPAWNPLANE, /* the same (SPAWN_PLANE) */
     IT_SPAWNCAR,  /* the same (SPAWN_CAR) */
     IT_SPAWNBIKE, /* the same (SPAWN_BIKE) */
-    IT_FLY,      /* fly like Superman (menu.inc fly_step): memory only, off at every start */
+    IT_FLY,      /* fly like Superman (menu.inc fly_step): memory only, off at every start; on no page (TODO.md) */
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -262,7 +262,7 @@ static const md_item MD_IT[IT_COUNT] = {
      "ON: on foot in third person, VR switches to first\nperson once (R3 + D-pad right). At once."},
     {"↻", "Headset refresh", 2, {"90 HZ", "120 HZ"},
      "120 HZ holds the game at 40 fps: over the GPU budget\nin busy places. At the next VR start (VR off and on)."},
-    {"✚", "Spawn & fly", 0, {}, "Helicopters, planes, cars and bikes made next to you,\nand flying like Superman."},
+    {"✚", "Spawn vehicles", 0, {}, "Helicopters, planes, cars and motorcycles made next\nto you by the game's own cheat spawner."},
     /* the names of menu.inc SPAWN_HELI / SPAWN_PLANE / SPAWN_CAR, in their order (vals[nvals] is the shown-only slot) */
     {"✦", "Helicopters", 9, {"MAVERICK", "BUZZARD", "SWIFT", "VOLATUS", "SUPERVOLITO", "POLICE MAV", "SEA SPARROW", "CARGOBOB",
                             "VALKYRIE"},
@@ -396,7 +396,8 @@ static void md_build_pages(const md_state &s)
     md_page_set(5, VR3D, (int)(sizeof(VR3D) / sizeof(VR3D[0])), s);
     md_page_set(6, EYES, (int)(sizeof(EYES) / sizeof(EYES[0])), s);
     md_page_set(7, gfx, ng, s);
-    static const int SPAWN[] = {IT_SPAWNHELI, IT_SPAWNPLANE, IT_SPAWNCAR, IT_SPAWNBIKE, IT_FLY};
+    /* Fly like Superman (IT_FLY) is on no page until it is revisited (TODO.md): it stays off */
+    static const int SPAWN[] = {IT_SPAWNHELI, IT_SPAWNPLANE, IT_SPAWNCAR, IT_SPAWNBIKE};
     md_page_set(8, SPAWN, (int)(sizeof(SPAWN) / sizeof(SPAWN[0])), s);
     md_page_set(9, RIDE, (int)(sizeof(RIDE) / sizeof(RIDE[0])), s);
 }
@@ -738,7 +739,7 @@ static void md_render(uint16_t *cv, const md_view &v)
     md_text(cv, MF_TITLE, L, MD_INSET + 34, "FRAME GEN", MD_WHITE, 3.f, MD_TITLE_GRAD);
     md_text(cv, MF_SUB, L + 2, MD_INSET + 136,
             v.page == 9   ? "VR HEAD & RIDE"
-            : v.page == 8 ? "SPAWN & FLY"
+            : v.page == 8 ? "SPAWN VEHICLES"
             : v.page == 7 ? "GRAPHICS"
             : v.page == 6 ? "VR EYES & AIM"
             : v.page == 5 ? "VR 3D & HEAD"
