@@ -1397,17 +1397,37 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
     static bool s_seeded = false;
     static uint32_t s_time = 0;
     static float s_last[2], s_d[2];
-    if (!g_vr_head_on || !g_vr_look_on || !vr_active())
+    if (!g_vr_head_on || !vr_active())
     {
         s_seeded = false;
         g_vr_look_yaw = 0.0f;
         return;
     }
-    g_vr_look_calls++;
-    const uint32_t now = *(volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
-    /* the look input stays "active" every frame: with the head still the game's auto-centre (its timers run while
-     * the stick's magnitude is 0) pulled the pitch back to level while running (console 2026-12-09) */
+    /* the look input stays "active" every frame, in every aim mode: with the head still the game's auto-centre (its
+     * timers run while the stick's magnitude is 0) pulled the pitch back to level while running (console 2026-12-09,
+     * mode 6; 2026-12-10 with aim off: "i start sprinting forward while tilting my head upwards, the game
+     * automatically recenters my view back down") */
     helper[0x3c0 / 4] = 1.0f;
+    const uint32_t now = *(volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
+    if (!g_vr_look_on)
+    { /* aim off or AIM: the head turns the matrices, not this input; the input carries the stick and, aim off, the
+       * pitch hold's correction (vr_cam_hook measures it), once a game frame */
+        static uint32_t s_ptime = 0;
+        s_seeded = false;
+        g_vr_look_yaw = 0.0f;
+        if (g_vr_aim_on || now == s_ptime)
+            return;
+        s_ptime = now;
+        if (g_vr_pitch_hold > 0.0f)
+        {
+            helper[1] += g_vr_ph_corr;
+            g_vr_ph_corr = 0.0f;
+        }
+        g_vr_ph_sent = helper[1];
+        g_vr_ph_sent_time = now;
+        return;
+    }
+    g_vr_look_calls++;
     if (s_seeded && now == s_time)
     { /* another camera in this game frame (a blend): the same delta */
         helper[0] += s_d[0];
@@ -1644,6 +1664,35 @@ static void vr_cam_move(uint8_t *frame, vr_pose *head)
     g_vr_6dof_moved = true;
 }
 
+/* VR_PITCH_HOLD_FLAG: the first camera call of a game frame measures the pull the look hook takes back. fz = the
+ * forward row's z of the game's own frame (mode 6: its pitch includes the head's, which the input sent) */
+static void vr_ph_measure(float fz)
+{
+    const uint32_t now = *(volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
+    if (now == g_vr_ph_prev_time)
+        return;
+    const float p = asinf(fz > 1.0f ? 1.0f : (fz < -1.0f ? -1.0f : fz));
+    if (g_vr_pitch_hold > 0.0f && g_vr_ph_have_prev && g_vr_ph_sent_time == now)
+    {
+        const float e = p - (g_vr_ph_prev + g_vr_ph_sent); /* what moved the pitch besides the input */
+        g_vr_ph_frames++;
+        if (fabsf(e) < 0.2618f && fabsf(p) < 1.2f) /* under 15 degrees, short of the limits */
+        {
+            g_vr_ph_corr = -e * g_vr_pitch_hold;
+            g_vr_ph_fixes++;
+            g_vr_ph_sum += (double)fabsf(e);
+            g_vr_ph_level += e * p < 0.0f;
+            g_vr_ph_flips += e * g_vr_ph_last_e < 0.0f;
+            g_vr_ph_last_e = e;
+        }
+        else if (fabsf(e) > g_vr_ph_skip_max)
+            g_vr_ph_skip_max = fabsf(e);
+    }
+    g_vr_ph_prev = p;
+    g_vr_ph_prev_time = now;
+    g_vr_ph_have_prev = true;
+}
+
 /* GTA's thread, in its camera function: frame = its stack copy of the camera frame. Turned here, or (step 3b) read
  * from the frame the publisher's hook turned: then tagged with the pose used there */
 extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
@@ -1663,35 +1712,15 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
         const float fz = ((const float *)frame)[6]; /* the forward row's z */
         pitch = g_vr_look_on ? asinf(fz > 1.0f ? 1.0f : (fz < -1.0f ? -1.0f : fz)) + a.pitch : a.pitch;
         if (g_vr_look_on)
-        { /* VR_PITCH_HOLD_FLAG: the first camera call of a game frame measures the pull the look hook takes back */
-            const uint32_t now = *(volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
-            if (now != g_vr_ph_prev_time)
-            {
-                const float p = asinf(fz > 1.0f ? 1.0f : (fz < -1.0f ? -1.0f : fz));
-                if (g_vr_pitch_hold > 0.0f && g_vr_ph_have_prev && g_vr_ph_sent_time == now)
-                {
-                    const float e = p - (g_vr_ph_prev + g_vr_ph_sent); /* what moved the pitch besides the input */
-                    g_vr_ph_frames++;
-                    if (fabsf(e) < 0.2618f && fabsf(p) < 1.2f) /* under 15 degrees, short of the limits */
-                    {
-                        g_vr_ph_corr = -e * g_vr_pitch_hold;
-                        g_vr_ph_fixes++;
-                        g_vr_ph_sum += (double)fabsf(e);
-                        g_vr_ph_level += e * p < 0.0f;
-                        g_vr_ph_flips += e * g_vr_ph_last_e < 0.0f;
-                        g_vr_ph_last_e = e;
-                    }
-                    else if (fabsf(e) > g_vr_ph_skip_max)
-                        g_vr_ph_skip_max = fabsf(e);
-                }
-                g_vr_ph_prev = p;
-                g_vr_ph_prev_time = now;
-                g_vr_ph_have_prev = true;
-            }
-        }
+            vr_ph_measure(fz);
     }
     else
+    { /* aim off: the game's pitch moves with the stick alone, and the pull is held as in mode 6 (console 2026-12-10:
+       * "view is still recentering when i have aim off" - sprinting levelled the game's camera under the head's
+       * pitch) */
+        vr_ph_measure(((const float *)frame)[6]);
         pitch = vr_cam_turn((float *)frame, &head);
+    }
     vr_cam_move(frame, &head);
     /* the tag (rbp - 0xe2c: the near plane) and the pose it stands for */
     const uint32_t cseq = __atomic_add_fetch(&g_vr_cam_seq, 1u, __ATOMIC_RELAXED);
@@ -1912,10 +1941,16 @@ static void vr_head_arm(bool vr_on)
     }
     if (!look && g_vr_look_on)
     {
-        *look_slot = 0;
         g_vr_look_on = false;
         g_vr_head_recenter = true; /* the matrices turn again from the facing now */
         flog(VR_LOG, "head tracking: look input off (the game keeps the turn it has; the matrices turn again)\n");
+    }
+    /* the look hook is in whenever the head is: it keeps the game's auto-centre off in every aim mode */
+    static bool s_look_slot = false;
+    if (s_look_slot != (on && look_hook))
+    {
+        s_look_slot = on && look_hook;
+        *look_slot = s_look_slot ? (uint64_t)(uintptr_t)&vr_look_entry : 0;
     }
     if (!aim && g_vr_aim_on)
     { /* first: the camera function turns its copy again once the publisher's turn is gone */
@@ -1952,7 +1987,6 @@ static void vr_head_arm(bool vr_on)
     {
         g_vr_head_recenter = true;
         g_vr_look_on = true;
-        *look_slot = (uint64_t)(uintptr_t)&vr_look_entry;
         flog(VR_LOG, "head tracking: look input on (mode 6: the head's yaw and pitch turn the game's own camera, aim and "
              "weapon; the facing now is straight ahead)\n");
     }
