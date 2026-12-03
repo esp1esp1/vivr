@@ -49,10 +49,10 @@ dropped.
 2. **Optional: copy `Lossless.dll`** to `/data/ps5-lsfg/Lossless.dll` over FTP, for LSFG on the TV. **Recommended:
    copy [`patches/vr-headroom.xml`](patches/vr-headroom.xml)** to `/data/ps5-fg-patches/` (shadow maps 1280, the
    lowest soft-shadow filter, half-size reflections: GPU time for the eye images). After one launch switch its three
-   entries on in the menu's Overlay & patches > Your XML patches; they apply from the next launch.
+   entries on in the menu's Game patches > Your XML patches; they apply from the next launch.
 3. **Switch VR on.** Create the file `/data/ps5-fg-vr` containing `auto`. For head tracking, also create
-   `/data/ps5-fg-vr-head` containing `1`. Or, in the game, open the menu (L1 + R1 + touchpad) and set VR headset ON
-   and VR 3D & head > Head turns camera ON: the menu writes both files.
+   `/data/ps5-fg-vr-head` containing `1`. Or, in the game, open the menu (L1 + R1 + touchpad) and set Game patches >
+   VR headset ON, then VR 3D & head > Head turns camera ON: the menu writes both files.
 4. **Send `ps5-vi-vr-auto.elf`** once per console boot (or put it in your payload manager's autoload). It stays
    resident and arms every game launch. Its log is `/data/ps5-fg-auto.txt`.
 5. **Start the game** with the headset on. Frame generation loads when you reach the game world, and the headset
