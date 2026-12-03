@@ -68,8 +68,8 @@ when frame generation loads.
 | `ps5-fg-vr` | `auto` (the window matches the game's field of view), or a number (a fixed half-width tangent). Delete the file to turn VR off. | — | yes |
 | `ps5-fg-vr-ipd` | eye baseline in mm (`0` = flat image) | 63 | yes |
 | `ps5-fg-vr-head` | `1` = your head turns the game's camera | off | yes |
-| `ps5-fg-vr-head-aim` | present (with head tracking on) = aiming follows your head. `2` (or empty): the camera system's own frame turns, so aiming, shots and the crosshair follow; `6`: your head turns the game's own look input, so the first-person gun turns too and the stick still works. `6` (GUN) acts as `2` (AIM) while you sit in a vehicle, and is back on foot. Works with the First person FOV patches. Experimental | off | yes |
-| `ps5-fg-vr-head-aim-3p` | the aim mode in third person (menu: VR eyes & aim > Aim in 3rd person). Absent = as `ps5-fg-vr-head-aim`; `0` = off (your head turns only the picture: plain head tracking); `2` = AIM; `6` = GUN. Follows the view as you switch (R3 + D-pad Right) | absent | yes |
+| `ps5-fg-vr-head-aim` | present (with head tracking on) = aiming follows your head. `2` (or empty): the camera system's own frame turns, so aiming, shots and the crosshair follow; `6`: your head turns the game's own look input, so the first-person gun turns too and the stick still works; `7` (SMOOTH): the picture turns late as with this file absent (less lag, and the game's camera does not bump into your body or a car's interior), and the camera matrix the shots come from turns with it. `6` (GUN) acts as `2` (AIM) while you sit in a vehicle, and is back on foot. Works with the First person FOV patches. Experimental | off | yes |
+| `ps5-fg-vr-head-aim-3p` | the aim mode in third person (menu: VR eyes & aim > Aim in 3rd person). Absent = as `ps5-fg-vr-head-aim`; `0` = off (your head turns only the picture: plain head tracking); `2` = AIM; `6` = GUN; `7` = SMOOTH. Follows the view as you switch (R3 + D-pad Right) | absent | yes |
 | `ps5-fg-vr-hud-off` | present = the HUD is not drawn again in view (menu: HUD in view OFF) | absent | yes |
 | `ps5-fg-vr-hud-pull` | how far in the HUD is drawn: the outer edges at this share of the view to the nose side, `0.3` .. `0.95` (menu NEAR `0.55`, MID `0.7`, EDGE `0.85`) | 0.55 | yes |
 | `ps5-fg-uidesc.txt` | the game's UI layer's image descriptor, 8 hex words. Built in for a PS5 Pro with the launcher's PSSR off; anywhere else find it with `ps5-fg-dcbdump` (below) | built in | at HUD in view ON |
@@ -86,6 +86,7 @@ when frame generation loads.
 | `ps5-fg-vr-comfort-3p` | present = third person where the game moves you itself. Cars: Triangle on foot in first person shows the walk, the unlock or break-in, Square's steal and the climb in third person until you are seated, then first person; Triangle in the seat shows the exit in third person, then first person 2 s after you are on foot (getting thrown out too). Switching by hand while driving is left alone. On foot, when the game turns the camera itself (a hijack, a fight, a locked animation), the view switches to third person and back to first after 2.5 s of calm: the camera's turn less what your head and stick asked for, over the file's text in degrees per second (empty = `150`); not while flying. Needs the built-in first person. Experimental | off | yes |
 | `ps5-fg-vr-min-fov` | the least field of view outside first person, in degrees tall: third person (about 49°) and cut scenes (28–45°) are drawn at least this wide, so they fill more of the headset, things still at their true size. `0` = the game's own. First person (82°+, the aim zoom) is left alone; third person's aim zoom is lost. Needs head tracking. Menu: VR 3D & head > Wide 3rd person | 70 | yes |
 | `ps5-fg-vr-turn` | how the camera's own turns reach the generated frames. `1` (first person): the whole turn of the drawn camera between two real frames (stick, head, comfort) is taken out of the motion, and each generated frame is turned to its point in between, so a stick turn no longer smears; the window's edges stay put and a thin strip at the trailing edge takes the window's edge pixels. `2` = every view (a third-person camera also moves as it orbits: that part is still interpolated, so the character can smear a little); `0` = off (the stick's turn interpolated by its motion vectors, as before). Turns over 29° between two real frames are left to the motion. Needs head tracking. The VR log's `turn:` line counts it. Menu: VR 3D & head > Stick turns (FRAMEGEN / ROTATE / ROTATE ALL) | 1 | yes |
+| `ps5-fg-vr-bike-raise` | cm the first-person camera is raised on a motorbike, scooter or bicycle, where GTA's sits low (`0` = off). Needs head tracking. The VR log's `vehicle:` line names each vehicle's class and model when you get in. Menu: VR 3D & head > More head & ride > Bike eye height | 20 | yes |
 | `ps5-fg-vr-6dof` | present = GTA's camera also moves with your head (lean, crouch, step), from where it was at the last recentre (L1+R1+Triangle), up to 50 cm. Its text scales the movement, `0.1` .. `3` (empty = `1`, true size). Needs `ps5-fg-vr-head-aim` (the camera moves where it is turned) | off | yes |
 | `ps5-fg-vr-tilt-off` | present = the 3D stays level when you tilt your head (by default the eyes' baseline follows the tilt) | off | yes |
 | `ps5-fg-vr-fp-start-off` | present = no first person at the start. By default, with VR on, the game is switched to first person once (R3 + D-pad right pressed for you) when it is on foot in third person and running for 3 s; switching back by hand stays. The menu's VR eyes & aim page: First-person start | on | yes |
@@ -108,11 +109,14 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
 
 ## Pad
 
-- **Menu:** L1 + R1 + touchpad opens the in-game menu, as upstream. In VR it shows in the headset as a panel in front
+- **Menu:** holding the touchpad for 0.6 s, or L1 + R1 + touchpad as upstream, opens and shuts the in-game menu
+  (holding the touchpad needs no L1, which draws your gun). The game never sees a touchpad press that opens the menu;
+  a short tap reaches it when you let go (the map opens then). In VR it shows in the headset as a panel in front
   of you, and its main page has the VR rows: VR on / off (Cross only, so a stray left / right never turns it off), the
   headset refresh (90 / 120 Hz, at the next VR start), the **VR picture** page (sharpening, dark-area lift, HDR white,
   filtering, edge fade, eye resolution, lens matching) and the **VR 3D & head** page (3D strength, nearest depth, gaps,
-  screen size, Wide 3rd person, head tracking and its dead zone) and the **VR eyes & aim** page (foveation, the gaze ring, aim follows
+  screen size, Wide 3rd person, Stick turns, head tracking, and **More head & ride**: the dead zone, head in generated
+  frames and Bike eye height) and the **VR eyes & aim** page (foveation, the gaze ring, aim follows
   head: AIM = mode 2, GUN = mode 6, and aim zoom). They write the files above. Preset and Mode are hidden in VR: their
   40 -> 120 frame rate is not for the headset. With VR off, the VR row is on the Game patches page.
 - **Spawn & fly** (main page): helicopters, planes, cars and bikes, made next to you by the game's own cheat spawner.
@@ -125,8 +129,9 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   animation meanwhile. Experimental.
 - **Answers:** L1 + R1 + ✕ = yes, L1 + R1 + ◯ = no. This answers questions shown in the headset; the answers go to
   `/data/ps5-fg-vr-answers.txt`. Both combinations are hidden from the game.
-- **Recenter:** L1 + R1 + △ makes the way you face now straight ahead (head tracking), with a short "View recentred"
-  note in the headset. Hidden from the game too.
+- **Recenter:** L1 + R1 + △, or holding Options for 0.6 s, makes the way you face now straight ahead (head tracking),
+  with a short "View recentred" note in the headset. Hidden from the game too. With VR on, the game sees Options only
+  when you let go before 0.6 s (a tap still pauses, a fraction of a second later).
 
 ## Logs
 

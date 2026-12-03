@@ -47,6 +47,9 @@
 #define MB_CIRCLE 0x2000u
 #define MB_CROSS 0x4000u
 #define MB_TOUCHPAD 0x100000u
+#define VR_RECENTER_HOLD_NS 600000000ull /* holding Options this long recentres the view (menu_pad_hook) */
+#define MENU_TP_HOLD_NS 600000000ull /* holding the touchpad alone this long opens / shuts the menu (no L1: it draws a gun) */
+static bool g_menu_tp_used = false; /* this touchpad press opened / shut the menu (menu_input): not replayed to the game */
 #define MENU_COMBO (MB_L1 | MB_R1 | MB_TOUCHPAD)
 #define MENU_FRAME_BYTES (3840ull * 2176ull * 4ull) /* the layout menu_draw.h places its region in */
 
@@ -720,6 +723,7 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRFOVEATE, VR_FOVEATE_FLAG, 0.0f, 5, {0.0f, 5.0f, 10.0f, 15.0f, 20.0f}},
     {IT_VRWIDE, VR_MIN_FOV_FLAG, VR_MIN_FOV_DEFAULT, 4, {0.0f, 60.0f, 70.0f, 80.0f}},
     {IT_VRTURN, VR_TURN_FLAG, 1.0f, 3, {0.0f, 1.0f, 2.0f}},
+    {IT_VRBIKE, VR_BIKE_RAISE_FLAG, VR_BIKE_RAISE_DEFAULT, 5, {0.0f, 10.0f, 20.0f, 30.0f, 40.0f}},
 };
 /* the on / off rows: the switch there = value 1 */
 static const struct
@@ -731,10 +735,12 @@ static const struct
               {IT_VRMOVE, VR_MOVE_HEAD_FLAG}, {IT_VRTILT, VR_TILT_OFF_FLAG}, {IT_VRFP, VR_FP_START_OFF_FLAG}};
 /* HUD in view: OFF = VR_HUD_OFF_FLAG; NEAR / MID / EDGE = VR_HUD_PULL_FLAG absent (0.55) / "0.7" / "0.85" */
 static const char *const MVR_HUD[4] = {nullptr, nullptr, "0.7", "0.85"};
-/* Aim follows head: VR_HEAD_AIM_FLAG absent = OFF, "2" (or empty) = AIM, "6" = GUN (vr.inc vr_look_hook) */
-static const char *const MVR_AIM[3] = {nullptr, "2", "6"};
-/* Aim in 3rd person: VR_HEAD_AIM_3P_FLAG absent = SAME (as Aim follows head), "0" = OFF, "2" = AIM, "6" = GUN */
-static const char *const MVR_AIM3[4] = {nullptr, "0", "2", "6"};
+/* Aim follows head: VR_HEAD_AIM_FLAG absent = OFF, "2" (or empty) = AIM, "6" = GUN (vr.inc vr_look_hook), "7" = SMOOTH
+ * (vr.inc VR_AIM_LATE) */
+static const char *const MVR_AIM[4] = {nullptr, "2", "6", "7"};
+/* Aim in 3rd person: VR_HEAD_AIM_3P_FLAG absent = SAME (as Aim follows head), "0" = OFF, "2" = AIM, "6" = GUN,
+ * "7" = SMOOTH */
+static const char *const MVR_AIM3[5] = {nullptr, "0", "2", "6", "7"};
 /* Screen size: VR_FLAG's text while VR is on ("auto" and a scale of the game's field of view) */
 static const char *const MVR_SIZE[3] = {"auto0.9", "auto", "auto1.1"};
 static int g_mvr_last[IT_COUNT]; /* the values last read or written */
@@ -782,9 +788,18 @@ static void mvr_read(void)
     char h[SW_TEXT_MAX];
     g_ival[IT_VRHZ] = sw_text(VR_HZ_FLAG, h, sizeof(h)) > 0 && strtof(h, nullptr) >= 119.0f ? 1 : 0;
     const int an = sw_text(VR_HEAD_AIM_FLAG, h, sizeof(h));
-    g_ival[IT_VRAIM] = an < 0 ? 0 : an == 0 || !strcmp(h, "2") ? 1 : !strcmp(h, "6") ? 2 : 3;
+    g_ival[IT_VRAIM] = an < 0                           ? 0
+                       : an == 0 || !strcmp(h, "2")     ? 1
+                       : !strcmp(h, "6")                ? 2
+                       : !strcmp(h, "7")                ? 3
+                                                        : 4;
     const int a3 = sw_text(VR_HEAD_AIM_3P_FLAG, h, sizeof(h));
-    g_ival[IT_VRAIM3] = a3 < 0 ? 0 : a3 == 0 || !strcmp(h, "0") ? 1 : !strcmp(h, "2") ? 2 : !strcmp(h, "6") ? 3 : 4;
+    g_ival[IT_VRAIM3] = a3 < 0                          ? 0
+                        : a3 == 0 || !strcmp(h, "0")    ? 1
+                        : !strcmp(h, "2")               ? 2
+                        : !strcmp(h, "6")               ? 3
+                        : !strcmp(h, "7")               ? 4
+                                                        : 5;
     if (sw_on(VR_HUD_OFF_FLAG))
         g_ival[IT_VRHUD] = 0;
     else
@@ -820,12 +835,12 @@ static void mvr_write(void)
         g_mvr_last[IT_VRHZ] = g_ival[IT_VRHZ];
         mvr_put(VR_HZ_FLAG, g_ival[IT_VRHZ] == 1 ? "120" : nullptr); /* read when the output starts */
     }
-    if (g_ival[IT_VRAIM] != g_mvr_last[IT_VRAIM] && g_ival[IT_VRAIM] >= 0 && g_ival[IT_VRAIM] < 3)
+    if (g_ival[IT_VRAIM] != g_mvr_last[IT_VRAIM] && g_ival[IT_VRAIM] >= 0 && g_ival[IT_VRAIM] < 4)
     {
         g_mvr_last[IT_VRAIM] = g_ival[IT_VRAIM];
         mvr_put(VR_HEAD_AIM_FLAG, MVR_AIM[g_ival[IT_VRAIM]]);
     }
-    if (g_ival[IT_VRAIM3] != g_mvr_last[IT_VRAIM3] && g_ival[IT_VRAIM3] >= 0 && g_ival[IT_VRAIM3] < 4)
+    if (g_ival[IT_VRAIM3] != g_mvr_last[IT_VRAIM3] && g_ival[IT_VRAIM3] >= 0 && g_ival[IT_VRAIM3] < 5)
     {
         g_mvr_last[IT_VRAIM3] = g_ival[IT_VRAIM3];
         mvr_put(VR_HEAD_AIM_3P_FLAG, MVR_AIM3[g_ival[IT_VRAIM3]]);
@@ -1050,11 +1065,12 @@ static void menu_hz_bringup(int32_t handle)
 #define SPAWN_VA_CTX 0xcc64b30ull
 #define SPAWN_VA_ARCHETYPES 0xe561800ull
 #define SPAWN_VA_LAST_CHEAT 0xa753e4cull
-/* MD_IT[IT_SPAWNAIR / IT_SPAWNCAR].vals, in their order */
-static const uint64_t SPAWN_AIR[15] = {
+/* MD_IT[IT_SPAWNHELI / IT_SPAWNPLANE / IT_SPAWNCAR].vals, in their order */
+static const uint64_t SPAWN_HELI[9] = {
     0x7261f9eaa39b720eull /* maverick */,  0x964e35f77d2e6f77ull /* buzzard */,     0x82db2b6c2c21a79aull /* swift */,
     0xd1ac77f0e14dbc67ull /* volatus */,   0x1b71d2901009eb57ull /* supervolito */, 0x58fc7079f9a30abaull /* polmav */,
-    0xa71a14de62abc578ull /* seasparrow */, 0x27169b29eb40b641ull /* cargobob */,  0x8be72b3190f3264eull /* valkyrie */,
+    0xa71a14de62abc578ull /* seasparrow */, 0x27169b29eb40b641ull /* cargobob */,  0x8be72b3190f3264eull /* valkyrie */};
+static const uint64_t SPAWN_PLANE[6] = {
     0xa44599a225b944eeull /* duster */,    0xf9c61f0e90752bedull /* mallard */,     0x67a1cbfe0addfd54ull /* mammatus */,
     0xe083106878133705ull /* nimbus */,    0xa12d0adfb58e0bc1ull /* shamal */,      0x6c0088be0b1440a1ull /* lazer */};
 static const uint64_t SPAWN_CAR[15] = {
@@ -1330,6 +1346,29 @@ static void menu_input(uint32_t b, uint64_t now)
         g_mpad_hold = true;
         return;
     }
+    /* the menu by holding the touchpad alone (owner 2026-12-11: L1 of the chord draws the gun, and people and police
+     * react) - the game never sees that press (menu_pad_hook) */
+    static uint64_t s_tph = 0;
+    if ((b & MB_TOUCHPAD) && !(b & (MB_L1 | MB_R1)))
+    {
+        if (!s_tph)
+            s_tph = now;
+        if (!g_menu_tp_used && TSC_NS(s_tph, now) >= MENU_TP_HOLD_NS)
+        {
+            g_menu_tp_used = true;
+            g_menu_open = !g_menu_open;
+            if (g_menu_open)
+            {
+                g_menu_page = 0, g_menu_sel = 0;
+                g_menu_opens++;
+            }
+            g_menu_change++;
+            g_mpad_hold = true;
+            return;
+        }
+    }
+    else
+        s_tph = 0;
     if (g_mpad_hold && !(recent & MENU_COMBO))
         g_mpad_hold = false;
     if (!g_menu_open || g_mpad_hold)
@@ -1365,6 +1404,8 @@ static void menu_input(uint32_t b, uint64_t now)
     {
         if (page == MD_XML_PAGE)
             go_to(2, md_row_of(2, IT_XML));
+        else if (page == 9)
+            go_to(5, md_row_of(5, IT_VRMORE));
         else if (page == 8)
             go_to(0, md_row_of(0, IT_SPAWN));
         else if (page == 7)
@@ -1402,6 +1443,8 @@ static void menu_input(uint32_t b, uint64_t now)
             go_to(4, 0);
         else if (id == IT_VR3D && go)
             go_to(5, 0);
+        else if (id == IT_VRMORE && go)
+            go_to(9, 0);
         else if (id == IT_VREYES && go)
             go_to(6, 0);
         else if (id == IT_SPAWN && go)
@@ -1416,11 +1459,12 @@ static void menu_input(uint32_t b, uint64_t now)
             g_mp_save_req++; /* the worker writes the file (menu_poll) */
         return;
     }
-    if (id == IT_SPAWNAIR || id == IT_SPAWNCAR)
+    if (id == IT_SPAWNHELI || id == IT_SPAWNPLANE || id == IT_SPAWNCAR)
     { /* left / right pick, Cross makes it */
         const int n = items[s].nvals, cur = g_ival[id] >= 0 && g_ival[id] < n ? g_ival[id] : 0;
         if (pressed & MB_CROSS)
-            spawn_start((id == IT_SPAWNAIR ? SPAWN_AIR : SPAWN_CAR)[cur], MD_IT[id].vals[cur], now);
+            spawn_start((id == IT_SPAWNHELI ? SPAWN_HELI : id == IT_SPAWNPLANE ? SPAWN_PLANE : SPAWN_CAR)[cur],
+                        MD_IT[id].vals[cur], now);
         else if (pressed & (MB_LEFT | MB_RIGHT))
         {
             g_ival[id] = (cur + n + ((pressed & MB_RIGHT) ? 1 : -1)) % n;
@@ -1494,6 +1538,60 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
     const bool chord = false;
 #endif
     const bool mask = g_menu_open || g_mpad_hold || (b & MENU_COMBO) == MENU_COMBO || chord;
+    /* THE TOUCHPAD held back from the game while it is down (owner 2026-12-11: opening the menu with the chord opened
+     * GTA's map too - a touchpad press that landed a read before L1 + R1 reached the game alone): let go within
+     * MENU_TP_HOLD_NS, with no L1 / R1 in the press and the menu not opened by it, it is replayed to the game as a
+     * short press (a tap opens the map on its release); held that long it is the menu's (menu_input) */
+    static uint64_t s_tp_down = 0, s_tp_tap_until = 0;
+    static bool s_tp_chord = false;
+    bool tp_hide = false;
+    if (b & MB_TOUCHPAD)
+    {
+        if (!s_tp_down)
+            s_tp_down = now, s_tp_chord = false;
+        if (b & (MB_L1 | MB_R1))
+            s_tp_chord = true;
+        tp_hide = true;
+    }
+    else
+    {
+        if (s_tp_down && !s_tp_chord && !g_menu_tp_used && TSC_NS(s_tp_down, now) < MENU_TP_HOLD_NS)
+            s_tp_tap_until = now + NS_TO_TSC(120000000ull);
+        s_tp_down = 0;
+        g_menu_tp_used = false;
+    }
+    const bool tp_tap = s_tp_tap_until && now < s_tp_tap_until;
+    if (!tp_tap)
+        s_tp_tap_until = 0;
+#if G6_VR
+    /* RECENTRE by holding Options (owner 2026-12-11), with VR on and the menu shut: the game does not see Options
+     * while it is held; held VR_RECENTER_HOLD_NS, the view recentres (as L1 + R1 + Triangle); let go sooner, the game
+     * gets a short Options press then, so a tap still pauses (a fraction of a second later) */
+    static uint64_t s_opt_down = 0, s_opt_tap_until = 0;
+    static bool s_opt_fired = false;
+    const bool opt_on = g_vr_mode_on && !g_menu_open;
+    bool opt_hide = false;
+    if (opt_on && (b & MB_OPTIONS))
+    {
+        if (!s_opt_down)
+            s_opt_down = now, s_opt_fired = false;
+        if (!s_opt_fired && TSC_NS(s_opt_down, now) >= VR_RECENTER_HOLD_NS)
+        {
+            __atomic_add_fetch(&g_vr_recenter_w, 1u, __ATOMIC_RELEASE);
+            s_opt_fired = true;
+        }
+        opt_hide = true;
+    }
+    else
+    {
+        if (s_opt_down && !s_opt_fired && opt_on)
+            s_opt_tap_until = now + NS_TO_TSC(120000000ull);
+        s_opt_down = 0;
+    }
+    const bool opt_tap = s_opt_tap_until && now < s_opt_tap_until;
+    if (!opt_tap)
+        s_opt_tap_until = 0;
+#endif
     __atomic_store_n(&g_mpad_lock, 0, __ATOMIC_RELEASE);
     if (mask)
     {
@@ -1524,7 +1622,18 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
     }
     if (!mask && g_vr_fp_press_until && now < g_vr_fp_press_until) /* vr.inc vr_fp_tick: into first person */
         *(uint32_t *)d |= 0x4u | MB_RIGHT;                           /* R3 + D-pad right */
+    if (opt_hide)
+        *(uint32_t *)d &= ~MB_OPTIONS;
+    else if (opt_tap && !mask)
+        *(uint32_t *)d |= MB_OPTIONS;
 #endif
+    if (tp_hide && !mask)
+    {
+        *(uint32_t *)d &= ~MB_TOUCHPAD;
+        d[52] = 0; /* ScePadData.touchData.touchNum: no touches */
+    }
+    else if (tp_tap && !mask)
+        *(uint32_t *)d |= MB_TOUCHPAD;
     return rc;
 }
 

@@ -89,6 +89,8 @@ enum
     IT_VRHEAD,
     IT_VRDEAD,
     IT_VRRAW,
+    IT_VRBIKE, /* the eye height on two wheels: VR_BIKE_RAISE_FLAG (vr.inc vr_cam_hook) */
+    IT_VRMORE, /* -> the VR head & ride page (9) */
     IT_VREYES,    /* -> the VR eyes & aim page */
     IT_VRFOVEATE, /* VR eyes & aim */
     IT_VRGAZE,
@@ -100,7 +102,8 @@ enum
     IT_VRFP, /* start in first person (vr.inc vr_fp_tick) */
     IT_VRHZ, /* the headset's refresh: on the main page while VR is on */
     IT_SPAWN,    /* -> the spawn vehicle page (menu.inc spawn_*) */
-    IT_SPAWNAIR, /* spawn vehicle: Cross spawns the one shown (SPAWN_AIR) */
+    IT_SPAWNHELI,  /* spawn vehicle: Cross spawns the one shown (SPAWN_HELI) */
+    IT_SPAWNPLANE, /* the same (SPAWN_PLANE) */
     IT_SPAWNCAR, /* the same (SPAWN_CAR) */
     IT_FLY,      /* fly like Superman (menu.inc fly_step): memory only, off at every start */
     IT_COUNT
@@ -153,7 +156,7 @@ enum
     OVL_GAME,  /* bit 1: the game's own FPS counter (next launch) */
     OVL_BOTH
 };
-#define MD_PAGES 9 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes & aim, 7 graphics, 8 spawn vehicle */
+#define MD_PAGES 10 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes & aim, 7 graphics, 8 spawn vehicle, 9 VR head & ride */
 #define MD_XML_PAGE 3 /* built at run time (menu.inc); the others from the values (md_build_pages) */
 #define MD_MAX_ITEMS 8 /* rows on a page, at most */
 #define MD_MAX_VALS 16
@@ -229,7 +232,7 @@ static const md_item MD_IT[IT_COUNT] = {
      "The screen against the game's field of view: 100% is\ntrue size. Applies at once."},
     {"▣", "Wide 3rd person", 4, {"OFF", "60°", "70°", "80°", "OTHER"},
      "Third person and cut scenes drawn at least this wide\n(degrees tall), to fill the headset. At once."},
-    {"↺", "Stick turns", 3, {"FRAMEGEN", "ROTATE", "ROTATE ALL", "OTHER"},
+    {"↻", "Stick turns", 3, {"FRAMEGEN", "ROTATE", "ROTATE ALL", "OTHER"},
      "Turning the camera with the stick: FRAMEGEN interpolates\nit; ROTATE (first person) turns the picture exactly."},
     {"↻", "Head turns camera", 2, {"OFF", "ON"},
      "Turning your head turns the game's camera.\nApplies at once."},
@@ -237,13 +240,16 @@ static const md_item MD_IT[IT_COUNT] = {
      "How far the head turns before the camera follows:\nsteadier when still. Applies at once."},
     {"⚡", "Head in gen. frames", 2, {"OFF", "ON"},
      "Generated frames follow the head's turn too:\nsmoother turns, more edge artifacts. At once."},
+    {"⇥", "Bike eye height", 5, {"OFF", "+10 CM", "+20 CM", "+30 CM", "+40 CM", "OTHER"},
+     "Your eyes raised on motorbikes, scooters and bicycles\n(first person sits low there). Applies at once."},
+    {"☰", "More head & ride", 0, {}, "The head's dead zone, head in generated frames and\nthe eye height on two wheels."},
     {"◉", "VR eyes & aim", 0, {}, "Eye-tracked sharpness, the gaze ring, aiming with\nyour head and the aim zoom."},
     {"◈", "Foveation", 5, {"OFF", "5°", "10°", "15°", "20°", "OTHER"},
      "Full sharpness only this far around where you look;\ncheaper beyond. Eye tracking. Applies at once."},
     {"◉", "Gaze ring", 2, {"OFF", "ON"}, "A green ring where the eye tracker says you look.\nApplies at once."},
-    {"↻", "Aim follows head", 3, {"OFF", "AIM", "GUN", "OTHER"},
-     "AIM: shots and crosshair follow your head. GUN: your\nhead turns the game itself. First person. At once."},
-    {"↻", "Aim in 3rd person", 4, {"SAME", "OFF", "AIM", "GUN", "OTHER"},
+    {"↻", "Aim follows head", 4, {"OFF", "AIM", "GUN", "SMOOTH", "OTHER"},
+     "AIM: shots follow your head. SMOOTH: the same, the view\nturned late as OFF. GUN: head turns the game. At once."},
+    {"↻", "Aim in 3rd person", 5, {"SAME", "OFF", "AIM", "GUN", "SMOOTH", "OTHER"},
      "SAME: as Aim follows head. OFF: your head turns only\nthe picture, as plain head tracking. At once."},
     {"▣", "Aim zoom", 2, {"OFF", "ON"},
      "ON: aiming zooms, the picture grows to fill the screen.\nNeeds First person FOV (VR 70) 2.0. At once."},
@@ -256,9 +262,11 @@ static const md_item MD_IT[IT_COUNT] = {
     {"↻", "Headset refresh", 2, {"90 HZ", "120 HZ"},
      "120 HZ holds the game at 40 fps: over the GPU budget\nin busy places. At the next VR start (VR off and on)."},
     {"✚", "Spawn & fly", 0, {}, "Helicopters, planes, cars and bikes made next to you,\nand flying like Superman."},
-    /* the names of menu.inc SPAWN_AIR / SPAWN_CAR, in their order (15: vals[nvals] is the shown-only slot) */
-    {"✦", "Aircraft", 15, {"MAVERICK", "BUZZARD", "SWIFT", "VOLATUS", "SUPERVOLITO", "POLICE MAV", "SEA SPARROW", "CARGOBOB",
-                           "VALKYRIE", "DUSTER", "MALLARD", "MAMMATUS", "NIMBUS", "SHAMAL", "LAZER"},
+    /* the names of menu.inc SPAWN_HELI / SPAWN_PLANE / SPAWN_CAR, in their order (vals[nvals] is the shown-only slot) */
+    {"✦", "Helicopters", 9, {"MAVERICK", "BUZZARD", "SWIFT", "VOLATUS", "SUPERVOLITO", "POLICE MAV", "SEA SPARROW", "CARGOBOB",
+                            "VALKYRIE"},
+     "Left / right picks one, Cross makes it next to you."},
+    {"★", "Planes", 6, {"DUSTER", "MALLARD", "MAMMATUS", "NIMBUS", "SHAMAL", "LAZER"},
      "Left / right picks one, Cross makes it next to you.\nPlanes need room: an airfield or a long road."},
     {"⚡", "Cars & bikes", 15, {"INFERNUS", "CHEETAH", "EMERUS", "ITALI RSX", "BANSHEE", "COQUETTE", "ELEGY", "SULTAN",
                                "DOMINATOR", "PHOENIX", "KAMACHO", "MESA", "SANCHEZ", "ENDURO", "SFB1000"},
@@ -377,14 +385,17 @@ static void md_build_pages(const md_state &s)
     pic[npic++] = IT_VRSCALE;
     pic[npic++] = IT_VRLENS;
     pic[npic++] = IT_VRHUD;
-    static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRSIZE, IT_VRWIDE, IT_VRTURN, IT_VRHEAD, IT_VRDEAD, IT_VRRAW};
+    /* eight rows at most (MD_MAX_ITEMS): the rest of the head's on page 9 */
+    static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRSIZE, IT_VRWIDE, IT_VRTURN, IT_VRHEAD, IT_VRMORE};
+    static const int RIDE[] = {IT_VRDEAD, IT_VRRAW, IT_VRBIKE};
     static const int EYES[] = {IT_VRFOVEATE, IT_VRGAZE, IT_VRAIM, IT_VRAIM3, IT_VRZOOM, IT_VRMOVE, IT_VRTILT, IT_VRFP};
     md_page_set(4, pic, npic, s);
     md_page_set(5, VR3D, (int)(sizeof(VR3D) / sizeof(VR3D[0])), s);
     md_page_set(6, EYES, (int)(sizeof(EYES) / sizeof(EYES[0])), s);
     md_page_set(7, gfx, ng, s);
-    static const int SPAWN[] = {IT_SPAWNAIR, IT_SPAWNCAR, IT_FLY};
+    static const int SPAWN[] = {IT_SPAWNHELI, IT_SPAWNPLANE, IT_SPAWNCAR, IT_FLY};
     md_page_set(8, SPAWN, (int)(sizeof(SPAWN) / sizeof(SPAWN[0])), s);
+    md_page_set(9, RIDE, (int)(sizeof(RIDE) / sizeof(RIDE[0])), s);
 }
 /* the row an item is on (-1: not on that page now) */
 static inline int md_row_of(int page, int id)
@@ -723,7 +734,8 @@ static void md_render(uint16_t *cv, const md_view &v)
     const float L = MD_L;
     md_text(cv, MF_TITLE, L, MD_INSET + 34, "FRAME GEN", MD_WHITE, 3.f, MD_TITLE_GRAD);
     md_text(cv, MF_SUB, L + 2, MD_INSET + 136,
-            v.page == 8   ? "SPAWN & FLY"
+            v.page == 9   ? "VR HEAD & RIDE"
+            : v.page == 8 ? "SPAWN & FLY"
             : v.page == 7 ? "GRAPHICS"
             : v.page == 6 ? "VR EYES & AIM"
             : v.page == 5 ? "VR 3D & HEAD"

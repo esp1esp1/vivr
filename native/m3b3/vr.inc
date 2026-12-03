@@ -145,6 +145,12 @@ static volatile float g_vr_min_fov = VR_MIN_FOV_DEFAULT;
  * position moves too), 2 = every view. Live */
 #define VR_TURN_FLAG "/data/ps5-fg-vr-turn"
 static volatile uint32_t g_vr_turn_mode = 1;
+/* TWO WHEELS: on a motorbike, scooter or bicycle GTA's first-person camera sits low (owner 2026-12-11: "far too low",
+ * the flat game with a first-person mod too). In first person while the player's vehicle is a two-wheeler
+ * (vr_two_wheels) the camera is raised this many cm, straight up in the world (vr_cam_hook). 0 = off. Live */
+#define VR_BIKE_RAISE_FLAG "/data/ps5-fg-vr-bike-raise"
+#define VR_BIKE_RAISE_DEFAULT 20.0f
+static volatile float g_vr_bike_raise = VR_BIKE_RAISE_DEFAULT * 0.01f; /* metres */
 /* exists: in look mode (aim mode 6) running goes where the head looks; else where the body faces (the left stick is
  * turned back by the head's yaw, menu.inc menu_pad_hook). Live */
 #define VR_MOVE_HEAD_FLAG "/data/ps5-fg-vr-move-head"
@@ -377,6 +383,7 @@ static volatile float g_vr_tan_scale = 1.0f; /* `auto <scale>`: the window's siz
 #define VR_MENU_LEAVE 3u
 static volatile float g_vr_menu_scale = VR_MENU_SCALE_DEFAULT;
 static bool g_vr_paused = false;
+static bool g_vr_win_place = false; /* paused just now: the window goes where the head faces (vr_record_begin) */
 static float g_vr_fov[4] = {1.842f, 0.947f, 1.329f, 1.329f}; /* the headset's tangents: temple, nose, up, down */
 static volatile float g_vr_ipd_mm = VR_IPD_DEFAULT; /* the eye baseline; 0 = flat (both eyes the TV's frame) */
 static volatile float g_vr_sharp = VR_SHARP_DEFAULT;
@@ -1364,7 +1371,15 @@ static uint64_t g_vr_aim_calls = 0;
 static volatile int g_vr_aim_mode = 2;
 static volatile bool g_vr_aim_want = false; /* aim follows the head in the view now (vr_poll_flag: per view) */
 #define VR_AIM_LOOK 6 /* 6 = the game's own look input turns with the head (vr_look_hook) instead of any matrix */
-#define VR_AIM_MODE_MAX 6
+/* 7 = SMOOTH: the picture turns late in the camera function as with aim off (owner 2026-12-11: AIM "slightly laggier",
+ * the head "collides with more things ... my body, car interiors" - the game's camera turned at the publisher), and
+ * there the active camera's world matrix (mode 2's copy: the shots, and maybe the sound) turns with it
+ * (vr_late_turn); the publisher only moves the position (VR_6DOF_FLAG, the eyes' raise on two wheels) */
+#define VR_AIM_LATE 7
+#define VR_AIM_MODE_MAX 7
+/* SMOOTH: the world turn of the last camera call that turned the active matrix (new rows = W old rows), for the
+ * publisher's position move in the head's axes */
+static float g_vr_late_w[9] = {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
 static volatile bool g_vr_look_on = false; /* mode 6, head tracking on and the loader's look hook in */
 struct vr_aim_target
 {
@@ -1424,11 +1439,62 @@ static void vr_aim_turn_copy(vr_aim_target &t, const float old_rows[12], const f
     memcpy(t.written, out, sizeof(t.written));
     t.turns++;
 }
+/* SMOOTH (VR_AIM_LATE): the camera function's turn of the picture (old rows -> new) given to the active camera's world
+ * matrix (mode 2's copy) when this call draws that camera - its forward row the matrix's (within ~2.5 degrees) at its
+ * position (within a metre); other cameras' calls leave it */
+static void vr_late_turn(const float old_rows[12], const float *frame)
+{
+    bool turned = false;
+    for (vr_aim_target &t : g_vr_aim_tg)
+    {
+        if (t.mode > 2)
+            continue;
+        const uintptr_t p = (uintptr_t)*(volatile uint64_t *)(uintptr_t)(GAME_BASE + t.ptr_va);
+        if (p < 0x100000000ull || p >= 0x80000000000ull)
+            continue;
+        const float *const o = (const float *)(p + t.off);
+        float base[12];
+        memcpy(base, o, sizeof(base));
+        if (p == t.p && memcmp(base, t.written, sizeof(base)) == 0)
+            memcpy(base, t.orig, sizeof(base));
+        const float dot = base[4] * old_rows[4] + base[5] * old_rows[5] + base[6] * old_rows[6];
+        const float dx = o[12] - frame[12], dy = o[13] - frame[13], dz = o[14] - frame[14];
+        if (dot < 0.999f || dx * dx + dy * dy + dz * dz > 1.0f)
+            continue;
+        vr_aim_turn_copy(t, old_rows, frame);
+        turned = true;
+    }
+    if (turned)
+        for (int c = 0; c < 3; c++)
+            for (int d = 0; d < 3; d++)
+                g_vr_late_w[c * 3 + d] = frame[0 + c] * old_rows[0 + d] + frame[4 + c] * old_rows[4 + d] +
+                                         frame[8 + c] * old_rows[8 + d];
+}
 static void vr_6dof_publish(float *frame, vr_pose head); /* below, with VR_6DOF_FLAG */
+static void vr_6dof_publish_rows(float *frame, const float *rows, vr_pose head);
 extern "C" __attribute__((used)) void vr_aim_hook(void)
 {
     if (!g_vr_head_on || !g_vr_aim_on || !vr_active())
         return;
+    if (g_vr_aim_mode == VR_AIM_LATE)
+    { /* SMOOTH: nothing turned here; the position moves in the head's axes - the frame's rows turned by the last late
+       * turn (vr_late_turn), a game frame old */
+        vr_pose h;
+        const bool got = g_vr_head_direct ? vr_head_pose(sceKernelGetProcessTime() + VR_RENDER_AHEAD_US, &h)
+                                          : vr_head_published(&h);
+        if (got)
+        {
+            const float *const fr = (const float *)(uintptr_t)VR_AIM_FRAME;
+            float tf[16];
+            memcpy(tf, fr, sizeof(tf));
+            for (int k = 0; k < 3; k++)
+                for (int c = 0; c < 3; c++)
+                    tf[k * 4 + c] = g_vr_late_w[c * 3 + 0] * fr[k * 4 + 0] + g_vr_late_w[c * 3 + 1] * fr[k * 4 + 1] +
+                                    g_vr_late_w[c * 3 + 2] * fr[k * 4 + 2];
+            vr_6dof_publish_rows((float *)(uintptr_t)VR_AIM_FRAME, tf, h);
+        }
+        return;
+    }
     if (g_vr_aim_mode == VR_AIM_LOOK && g_vr_look_on)
     { /* the game turns itself (vr_look_hook): nothing to turn here; the position moves (VR_6DOF_FLAG) */
         const uint32_t an = __atomic_load_n(&g_vr_aim_seq, __ATOMIC_ACQUIRE);
@@ -1469,6 +1535,24 @@ extern "C" __attribute__((used)) void vr_aim_hook(void)
 static inline bool vr_seated(void)
 {
     return *(volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_PLAYER_VEHICLE) != 0;
+}
+/* the player's vehicle (0: on foot) */
+static inline uint64_t vr_vehicle(void)
+{
+    return *(volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_PLAYER_VEHICLE);
+}
+/* a two-wheeler: the vehicle's class (its vtable, + GAME_BASE) the Sanchez's (console 2026-12-11, read live: the
+ * Sanchez 0xa38dcf8, the Infernus 0xa38d858 - the two differ in one entry, the class descriptor) or the one after it
+ * with the same functions (0xa38e198, another two-wheel class [unconfirmed]). The vehicle's +0x20 is its model
+ * (+0x60 there: the model's hash) */
+#define VR_VT_TWO_WHEELS_A 0xa38dcf8ull
+#define VR_VT_TWO_WHEELS_B 0xa38e198ull
+static inline bool vr_two_wheels(uint64_t veh)
+{
+    if (veh < 0x100000000ull || veh >= 0x80000000000ull)
+        return false;
+    const uint64_t vt = *(volatile uint64_t *)(uintptr_t)veh - GAME_BASE;
+    return vt == VR_VT_TWO_WHEELS_A || vt == VR_VT_TWO_WHEELS_B;
 }
 static uint64_t g_vr_look_calls = 0, g_vr_look_frames = 0;
 /* the head's yaw from the straight-ahead facing (radians, + = left) while look mode runs, else 0: the game's input
@@ -1520,7 +1604,7 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
         static uint32_t s_ptime = 0;
         s_seeded = false;
         g_vr_look_yaw = 0.0f;
-        if (g_vr_aim_on || now == s_ptime)
+        if ((g_vr_aim_on && g_vr_aim_mode != VR_AIM_LATE) || now == s_ptime)
             return;
         s_ptime = now;
         if (g_vr_pitch_hold > 0.0f)
@@ -1679,14 +1763,11 @@ static bool vr_6dof_offset(const vr_pose &h, float l[3])
     return true;
 }
 /* GTA's thread: the recentre position and the held one for head (whose position becomes the held one); false while
- * off or without a pose (then the copies we moved are put back) */
+ * off or without a pose */
 static bool vr_6dof_hold(vr_pose *head)
 {
     if (g_vr_6dof <= 0.0f || (head->pos[0] == 0.0f && head->pos[1] == 0.0f && head->pos[2] == 0.0f))
     {
-        if (g_vr_6dof_moved)
-            vr_cam_move_copies(nullptr, nullptr);
-        g_vr_6dof_moved = false;
         g_vr_pos_reref = true;
         return false;
     }
@@ -1706,41 +1787,66 @@ static bool vr_6dof_hold(vr_pose *head)
     memcpy(head->pos, g_vr_6dof_hold, sizeof(g_vr_6dof_hold));
     return true;
 }
+static uint64_t vr_fp_ctrl(void);
+/* GTA's thread: the camera's move in the world for the frame f (rows right, forward, up, position): the head's
+ * (VR_6DOF_FLAG, held) plus the eyes' raise in first person on two wheels (VR_BIKE_RAISE_FLAG, straight up). Moved
+ * the same way as the head's - the published frame and the copies: the drawn frame alone lifted the view and left
+ * NPCs' hair floating that high above their heads (console 2026-12-11). false: none (the copies we moved go back) */
+static bool vr_cam_offset(const float *f, vr_pose *head, float w[3])
+{
+    bool any = false;
+    w[0] = w[1] = w[2] = 0.0f;
+    float l[3];
+    if (vr_6dof_hold(head) && vr_6dof_offset(*head, l))
+    {
+        memcpy(g_vr_6dof_last, l, sizeof(l));
+        for (int c = 0; c < 3; c++) /* right x, forward -z, up y */
+            w[c] = l[0] * f[0 + c] - l[2] * f[4 + c] + l[1] * f[8 + c];
+        any = true;
+    }
+    if (g_vr_bike_raise > 0.0f && vr_two_wheels(vr_vehicle()))
+    {
+        const uint64_t vc = vr_fp_ctrl();
+        if (vc && *(volatile int32_t *)(uintptr_t)(vc + 0x98u) == 2)
+            w[2] += g_vr_bike_raise, any = true; /* GTA's world: z up, metres */
+    }
+    if (!any && g_vr_6dof_moved)
+    {
+        vr_cam_move_copies(nullptr, nullptr);
+        g_vr_6dof_moved = false;
+    }
+    return any;
+}
 /* the camera at the publisher (vr_aim_hook, after its turn): the published frame (VR_AIM_FRAME) and the copies move
- * by the head's offset, before anything downstream copies them. Moved later, in the camera function, the drawn frame
+ * by the camera's offset, before anything downstream copies them. Moved later, in the camera function, the drawn frame
  * and the copies alone left NPCs' hair behind - part of the frame took the camera's position in between (console
  * 2026-12-09); the turn has always been made here, and hair stayed on with it */
-static void vr_6dof_publish(float *frame, vr_pose head)
+/* rows: the frame's rows the head's offset is in (SMOOTH: turned as the picture is, the frame itself is not) */
+static void vr_6dof_publish_rows(float *frame, const float *rows, vr_pose head)
 {
     g_vr_6dof_n[0]++;
-    if (!vr_6dof_hold(&head))
+    float w[3];
+    if (!vr_cam_offset(rows, &head, w))
         return;
-    float l[3];
-    if (!vr_6dof_offset(head, l))
-        return;
-    float w[3], at[3];
-    for (int c = 0; c < 3; c++) /* right x, forward -z, up y */
-    {
-        w[c] = l[0] * frame[0 + c] - l[2] * frame[4 + c] + l[1] * frame[8 + c];
-        at[c] = frame[12 + c];
-    }
+    const float at[3] = {frame[12], frame[13], frame[14]};
     vr_cam_move_copies(w, at); /* the published frame is the last of them */
     g_vr_6dof_moved = true;
     g_vr_6dof_n[1]++;
     if (g_vr_6dof_pub.pp)
         g_vr_6dof_n[2]++;
 }
+static void vr_6dof_publish(float *frame, vr_pose head)
+{
+    vr_6dof_publish_rows(frame, frame, head);
+}
 /* GTA's thread, each camera call: the render pose takes the held position; without the aim hook (VR_HEAD_AIM_FLAG
  * absent) the drawn frame and the copies move here, late */
 static void vr_cam_move(uint8_t *frame, vr_pose *head)
 {
-    if (!vr_6dof_hold(head))
-        return;
-    float l[3];
-    if (!vr_6dof_offset(*head, l))
-        return;
-    memcpy(g_vr_6dof_last, l, sizeof(l));
     float *const f = (float *)frame;
+    float w[3];
+    if (!vr_cam_offset(f, head, w))
+        return;
     if (g_vr_aim_on)
     { /* moved at the publisher (vr_6dof_publish): the drawn frame is its copy if it is nearer the moved position than
        * the one before; otherwise (the camera function drew from another source) it moves here too */
@@ -1758,16 +1864,12 @@ static void vr_cam_move(uint8_t *frame, vr_pose *head)
         }
         g_vr_6dof_n[4]++;
         for (int c = 0; c < 3; c++)
-            f[12 + c] += l[0] * f[0 + c] - l[2] * f[4 + c] + l[1] * f[8 + c];
+            f[12 + c] += w[c];
         return;
     }
-    float w[3], at[3];
+    const float at[3] = {f[12], f[13], f[14]};
     for (int c = 0; c < 3; c++)
-    {
-        w[c] = l[0] * f[0 + c] - l[2] * f[4 + c] + l[1] * f[8 + c];
-        at[c] = f[12 + c];
         f[12 + c] += w[c];
-    }
     vr_cam_move_copies(w, at);
     g_vr_6dof_moved = true;
 }
@@ -1785,7 +1887,6 @@ static bool vr_world_live(uint32_t now)
         s_calls = c, s_at = now;
     return now - s_at < 100u;
 }
-static uint64_t vr_fp_ctrl(void);
 /* COMFORT (VR_COMFORT_FLAG): f = the game's own camera frame (rows right, forward, up of x y z w) */
 static void vr_cf_measure(const float *f)
 {
@@ -2009,7 +2110,7 @@ static void vr_ph_measure(float fz)
  * from the frame the publisher's hook turned: then tagged with the pose used there */
 extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
 {
-    if (!g_vr_head_on || !vr_active())
+    if (!g_vr_head_on || !vr_active() || g_vr_paused) /* paused: the menu's background stays still (record_begin) */
         return;
     g_vr_cam_calls++;
     /* comfort in every aim mode: its car steps run in AIM too (GUN drops to AIM in a vehicle); it measures only
@@ -2018,7 +2119,8 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
     vr_pose head;
     float pitch;
     const uint32_t an = __atomic_load_n(&g_vr_aim_seq, __ATOMIC_ACQUIRE);
-    if (g_vr_aim_on && an)
+    const bool late = g_vr_aim_on && g_vr_aim_mode == VR_AIM_LATE;
+    if (g_vr_aim_on && an && !late)
     {
         const vr_aim_rec a = g_vr_aim_ring[an & 1u];
         head = a.head;
@@ -2032,9 +2134,13 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
     else
     { /* aim off: the game's pitch moves with the stick alone, and the pull is held as in mode 6 (console 2026-12-10:
        * "view is still recentering when i have aim off" - sprinting levelled the game's camera under the head's
-       * pitch) */
+       * pitch). SMOOTH: the same, and the active camera's matrix turns with the picture (vr_late_turn) */
+        float old_rows[12];
+        memcpy(old_rows, frame, sizeof(old_rows));
         vr_ph_measure(((const float *)frame)[6]);
         pitch = vr_cam_turn((float *)frame, &head);
+        if (late)
+            vr_late_turn(old_rows, (const float *)frame);
     }
     vr_cam_move(frame, &head);
     /* a field of view at least VR_MIN_FOV_FLAG's (degrees tall) outside first person: third person (about 49) and cut
@@ -2492,32 +2598,56 @@ static bool vr_record_begin(uint64_t seq)
         }
     }
     {
-        static uint32_t s_still = 0, s_moving = 0;
+        /* PAUSED: no new frames for VR_MENU_ENTER blocks, or the game's clock (VR_CAM_TIME_MS) stopped for 0.25 s -
+         * GTA's settings pages draw the world again behind the menu, and new frames alone turned head tracking and
+         * the depth back on there (owner 2026-12-11); while the clock stands still it stays paused */
+        static uint32_t s_still = 0, s_moving = 0, s_gt = 0;
+        static uint64_t s_gt_tsc = 0;
         const bool still = g_fg_zero_run >= FG_STALE_RUN;
         s_still = still ? s_still + 1u : 0u;
         s_moving = still ? 0u : s_moving + 1u;
-        const bool paused = g_vr_paused ? s_moving < VR_MENU_LEAVE : s_still >= VR_MENU_ENTER;
+        const uint32_t gt = *(volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
+        const uint64_t nt = tsc();
+        if (gt != s_gt || !s_gt_tsc)
+            s_gt = gt, s_gt_tsc = nt;
+        const bool clock_stopped = TSC_NS(s_gt_tsc, nt) > 250000000ull;
+        const bool paused =
+            g_vr_paused ? s_moving < VR_MENU_LEAVE || clock_stopped : s_still >= VR_MENU_ENTER || clock_stopped;
         if (paused != g_vr_paused)
         {
             g_vr_paused = paused;
+            g_vr_win_place = paused;
             flog(VR_LOG, "window: %s\n",
-                 paused ? "a paused menu (no new frames): flat, and smaller to read it (menu scale)"
-                        : "new frames again: depth, and its usual size");
+                 paused ? (clock_stopped ? "paused (the game's clock stopped): flat, smaller, fixed where you looked"
+                                         : "a paused menu (no new frames): flat, smaller, fixed where you looked")
+                        : "new frames again: depth, head tracking and its usual size");
         }
         if (paused && g_vr_menu_scale < 0.999f)
             tw *= g_vr_menu_scale; /* this block's only: g_vr_tan keeps the usual size */
     }
     /* the head pose the pairs are drawn from (and submitted with). Step 3: the pose GTA drew this block's real frame
-     * from (its near plane's tag, vr_cam_hook), and the window is that view. Else: the pose about when they show, the
-     * window turning after it. */
+     * from (its near plane's tag, vr_cam_hook), and the window is that view. Else, and while paused (the menu stays
+     * in the room, not on the face - owner 2026-12-11): the pose about when they show, the window turning after it,
+     * first placed where the head faces */
     vr_pose head;
-    const bool head_cam = g_vr_head_on;
+    const bool head_cam = g_vr_head_on && !g_vr_paused;
     if (head_cam)
         head = g_vr_pose_cur;
     else
     {
         if (vr_head_pose(sceKernelGetProcessTime() + VR_RENDER_AHEAD_US, &head))
+        {
+            if (g_vr_win_place)
+            { /* the facing now (-Z turned by the head's rotation), as vr_window_follow reads it */
+                const float *q = head.quat;
+                const float fx = -2.0f * (q[0] * q[2] + q[3] * q[1]), fy = 2.0f * (q[3] * q[0] - q[1] * q[2]);
+                const float fz = 2.0f * (q[0] * q[0] + q[1] * q[1]) - 1.0f;
+                g_vr_win_yaw = atan2f(-fx, -fz);
+                g_vr_win_pitch = asinf(fmaxf(-1.0f, fminf(1.0f, fy)));
+                g_vr_win_place = false;
+            }
             vr_window_follow(head.quat, tw);
+        }
         else
         { /* none: drawn from the window's facing, the reprojection turns it (step 1's way) */
             memset(&head, 0, sizeof(head));
@@ -2563,6 +2693,37 @@ static bool vr_record_begin(uint64_t seq)
     pc.white = g_vr_white;
     vr_ui_take(); /* a new UI-layer descriptor, installed here on the recording thread (vr_ui_poll) */
     pc.stab = (g_fg_stab_seq == seq ? 1u : 0u) | (g_vr_hud && g_vr_ui_mapped ? 2u : 0u) | (g_vr_hud_pull << 8);
+    { /* GTA's radio menu is open (byte 0xadb71ac bit 2, 01.002.001: lowbit's viradio research, credited by VI-Patch):
+       * its strip at the frame's top is drawn again lower (vrstereo.comp radio_at) */
+        static bool s_radio = false;
+        const bool radio = (*(volatile uint8_t *)(uintptr_t)(GAME_BASE + 0xadb71acull) & 4u) != 0u;
+        if (radio != s_radio)
+        {
+            s_radio = radio;
+            flog(VR_LOG, "radio menu: %s\n", radio ? "open (its strip drawn lower)" : "shut");
+        }
+        if (radio && g_vr_hud && g_vr_ui_mapped)
+            pc.stab |= 4u;
+    }
+    { /* the vehicle's class when it changes (a new two-wheel class shows here: vr_two_wheels) */
+        static uint64_t s_veh = 0;
+        const uint64_t veh = vr_vehicle();
+        if (veh != s_veh)
+        {
+            s_veh = veh;
+            if (veh >= 0x100000000ull && veh < 0x80000000000ull)
+            {
+                const uint64_t model = *(volatile uint64_t *)(uintptr_t)(veh + 0x20u);
+                const uint64_t hash =
+                    model >= 0x100000000ull && model < 0x80000000000ull ? *(volatile uint64_t *)(uintptr_t)(model + 0x60u) : 0;
+                flog(VR_LOG, "vehicle: class %#llx, model %016llx%s\n",
+                     (unsigned long long)(*(volatile uint64_t *)(uintptr_t)veh - GAME_BASE), (unsigned long long)hash,
+                     vr_two_wheels(veh) ? " - two wheels: the eyes raised in first person" : "");
+            }
+            else
+                flog(VR_LOG, "vehicle: none\n");
+        }
+    }
     pc.eye_geom = (g_vr_eye_w / 32u) | ((g_vr_eye_h / 8u) << 10) | ((g_vr_guard / 32u) << 20);
     if (head_cam)
     { /* the window is the view drawn: no turn */
@@ -2635,7 +2796,7 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
     /* with the camera's turn taken out (vr_block_head), a generated frame shows the camera's orientation at t: the
      * window turned back from B's by the turn's share still to come, and its render pose the head's at t, so Hmd2
      * corrects only from there */
-    const bool turn = g_vr_turn_on && g_fg_head.applied;
+    const bool turn = g_vr_turn_on && g_fg_head.applied && !g_vr_paused;
     g_vr_frame_pose[frame & 7u] =
         g_fg_head.applied && !turn ? g_vr_pose_cur : vr_pose_lerp(g_vr_pose_prev, g_vr_pose_cur, t);
     vr_stereo_push pc = g_vr_block_pc;
@@ -4435,6 +4596,7 @@ static bool vr_poll_flag(void)
     g_vr_menu_scale = vr_read_number(VR_MENU_SCALE_FLAG, VR_MENU_SCALE_DEFAULT, 0.3f, 1.0f);
     g_vr_gaze_on = sw_on(VR_GAZE_FLAG);
     g_vr_turn_mode = (uint32_t)(vr_read_number(VR_TURN_FLAG, 1.0f, 0.0f, 2.0f) + 0.5f);
+    g_vr_bike_raise = vr_read_number(VR_BIKE_RAISE_FLAG, VR_BIKE_RAISE_DEFAULT, 0.0f, 80.0f) * 0.01f;
     g_vr_gaze_dx = vr_read_number(VR_GAZE_DX_FLAG, 0.0f, -15.0f, 15.0f) * 0.017453293f;
     g_vr_gaze_dy = vr_read_number(VR_GAZE_DY_FLAG, 0.0f, -15.0f, 15.0f) * 0.017453293f;
     g_vr_foveate_deg = (uint32_t)(vr_read_number(VR_FOVEATE_FLAG, 0.0f, 0.0f, 90.0f) + 0.5f);
