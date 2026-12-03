@@ -710,9 +710,17 @@ static void poll_live_switches(void)
     menu_poll(); /* the menu's changed values -> the switches read below (they apply at once) */
     dcbp_poll(); /* dcbprobe: arm on /data/ps5-fg-dcbdump, write the dump once captured */
     uint32_t want = g_gens_auto;
-    if (sw_on("/data/ps5-fg-gens0"))
+    /* the headset: the count measure_refresh chose (2 at 120 Hz: the game at most 40 fps). The TV's Mode switches
+     * do not apply - console 2026-12-10: a stray menu press left gens1 on, the limiter let the game run 60 fps,
+     * and pause menus and loading screens (cheap to draw, so they reached it) stopped the eye pairs for good */
+#if G6_VR
+    const bool vr = g_fg_vr_wants;
+#else
+    const bool vr = false;
+#endif
+    if (!vr && sw_on("/data/ps5-fg-gens0"))
         want = 0;
-    else if (sw_on("/data/ps5-fg-gens1"))
+    else if (!vr && sw_on("/data/ps5-fg-gens1"))
         want = 1;
     if (want != g_gens)
     {

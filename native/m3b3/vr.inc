@@ -1730,6 +1730,19 @@ static void vr_cam_move(uint8_t *frame, vr_pose *head)
     g_vr_6dof_moved = true;
 }
 
+/* the game draws the world: its upscaler ran in the last 100 ms of game time (mvview.inc counts the calls). Not on
+ * loading screens, menus or a paused game. The comfort switch and the pitch hold act only then (console 2026-12-10:
+ * loading a save, the loading camera's swings read as 226 degrees/s unexplained turns - 31 of 31 frames - and the
+ * switch wrote the view-mode controller during the load; the game closed) */
+static bool vr_world_live(uint32_t now)
+{
+    static uint64_t s_calls = 0;
+    static uint32_t s_at = 0;
+    const uint64_t c = g_mv_calls;
+    if (c != s_calls)
+        s_calls = c, s_at = now;
+    return now - s_at < 100u;
+}
 static uint64_t vr_fp_ctrl(void);
 /* COMFORT (VR_COMFORT_FLAG): f = the game's own camera frame (rows right, forward, up of x y z w) */
 static void vr_cf_measure(const float *f)
@@ -1741,7 +1754,7 @@ static void vr_cf_measure(const float *f)
     const uint32_t dt_ms = now - g_vr_cf_time;
     float rate = 0.0f;
     bool got = false;
-    if (g_vr_cf_have && g_vr_ph_sent_time == now && dt_ms > 0u && dt_ms < 100u)
+    if (g_vr_cf_have && g_vr_ph_sent_time == now && dt_ms > 0u && dt_ms < 100u && vr_world_live(now))
     {
         float dy = yaw - g_vr_cf_yaw;
         dy = dy > 3.14159265f ? dy - 6.2831853f : (dy < -3.14159265f ? dy + 6.2831853f : dy);
@@ -1818,7 +1831,7 @@ static void vr_ph_measure(float fz)
     if (now == g_vr_ph_prev_time)
         return;
     const float p = asinf(fz > 1.0f ? 1.0f : (fz < -1.0f ? -1.0f : fz));
-    if (g_vr_pitch_hold > 0.0f && g_vr_ph_have_prev && g_vr_ph_sent_time == now)
+    if (g_vr_pitch_hold > 0.0f && g_vr_ph_have_prev && g_vr_ph_sent_time == now && vr_world_live(now))
     {
         const float e = p - (g_vr_ph_prev + g_vr_ph_sent); /* what moved the pitch besides the input */
         g_vr_ph_frames++;
