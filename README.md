@@ -119,7 +119,7 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   frames and Bike eye height) and the **VR eyes & aim** page (foveation, the gaze ring, aim follows
   head: AIM = mode 2, GUN = mode 6, and aim zoom). They write the files above. Preset and Mode are hidden in VR: their
   40 -> 120 frame rate is not for the headset. With VR off, the VR row is on the Game patches page.
-- **Spawn & fly** (main page): helicopters, planes, cars and bikes, made next to you by the game's own cheat spawner.
+- **Spawn & fly** (main page): helicopters, planes, cars and motorcycles (a row each), made next to you by the game's own cheat spawner.
   Left / right picks one, Cross makes it; the one made before stays. Each spawn writes a `spawn:` line to
   `/data/ps5-worker.txt`. Use it in free roam (a vehicle made during a mission may break it). A spawned vehicle can
   hang in the air until something touches it.

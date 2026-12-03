@@ -1065,7 +1065,7 @@ static void menu_hz_bringup(int32_t handle)
 #define SPAWN_VA_CTX 0xcc64b30ull
 #define SPAWN_VA_ARCHETYPES 0xe561800ull
 #define SPAWN_VA_LAST_CHEAT 0xa753e4cull
-/* MD_IT[IT_SPAWNHELI / IT_SPAWNPLANE / IT_SPAWNCAR].vals, in their order */
+/* MD_IT[IT_SPAWNHELI / IT_SPAWNPLANE / IT_SPAWNCAR / IT_SPAWNBIKE].vals, in their order */
 static const uint64_t SPAWN_HELI[9] = {
     0x7261f9eaa39b720eull /* maverick */,  0x964e35f77d2e6f77ull /* buzzard */,     0x82db2b6c2c21a79aull /* swift */,
     0xd1ac77f0e14dbc67ull /* volatus */,   0x1b71d2901009eb57ull /* supervolito */, 0x58fc7079f9a30abaull /* polmav */,
@@ -1073,12 +1073,13 @@ static const uint64_t SPAWN_HELI[9] = {
 static const uint64_t SPAWN_PLANE[6] = {
     0xa44599a225b944eeull /* duster */,    0xf9c61f0e90752bedull /* mallard */,     0x67a1cbfe0addfd54ull /* mammatus */,
     0xe083106878133705ull /* nimbus */,    0xa12d0adfb58e0bc1ull /* shamal */,      0x6c0088be0b1440a1ull /* lazer */};
-static const uint64_t SPAWN_CAR[15] = {
+static const uint64_t SPAWN_CAR[12] = {
     0x541613f9417c82baull /* infernus2 */, 0xa7f6af9f0637077cull /* cheetah2 */, 0x9132b1fa6b156c7cull /* emerus */,
     0xfc18ef4cce88602dull /* italirsx */,  0x4892be1f9e76de37ull /* banshee */,  0xeaaf21f38026627dull /* coquette */,
     0xd3a19cece719c563ull /* elegy */,     0x17e47fd641c94862ull /* sultan */,   0x01a1ae9ab2380f78ull /* dominator */,
-    0x7d409a35dad5745bull /* phoenix */,   0x42dc813eb4c33611ull /* kamacho */,  0xbfb1b6cf400d352aull /* mesa */,
-    0x10d323d555ac74dbull /* sanchez */,   0xc63881012176a9d4ull /* enduro */,   0x074c429dde950bc5ull /* sfb1000 */};
+    0x7d409a35dad5745bull /* phoenix */,   0x42dc813eb4c33611ull /* kamacho */,  0xbfb1b6cf400d352aull /* mesa */};
+static const uint64_t SPAWN_BIKE[3] = {0x10d323d555ac74dbull /* sanchez */, 0xc63881012176a9d4ull /* enduro */,
+                                       0x074c429dde950bc5ull /* sfb1000 */};
 typedef void (*spawn_request_fn)(uint16_t *, uint32_t *, void *, int, int, int, int, uint8_t *);
 typedef bool (*spawn_req_fn)(uint16_t *);
 typedef void (*spawn_vehicle_fn)(uint64_t);
@@ -1459,11 +1460,14 @@ static void menu_input(uint32_t b, uint64_t now)
             g_mp_save_req++; /* the worker writes the file (menu_poll) */
         return;
     }
-    if (id == IT_SPAWNHELI || id == IT_SPAWNPLANE || id == IT_SPAWNCAR)
+    if (id == IT_SPAWNHELI || id == IT_SPAWNPLANE || id == IT_SPAWNCAR || id == IT_SPAWNBIKE)
     { /* left / right pick, Cross makes it */
         const int n = items[s].nvals, cur = g_ival[id] >= 0 && g_ival[id] < n ? g_ival[id] : 0;
         if (pressed & MB_CROSS)
-            spawn_start((id == IT_SPAWNHELI ? SPAWN_HELI : id == IT_SPAWNPLANE ? SPAWN_PLANE : SPAWN_CAR)[cur],
+            spawn_start((id == IT_SPAWNHELI    ? SPAWN_HELI
+                         : id == IT_SPAWNPLANE ? SPAWN_PLANE
+                         : id == IT_SPAWNCAR   ? SPAWN_CAR
+                                               : SPAWN_BIKE)[cur],
                         MD_IT[id].vals[cur], now);
         else if (pressed & (MB_LEFT | MB_RIGHT))
         {

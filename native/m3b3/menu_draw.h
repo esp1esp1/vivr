@@ -104,7 +104,8 @@ enum
     IT_SPAWN,    /* -> the spawn vehicle page (menu.inc spawn_*) */
     IT_SPAWNHELI,  /* spawn vehicle: Cross spawns the one shown (SPAWN_HELI) */
     IT_SPAWNPLANE, /* the same (SPAWN_PLANE) */
-    IT_SPAWNCAR, /* the same (SPAWN_CAR) */
+    IT_SPAWNCAR,  /* the same (SPAWN_CAR) */
+    IT_SPAWNBIKE, /* the same (SPAWN_BIKE) */
     IT_FLY,      /* fly like Superman (menu.inc fly_step): memory only, off at every start */
     IT_COUNT
 };
@@ -268,8 +269,10 @@ static const md_item MD_IT[IT_COUNT] = {
      "Left / right picks one, Cross makes it next to you."},
     {"★", "Planes", 6, {"DUSTER", "MALLARD", "MAMMATUS", "NIMBUS", "SHAMAL", "LAZER"},
      "Left / right picks one, Cross makes it next to you.\nPlanes need room: an airfield or a long road."},
-    {"⚡", "Cars & bikes", 15, {"INFERNUS", "CHEETAH", "EMERUS", "ITALI RSX", "BANSHEE", "COQUETTE", "ELEGY", "SULTAN",
-                               "DOMINATOR", "PHOENIX", "KAMACHO", "MESA", "SANCHEZ", "ENDURO", "SFB1000"},
+    {"⚡", "Cars", 12, {"INFERNUS", "CHEETAH", "EMERUS", "ITALI RSX", "BANSHEE", "COQUETTE", "ELEGY", "SULTAN",
+                       "DOMINATOR", "PHOENIX", "KAMACHO", "MESA"},
+     "Left / right picks one, Cross makes it next to you.\nThe last one made stays when you make another."},
+    {"⚙", "Motorcycles", 3, {"SANCHEZ", "ENDURO", "SFB1000"},
      "Left / right picks one, Cross makes it next to you.\nThe last one made stays when you make another."},
     {"↻", "Fly like Superman", 2, {"OFF", "ON"},
      "ON: you hover; R2 flies where you look, L2 back. Land\nbefore OFF: a high fall can kill. Experimental."},
@@ -393,7 +396,7 @@ static void md_build_pages(const md_state &s)
     md_page_set(5, VR3D, (int)(sizeof(VR3D) / sizeof(VR3D[0])), s);
     md_page_set(6, EYES, (int)(sizeof(EYES) / sizeof(EYES[0])), s);
     md_page_set(7, gfx, ng, s);
-    static const int SPAWN[] = {IT_SPAWNHELI, IT_SPAWNPLANE, IT_SPAWNCAR, IT_FLY};
+    static const int SPAWN[] = {IT_SPAWNHELI, IT_SPAWNPLANE, IT_SPAWNCAR, IT_SPAWNBIKE, IT_FLY};
     md_page_set(8, SPAWN, (int)(sizeof(SPAWN) / sizeof(SPAWN[0])), s);
     md_page_set(9, RIDE, (int)(sizeof(RIDE) / sizeof(RIDE[0])), s);
 }
