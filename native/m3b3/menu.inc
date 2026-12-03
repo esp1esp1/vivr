@@ -1237,7 +1237,13 @@ static bool fly_step(const uint8_t *d)
     if (g_ival[IT_FLY] != 1 || !ped || *(volatile uint64_t *)(uintptr_t)(GAME_BASE + FLY_VA_VEHICLE))
     {
         if (g_fly_have)
+        {
             g_fly_protect_until = now + FLY_PROTECT_MS, g_fly_have = false;
+            flog("/data/ps5-worker.txt", "fly: off (%s)\n",
+                 g_ival[IT_FLY] != 1 ? "the menu" : !ped ? "no player" : "seated in a vehicle");
+        }
+        if (g_fly_protected && !g_fly_have && (int32_t)(now - g_fly_protect_until) >= 0 && g_fly_protected == ped)
+            flog("/data/ps5-worker.txt", "fly: fall protection off\n");
         /* the landing protected a while, then the flag back: only on the ped it was set on, while it is the player */
         if (g_fly_protected && (g_fly_protected != ped || (int32_t)(now - g_fly_protect_until) >= 0))
         {
