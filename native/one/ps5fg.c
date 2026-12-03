@@ -681,8 +681,8 @@ static void install_cam_hook(pid_t pid, uintptr_t base) {
         }
     const uint64_t aim_magic = VR_AIM_OK_MAGIC;
     if (aim_in && wr(pid, base + VR_VA_AIM_OK, &aim_magic, 8) == 0)
-        out("head tracking: aim hook in (site %#x -> stub %#lx, slot %#x; the module arms it while "
-            "/data/ps5-fg-vr-head-aim exists)\n", VR_VA_AIM_SITE, (unsigned long)(aim - base), VR_VA_AIM_SLOT);
+        out("head tracking: aim hook in (site %#x -> stub %#lx, slot %#x; the module arms it unless "
+            "/data/ps5-fg-vr-head-aim says 0)\n", VR_VA_AIM_SITE, (unsigned long)(aim - base), VR_VA_AIM_SLOT);
     else if (aim_ok)
         out("head tracking: could not write the aim site or its marker: aim stays the game's\n");
     const uint64_t look_magic = VR_LOOK_OK_MAGIC;

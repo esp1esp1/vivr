@@ -1352,7 +1352,7 @@ static float vr_cam_turn(float *row, vr_pose *head_out)
  * (console 2026-12-06: it changed with every frame read), so the turn does not build up [INFERENCE: unless the game
  * derives the next frame from it] */
 #define VR_AIM_FRAME (GAME_BASE + 0xd826970ull)
-static volatile bool g_vr_aim_on = false; /* VR_HEAD_AIM_FLAG exists, head tracking is on and the aim hook is in */
+static volatile bool g_vr_aim_on = false; /* aim not OFF (VR_HEAD_AIM_FLAG), head tracking on and the aim hook in */
 struct vr_aim_rec
 {
     vr_pose head;
@@ -4652,9 +4652,11 @@ static bool vr_poll_flag(void)
             mode = want ? m : 2;
         }
         else
-        {
-            want = sw_on(VR_HEAD_AIM_FLAG);
-            mode = (int)(vr_read_number(VR_HEAD_AIM_FLAG, 2.0f, 1.0f, (float)VR_AIM_MODE_MAX) + 0.5f);
+        { /* absent: SMOOTH (owner 2026-12-11: "it should be the default"); "0" = OFF; empty = AIM (2) */
+            const int na = sw_text(VR_HEAD_AIM_FLAG, t3, sizeof(t3));
+            const int m = na < 0 ? VR_AIM_LATE : na == 0 ? 2 : (int)(strtof(t3, nullptr) + 0.5f);
+            want = m >= 1 && m <= VR_AIM_MODE_MAX;
+            mode = want ? m : 2;
         }
         static int s_said = -1; /* the effective mode last logged: 0 = no aim */
         if ((want ? mode : 0) != s_said)
