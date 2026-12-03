@@ -195,13 +195,19 @@ const float HUD_STRIP_L = 720.0, HUD_STRIP_R = 880.0; // 4K px from each side: t
 // in (pc.stab bits 8-15, hundredths; vr.inc VR_HUD_PULL_FLAG): the strips' outer edges at that share of the nose-side
 // tangent, the frame's height in 0.82 x that share of the vertical view - nearer the middle is smaller too (owner
 // 2026-12-10: "bring them all in closer"; 0.85 was the first placement)
-vec4 hud_at(vec2 f, float th)
+// how far in (above); 0 while the sides are in view anyway (nothing is moved)
+float hud_pull()
 {
     const uint pull_c = (pc.stab >> 8u) & 0xffu;
     const float pull = pull_c != 0u ? float(pull_c) * 0.01 : 0.85;
-    const float v = pull * min(pc.in_l, pc.in_r);
-    if (pc.tw <= v)
+    return pc.tw > pull * min(pc.in_l, pc.in_r) ? pull : 0.0;
+}
+vec4 hud_at(vec2 f, float th)
+{
+    const float pull = hud_pull();
+    if (pull == 0.0)
         return vec4(0.0); // the sides are in view
+    const float v = pull * min(pc.in_l, pc.in_r);
     const float sc = min(1.0, 0.82 * pull * min(pc.top, pc.bottom) / th);
     const vec2 t = (f / vec2(0.5 * float(SRC_W), 0.5 * float(SRC_H)) - 1.0) * vec2(pc.tw, th); // window tangents, y down
     const float ty = t.y / sc;
@@ -211,6 +217,17 @@ vec4 hud_at(vec2 f, float th)
         return vec4(0.0);
     const vec2 g = (vec2(tx, ty) / vec2(pc.tw, th) + 1.0) * vec2(0.5 * float(SRC_W), 0.5 * float(SRC_H));
     return textureLod(ui, g / vec2(float(SRC_W), float(SRC_H)), 0.0);
+}
+// a pause menu, the map or a weapon wheel is up: the UI layer opaque at 3 or more of 8 points around the middle (the
+// HUD itself never is there; the crosshair at the very middle is left out)
+bool ui_menu()
+{
+    const vec2 P[8] = vec2[8](vec2(0.3, 0.3), vec2(0.5, 0.3), vec2(0.7, 0.3), vec2(0.3, 0.5), vec2(0.7, 0.5), vec2(0.3, 0.7),
+                              vec2(0.5, 0.7), vec2(0.7, 0.7));
+    uint n = 0u;
+    for (int i = 0; i < 8; ++i)
+        n += textureLod(ui, P[i], 0.0).a > 0.6 ? 1u : 0u;
+    return n >= 3u;
 }
 
 // the reversed-Z depth at render texel r (0: none). Steadied (pc.stab): the real frame's is B's steadied depth there;
@@ -613,6 +630,23 @@ void main()
             c.rgb = clamp((c.rgb + (n + so + we + ea) * wgt) / (1.0 + 4.0 * wgt), 0.0, 1.0);
         }
     }
+    // a pause menu, the map or a wheel: nothing pulled in or hidden while it shows (owner 2026-12-10: "the map and
+    // pause menu totally break" - they are drawn into the same UI layer). ui_menu's 8 reads only where something
+    // would be hidden or drawn
+    const bool hud_on = (pc.stab & 2u) != 0u && hud_pull() != 0.0;
+    // the HUD's originals, where the copies are taken from (owner 2026-12-10: "hide the outer copies"), in SDR. Taking
+    // the UI back out (display - ui.rgb) / (1 - ui.a) left "some aspect of them": in two frames of three the HUD's
+    // pixels are the generator's, not the frame the layer belongs to, and their edges did not line up. Darkened under
+    // the UI instead, grown by 6 px, so nothing of them is left at the lenses' rim but their dark shapes.
+    if (hud_on && (pc.flags & 1u) == 0u && (q.x < HUD_STRIP_L || q.x >= float(SRC_W) - HUD_STRIP_R))
+    {
+        const vec2 inv = 1.0 / vec2(float(SRC_W), float(SRC_H));
+        float a = textureLod(ui, q * inv, 0.0).a;
+        a = max(a, max(textureLod(ui, (q + vec2(6.0, 0.0)) * inv, 0.0).a, textureLod(ui, (q - vec2(6.0, 0.0)) * inv, 0.0).a));
+        a = max(a, max(textureLod(ui, (q + vec2(0.0, 6.0)) * inv, 0.0).a, textureLod(ui, (q - vec2(0.0, 6.0)) * inv, 0.0).a));
+        if (a > 0.02 && !ui_menu())
+            c.rgb *= 1.0 - smoothstep(0.02, 0.3, a);
+    }
     if ((pc.flags & 1u) != 0u)
         c.rgb = hdr_to_sdr(c.rgb);
     // GTA's SDR dusk and interiors are very dark in the headset (console 2026-12-05: "really hard to see in the darker
@@ -623,13 +657,15 @@ void main()
     if ((pc.flags & 128u) != 0u)
         c.rgb *= mix(vec3(1.0, 0.45, 0.45), vec3(1.0), fovea(ray)); // the periphery red, the blend between
     c.rgb *= edge;
-    if ((pc.stab & 2u) != 0u)
+    if (hud_on)
     {
         // the pulled-in HUD over the picture and under the menu panel / banner: a pixel at a time, also in a foveated
         // block (its text would be the block's one pixel four times otherwise)
         for (uint j = 0u; j < (blk ? 4u : 1u); j++)
         {
-            const vec4 h = hud_at(f + vec2(float(j & 1u), float(j >> 1u)) * spp, th);
+            vec4 h = hud_at(f + vec2(float(j & 1u), float(j >> 1u)) * spp, th);
+            if (h.a > 0.0 && ui_menu())
+                h = vec4(0.0);
             const vec3 cj = c.rgb * (1.0 - h.a) + h.rgb;
             put(o + uvec2(j & 1u, j >> 1u), false, eye_px(vec4(cj * (1.0 - ov.a) + ov.rgb, c.a)));
         }
