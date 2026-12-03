@@ -1591,6 +1591,10 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
     const bool opt_tap = s_opt_tap_until && now < s_opt_tap_until;
     if (!opt_tap)
         s_opt_tap_until = 0;
+    /* SMOOTH aim (vr.inc vr_late_turn): aiming or firing - L2 or R2 past a quarter - turns the shot matrix with the
+     * head, until 0.5 s after */
+    if (!g_menu_open && (d[8] > 64u || d[9] > 64u))
+        __atomic_store_n(&g_vr_aim_until, now + NS_TO_TSC(500000000ull), __ATOMIC_RELAXED);
 #endif
     __atomic_store_n(&g_mpad_lock, 0, __ATOMIC_RELEASE);
     if (mask)

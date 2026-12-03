@@ -1439,36 +1439,46 @@ static void vr_aim_turn_copy(vr_aim_target &t, const float old_rows[12], const f
     memcpy(t.written, out, sizeof(t.written));
     t.turns++;
 }
-/* SMOOTH (VR_AIM_LATE): the camera function's turn of the picture (old rows -> new) given to the active camera's world
- * matrix (mode 2's copy) when this call draws that camera - its forward row the matrix's (within ~2.5 degrees) at its
- * position (within a metre); other cameras' calls leave it */
+/* SMOOTH (VR_AIM_LATE), in the camera function after the picture's turn (old rows -> new), when this call draws the
+ * game's camera - the published frame's forward row its unturned one (within ~2.5 degrees) at its position (within
+ * a metre); other cameras' calls leave everything:
+ * - the published frame (VR_AIM_FRAME) turns with it, the picture already drawn from it: what reads it later this
+ *   frame - the sound (owner 2026-12-11: it did not follow the head with the shot matrix alone) - follows the head.
+ *   The publisher writes it afresh each frame, so the turn never builds up
+ * - the active camera's matrix (mode 2's copy: the shots) only while aiming or firing and 0.5 s after
+ *   (g_vr_aim_until, menu.inc menu_pad_hook): turned always, the first-person body leaned with the head (owner
+ *   2026-12-11) */
+static uint64_t g_vr_aim_until = 0; /* tsc: L2 or R2 held until about then */
 static void vr_late_turn(const float old_rows[12], const float *frame)
 {
-    bool turned = false;
-    for (vr_aim_target &t : g_vr_aim_tg)
-    {
-        if (t.mode > 2)
-            continue;
-        const uintptr_t p = (uintptr_t)*(volatile uint64_t *)(uintptr_t)(GAME_BASE + t.ptr_va);
-        if (p < 0x100000000ull || p >= 0x80000000000ull)
-            continue;
-        const float *const o = (const float *)(p + t.off);
-        float base[12];
-        memcpy(base, o, sizeof(base));
-        if (p == t.p && memcmp(base, t.written, sizeof(base)) == 0)
-            memcpy(base, t.orig, sizeof(base));
-        const float dot = base[4] * old_rows[4] + base[5] * old_rows[5] + base[6] * old_rows[6];
-        const float dx = o[12] - frame[12], dy = o[13] - frame[13], dz = o[14] - frame[14];
-        if (dot < 0.999f || dx * dx + dy * dy + dz * dz > 1.0f)
-            continue;
-        vr_aim_turn_copy(t, old_rows, frame);
-        turned = true;
-    }
-    if (turned)
+    static float s_orig[12], s_writ[12];
+    float *const pf = (float *)(uintptr_t)VR_AIM_FRAME;
+    float base[12];
+    memcpy(base, pf, sizeof(base));
+    if (memcmp(base, s_writ, sizeof(base)) == 0)
+        memcpy(base, s_orig, sizeof(base)); /* the game left ours: its own from then */
+    const float dot = base[4] * old_rows[4] + base[5] * old_rows[5] + base[6] * old_rows[6];
+    const float dx = pf[12] - frame[12], dy = pf[13] - frame[13], dz = pf[14] - frame[14];
+    if (dot < 0.999f || dx * dx + dy * dy + dz * dz > 1.0f)
+        return;
+    float w[9]; /* new rows = W old rows: W = sum_k new_k old_k^T */
+    for (int c = 0; c < 3; c++)
+        for (int e = 0; e < 3; e++)
+            w[c * 3 + e] = frame[0 + c] * old_rows[0 + e] + frame[4 + c] * old_rows[4 + e] + frame[8 + c] * old_rows[8 + e];
+    memcpy(g_vr_late_w, w, sizeof(w));
+    float out[12];
+    memcpy(out, base, sizeof(out));
+    for (int k = 0; k < 3; k++)
         for (int c = 0; c < 3; c++)
-            for (int d = 0; d < 3; d++)
-                g_vr_late_w[c * 3 + d] = frame[0 + c] * old_rows[0 + d] + frame[4 + c] * old_rows[4 + d] +
-                                         frame[8 + c] * old_rows[8 + d];
+            out[k * 4 + c] = w[c * 3 + 0] * base[k * 4 + 0] + w[c * 3 + 1] * base[k * 4 + 1] + w[c * 3 + 2] * base[k * 4 + 2];
+    memcpy(pf, out, sizeof(out));
+    memcpy(s_orig, base, sizeof(s_orig));
+    memcpy(s_writ, out, sizeof(s_writ));
+    if (tsc() >= __atomic_load_n(&g_vr_aim_until, __ATOMIC_RELAXED))
+        return;
+    for (vr_aim_target &t : g_vr_aim_tg)
+        if (t.mode <= 2)
+            vr_aim_turn_copy(t, old_rows, frame);
 }
 static void vr_6dof_publish(float *frame, vr_pose head); /* below, with VR_6DOF_FLAG */
 static void vr_6dof_publish_rows(float *frame, const float *rows, vr_pose head);
