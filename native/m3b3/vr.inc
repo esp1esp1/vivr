@@ -136,13 +136,15 @@ static volatile bool g_vr_aim_zoom = false; /* VR_AIM_ZOOM_FLAG */
  * turned back by the head's yaw, menu.inc menu_pad_hook). Live */
 #define VR_MOVE_HEAD_FLAG "/data/ps5-fg-vr-move-head"
 static volatile bool g_vr_move_head = false;
-/* exists: in look mode, the game's own levelling of the camera's pitch is taken back each frame (console 2026-12-09:
- * running, the view "tries to move my vision back to center" with the look input held active). The camera hook
- * measures it - the frame's pitch less the frame before's and the pitch the look input sent (stick + head) - and the
- * look hook adds it back the next frame; only pulls under 15 degrees a frame away from the pitch's limits, so cuts
- * and aim snaps pass. Its text: the share taken back, 0.1 .. 1 (empty 1). Live */
+/* on by default (VR_PITCH_HOLD_OFF_FLAG turns it off), with aim off and in look mode: the game's own levelling of the
+ * camera's pitch is taken back each frame (console 2026-12-09: running, the view "tries to move my vision back to
+ * center" with the look input held active; 2026-12-10 the same with aim off). The camera hook measures it - the
+ * frame's pitch less the frame before's and the pitch the look input sent (stick + head) - and the look hook adds it
+ * back the next frame; only pulls under 15 degrees a frame away from the pitch's limits, so cuts and aim snaps pass.
+ * VR_PITCH_HOLD_FLAG's text: the share taken back, 0.1 .. 1 (absent or empty 1). Live */
 #define VR_PITCH_HOLD_FLAG "/data/ps5-fg-vr-pitch-hold"
-static volatile float g_vr_pitch_hold = 0.0f; /* the share taken back, 0 = off */
+#define VR_PITCH_HOLD_OFF_FLAG "/data/ps5-fg-vr-pitch-hold-off"
+static volatile float g_vr_pitch_hold = 1.0f; /* the share taken back, 0 = off */
 static float g_vr_ph_corr = 0.0f, g_vr_ph_sent = 0.0f, g_vr_ph_prev = 0.0f, g_vr_ph_last_e = 0.0f; /* game thread */
 static volatile float g_vr_ph_skip_max = 0.0f; /* the largest pull let through (radians), since the last log line */
 static uint32_t g_vr_ph_sent_time = 0, g_vr_ph_prev_time = 0;
@@ -4015,7 +4017,9 @@ static bool vr_poll_flag(void)
     g_vr_hud_pull = (uint32_t)(vr_read_number(VR_HUD_PULL_FLAG, VR_HUD_PULL_DEFAULT, 0.3f, 0.95f) * 100.0f + 0.5f);
     g_vr_aim_zoom = sw_on(VR_AIM_ZOOM_FLAG);
     g_vr_move_head = sw_on(VR_MOVE_HEAD_FLAG);
-    g_vr_pitch_hold = sw_on(VR_PITCH_HOLD_FLAG) ? vr_read_number(VR_PITCH_HOLD_FLAG, 1.0f, 0.1f, 1.0f) : 0.0f;
+    g_vr_pitch_hold = sw_on(VR_PITCH_HOLD_OFF_FLAG) ? 0.0f
+                      : sw_on(VR_PITCH_HOLD_FLAG) ? vr_read_number(VR_PITCH_HOLD_FLAG, 1.0f, 0.1f, 1.0f)
+                                                   : 1.0f;
     g_vr_6dof = sw_on(VR_6DOF_FLAG) ? vr_read_number(VR_6DOF_FLAG, 1.0f, 0.1f, 3.0f) : 0.0f;
     *(volatile uint32_t *)(uintptr_t)(GAME_BASE + VR_VA_FOV_ZOOM) = g_vr_aim_zoom ? 1u : 0u; /* the FOV patch reads it */
     { /* the aim mode of the view now: third person's own (VR_HEAD_AIM_3P_FLAG) when set, else VR_HEAD_AIM_FLAG */
