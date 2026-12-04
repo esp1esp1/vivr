@@ -139,6 +139,7 @@ fi
 cp "$M3/vr.inc" /tmp/vr.inc               # the PSVR2 output (included only with G6_VR=1)
 cp "$M3/vrstereo_spv.h" /tmp/vrstereo_spv.h # its eye-pair pass (gen_vrstereo_spv_h.sh from vrstereo.comp)
 cp "$M3/menu.inc" /tmp/menu.inc           # the in-game menu (included by the inline loop)
+cp "$M3/hotas.inc" /tmp/hotas.inc         # the flight-stick probe (included by the inline loop, before menu.inc)
 cp "$M3/menu_draw.h" /tmp/menu_draw.h     # its look + compositing (no console code; menu_preview.py runs it on a PC)
 cp "$M3/menu_font.h" /tmp/menu_font.h     # its text (gen_menu_font.py from DejaVu Sans)
 # mvfg_spv.h must be compiled from the mvfg.comp in the tree (2b0249f changed the shader without regenerating it, so

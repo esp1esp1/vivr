@@ -128,6 +128,14 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
 - **Recenter:** L1 + R1 + △, or holding Options for 0.6 s, makes the way you face now straight ahead (head tracking),
   with a short "View recentred" note in the headset. Hidden from the game too. With VR on, the game sees Options only
   when you let go before 0.6 s (a tap still pauses, a fraction of a second later).
+- **Flight stick:** a PS4 / PS5 flight stick (tested: Thrustmaster T.Flight Hotas 4, plugged in by USB, its PS button
+  pressed once and your user picked) flies helicopters and planes; GTA itself does not support one. In an aircraft:
+  the stick = the left stick (pitch and roll; GTA's invert setting applies), the twist = yaw (□ / ○), the throttle
+  lever = a plane's throttle (R2; fully back is idle) or a helicopter's climb / descend (forward / back of the middle,
+  the middle hovers), the rocker to the left = a plane's brake (L2), the trigger = shoot (R1), the hat = looking around
+  (right stick); its other buttons are passed on. The DualSense keeps working alongside. Everywhere else the flight
+  stick does nothing. `/data/ps5-fg-hotas-off` switches it off; `/data/ps5-fg-hotas` logs its data to
+  `/data/ps5-hotas.txt` while the file is there.
 
 ## Logs
 
@@ -137,6 +145,7 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
 | `/data/ps5-worker.txt` | the frame generator |
 | `/data/ps5-fg-loader.txt` | the loader: game checks, memory, module load |
 | `/data/ps5-fg-auto.txt` | the auto launcher |
+| `/data/ps5-hotas.txt` | the flight stick: found / connected, the vehicle class on each change |
 
 ## Known issues
 

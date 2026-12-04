@@ -1,0 +1,251 @@
+/* ---- FLIGHT STICK (owner 2026-12-11: a Thrustmaster T.Flight Hotas 4 "for when you enter a plane or helicopter").
+ * GTA reads only the DualSense; a flight stick answers on libScePad's special port (type 2; device class 8). A thread
+ * of ours (hotas_thread) opens that port for the foreground user, reads it every HOTAS_READ_US and publishes the
+ * state (hotas_snap); the game's pad read (menu.inc menu_pad_hook) folds it into the DualSense's data while the
+ * player sits in a helicopter or a plane (hotas_apply). Read from the console (2026-12-11, the probe: scePadOpen(user,
+ * 2, 0) = a handle, class 8, scePadDeviceClassParseData valid): stick X / Y 16 bits (0 = left / forward, 32768
+ * centre), twist 0 left .. 255 right, the throttle lever 0 fully back .. 255 fully forward (it stays put), the rocker
+ * in the flight-stick data's trigger byte (0 left, 128 centre, sprung), the hat as the D-pad bits, the trigger as R1.
+ * GTA VI's aircraft (local://hotas-scout.md): left stick pitch / roll, R2 / L2 throttle / brake (helicopter: climb /
+ * descend), yaw on holding Square / Circle, R1 shoots.
+ * /data/ps5-fg-hotas-off: no flight stick. /data/ps5-fg-hotas: its data logged (changes only) to /data/ps5-hotas.txt
+ * while the file is there. Structures: shadPS4 pad.h, sharpemu PadExports.cs ---- */
+#define HOTAS_OFF_FLAG "/data/ps5-fg-hotas-off"
+#define HOTAS_LOG_FLAG "/data/ps5-fg-hotas"
+#define HOTAS_LOG "/data/ps5-hotas.txt"
+#define HOTAS_READ_US 4000u
+#define HOTAS_VA_VEHICLE 0xdcebce0ull /* the local player's vehicle (Kuroosh's vice-mod-menu-ps5 LocalPlayerVeh) */
+/* the vehicle classes (their vtable, + GAME_BASE; the VR log's vehicle: lines, console 2026-12-11) */
+static const uint64_t HOTAS_VT_HELI[] = {0xa38e638ull /* the Sea Sparrow */};
+static const uint64_t HOTAS_VT_PLANE[] = {0xa38eaf8ull /* the Duster */};
+extern "C" int32_t scePadOpen(int32_t user, int32_t type, int32_t index, const void *param);
+extern "C" int32_t scePadGetHandle(int32_t user, int32_t type, int32_t index);
+extern "C" int32_t scePadClose(int32_t handle);
+extern "C" int32_t scePadReadState(int32_t handle, void *data);
+extern "C" int32_t scePadGetControllerInformation(int32_t handle, void *info);
+extern "C" int32_t scePadDeviceClassParseData(int32_t handle, const void *data, void *out);
+extern "C" int32_t sceUserServiceGetForegroundUser(int32_t *user);
+
+struct hotas_snap
+{
+    uint32_t buttons;
+    uint16_t x, y;
+    uint8_t twist, throttle, rocker;
+    uint64_t t; /* tsc of the read; 0 = none */
+};
+static hotas_snap g_hotas_s[2];
+static volatile uint32_t g_hotas_seq = 0;
+static volatile bool g_hotas_off = false;
+
+static void hotas_hex(char *o, size_t cap, const uint8_t *b, size_t n)
+{
+    size_t k = 0;
+    for (size_t i = 0; i < n && k + 3 < cap; i++)
+        k += (size_t)snprintf(o + k, cap - k, "%02x", b[i]);
+    o[k < cap ? k : cap - 1] = 0;
+}
+/* a handle on the special port for the foreground user; < 0: none */
+static int32_t hotas_open(void)
+{
+    int32_t u = -1;
+    if (sceUserServiceGetForegroundUser(&u) != 0 || u == -1)
+        return -1;
+    int32_t h = scePadOpen(u, 2, 0, nullptr);
+    if ((uint32_t)h == 0x80920004u) /* already open: its handle */
+        h = scePadGetHandle(u, 2, 0);
+    alignas(16) uint8_t info[0x100];
+    memset(info, 0, sizeof(info));
+    int32_t cls = -1;
+    const int32_t irc = h >= 0 ? scePadGetControllerInformation(h, info) : -1;
+    memcpy(&cls, info + 0x10, 4);
+    flog(HOTAS_LOG, "flight stick: user %#x, special port %#x, information %#x: connected %u, device class %d%s\n",
+         (unsigned)u, (unsigned)h, (unsigned)irc, info[0x0c], cls, cls == 8 ? " (a flight stick)" : "");
+    return h;
+}
+static void *hotas_thread(void *)
+{
+    int32_t h = -1;
+    bool was_valid = false;
+    uint32_t log_lines = 0;
+    alignas(16) uint8_t last[0x30];
+    memset(last, 0, sizeof(last));
+    for (;;)
+    {
+        if (g_hotas_off)
+        {
+            if (h >= 0)
+                scePadClose(h), h = -1;
+            usleep(1000000);
+            continue;
+        }
+        if (h < 0 && (h = hotas_open()) < 0)
+        {
+            usleep(5000000);
+            continue;
+        }
+        alignas(16) uint8_t d[0x400], c[0x40];
+        memset(c, 0, sizeof(c));
+        const int32_t rr = scePadReadState(h, d);
+        if (rr != 0)
+        { /* the handle went away (another user, the controller): open again */
+            flog(HOTAS_LOG, "flight stick: read %#x - opening again\n", (unsigned)rr);
+            scePadClose(h);
+            h = -1;
+            usleep(2000000);
+            continue;
+        }
+        const bool valid = d[0x4c] && scePadDeviceClassParseData(h, d, c) == 0 && c[0] == 8 && c[4];
+        if (valid != was_valid)
+        {
+            was_valid = valid;
+            flog(HOTAS_LOG, "flight stick: %s\n", valid ? "connected, its data valid" : "no data (not connected)");
+        }
+        hotas_snap s = {};
+        if (valid)
+        {
+            memcpy(&s.buttons, d, 4);
+            memcpy(&s.x, c + 0x08, 2);
+            memcpy(&s.y, c + 0x0a, 2);
+            s.twist = c[0x0c];
+            s.throttle = c[0x0d];
+            s.rocker = c[0x0e];
+            s.t = tsc();
+        }
+        const uint32_t n = g_hotas_seq + 1u;
+        g_hotas_s[n & 1u] = s;
+        __atomic_store_n(&g_hotas_seq, n, __ATOMIC_RELEASE);
+        if (valid && log_lines < 4000u && sw_on(HOTAS_LOG_FLAG))
+        {
+            uint8_t now[0x30];
+            memset(now, 0, sizeof(now));
+            memcpy(now, d, 10);
+            memcpy(now + 0x10, c, 0x18);
+            if (memcmp(now, last, sizeof(now)) != 0)
+            {
+                memcpy(last, now, sizeof(now));
+                char cl[56];
+                hotas_hex(cl, sizeof(cl), c, 0x18);
+                flog(HOTAS_LOG, "buttons %08x X %5u Y %5u twist %3u throttle %3u rocker %3u | %s\n", s.buttons, s.x,
+                     s.y, s.twist, s.throttle, s.rocker, cl);
+                log_lines++;
+            }
+        }
+        usleep(valid ? HOTAS_READ_US : 1000000u);
+    }
+    return nullptr;
+}
+/* the worker (menu_poll, twice a second): the off switch; the reader thread once */
+static void hotas_poll(void)
+{
+    alignas(16) static uint8_t s_stack[64 * 1024];
+    static bool s_started = false;
+    g_hotas_off = sw_on(HOTAS_OFF_FLAG);
+    if (s_started || g_hotas_off)
+        return;
+    s_started = true;
+    pthread_attr_t attr;
+    pthread_t th = {};
+    int rc = -1;
+    if (pthread_attr_init(&attr) == 0)
+    {
+        if (pthread_attr_setstack(&attr, s_stack, sizeof(s_stack)) == 0)
+            rc = pthread_create(&th, &attr, hotas_thread, nullptr);
+        pthread_attr_destroy(&attr);
+    }
+    flog(HOTAS_LOG, "flight stick: reader thread %d\n", rc);
+}
+/* 1 = a helicopter, 2 = a plane, 0 = neither (the player's vehicle's class) */
+static int hotas_aircraft(void)
+{
+    const uint64_t veh = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + HOTAS_VA_VEHICLE);
+    static uint64_t s_veh = 0;
+    static int s_kind = 0;
+    if (veh == s_veh)
+        return s_kind;
+    s_veh = veh;
+    s_kind = 0;
+    uint64_t vt = 0;
+    if (veh >= 0x100000000ull && veh < 0x80000000000ull)
+    {
+        vt = *(volatile uint64_t *)(uintptr_t)veh - GAME_BASE;
+        for (uint64_t c : HOTAS_VT_HELI)
+            if (c && vt == c)
+                s_kind = 1;
+        for (uint64_t c : HOTAS_VT_PLANE)
+            if (c && vt == c)
+                s_kind = 2;
+    }
+    flog(HOTAS_LOG, "flight stick: vehicle class %#llx - %s\n", (unsigned long long)vt,
+         s_kind == 1 ? "a helicopter: the flight stick flies it" : s_kind == 2 ? "a plane: the flight stick flies it"
+         : veh ? "not an aircraft" : "on foot");
+    return s_kind;
+}
+/* the game's pad read (menu_pad_hook, not masked): the flight stick into the DualSense's data in an aircraft. The
+ * DualSense keeps working: buttons are added, the triggers take the larger, a stick only where the flight stick's
+ * is moved */
+static void hotas_apply(uint8_t *d, uint64_t now)
+{
+    if (g_hotas_off)
+        return;
+    const uint32_t n = __atomic_load_n(&g_hotas_seq, __ATOMIC_ACQUIRE);
+    if (!n)
+        return;
+    const hotas_snap s = g_hotas_s[n & 1u];
+    if (!s.t || TSC_NS(s.t, now) > 200000000ull)
+        return; /* none, or stale */
+    const int kind = hotas_aircraft();
+    if (!kind)
+        return;
+    uint32_t b;
+    memcpy(&b, d, 4);
+    /* its own buttons, but its D-pad (the hat, below) and L2 / R2 (would be full throttle) */
+    b |= s.buttons & ~(0xf0u | 0x300u | 0x80000000u);
+    /* the stick: pitch and roll, as the DualSense's left stick (GTA's invert setting applies to both) */
+    const int x8 = s.x >> 8, y8 = s.y >> 8;
+    if (x8 < 122 || x8 > 134 || y8 < 122 || y8 > 134)
+        d[4] = (uint8_t)x8, d[5] = (uint8_t)y8;
+    /* the twist: yaw - GTA VI's held Square / Circle, on past 45 of 128, off below 25 */
+    static bool s_yl = false, s_yr = false;
+    const int tw = (int)s.twist - 128;
+    s_yl = s_yl ? tw < -25 : tw < -45;
+    s_yr = s_yr ? tw > 25 : tw > 45;
+    if (s_yl)
+        b |= 0x8000u; /* Square */
+    if (s_yr)
+        b |= 0x2000u; /* Circle */
+    /* the throttle lever: a plane's R2 (fully back = none); a helicopter's climb (R2) forward of the middle and
+     * descend (L2) behind it, the middle's 128 +- 20 hovering. The rocker to the left: a plane's L2 (brake) */
+    int r2 = 0, l2 = 0;
+    const int t = s.throttle;
+    if (kind == 2)
+    {
+        r2 = t < 8 ? 0 : t;
+        const int rk = 128 - (int)s.rocker;
+        if (rk > 24)
+            l2 = (rk - 24) * 255 / 104;
+    }
+    else
+    {
+        if (t > 148)
+            r2 = (t - 148) * 255 / 107;
+        else if (t < 108)
+            l2 = (108 - t) * 255 / 108;
+    }
+    r2 = r2 > 255 ? 255 : r2;
+    l2 = l2 > 255 ? 255 : l2;
+    if (r2 > d[9])
+        d[9] = (uint8_t)r2;
+    if (l2 > d[8])
+        d[8] = (uint8_t)l2;
+    if (d[9] > 16)
+        b |= 0x200u;
+    if (d[8] > 16)
+        b |= 0x100u;
+    /* the hat: looking around (the right stick) */
+    if (s.buttons & 0xf0u)
+    {
+        d[6] = (s.buttons & 0x80u) ? 0 : (s.buttons & 0x20u) ? 255 : 128; /* D-pad left / right */
+        d[7] = (s.buttons & 0x10u) ? 0 : (s.buttons & 0x40u) ? 255 : 128; /* up / down */
+    }
+    memcpy(d, &b, 4);
+}

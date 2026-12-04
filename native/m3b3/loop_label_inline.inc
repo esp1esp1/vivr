@@ -505,6 +505,7 @@ __attribute__((target("avx2,clflushopt"))) static void frame_copy(void *dst, con
     g_copies++;
 }
 
+#include "hotas.inc" /* the flight-stick probe (libScePad's special port), polled by menu_poll */
 #include "menu.inc" /* the in-game menu: pad hook, the /data switches, blended into every shown frame while open */
 
 /* our buffer b, filled from src, flipped; true when VideoOut took it */

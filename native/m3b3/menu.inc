@@ -1635,6 +1635,8 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
     else if (opt_tap && !mask)
         *(uint32_t *)d |= MB_OPTIONS;
 #endif
+    if (!mask && !flying)
+        hotas_apply(d, now); /* hotas.inc: the flight stick in a helicopter or a plane */
     if (tp_hide && !mask)
     {
         *(uint32_t *)d &= ~MB_TOUCHPAD;
@@ -2176,6 +2178,7 @@ static void menu_install(void)
 static void menu_poll(void)
 {
     const bool open = g_menu_open;
+    hotas_poll(); /* hotas.inc: the flight stick's reader thread, its off switch */
     if (!g_menu_pad_logged && g_menu_install_t && TSC_NS(g_menu_install_t, tsc()) > 20000000000ull)
     {
         g_menu_pad_logged = true; /* one line after 20 s: is the game reading the pad through us? */
