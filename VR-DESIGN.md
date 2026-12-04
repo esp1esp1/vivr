@@ -20,7 +20,9 @@ the game's own field of view; console-verified. Next: step 3, the game camera fo
   - Steadying keeps the 5-tap cross's depth range inside upstream's 3×3 prep.
   - In copy mode (generation off until the HDR detector votes) the loop records no eye pairs.
   - The loader is upstream's one-launch payload: it installs the camera hook before the module load, then stays
-    while the game runs to serve the PSVR2 gate, and restores `SceSysAvControl` when the game closes. Flags and logs
+    while the game runs to serve the PSVR2 gate. `SceSysAvControl` keeps the gate's bytes until a reboot: writing them
+    back at the game's close landed while the service switched the headset and TV output back, and the console went
+    down 10-25 s after exits (2026-12-10, 2026-12-11; the PS VR2 room setup was lost each time). Flags and logs
     are `/data/ps5-fg-vr*` and `/data/ps5-vr.txt`.
   - **First console run (2026-12-01):** with the PS Patch System, tgovr and VI-Patch's "First person FOV (VR 70)" the
     game started and showed in 3D (upstream's own build crashed at start-up in that setup). The eye images got their

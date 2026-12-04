@@ -706,8 +706,12 @@ static void install_cam_hook(pid_t pid, uintptr_t base) {
  * default format" (0x802a000b, which VideoOut reports as 0x80290019). The route that returns 0 is the "set 2port
  * request" branch, so the test becomes a jump to it. The other two sites are Ghost-VR's for this service on 13.60
  * (ps4/payload/main.c): the PS VR1 flag gate and checkVideoModeForChangeOutput. The module inside the game has no
- * kernel runtime, so it asks here with AV_REQ ("1" = ours, anything else = its own bytes) and reads AV_ACK
- * ("1" / "0" = done as asked, "x" = refused). The service is found by name each time; nothing on disk changes. */
+ * kernel runtime, so it asks here with AV_REQ ("1" = ours, "0" = done with it) and reads AV_ACK ("1" / "0" =
+ * answered, "x" = refused). The service is found by name each time; nothing on disk changes, and a reboot gives it
+ * its own bytes back. Once ours, they stay until then: each write goes into the service's running code (a thread
+ * there can run an instruction half written), and the write-back at the game's close landed while the service
+ * switched the headset and TV output back (onAppKill) - the console went down 10-25 s after exits (2026-12-10 15:19,
+ * 2026-12-11 22:46), and the room setup was lost each time. */
 static const struct {
     uint64_t va;
     uint8_t len, orig[14], patch[14];
@@ -718,7 +722,7 @@ static const struct {
                         {0xe9, 0x12, 0x02, 0x00, 0x00, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90}},
 };
 static uint64_t g_av_dmap, g_av_cr3;
-static int g_av_state = -1; /* what the service holds: 0 its own bytes, 1 ours, -1 not looked */
+static int g_av_state = -1; /* what the service holds: 1 ours, -1 not written by us (or a write failed) */
 
 static pid_t av_pid(void) {
     int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0};
@@ -788,6 +792,8 @@ static int av_set(int patch) {
     for (size_t i = 0; i < 3; i++) {
         uint8_t bytes[14], cur[14];
         const uint8_t *want = patch ? g_av_sites[i].patch : g_av_sites[i].orig;
+        if (av_rw(g_av_sites[i].va, cur, g_av_sites[i].len, 0) == 0 && memcmp(cur, want, g_av_sites[i].len) == 0)
+            continue; /* already so: no write into running code */
         memcpy(bytes, want, g_av_sites[i].len);
         if (av_rw(g_av_sites[i].va, bytes, g_av_sites[i].len, 1) != 0 || av_rw(g_av_sites[i].va, cur, g_av_sites[i].len, 0) != 0 ||
             memcmp(cur, want, g_av_sites[i].len) != 0)
@@ -804,26 +810,38 @@ static void av_ack(char c) {
     }
 }
 
-/* the game running: serve AV_REQ; not running: the service gets its bytes back */
+/* the game running: answer the module's AV_REQ once each time it asks (it sets AV_ACK to 'w' first). "1": the
+ * service takes our bytes; "0": answered, the bytes stay (above). Not running: a request from a session that is over
+ * may not patch the service */
 static void av_gate_service(int game_running) {
-    int want = 0;
-    if (game_running) {
-        const int fd = open(AV_REQ, O_RDONLY);
-        if (fd >= 0) {
-            char c = 0;
-            if (read(fd, &c, 1) == 1 && c == '1')
-                want = 1;
-            close(fd);
-        }
+    if (!game_running) {
+        (void)unlink(AV_REQ);
+        return;
     }
-    if (!game_running)
-        (void)unlink(AV_REQ); /* a request from a session that is over may not patch the service */
-    if (want == g_av_state || (!want && g_av_state == 0))
-        return; /* nothing asked and nothing of ours in the service (a first look still puts its bytes back) */
-    const int rc = av_set(want);
-    g_av_state = rc == 0 ? want : -1;
-    av_ack(rc == 0 ? (want ? '1' : '0') : 'x');
-    out("ps5-fg: PSVR2 gate (SceSysAvControl) %s -> %s\n", want ? "patched" : "restored", rc == 0 ? "ok" : "FAILED");
+    char c = 0, a = 0;
+    int fd = open(AV_REQ, O_RDONLY);
+    if (fd < 0)
+        return;
+    if (read(fd, &c, 1) != 1)
+        c = 0;
+    close(fd);
+    fd = open(AV_ACK, O_RDONLY);
+    if (fd >= 0) {
+        if (read(fd, &a, 1) != 1)
+            a = 0;
+        close(fd);
+    }
+    if ((c != '0' && c != '1') || a == c || a == 'x')
+        return; /* nothing asked, or answered */
+    if (c == '0') {
+        av_ack('0');
+        out("ps5-fg: PSVR2 gate: VR off - the service keeps our bytes until a reboot (no write into its running code)\n");
+        return;
+    }
+    const int rc = g_av_state == 1 ? 0 : av_set(1);
+    g_av_state = rc == 0 ? 1 : -1;
+    av_ack(rc == 0 ? '1' : 'x');
+    out("ps5-fg: PSVR2 gate (SceSysAvControl) patched -> %s\n", rc == 0 ? "ok" : "FAILED");
 }
 #endif
 /* the live switches in /data that are not the normal settings: diagnostics that change what frame generation does

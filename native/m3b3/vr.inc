@@ -3254,8 +3254,10 @@ static void vr_output_stop(void)
  * asks it for layout 0 and, for a title whose TV output is not the default format (GTA: 4K HDR 120 Hz), one test
  * falls through into "hdmi output is not default format" (0x802a000b, which VideoOut reports as 0x80290019); with
  * three small changes to its code (the loader's av_gate_service has them; two sites are Ghost-VR's) the call
- * returns 0. This module has no kernel runtime, so it asks the loader: VR_AV_REQ "1" = patched, "0" = the service's
- * own bytes; the loader answers in VR_AV_ACK ("1" / "0" done, "x" refused). True when it confirmed in time. */
+ * returns 0. This module has no kernel runtime, so it asks the loader: VR_AV_REQ "1" = patched, "0" = done with it
+ * (the loader leaves the service patched until a reboot: no write into its running code at the game's close, the
+ * likely cause of the console crashes on exits); the loader answers in VR_AV_ACK ("1" / "0", "x" refused). True when
+ * it confirmed in time. */
 #define VR_AV_REQ "/data/ps5-fg-vr-av"
 #define VR_AV_ACK "/data/ps5-fg-vr-av-ok"
 
@@ -3298,7 +3300,8 @@ static bool vr_av_gate(bool restore)
         }
         usleep(20000);
     }
-    flog(VR_LOG, "av gate: the loader %s the AV service after %llu ms\n", restore ? "restored" : "patched",
+    flog(VR_LOG, "av gate: the loader %s after %llu ms\n",
+         restore ? "answered (the service stays patched until a reboot)" : "patched the AV service",
          (unsigned long long)((sceKernelGetProcessTime() - t0) / 1000u));
     return true;
 }
