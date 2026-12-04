@@ -37,6 +37,7 @@ struct hotas_snap
 static hotas_snap g_hotas_s[2];
 static volatile uint32_t g_hotas_seq = 0;
 static volatile bool g_hotas_off = false;
+static volatile bool g_hotas_present = false; /* a flight stick connected, its data valid (the menu's HOTAS chip) */
 
 static void hotas_hex(char *o, size_t cap, const uint8_t *b, size_t n)
 {
@@ -76,6 +77,7 @@ static void *hotas_thread(void *)
         {
             if (h >= 0)
                 scePadClose(h), h = -1;
+            g_hotas_present = was_valid = false;
             usleep(1000000);
             continue;
         }
@@ -92,10 +94,12 @@ static void *hotas_thread(void *)
             flog(HOTAS_LOG, "flight stick: read %#x - opening again\n", (unsigned)rr);
             scePadClose(h);
             h = -1;
+            g_hotas_present = was_valid = false;
             usleep(2000000);
             continue;
         }
         const bool valid = d[0x4c] && scePadDeviceClassParseData(h, d, c) == 0 && c[0] == 8 && c[4];
+        g_hotas_present = valid;
         if (valid != was_valid)
         {
             was_valid = valid;

@@ -418,6 +418,7 @@ struct md_view
     int vals[MD_MAX_ITEMS]; /* the page's values, a row each */
     int real_fps, gen_fps;  /* < 0: still measuring */
     bool hdr;
+    bool hotas; /* a flight stick connected (hotas.inc): the HOTAS chip */
 };
 static inline const md_item *md_page_items(int page, int *count)
 {
@@ -773,6 +774,14 @@ static void md_render(uint16_t *cv, const md_view &v)
         md_text(cv, MF_STAT, x, y, v.hdr ? "HDR 10-BIT" : "SDR 8-BIT", md_rgb{150, 158, 190}, 2.f);
     }
     md_hline(cv, MD_INSET + 252, 1.2f, L - 10, MD_W - L + 10, MD_WHITE, 0.7f, true);
+    if (v.hotas)
+    { /* a flight stick (hotas.inc): a green dot and HOTAS DETECTED, right-aligned on the subtitle's line (the status
+       * chips' line is full) */
+        const char *h = "HOTAS DETECTED";
+        const float hx = MD_W - L - md_text_w(MF_STAT, h, 2.f), hy = MD_INSET + 140;
+        md_dot(cv, hx - 18, hy + 15, md_rgb{90, 230, 140}, 7);
+        md_text(cv, MF_STAT, hx, hy, h, md_rgb{170, 240, 190}, 2.f);
+    }
 
     /* the rows (eight fit at 80 px a row, seven at 90, six at the mock-up's 98) */
     int count = 0;
