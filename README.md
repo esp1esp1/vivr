@@ -102,7 +102,7 @@ when frame generation loads.
 | `ps5-fg-dcbdump` | create it in game: a one-shot dump of one frame's GPU commands to `/data/ps5-dcb.bin` / `.txt` (one hitch). `python3 native/tools/dcb_probe_decode.py ps5-dcb.bin ps5-dcb.txt` names the pass that draws into the display buffer from a 3840x2160 fmt 56 layer: that layer is the UI's | absent | yes |
 | `ps5-fg-vr-menu-scale` | the window's size while a pause menu, the map, the L1 loadout or the radio shows, 0.3 .. 1 (`1` = no change) | 0.6 | yes |
 | `ps5-fg-vr-gaze` | present = eye tracking on: a green ring where you look and a `gaze:` line a second in the VR log | off | yes |
-| `ps5-fg-vr-gaze-dx`, `ps5-fg-vr-gaze-dy` | degrees added to where the eye tracker says you look (right +, up +), -15 .. 15 | 0 | yes |
+| `ps5-fg-vr-gaze-dx`, `ps5-fg-vr-gaze-dy` | degrees added to where the eye tracker says you look (right +, up +), -15 .. 15. Menu (up and down): More head & ride > Gaze height | 0 | yes |
 | `ps5-fg-vr-foveate` | degrees around where you look that the eye images are drawn at full quality (a further 4° blends); outside them they are drawn cheaper (bilinear, unsharpened, one warp per 2x2 pixels). Turns eye tracking on; `0` = off. The menu offers 5, 10, 15, 20 | off | yes |
 | `ps5-fg-vr-foveate-show` | present = the cheaper periphery is tinted red, to check that the sharp circle follows your eyes | off | yes |
 | `ps5-fg-vr-aim-zoom` | present = aiming down sights zooms, and the window keeps its size so the zoomed picture fills it. Without it, VI-Patch's "First person FOV (VR 70)" 2.0 keeps first person at 70° or more: no aim zoom, true size | off | yes |
@@ -146,7 +146,7 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   headset refresh (90 / 120 Hz, at the next VR start), the **VR picture** page (sharpening, dark-area lift, HDR white,
   filtering, edge fade, eye resolution, lens matching) and the **VR 3D & head** page (3D strength, nearest depth, gaps,
   screen size, Wide 3rd person, Stick turns, head tracking, and **More head & ride**: the dead zone, head in generated
-  frames, Bike eye height, First-person start, Run direction, Tilt stereo and the gaze ring) and the **VR eyes & aim**
+  frames, Bike eye height, First-person start, Run direction, Tilt stereo, the gaze ring and its height) and the **VR eyes & aim**
   page (foveation, aim follows head: AIM = mode 2, GUN = mode 6, aim zoom, aim field of view, the aiming eye, aim pull-back and scope view). They write the files above. Preset and Mode are hidden in VR: their
   40 -> 120 frame rate is not for the headset. With VR off, the VR row is on the Game patches page.
 - **Spawn vehicles** (main page): helicopters, planes, cars and motorcycles (a row each), made next to you by the

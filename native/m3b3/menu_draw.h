@@ -94,6 +94,7 @@ enum
     IT_VREYES,    /* -> the VR eyes & aim page */
     IT_VRFOVEATE, /* VR eyes & aim */
     IT_VRGAZE,
+    IT_VRGAZEDY, /* the gaze's height correction: vr.inc VR_GAZE_DY_FLAG */
     IT_VRAIM,
     IT_VRAIM3, /* aim follows head in third person: VR_HEAD_AIM_3P_FLAG */
     IT_VRZOOM,
@@ -263,6 +264,8 @@ static const md_item MD_IT[IT_COUNT] = {
     {"◈", "Foveation", 5, {"OFF", "5°", "10°", "15°", "20°", "OTHER"},
      "Full sharpness only this far around where you look;\ncheaper beyond. Eye tracking. Applies at once."},
     {"◉", "Gaze ring", 2, {"OFF", "ON"}, "A green ring where the eye tracker says you look.\nApplies at once."},
+    {"↕", "Gaze height", 7, {"-3°", "-2°", "-1°", "0°", "+1°", "+2°", "+3°", "OTHER"},
+     "Moves where the eye tracker says you look (the ring,\nthe sharp area) up or down. Applies at once."},
     {"↻", "Aim follows head", 4, {"OFF", "AIM", "GUN", "SMOOTH", "OTHER"},
      "AIM: shots follow your head. SMOOTH: the same, the view\nturned late as OFF. GUN: head turns the game. At once."},
     {"↻", "Aim in 3rd person", 5, {"SAME", "OFF", "AIM", "GUN", "SMOOTH", "OTHER"},
@@ -431,7 +434,7 @@ static void md_build_pages(const md_state &s)
     pic[npic++] = IT_VRHUD;
     /* eight rows at most (MD_MAX_ITEMS): the rest of the head's on page 9 */
     static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRSIZE, IT_VRWIDE, IT_VRTURN, IT_VRHEAD, IT_VRMORE};
-    static const int RIDE[] = {IT_VRDEAD, IT_VRRAW, IT_VRBIKE, IT_VRFP, IT_VRMOVE, IT_VRTILT, IT_VRGAZE};
+    static const int RIDE[] = {IT_VRDEAD, IT_VRRAW, IT_VRBIKE, IT_VRFP, IT_VRMOVE, IT_VRTILT, IT_VRGAZE, IT_VRGAZEDY};
     static const int EYES[] = {IT_VRFOVEATE, IT_VRAIM,     IT_VRAIM3,    IT_VRZOOM,
                                IT_VRAIMFOV,  IT_VRAIMEYE, IT_VRAIMBACK, IT_VRSCOPE};
     md_page_set(4, pic, npic, s);
