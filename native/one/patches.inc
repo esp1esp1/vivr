@@ -2,7 +2,7 @@
  * the PS Patch System is not needed for them. Each one is switched on by /data/ps5-fg-patch-<id> (the in-game menu's
  * "Game patches" page writes them; they apply at the next launch):
  *   fps-unlock | fps-40 | fps-full (one of the three), noblur, pssr-off, fpscounter, gpumem (base PS5), lod-75 | lod-50
- *   (one of the two), res-1368 | res-1344 | res-1296 | res-1080 | res-720 (one at a time; none = the game's 1440p - a
+ *   (one of the two), res-1368 | res-1344 | res-1296 | res-1116 | res-1080 | res-720 (one at a time; none = the game's 1440p - a
  *   flat launch's, a VR launch has its own: gp_vr_res), rt-sun (a PS5 Pro, without pro-mode); the VR set (GP_VR_SET:
  *   first person, the clear-picture, prone and GPU headroom patches) on by themselves at a VR launch only, unless
  *   /data/ps5-fg-patch-<id>-off; closefix is on unless
@@ -260,10 +260,12 @@ static int gp_psp_over(int i, char *name, size_t cap) {
     return 0;
 }
 /* the render resolution of a VR launch: /data/ps5-fg-vr-res (the VR patches page) - 1440 = the game's own, 1368 /
- * 1344 / 1296 / 1080 / 720, or 35 / 40 / 45 / 50 = PSSR kept at that scale (a Pro: 3840x2160 times it rendered and
- * upscaled by PSSR to 4K, pssr-NN + ps5-preset); absent = 1296p on a Pro, 1080p on a base PS5 (~60% of a Pro's GPU,
- * and the eye images). The player's own Render resolution (/data/ps5-fg-patch-res-*) is a flat launch's. Its patch id
- * into id ("" = none); 1: PSSR kept */
+ * 1344 / 1296 / 1116 / 1080 / 720, or 35 / 40 / 45 / 50 = PSSR kept at that scale (a Pro: 3840x2160 times it rendered and
+ * upscaled by PSSR to 4K, pssr-NN + ps5-preset); absent = 1296p on a Pro, 1116p on a base PS5 (~60% of a Pro's GPU,
+ * and the eye images; not 1080p: at exactly 1920x1080 the game puts its HUD target on the motion vectors' memory while
+ * the HUD is up - upstream b873742, base PS5: 23-25 % garbage, 1116p 0 % - and the VR generator has no passthrough for
+ * it: blocks in the generated frames). The player's own Render resolution (/data/ps5-fg-patch-res-*) is a flat launch's.
+ * Its patch id into id ("" = none); 1: PSSR kept */
 #define GP_VR_RES_FLAG "/data/ps5-fg-vr-res"
 static int gp_vr_pssr_scale(int p) { return p == 35 || p == 40 || p == 45 || p == 50; }
 static int gp_vr_res(int model, char *id, size_t cap, int say) {
@@ -288,7 +290,7 @@ static int gp_vr_res(int model, char *id, size_t cap, int say) {
         return 1;
     }
     if (p <= 0)
-        p = model == GP_MODEL_BASE ? 1080 : 1296;
+        p = model == GP_MODEL_BASE ? 1116 : 1296;
     if (p == 1440)
         id[0] = 0;
     else

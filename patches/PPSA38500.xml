@@ -132,6 +132,11 @@
       <Line Type="bytes" Address="0x066eadc0" Value="c787900000009a99193fc787940000009a99193fc3" />
     </PatchList>
   </Metadata>
+  <Metadata Title="the game" Name="Render 1116p" Note="Renders at 1984x1116 instead of 1440p: the base PS5's VR default. At exactly 1080p the game puts its HUD target on the motion vectors' memory while the HUD is up, which breaks up frame generation's generated frames; 1116p does not (upstream, base PS5). Enable only one render resolution patch." Author="nayr (upstream b873742's 1116p)" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x066eadc0" Value="c787900000004444043fc787940000004444043fc3" />
+    </PatchList>
+  </Metadata>
   <Metadata Title="the game" Name="Render 1080p" Note="Renders at 1920x1080 instead of 1440p. Enable only one render resolution patch." Author="ZiZc3, HSgod" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x066eadc0" Value="c787900000000000003fc787940000000000003fc3" />

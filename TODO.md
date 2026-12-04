@@ -59,11 +59,13 @@ Measured 2026-12-04 (`docs/upstream-v09-frame-time.md`, "Console results"): abou
   stops after 6 links at 50 % (`dcbprobe.inc`), so HUD in view stays off there.
 - Cheap extras: the 1260p VR rung, the shader-compiler arena `f4c1f5f`.
 
-## Base PS5 VR default: 1116p, not 1080p
+## Base PS5 VR default: 1116p (c94) - untested on a base PS5
 
 Upstream measured (`b873742`, base PS5) that at exactly 1920x1080 the game places its HUD target on the motion
-vectors' memory when the HUD is up (23-25 % garbage motion); 1984x1116 is clean. Our base-PS5 VR default is
-`res-1080`. Untested here (no base PS5); change the default with a base-PS5 tester.
+vectors' memory when the HUD is up (23-25 % garbage motion); 1984x1116 is clean. The VR generator has no passthrough
+for overwritten motion, so a base PS5 at our old `res-1080` default showed blocks in the generated frames (a base-PS5
+tester's photo, 2026-12-04: a car's dash, HUD up). c94 adds `res-1116` and makes it the base-PS5 VR default. Next: the
+tester's VR log at 1116p (`before eye buffer` free memory, blocks gone in a car).
 
 ## The start-up refresh measurement reads noisy
 

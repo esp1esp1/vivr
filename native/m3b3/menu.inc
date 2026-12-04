@@ -802,8 +802,8 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRGAZEDY, VR_GAZE_DY_FLAG, 0.0f, 7, {-3.0f, -2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f}},
     /* the VR render resolution (the VR patches page): 0 = AUTO, the switch removed; 35 / 40 / 45 / 50 = PSSR kept at that
      * scale (native/one/patches.inc gp_vr_res) */
-    {IT_VRPRES, "/data/ps5-fg-vr-res", 0.0f, 11,
-     {0.0f, 1440.0f, 1368.0f, 1344.0f, 1296.0f, 1080.0f, 720.0f, 35.0f, 40.0f, 45.0f, 50.0f}},
+    {IT_VRPRES, "/data/ps5-fg-vr-res", 0.0f, 12,
+     {0.0f, 1440.0f, 1368.0f, 1344.0f, 1296.0f, 1116.0f, 1080.0f, 720.0f, 35.0f, 40.0f, 45.0f, 50.0f}},
 };
 /* the on / off rows: the switch there = value 1 */
 static const struct
