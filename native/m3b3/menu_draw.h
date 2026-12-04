@@ -99,7 +99,8 @@ enum
     IT_VRZOOM,
     IT_VRMOVE,
     IT_VRTILT,
-    IT_VRFP, /* start in first person (vr.inc vr_fp_tick) */
+    IT_VRFP,     /* start in first person (vr.inc vr_fp_tick) */
+    IT_VRAIMEYE, /* the eye that sees the sights while L2 is held in first person: vr.inc VR_AIM_EYE_FLAG */
     IT_VRHZ, /* the headset's refresh: on the main page while VR is on */
     IT_SPAWN,    /* -> the spawn vehicle page (menu.inc spawn_*) */
     IT_SPAWNHELI,  /* spawn vehicle: Cross spawns the one shown (SPAWN_HELI) */
@@ -271,6 +272,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "ON: the 3D follows your eyes when you tilt your head.\nOFF: it stays level. Applies at once."},
     {"◉", "First-person start", 2, {"ON", "OFF"},
      "ON: on foot in third person, VR switches to first\nperson once (R3 + D-pad right). At once."},
+    {"◎", "Aiming eye", 3, {"RIGHT", "LEFT", "BOTH"},
+     "Holding L2 in first person, that eye sees the game's\npicture as drawn: sights line up. BOTH: off. At once."},
     {"↻", "Headset refresh", 2, {"90 HZ", "120 HZ"},
      "120 HZ holds the game at 40 fps: over the GPU budget\nin busy places. At the next VR start (VR off and on)."},
     {"✚", "Spawn vehicles", 0, {}, "Helicopters, planes, cars and motorcycles made next\nto you by the game's own cheat spawner."},
@@ -419,8 +422,9 @@ static void md_build_pages(const md_state &s)
     pic[npic++] = IT_VRHUD;
     /* eight rows at most (MD_MAX_ITEMS): the rest of the head's on page 9 */
     static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRSIZE, IT_VRWIDE, IT_VRTURN, IT_VRHEAD, IT_VRMORE};
-    static const int RIDE[] = {IT_VRDEAD, IT_VRRAW, IT_VRBIKE};
-    static const int EYES[] = {IT_VRFOVEATE, IT_VRGAZE, IT_VRAIM, IT_VRAIM3, IT_VRZOOM, IT_VRMOVE, IT_VRTILT, IT_VRFP};
+    static const int RIDE[] = {IT_VRDEAD, IT_VRRAW, IT_VRBIKE, IT_VRFP};
+    static const int EYES[] = {IT_VRFOVEATE, IT_VRGAZE, IT_VRAIM,  IT_VRAIM3,
+                               IT_VRZOOM,    IT_VRAIMEYE, IT_VRMOVE, IT_VRTILT};
     md_page_set(4, pic, npic, s);
     md_page_set(5, VR3D, (int)(sizeof(VR3D) / sizeof(VR3D[0])), s);
     md_page_set(6, EYES, (int)(sizeof(EYES) / sizeof(EYES[0])), s);

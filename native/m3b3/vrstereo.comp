@@ -267,6 +267,13 @@ float texel_disparity(ivec2 r)
 ivec2 texel_at(vec2 q) { return clamp(ivec2(q / vec2(pc.sx, pc.sy)), ivec2(0), ivec2(int(pc.rw) - 1, int(pc.rh) - 1)); }
 // phase 1: the disparity of the frame at 4K position q, from phase 0's map
 float disparity(vec2 q) { return imageLoad(dmap, texel_at(q)).x; }
+// each eye's share of the disparity: a half each, or while aiming (pc.stab bits 16-23, signed, vr.inc VR_AIM_EYE_FLAG)
+// all of it in one eye, so the other sees the frame as GTA drew it - the gun's sights over the target
+float eye_share(int e)
+{
+    const float b = float(bitfieldExtract(int(pc.stab), 16, 8)) * (0.5 / 127.0);
+    return e == 0 ? 0.5 + b : 0.5 - b;
+}
 // HDR output: the frame image holds the game's packed 2:10:10:10 words in its R8G8B8A8 bytes (mvfg.inc), which a
 // sampler would read as rainbow colours. The bytes go back into the word and its three 10-bit channels come out.
 // Filtering packed bytes would be garbage, so the 2:1 downsample's bilinear sample is four unpacked texels.
@@ -394,7 +401,7 @@ void splat()
     const vec2 bl = baseline() * e2s; // 4K px per eye px of disparity
     for (int e = 0; e < 2; e++)
     {
-        const vec2 sh = (e == 0 ? 0.5 : -0.5) * d * bl; // 4K px
+        const vec2 sh = (e == 0 ? 1.0 : -1.0) * eye_share(e) * d * bl; // 4K px
         // only over something farther: where the frame at its landing spot is as near, the warp's own steps find it
         // (most of the frame, whose atomics were most of this pass)
         if (texel_disparity(texel_at((f0 + f1) * 0.5 + sh)) >= d - 0.5)
@@ -475,7 +482,7 @@ void main()
     const float s2e = float(ew()) / float(SRC_W);  // source x -> eye col
     const float sy2e = float(eh()) / float(SRC_H); // source row -> eye row (land)
     const float s = e == 0 ? -1.0 : 1.0;
-    const float fe = 0.5 * s; // the frame pixel shown: p = e + fe d(p)
+    const float fe = eye_share(e) * s; // the frame pixel shown: p = e + fe d(p)
     // this eye pixel's ray in the head's frame: the image spans [-left, right] x [top, -bottom] in tangents, the left
     // eye's left edge its temple, the right eye's its nose. Lens matching stores pixel w at rectilinear position wu
     // (Hmd2 looks it up in the tables), and one stored pixel spans wfp rectilinear ones

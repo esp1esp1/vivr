@@ -813,6 +813,8 @@ static const char *const MVR_AIM[4] = {"0", "2", "6", nullptr};
 /* Aim in 3rd person: VR_HEAD_AIM_3P_FLAG absent = SAME (as Aim follows head), "0" = OFF, "2" = AIM, "6" = GUN,
  * "7" = SMOOTH */
 static const char *const MVR_AIM3[5] = {nullptr, "0", "2", "6", "7"};
+/* Aiming eye: VR_AIM_EYE_FLAG absent = RIGHT, "left" = LEFT, "both" = BOTH (vr.inc: off) */
+static const char *const MVR_AIMEYE[3] = {nullptr, "left", "both"};
 /* Screen size: VR_FLAG's text while VR is on ("auto" and a scale of the game's field of view) */
 static const char *const MVR_SIZE[3] = {"auto0.9", "auto", "auto1.1"};
 static int g_mvr_last[IT_COUNT]; /* the values last read or written */
@@ -872,6 +874,8 @@ static void mvr_read(void)
                         : !strcmp(h, "6")               ? 3
                         : !strcmp(h, "7")               ? 4
                                                         : 5;
+    const int ae = sw_text(VR_AIM_EYE_FLAG, h, sizeof(h));
+    g_ival[IT_VRAIMEYE] = ae < 0 ? 0 : !strcmp(h, "left") ? 1 : !strcmp(h, "both") ? 2 : 0;
     if (sw_on(VR_HUD_OFF_FLAG))
         g_ival[IT_VRHUD] = 0;
     else
@@ -916,6 +920,11 @@ static void mvr_write(void)
     {
         g_mvr_last[IT_VRAIM3] = g_ival[IT_VRAIM3];
         mvr_put(VR_HEAD_AIM_3P_FLAG, MVR_AIM3[g_ival[IT_VRAIM3]]);
+    }
+    if (g_ival[IT_VRAIMEYE] != g_mvr_last[IT_VRAIMEYE] && g_ival[IT_VRAIMEYE] >= 0 && g_ival[IT_VRAIMEYE] < 3)
+    {
+        g_mvr_last[IT_VRAIMEYE] = g_ival[IT_VRAIMEYE];
+        mvr_put(VR_AIM_EYE_FLAG, MVR_AIMEYE[g_ival[IT_VRAIMEYE]]);
     }
     if (g_ival[IT_VRHUD] != g_mvr_last[IT_VRHUD] && g_ival[IT_VRHUD] >= 0 && g_ival[IT_VRHUD] < 4)
     {
@@ -1689,6 +1698,9 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
      * head, until 0.5 s after */
     if (!g_menu_open && (d[8] > 64u || d[9] > 64u))
         __atomic_store_n(&g_vr_aim_until, now + NS_TO_TSC(500000000ull), __ATOMIC_RELAXED);
+    /* the aiming eye (vr.inc VR_AIM_EYE_FLAG): L2 past a quarter, read each pad poll; 100 ms covers the gap to the next */
+    if (!g_menu_open && d[8] > 64u)
+        __atomic_store_n(&g_vr_ads_until, now + NS_TO_TSC(100000000ull), __ATOMIC_RELAXED);
 #endif
     __atomic_store_n(&g_mpad_lock, 0, __ATOMIC_RELEASE);
     if (mask)

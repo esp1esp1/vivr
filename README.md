@@ -115,7 +115,8 @@ when frame generation loads.
 | `ps5-fg-vr-bike-raise` | cm the first-person camera is raised on a motorbike, scooter or bicycle, where GTA's sits low (`0` = off). Needs head tracking. The VR log's `vehicle:` line names each vehicle's class and model when you get in. Menu: VR 3D & head > More head & ride > Bike eye height | 20 | yes |
 | `ps5-fg-vr-6dof` | present = GTA's camera also moves with your head (lean, crouch, step), from where it was at the last recentre (L1+R1+Triangle), as far as you move. Its text scales the movement, `0.1` .. `3` (empty = `1`, true size). Needs `ps5-fg-vr-head-aim` other than `0` (the camera moves where it is turned) | off | yes |
 | `ps5-fg-vr-tilt-off` | present = the 3D stays level when you tilt your head (by default the eyes' baseline follows the tilt) | off | yes |
-| `ps5-fg-vr-fp-start-off` | present = no first person at the start. By default, with VR on, the game is switched to first person once (R3 + D-pad right pressed for you) when it is on foot in third person and running for 3 s; switching back by hand stays. The menu's VR eyes & aim page: First-person start | on | yes |
+| `ps5-fg-vr-fp-start-off` | present = no first person at the start. By default, with VR on, the game is switched to first person once (R3 + D-pad right pressed for you) when it is on foot in third person and running for 3 s; switching back by hand stays. Menu: VR 3D & head > More head & ride > First-person start | on | yes |
+| `ps5-fg-vr-aim-eye` | the aiming eye: while L2 is held in first person, that eye sees the game's picture as drawn (no 3D shift) and the other eye takes all of the depth, so a gun's sights and red dots line up with the target, as when you shoot with your dominant eye. Absent = right; `left`; `both` = off (each eye half the shift, as before). The VR log's `aim eye:` lines show it. Menu: VR eyes & aim > Aiming eye | right | yes |
 | `ps5-fg-patch-<id>-off` | present = that VR patch is not applied at a VR launch (ids: [VR patches](#vr-patches)); the menu's VR patches page writes them. Without VR, `ps5-fg-patch-<id>` switches one on | on at a VR launch | no (next launch) |
 | `ps5-fg-vr-eye-scale` | eye image size, 1.0 .. 1.5, read at the game's start (a menu change shows from the next start). Higher is sharper and costs GPU time and memory; a scale that does not fit steps down by 0.05 to the largest that does (1.40, 2688x3024 per eye, fit with and without Pro mode on 2026-12-10) | 1.40 | no |
 | `ps5-fg-vr-sharp` | sharpening, 0 .. 1 | 1.0 | yes |
@@ -142,8 +143,8 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   headset refresh (90 / 120 Hz, at the next VR start), the **VR picture** page (sharpening, dark-area lift, HDR white,
   filtering, edge fade, eye resolution, lens matching) and the **VR 3D & head** page (3D strength, nearest depth, gaps,
   screen size, Wide 3rd person, Stick turns, head tracking, and **More head & ride**: the dead zone, head in generated
-  frames and Bike eye height) and the **VR eyes & aim** page (foveation, the gaze ring, aim follows
-  head: AIM = mode 2, GUN = mode 6, and aim zoom). They write the files above. Preset and Mode are hidden in VR: their
+  frames, Bike eye height and First-person start) and the **VR eyes & aim** page (foveation, the gaze ring, aim follows
+  head: AIM = mode 2, GUN = mode 6, aim zoom and the aiming eye). They write the files above. Preset and Mode are hidden in VR: their
   40 -> 120 frame rate is not for the headset. With VR off, the VR row is on the Game patches page.
 - **Spawn vehicles** (main page): helicopters, planes, cars and motorcycles (a row each), made next to you by the
   game's own cheat spawner. Left / right picks one, Cross makes it; the one made before stays. Each spawn writes a

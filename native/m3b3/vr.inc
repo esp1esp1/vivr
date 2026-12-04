@@ -87,6 +87,15 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
  * 2026-12-10: the owner likes GUN in first person and the plain head tracking in third) */
 #define VR_HEAD_AIM_3P_FLAG "/data/ps5-fg-vr-head-aim-3p"
 #define VR_HEAD_DEAD_FLAG "/data/ps5-fg-vr-head-dead" /* step 3: degrees the head moves before the game camera does, live */
+/* AIMING EYE: while L2 is held in first person, the game's own picture goes to one eye unshifted and the other eye takes
+ * the whole disparity (vrstereo.comp eye_share), so a gun's sights and red dots line up with the target in that eye, as
+ * in shooting with the dominant eye (owner 2026-12-11: "the sights and gun double ... the red dot sights don't align").
+ * Absent = right, "left", "both" = off (each eye half, as always). Live */
+#define VR_AIM_EYE_FLAG "/data/ps5-fg-vr-aim-eye"
+#define VR_AIM_EYE_EASE_NS 150000000ull /* the shift moves over to the aiming eye in this long, and back */
+static volatile int g_vr_aim_eye = 1;        /* 1 = right, -1 = left, 0 = both */
+static volatile bool g_vr_view_fp = false;   /* the game's view is first person (vr_poll_flag, [vr_fp_ctrl + 0x98] == 2) */
+static volatile uint64_t g_vr_ads_until = 0; /* tsc: L2 held until about then (menu.inc menu_pad_hook) */
 /* off by default: in a first A/B the block GPU wait went 6.1 -> 13.1 ms at 1 degree (Hmd2 catch-ups 0.16 -> 3.8/s,
  * "lots of judder", console 2026-12-05), but the windows moved between scenes and heavy stretches came with it off
  * too: whether a still camera makes GTA's frame dearer needs a fixed-spot A/B (VR-DESIGN.md step 3) */
@@ -2720,6 +2729,26 @@ static bool vr_record_begin(uint64_t seq)
         if (radio && g_vr_hud && g_vr_ui_mapped && !g_vr_paused)
             pc.stab |= 4u;
     }
+    { /* the aiming eye (VR_AIM_EYE_FLAG): pc.stab bits 16-23, signed, +127 = all of the disparity in the left eye (the
+       * right one sees the frame as drawn), -127 the reverse; eased over VR_AIM_EYE_EASE_NS */
+        static float s_bias = 0.0f;
+        static uint64_t s_t = 0;
+        static int s_said = 0;
+        const uint64_t now = tsc();
+        const int eye = g_vr_aim_eye;
+        const bool aiming = eye != 0 && g_vr_view_fp && !g_vr_paused && now < __atomic_load_n(&g_vr_ads_until, __ATOMIC_RELAXED);
+        const float target = aiming ? (float)eye : 0.0f;
+        const float step = s_t ? (float)TSC_NS(s_t, now) / (float)VR_AIM_EYE_EASE_NS : 1.0f;
+        s_t = now;
+        s_bias = target > s_bias ? fminf(target, s_bias + step) : fmaxf(target, s_bias - step);
+        pc.stab |= ((uint32_t)(int32_t)lrintf(s_bias * 127.0f) & 0xffu) << 16;
+        const int said = aiming ? eye : 0;
+        if (said != s_said)
+        {
+            s_said = said;
+            flog(VR_LOG, "aim eye: %s\n", said > 0 ? "aiming - the right eye sees the sights" : said < 0 ? "aiming - the left eye sees the sights" : "both eyes again");
+        }
+    }
     { /* the vehicle's class when it changes (a new two-wheel class shows here: vr_two_wheels) */
         static uint64_t s_veh = 0;
         const uint64_t veh = vr_vehicle();
@@ -4644,6 +4673,18 @@ static bool vr_poll_flag(void)
                 flog(VR_LOG, "field of view: third person and cut scenes the game's own\n");
         }
         g_vr_min_fov = mf;
+    }
+    {
+        const uint64_t vc = vr_fp_ctrl();
+        g_vr_view_fp = vc && *(volatile int32_t *)(uintptr_t)(vc + 0x98u) == 2;
+        char t[SW_TEXT_MAX];
+        const int n = sw_text(VR_AIM_EYE_FLAG, t, sizeof(t));
+        const int eye = n < 0 ? 1 : !strcmp(t, "left") ? -1 : !strcmp(t, "both") ? 0 : 1;
+        if (eye != g_vr_aim_eye)
+        {
+            g_vr_aim_eye = eye;
+            flog(VR_LOG, "aim eye: %s\n", eye > 0 ? "right" : eye < 0 ? "left" : "both (off)");
+        }
     }
     *(volatile uint32_t *)(uintptr_t)(GAME_BASE + VR_VA_FOV_ZOOM) = g_vr_aim_zoom ? 1u : 0u; /* the FOV patch reads it */
     { /* the aim mode of the view now: third person's own (VR_HEAD_AIM_3P_FLAG) when set, else VR_HEAD_AIM_FLAG */
