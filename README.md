@@ -134,8 +134,9 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   lever = a plane's throttle (R2; fully back is idle) or a helicopter's climb / descend (forward / back of the middle,
   the middle hovers), the rocker to the left = a plane's brake (L2), the trigger = shoot (R1), the hat = looking around
   (right stick); its other buttons are passed on. The DualSense keeps working alongside. Everywhere else the flight
-  stick does nothing. `/data/ps5-fg-hotas-off` switches it off; `/data/ps5-fg-hotas` logs its data to
-  `/data/ps5-hotas.txt` while the file is there.
+  stick does nothing. While one is connected the menu shows **HOTAS DETECTED** at the top right, with its USB product
+  name under it (e.g. "T.Flight Hotas"). `/data/ps5-fg-hotas-off` switches it off; `/data/ps5-fg-hotas` logs its data
+  to `/data/ps5-hotas.txt` while the file is there.
 
 ## Logs
 
@@ -145,7 +146,7 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
 | `/data/ps5-worker.txt` | the frame generator |
 | `/data/ps5-fg-loader.txt` | the loader: game checks, memory, module load |
 | `/data/ps5-fg-auto.txt` | the auto launcher |
-| `/data/ps5-hotas.txt` | the flight stick: found / connected, the vehicle class on each change |
+| `/data/ps5-hotas.txt` | the flight stick: found / connected, its USB devices and name, the vehicle class on each change |
 
 ## Known issues
 
