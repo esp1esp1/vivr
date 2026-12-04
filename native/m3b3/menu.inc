@@ -143,10 +143,15 @@ static bool menu_screen_120(void)
 }
 
 /* ---- page 3, the players' own XML patches. The payload lists every entry it found at launch in
- * /data/ps5-fg-xml-list.txt (native/one/user_patches.inc: id, state, file, name, note, detail, tab-separated); an entry
- * is switched on by /data/ps5-fg-xml-<id> and applied at the next launch. The worker reads the list once
- * (menu_read_switches); the pad hook only moves pointers (mx_build_rows, mx_pad). ---- */
+ * /data/ps5-fg-xml-list.txt (native/one/user_patches.inc: id, state, file, name, note, detail, psp, tab-separated); an
+ * entry is switched on by /data/ps5-fg-xml-<id> and applied at the next launch. An entry of the PS Patch System's file
+ * that is switched on in the PS Patch System is its to write: its row shows that, read-only, from the PS Patch System's
+ * own switches file (MX_PSP_SETTINGS, the entry's hash from the list), read again each time the menu opens - so the
+ * page never shows such a patch as off (owner 2026-12-11: "it's not reading in the live status of patches enabled by
+ * ps-patch-system"). The worker reads the list once (menu_read_switches); the pad hook only moves pointers
+ * (mx_build_rows, mx_pad). ---- */
 #define MX_LIST "/data/ps5-fg-xml-list.txt"
+#define MX_PSP_SETTINGS "/data/user/patches/xml_prospero/!_settings.xml"
 #define MX_MAX 64
 #define MX_FIT 7 /* entries on one screen; more than that: MX_PER a screen and "More patches" */
 #define MX_PER 6
@@ -154,8 +159,10 @@ struct mx_entry
 {
     char id[9];
     char label[96];
-    char help[2][200]; /* switched [off, on] */
+    char help[3][200]; /* switched [off, on], [2]: on in the PS Patch System */
     bool usable;
+    uint32_t psp;         /* its switch in the PS Patch System; 0: not its entry */
+    volatile bool psp_on; /* switched on there (mx_psp_refresh) */
 };
 static mx_entry g_mx[MX_MAX];
 static int g_mx_n = 0;
@@ -163,6 +170,7 @@ static volatile int g_mx_on[MX_MAX] = {};
 static volatile int g_mx_off = 0; /* the first entry on the screen */
 static const char *const MX_ONOFF[4] = {"OFF", "ON", "", ""};
 static const char *const MX_NA[4] = {"UNAVAILABLE", "", "", ""};
+static const char *const MX_PSP[4] = {"ON - PS PATCH", "", "", ""}; /* the help says "PS Patch System" whole */
 static const char *const MX_NONE[4] = {"", "", "", ""};
 
 static int mx_shown(void)
@@ -191,8 +199,11 @@ static void mx_build_rows(void)
     {
         const int k = g_mx_off + i;
         const mx_entry &e = g_mx[k];
-        mx_row(r++, "◈", e.label, e.usable ? 2 : 1, e.usable ? MX_ONOFF : MX_NA, e.help[e.usable && g_mx_on[k] ? 1 : 0],
-               false);
+        if (e.usable && e.psp_on)
+            mx_row(r++, "◈", e.label, 1, MX_PSP, e.help[2], false);
+        else
+            mx_row(r++, "◈", e.label, e.usable ? 2 : 1, e.usable ? MX_ONOFF : MX_NA,
+                   e.help[e.usable && g_mx_on[k] ? 1 : 0], false);
     }
     if (g_mx_n > MX_FIT)
         mx_row(r++, "↻", "More patches", 0, MX_NONE, "The next patches in the list.\nCircle goes back.", false);
@@ -202,13 +213,13 @@ static void mx_build_rows(void)
 static int mx_row_val(int i)
 {
     const int k = g_mx_off + i;
-    return g_mx_n && i < mx_shown() && g_mx[k].usable ? g_mx_on[k] : 0;
+    return g_mx_n && i < mx_shown() && g_mx[k].usable && !g_mx[k].psp_on ? g_mx_on[k] : 0;
 }
 static int mx_count_on(void)
 {
     int n = 0;
     for (int k = 0; k < g_mx_n; k++)
-        n += g_mx[k].usable && g_mx_on[k];
+        n += g_mx[k].usable && !g_mx[k].psp_on && g_mx_on[k];
     return n;
 }
 /* the help's second line for an entry: what the last launch did with it, and what the switch now means */
@@ -220,6 +231,9 @@ static void mx_state_line(char *s, size_t n, const char *state, const char *deta
         snprintf(s, n, on ? "Applied at this launch." : "Switched off: gone at the next launch.");
     else if (strcmp(state, "skipped") == 0)
         snprintf(s, n, on ? "Not applied at this launch: %s" : "Switched off (it was not applied: %s)", detail);
+    else if (strcmp(state, "psp") == 0)
+        snprintf(s, n, on ? "Switched on here: applies at the next launch."
+                          : "The PS Patch System wrote it at this launch; off here.");
     else
         snprintf(s, n, on ? "Switched on: applies at the next launch." : "Off. ON applies it at the next launch.");
 }
@@ -240,6 +254,7 @@ static ssize_t menu_read_file(const char *path, char *buf, size_t cap)
     buf[n > 0 ? n : 0] = 0;
     return n;
 }
+static bool mx_psp_refresh(void);
 /* the payload's list -> g_mx (the worker, once) */
 static void mx_load(void)
 {
@@ -255,9 +270,9 @@ static void mx_load(void)
             *next++ = 0;
         if (line[0] == '#')
             continue;
-        const char *f[6] = {"", "", "", "", "", ""};
+        const char *f[7] = {"", "", "", "", "", "", ""};
         int nf = 0;
-        for (char *p = line; p && nf < 6;)
+        for (char *p = line; p && nf < 7;)
         {
             f[nf++] = p;
             p = strchr(p, '\t');
@@ -269,6 +284,8 @@ static void mx_load(void)
         mx_entry &e = g_mx[g_mx_n];
         memcpy(e.id, f[0], 9);
         e.usable = strcmp(f[1], "na") != 0;
+        e.psp = strlen(f[6]) == 8 ? (uint32_t)strtoul(f[6], nullptr, 16) : 0u;
+        e.psp_on = false;
         snprintf(e.label, sizeof(e.label), "%s", f[3]);
         char l1[256], l2[256], c1[256], c2[256];
         if (f[4][0])
@@ -281,6 +298,8 @@ static void mx_load(void)
             mx_state_line(l2, sizeof(l2), f[1], f[5], v == 1);
             snprintf(e.help[v], sizeof(e.help[v]), "%s\n%s", a, md_fit(MF_HELP, l2, hw, c2, sizeof(c2)));
         }
+        snprintf(e.help[2], sizeof(e.help[2]), "%s\n%s", a,
+                 md_fit(MF_HELP, "Switched on in the PS Patch System: change it there.", hw, c2, sizeof(c2)));
         g_mx_n++;
     }
     for (int k = 0; k < g_mx_n; k++)
@@ -290,9 +309,32 @@ static void mx_load(void)
         g_mx_on[k] = g_mx[k].usable && flag_on(name);
     }
     g_mx_off = 0;
+    mx_psp_refresh();
     mx_build_rows();
     flog("/data/ps5-worker.txt", "menu: %d XML patch entr%s from %s\n", g_mx_n, g_mx_n == 1 ? "y" : "ies",
          got >= 0 ? MX_LIST : "nowhere (no list: the payload writes it at launch)");
+}
+/* the PS Patch System's switches, read again (the worker: at the list's load, and each time the menu opens): which of
+ * its entries it has on. True when that changed */
+static bool mx_psp_refresh(void)
+{
+    static char sw[64 * 1024];
+    const bool have = menu_read_file(MX_PSP_SETTINGS, sw, sizeof(sw)) > 0;
+    bool changed = false;
+    for (int k = 0; k < g_mx_n; k++)
+    {
+        bool on = false;
+        if (have && g_mx[k].psp)
+        { /* <Patch hash="xxxxxxxx" enabled="true" /> (user_patches.inc up_psp_enabled) */
+            char key[32];
+            snprintf(key, sizeof(key), "hash=\"%08x\"", g_mx[k].psp);
+            const char *h = strstr(sw, key), *en = h ? strstr(h, "enabled=\"") : nullptr, *end = h ? strchr(h, '>') : nullptr;
+            on = en && !(end && en > end) && en[9] && strchr("tT1yY", en[9]);
+        }
+        changed |= on != g_mx[k].psp_on;
+        g_mx[k].psp_on = on;
+    }
+    return changed;
 }
 /* the pad on page 3 (the game's input thread: memory only) */
 static void mx_pad(int s, uint32_t pressed)
@@ -301,7 +343,7 @@ static void mx_pad(int s, uint32_t pressed)
     if (s < shown)
     {
         const int k = g_mx_off + s;
-        if (g_mx[k].usable && (pressed & (MB_LEFT | MB_RIGHT | MB_CROSS)))
+        if (g_mx[k].usable && !g_mx[k].psp_on && (pressed & (MB_LEFT | MB_RIGHT | MB_CROSS)))
         {
             g_mx_on[k] = !g_mx_on[k];
             g_md_xitems[s].help = g_mx[k].help[g_mx_on[k] ? 1 : 0];
@@ -2201,6 +2243,17 @@ static void menu_poll(void)
             g_menu_change++;
         }
 #endif
+        /* opened: the PS Patch System's switches as they are now (page 3's rows of its entries) */
+        if (open)
+        {
+            mpad_lock();
+            if (mx_psp_refresh())
+            {
+                mx_build_rows();
+                g_menu_change++;
+            }
+            mpad_unlock();
+        }
         char pads[160] = "";
         for (int i = 0, n = 0; i < g_mnpads && n < (int)sizeof(pads) - 40; i++)
             n += snprintf(pads + n, sizeof(pads) - (size_t)n, " %#x:%llu", (unsigned)g_mpads[i].handle,

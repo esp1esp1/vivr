@@ -49,7 +49,9 @@ dropped.
 2. **Optional: copy `Lossless.dll`** to `/data/ps5-lsfg/Lossless.dll` over FTP, for LSFG on the TV. **Recommended:
    copy [`patches/vr-headroom.xml`](patches/vr-headroom.xml)** to `/data/ps5-fg-patches/` (shadow maps 1280, the
    lowest soft-shadow filter, half-size reflections: GPU time for the eye images). After one launch switch its three
-   entries on in the menu's Game patches > Your XML patches; they apply from the next launch.
+   entries on in the menu's Game patches > Your XML patches; they apply from the next launch. That page also lists the
+   PS Patch System's own file: entries switched on there show **ON - PS PATCH** (read-only, live each time the menu
+   opens; change them in the PS Patch System, which writes them), the rest can be switched on here.
 3. **Switch VR on.** Create the file `/data/ps5-fg-vr` containing `auto`. For head tracking, also create
    `/data/ps5-fg-vr-head` containing `1`. Or, in the game, open the menu (L1 + R1 + touchpad) and set Game patches >
    VR headset ON, then VR 3D & head > Head turns camera ON: the menu writes both files.

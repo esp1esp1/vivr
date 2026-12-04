@@ -38,10 +38,12 @@
 #define UP_MAX 64               /* entries kept */
 #define UP_MAX_RANGES 512       /* lines of the player's entries written at one launch */
 
-enum { UP_NA, UP_OFF, UP_WANT, UP_APPLIED, UP_ALREADY, UP_SKIPPED };
+/* UP_PSP: switched on in the PS Patch System (its own switches file): it writes the entry, this payload does not */
+enum { UP_NA, UP_OFF, UP_WANT, UP_APPLIED, UP_ALREADY, UP_SKIPPED, UP_PSP };
 struct up_ent {
     struct xp_entry e;
     int file, state;
+    uint32_t psp; /* its switch in the PS Patch System (up_psp_hash); 0: not in its file, or not matched to this build */
     char why[XP_WHY_MAX + 48];
 };
 static struct {
@@ -132,6 +134,79 @@ static int up_known_crash(const char *b, const struct xp_entry *e) {
     return 0;
 }
 
+/* The PS Patch System writes the entries switched on in its own page (its file, UP_PSP_XML, and its switches,
+ * UP_PSP_SETTINGS) into the game after our launch hook is in. Its code entries (VI-Patch's First person, Weather cycle,
+ * FOV, Prone, No clothing, ...) use the same text padding as ours, so frame generation's code must keep clear of them
+ * too: written over the launch hook, the game ends before it registers its display buffers (console 2026-12-08, the
+ * Weather cycle at 0x8f6a000..0x8f6a3f5, twice). Its switch is a hash of the entry (patch-server calc_hash): FNV-1a
+ * (signed chars, its stringid.h) of the folder, the file, the entry's Name, Title, AppElf and the AppVer item that
+ * matched the game, XOR'ed; an entry not in its switches file is off. */
+#ifndef UP_PSP_SETTINGS
+#define UP_PSP_SETTINGS "/data/user/patches/xml_prospero/!_settings.xml"
+#endif
+static uint32_t up_sid(const char *s) {
+    uint32_t h = 2166136261u;
+    for (; *s; s++)
+        h = 16777619u * (h ^ (uint32_t)(int32_t)(signed char)*s);
+    return h;
+}
+/* the AppVer item the PS Patch System matches this build by (UP_APPVER or "mask", the first in the list), or 0 */
+static int up_psp_ver(const char *appver, char *out, size_t cap) {
+    for (const char *s = appver; *s;) {
+        const char *e = s;
+        while (*e && *e != ',')
+            e++;
+        const char *a = s, *b = e;
+        while (a < b && (*a == ' ' || *a == '\t'))
+            a++;
+        while (b > a && (b[-1] == ' ' || b[-1] == '\t'))
+            b--;
+        const size_t n = (size_t)(b - a);
+        if (n < cap && ((n == strlen(UP_APPVER) && !memcmp(a, UP_APPVER, n)) || (n == 4 && !memcmp(a, "mask", 4)))) {
+            memcpy(out, a, n);
+            out[n] = 0;
+            return 1;
+        }
+        s = *e ? e + 1 : e;
+    }
+    return 0;
+}
+/* the PS Patch System's switches file, whole (a static buffer), or NULL when there is none */
+static const char *up_psp_switches(void) {
+    static char sw[64 * 1024];
+    const int fd = open(UP_PSP_SETTINGS, O_RDONLY);
+    if (fd < 0)
+        return NULL;
+    const ssize_t got = read(fd, sw, sizeof(sw) - 1);
+    close(fd);
+    if (got <= 0)
+        return NULL;
+    sw[got] = 0;
+    return sw;
+}
+/* entry e of the PS Patch System's file (buf): its switch hash into *out; 0 when the PS Patch System would not match
+ * it to this build (another AppElf or version) */
+static int up_psp_hash(const char *buf, const struct xp_entry *e, uint32_t *out) {
+    char ver[XP_SHORT_MAX], title[XP_NAME_MAX];
+    if (e->bad || strcmp(e->appelf, "eboot.bin") != 0 || !up_psp_ver(e->appver, ver, sizeof(ver)))
+        return 0;
+    const char *t = buf + e->body; /* back to its <Metadata ...> tag for the Title */
+    while (t > buf && memcmp(t, "<Metadata", 9) != 0)
+        t--;
+    xp_attr_text(t, buf + e->body, "Title", title, sizeof(title));
+    const char *name = strcmp(e->name, "(no name)") ? e->name : "";
+    *out = up_sid("xml_prospero") ^ up_sid(TITLE_ID ".xml") ^ up_sid(name) ^ up_sid(title) ^ up_sid(e->appelf) ^
+           up_sid(ver);
+    return 1;
+}
+/* switch h on in the switches file sw */
+static int up_psp_enabled(const char *sw, uint32_t h) {
+    char key[32];
+    snprintf(key, sizeof(key), "hash=\"%08x\"", h);
+    const char *k = strstr(sw, key), *en = k ? strstr(k, "enabled=\"") : NULL, *close = k ? strchr(k, '>') : NULL;
+    return en && !(close && en > close) && en[9] && strchr("tT1yY", en[9]);
+}
+
 static void up_load_file(const char *path, const char *shown) {
     if (up_nfiles >= UP_MAX_FILES) {
         out("your patches: more than %d files, %s not read\n", UP_MAX_FILES, shown);
@@ -172,6 +247,8 @@ static void up_load_file(const char *path, const char *shown) {
     up_files[f].buf = b, up_files[f].len = got;
     size_t pos = 0;
     int listed = 0, dup = 0;
+    const int is_psp = strcmp(shown, "xml_prospero/" TITLE_ID ".xml") == 0;
+    const char *sw = is_psp ? up_psp_switches() : NULL;
     struct up_ent *u;
     while (up_n < UP_MAX && (u = &up_ents[up_n], xp_next_entry(b, got, &pos, &u->e))) {
         int seen = 0;
@@ -182,6 +259,10 @@ static void up_load_file(const char *path, const char *shown) {
             continue;
         }
         u->file = f;
+        u->psp = 0;
+        uint32_t h;
+        if (is_psp && up_psp_hash(b, &u->e, &h))
+            u->psp = h;
         const struct xp_entry *e = &u->e;
         char why[sizeof(u->why)] = ""; /* built here, then copied: its parts are in *u too */
         u->state = UP_NA;
@@ -195,6 +276,8 @@ static void up_load_file(const char *path, const char *shown) {
             snprintf(why, sizeof(why), "it patches %s, not eboot.bin", e->appelf);
         else if (up_known_crash(b, e))
             snprintf(why, sizeof(why), "%s", UP_CRASH_WHY);
+        else if (u->psp && sw && up_psp_enabled(sw, u->psp))
+            u->state = UP_PSP;
         else {
             char flag[512];
             struct stat st;
@@ -240,9 +323,14 @@ static void up_load(void) {
     }
     if (!up_nfiles)
         out("your patches: none found (put .xml files in %s/)\n", UP_DIR);
-    else
-        out("your patches: %d entr%s in %d file(s), %d switched on\n", up_n, up_n == 1 ? "y" : "ies", up_nfiles,
-            up_want);
+    else {
+        int psp = 0;
+        for (int k = 0; k < up_n; k++)
+            psp += up_ents[k].state == UP_PSP;
+        out("your patches: %d entr%s in %d file(s), %d switched on here, %d on in the PS Patch System (it writes "
+            "those)\n",
+            up_n, up_n == 1 ? "y" : "ies", up_nfiles, up_want, psp);
+    }
 }
 
 static void up_hex(char *s, size_t cap, const uint8_t *b, uint32_t n) {
@@ -346,55 +434,12 @@ static int up_written_ranges(uint32_t *va, uint32_t *len, int cap) {
     return m;
 }
 
-/* The PS Patch System writes the entries switched on in its own page (its file, UP_PSP_XML, and its switches,
- * UP_PSP_SETTINGS) into the game after our launch hook is in. Its code entries (VI-Patch's First person, Weather cycle,
- * FOV, Prone, No clothing, ...) use the same text padding as ours, so frame generation's code must keep clear of them
- * too: written over the launch hook, the game ends before it registers its display buffers (console 2026-12-08, the
- * Weather cycle at 0x8f6a000..0x8f6a3f5, twice). Its switch is a hash of the entry (patch-server calc_hash): FNV-1a
- * (signed chars, its stringid.h) of the folder, the file, the entry's Name, Title, AppElf and the AppVer item that
- * matched the game, XOR'ed; an entry not in its switches file is off. */
-#ifndef UP_PSP_SETTINGS
-#define UP_PSP_SETTINGS "/data/user/patches/xml_prospero/!_settings.xml"
-#endif
-static uint32_t up_sid(const char *s) {
-    uint32_t h = 2166136261u;
-    for (; *s; s++)
-        h = 16777619u * (h ^ (uint32_t)(int32_t)(signed char)*s);
-    return h;
-}
-/* the AppVer item the PS Patch System matches this build by (UP_APPVER or "mask", the first in the list), or 0 */
-static int up_psp_ver(const char *appver, char *out, size_t cap) {
-    for (const char *s = appver; *s;) {
-        const char *e = s;
-        while (*e && *e != ',')
-            e++;
-        const char *a = s, *b = e;
-        while (a < b && (*a == ' ' || *a == '\t'))
-            a++;
-        while (b > a && (b[-1] == ' ' || b[-1] == '\t'))
-            b--;
-        const size_t n = (size_t)(b - a);
-        if (n < cap && ((n == strlen(UP_APPVER) && !memcmp(a, UP_APPVER, n)) || (n == 4 && !memcmp(a, "mask", 4)))) {
-            memcpy(out, a, n);
-            out[n] = 0;
-            return 1;
-        }
-        s = *e ? e + 1 : e;
-    }
-    return 0;
-}
 /* the lines of the PS Patch System's switched-on entries that touch [lo, hi), as VA ranges (cave.inc). Returns how many
  * were filled; logs which entries they are. */
 static int up_psp_ranges(uint32_t lo, uint32_t hi, uint32_t *va, uint32_t *len, int cap) {
-    static char sw[64 * 1024];
-    const int fd = open(UP_PSP_SETTINGS, O_RDONLY);
-    if (fd < 0)
+    const char *sw = up_psp_switches();
+    if (!sw)
         return 0; /* no switches file: nothing switched on there */
-    ssize_t got = read(fd, sw, sizeof(sw) - 1);
-    close(fd);
-    if (got <= 0)
-        return 0;
-    sw[got] = 0;
     const char *psp = "xml_prospero/" TITLE_ID ".xml";
     int f = 0;
     while (f < up_nfiles && strcmp(up_files[f].name, psp) != 0)
@@ -403,24 +448,13 @@ static int up_psp_ranges(uint32_t lo, uint32_t hi, uint32_t *va, uint32_t *len, 
         return 0;
     const char *buf = up_files[f].buf;
     const size_t blen = up_files[f].len;
-    const uint32_t h_file = up_sid("xml_prospero") ^ up_sid(TITLE_ID ".xml");
     static struct xp_entry e;
     static struct xp_line l;
     int m = 0;
     size_t pos = 0;
     while (m < cap && xp_next_entry(buf, blen, &pos, &e)) {
-        char ver[XP_SHORT_MAX], title[XP_NAME_MAX];
-        if (e.bad || strcmp(e.appelf, "eboot.bin") != 0 || !up_psp_ver(e.appver, ver, sizeof(ver)))
-            continue;
-        const char *t = buf + e.body; /* back to its <Metadata ...> tag for the Title */
-        while (t > buf && memcmp(t, "<Metadata", 9) != 0)
-            t--;
-        xp_attr_text(t, buf + e.body, "Title", title, sizeof(title));
-        const char *name = strcmp(e.name, "(no name)") ? e.name : "";
-        char key[32];
-        snprintf(key, sizeof(key), "hash=\"%08x\"", h_file ^ up_sid(name) ^ up_sid(title) ^ up_sid(e.appelf) ^ up_sid(ver));
-        const char *k = strstr(sw, key), *en = k ? strstr(k, "enabled=\"") : NULL, *close = k ? strchr(k, '>') : NULL;
-        if (!en || (close && en > close) || !strchr("tT1yY", en[9]) || !en[9])
+        uint32_t h;
+        if (!up_psp_hash(buf, &e, &h) || !up_psp_enabled(sw, h))
             continue;
         size_t lp = e.body;
         char lwhy[XP_WHY_MAX];
@@ -577,7 +611,8 @@ static void up_apply(pid_t pid, uintptr_t base, const int *gp_want) {
     out("your patches: %d applied\n", applied);
 }
 
-/* the list the menu reads: "id<TAB>state<TAB>file<TAB>name<TAB>note<TAB>detail", ASCII, one line an entry */
+/* the list the menu reads: "id<TAB>state<TAB>file<TAB>name<TAB>note<TAB>detail<TAB>psp", ASCII, one line an entry; psp:
+ * the entry's switch hash in the PS Patch System (8 hex digits; the menu reads its switches file live), "-" for none */
 static void up_clean(char *d, size_t cap, const char *s) {
     size_t o = 0;
     for (; *s && o + 1 < cap; s++) {
@@ -594,10 +629,10 @@ static void up_write_list(void) {
     const int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0)
         return;
-    static const char *const ST[] = {"na", "off", "on", "applied", "already", "skipped"};
+    static const char *const ST[] = {"na", "off", "on", "applied", "already", "skipped", "psp"};
     char line[768];
     int n = snprintf(line, sizeof(line), "# your XML patches as found at the last launch (written by the payload; the "
-                                         "in-game menu reads it): id state file name note detail\n");
+                                         "in-game menu reads it): id state file name note detail psp\n");
     (void)!write(fd, line, (size_t)n);
     for (int k = 0; k < up_n; k++) {
         const struct up_ent *u = &up_ents[k];
@@ -605,8 +640,11 @@ static void up_write_list(void) {
         up_clean(name, sizeof(name), u->e.name);
         up_clean(note, sizeof(note), u->e.note);
         up_clean(why, sizeof(why), u->why);
-        n = snprintf(line, sizeof(line), "%08x\t%s\t%s\t%s\t%s\t%s\n", u->e.id, ST[u->state], up_files[u->file].name,
-                     name, note, why);
+        char psp[12] = "-";
+        if (u->psp)
+            snprintf(psp, sizeof(psp), "%08x", u->psp);
+        n = snprintf(line, sizeof(line), "%08x\t%s\t%s\t%s\t%s\t%s\t%s\n", u->e.id, ST[u->state],
+                     up_files[u->file].name, name, note, why, psp);
         if (n > 0)
             (void)!write(fd, line, (size_t)(n < (int)sizeof(line) ? n : (int)sizeof(line) - 1));
     }

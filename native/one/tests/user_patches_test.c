@@ -531,6 +531,40 @@ static void test_psp_ranges(void) {
         CHECK(va[1] == 0x8f6a000u && len[1] == 2u, "Weather cycle line 1 %#x+%u", va[1], len[1]);
         CHECK(va[2] == 0x8f6a3efu && len[2] == 1u, "Weather cycle line 3 %#x+%u", va[2], len[2]);
     }
+    /* the list (the menu's): the entries switched on there are the PS Patch System's - listed "psp" with their switch,
+     * never applied by the payload, even with our own switch on; one switched off there is ours to switch */
+    struct up_ent *fp = NULL, *wc = NULL, *wf = NULL;
+    for (int k = 0; k < up_n; k++) {
+        struct up_ent *u = &up_ents[k];
+        if (strcmp(u->e.name, "First person") == 0)
+            fp = u;
+        else if (strncmp(u->e.name, "Weather cycle", 13) == 0)
+            wc = u;
+        else if (strcmp(u->e.name, "Weather fix") == 0)
+            wf = u;
+    }
+    CHECK(fp && wc && wf, "the three entries listed");
+    if (fp && wc && wf) {
+        CHECK(fp->state == UP_PSP && fp->psp == 0xfceab323u, "First person: state %d switch %08x", fp->state, fp->psp);
+        CHECK(wc->state == UP_PSP && wc->psp == 0xead62af8u, "Weather cycle: state %d switch %08x", wc->state, wc->psp);
+        CHECK(wf->state == UP_OFF && wf->psp == 0xcb2824a1u, "Weather fix: state %d switch %08x", wf->state, wf->psp);
+        char flag[400];
+        snprintf(flag, sizeof(flag), "%s%08x", g_flag, fp->e.id);
+        put(flag, "");
+        up_load();
+        CHECK(up_want == 0, "First person switched on here too: %d to apply (0: the PS Patch System writes it)", up_want);
+        up_write_list();
+        size_t ll;
+        char *list = slurp(g_list, &ll);
+        CHECK(list && strstr(list, "\tpsp\txml_prospero/PPSA38500.xml\tFirst person\t") && strstr(list, "\tfceab323\n") &&
+                  strstr(list, "\tcb2824a1\n"),
+              "the list: First person \"psp\", the switches");
+        free(list);
+        /* switched off there (no switches file): our own switch applies it */
+        unlink(g_psp_set);
+        up_load();
+        CHECK(up_want == 1, "no switches file, First person switched on here: %d to apply", up_want);
+    }
     /* no switches file: nothing of the PS Patch System's counts */
     unlink(g_psp_set);
     CHECK(up_psp_ranges(0x8f69300u, 0x8f6c000u, va, len, 8) == 0, "no switches file");
