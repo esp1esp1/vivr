@@ -2705,7 +2705,11 @@ static bool vr_record_begin(uint64_t seq)
     pc.sharp = g_vr_sharp;
     pc.white = g_vr_white;
     vr_ui_take(); /* a new UI-layer descriptor, installed here on the recording thread (vr_ui_poll) */
-    pc.stab = (g_fg_stab_seq == seq ? 1u : 0u) | (g_vr_hud && g_vr_ui_mapped ? 2u : 0u) | (g_vr_hud_pull << 8);
+    /* the HUD pulled in: not while paused - the pause menu's layer is see-through over the world GTA draws again
+     * behind it, so vrstereo.comp's ui_menu (opaque at 3 of 8 points) missed it and its side strips were drawn again
+     * inside the view, the menu's lists twice (owner 2026-12-11); the map is opaque and ui_menu still covers it */
+    pc.stab = (g_fg_stab_seq == seq ? 1u : 0u) | (g_vr_hud && g_vr_ui_mapped && !g_vr_paused ? 2u : 0u) |
+              (g_vr_hud_pull << 8);
     { /* GTA's radio menu is open (byte 0xadb71ac bit 2, 01.002.001: lowbit's viradio research, credited by VI-Patch):
        * its strip at the frame's top is drawn again lower (vrstereo.comp radio_at) */
         static bool s_radio = false;
