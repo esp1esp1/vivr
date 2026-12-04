@@ -115,8 +115,10 @@ dof_off = [(0x044252bb, "02", "00")]
 exposure_fast = [(0x068b546e, "c5fa1005ca4d2e07", "c5fa1005ea4d5f03")]
 # crouching (stealth) leaves exposure alone: the post-FX modifier pass applies the timecycle modifier SPOTMETER_stealth
 # (joaat 0x4d8b4f4a, the same family as No vignette's SPOTMETER_aiming / _fast) while bit 7 of the flags byte at
-# 0xb7d177c is set; that test's jns becomes a jmp past it. Its exposure limits squeezed toward the middle: daytime
-# darker, night brighter while crouched (console 2026-12-11, timecycle entries 754-793 read live). nayr.
+# 0xb7d177c is set (crouched: 0x12 -> 0x92); that test's jns becomes a jmp past it. The modifier sets fixed exposure
+# values whatever the time of day (timecycle entries 754-793: 50, 2, -14, -12, ... against the time of day's), so
+# crouching went darker by day and brighter at night. With the patch the entries stayed put through four crouches
+# (console 2026-12-04, read live). nayr.
 stealth_expo_off = [(0x00e72361, "0f89aa000000", "e9ab00000090")]
 # prone: the game's built-in prone stance on a double tap of Circle while standing still - a check in the padding,
 # called from the stance code. nayr.
