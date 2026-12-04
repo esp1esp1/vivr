@@ -1170,11 +1170,10 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         if (from_file)
             memcpy(g_vr_ui_words, w, sizeof(w));
         /* a built-in one only where it was found, on a PS5 Pro: the launcher's pssr-off in the game, or its pssr-35
-         * (PSSR kept) with the PS5 preset (without it the game runs its Pro tier and the layer is other memory:
-         * console 2026-12-04, PSSR 35 %, the preset off, "a bunch of pixels" on getting in a car). The launcher puts
-         * pssr-off in on a base PS5 too (it changes nothing there), and there the layer is other memory (PR #138:
-         * 0xfbdd080000) - so the console too, by the game's direct memory (12438 MiB base, 13654 MiB Pro; the line
-         * native/one/patches.inc and menu.inc draw) */
+         * (PSSR kept; the same 8 words with the PS5 preset on and off: probes 2026-12-04, pass 610 blends it onto the
+         * display buffer with the preset off). The launcher puts pssr-off in on a base PS5 too (it changes nothing
+         * there), and there the layer is other memory (PR #138: 0xfbdd080000) - so the console too, by the game's
+         * direct memory (12438 MiB base, 13654 MiB Pro; the line native/one/patches.inc and menu.inc draw) */
         char gp[1024] = {};
         if (FILE *const pf = fopen(VR_GAME_PATCHES_FILE, "r"))
         {
@@ -1183,7 +1182,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         }
         const int64_t dms = sceKernelGetDirectMemorySize();
         const bool pro = dms >= (INT64_C(13056) << 20);
-        const bool pssr35 = pro && strstr(gp, "\npssr-35\n") != nullptr && strstr(gp, "\nps5-preset\n") != nullptr;
+        const bool pssr35 = pro && strstr(gp, "\npssr-35\n") != nullptr;
         if (!from_file && pssr35)
             memcpy(g_vr_ui_words, VR_UI_WORDS_PSSR35, sizeof(g_vr_ui_words));
         g_vr_ui_known = from_file || pssr35 || (pro && strstr(gp, "\npssr-off\n") != nullptr);

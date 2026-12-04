@@ -47,9 +47,11 @@ Measured 2026-12-04 (`docs/upstream-v09-frame-time.md`, "Console results"): abou
   (`cat_mod.game_settings`, `~/opt/g6/haze/`) is identical before and after; TileHeap 2462 of 4060 MiB in the hazy
   state. Next: 50 -> 45 -> 40 (two resets, both smaller) tells the second reset from the step up; then compare what
   the reset re-creates. Until then: live switching with the preset off can leave the distance hazy.
-- **HUD in view with the preset off.** The built-in PSSR 35 % UI layer is the preset-on setup's; with the preset off
-  it drew "a bunch of pixels" on getting in a car (c89 gates it on `ps5-preset`, so HUD in view is off there). Probe
-  that setup (`/data/ps5-fg-dcbdump` with the HUD up) for its own address.
+- **Pixels on getting in a car (owner, 2026-12-04, PSSR 35 %, preset off).** Not HUD in view: a c89 launch with it
+  off still showed them, "in the middle / all over", not specks on shiny parts, the TV clean (or not seen). The UI
+  layer with the preset off is the preset-on one (probe: the same 8 words, pass 610 blends it), so HUD in view stays
+  on there. Next: the owner's description; then the generator's HUD boxes (`mvfg_classic.comp` `on_minimap`) and the
+  RT patches (`bvh-low`, `rtshadows-off`) with the Pro tier.
 - **Flat lights [INFERENCE].** Resolution-dependent effects at 756p: PSSR 40/45/50 % are built in (c86) and switch
   live (c87); the owner: 50 % "looks better" than 35 %. Their UI layers are not probed: the probe's command-chain walk
   stops after 6 links at 50 % (`dcbprobe.inc`), so HUD in view stays off there.
