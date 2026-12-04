@@ -36,10 +36,14 @@ Measured 2026-12-04 (`docs/upstream-v09-frame-time.md`, "Console results"): abou
   TileHeap a further 640 MiB with PSSR kept: 732 MiB free at VR start, eye scale 1.35, owner: picture and HUD right;
   three save loads fine. Open: the counter's peak in busy places (seen 3336 of 4060 in the first minutes; over the
   budget the game only raises a soft flag). E1's 1076 MiB with the old 4700 is still unexplained.
-- **Vehicles too fast with PSSR (owner, 2026-12-04).** Suspect: the PS5 preset (22 readers of the "is a Pro" byte
-  redirected to 0) splitting a Pro-dependent vehicle physics step [INFERENCE]. With PSSR 50 % and the preset off the
-  game's camera clock (`0xe799610`, ms) ran 1.01x real time while driving (30 game frames a second) and the owner
-  thinks physics looked normal. Next: the same clock measurement with the preset on; if fast, bisect the 22 sites.
+- **Vehicles too fast with PSSR (owner, 2026-12-04): not reproduced.** The game's camera clock (`0xe799610`, ms)
+  read every 4 s while driving: PSSR 50 % with the preset off 1.01x real time, with the preset on 0.998-1.029x
+  (30 game frames a second both); the owner: physics normal both times. Watch for it again (which scale, which place);
+  if it comes back, the same clock read tells a fast game from a fast vehicle.
+- **Distant haze (owner, 2026-12-04): not reproduced.** Seen late in a PSSR 50 % launch with the preset off and two
+  live switches; the next launch (preset on) was clear before and after 50 -> 35 -> 50. Suspects: the preset off (Pro
+  tier fog) or the game's weather and time of day [INFERENCE]; upstream saw distant blur after live resolution
+  changes too.
 - **Flat lights [INFERENCE].** Resolution-dependent effects at 756p: PSSR 40/45/50 % are built in (c86) and switch
   live (c87); the owner: 50 % "looks better" than 35 %. Their UI layers are not probed: the probe's command-chain walk
   stops after 6 links at 50 % (`dcbprobe.inc`), so HUD in view stays off there.
