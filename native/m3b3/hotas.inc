@@ -4,8 +4,9 @@
  * state (hotas_snap); the game's pad read (menu.inc menu_pad_hook) folds it into the DualSense's data while the
  * player sits in a helicopter or a plane (hotas_apply). Read from the console (2026-12-11, the probe: scePadOpen(user,
  * 2, 0) = a handle, class 8, scePadDeviceClassParseData valid): stick X / Y 16 bits (0 = left / forward, 32768
- * centre), twist 0 left .. 255 right, the throttle lever 0 fully back .. 255 fully forward (it stays put), the rocker
- * in the flight-stick data's trigger byte (0 left, 128 centre, sprung), the hat as the D-pad bits, the trigger as R1.
+ * centre), twist 0 left .. 255 right, the throttle lever 0 fully FORWARD .. 255 fully back (it stays put; the owner
+ * flew it 2026-12-11: forward had lowered the power), the rocker in the flight-stick data's trigger byte (0 left, 128
+ * centre, sprung), the hat as the D-pad bits, the trigger as R1.
  * GTA VI's aircraft (local://hotas-scout.md): left stick pitch / roll, R2 / L2 throttle / brake (helicopter: climb /
  * descend), yaw on holding Square / Circle, R1 shoots.
  * /data/ps5-fg-hotas-off: no flight stick. /data/ps5-fg-hotas: its data logged (changes only) to /data/ps5-hotas.txt
@@ -154,7 +155,22 @@ static void hotas_poll(void)
     }
     flog(HOTAS_LOG, "flight stick: reader thread %d\n", rc);
 }
-/* 1 = a helicopter, 2 = a plane, 0 = neither (the player's vehicle's class) */
+/* 1 = a helicopter, 2 = a plane, 0 = neither: a vehicle's class (vr.inc stands its pitch hold and comfort down in
+ * one) */
+static int hotas_kind(uint64_t veh)
+{
+    if (veh < 0x100000000ull || veh >= 0x80000000000ull)
+        return 0;
+    const uint64_t vt = *(volatile uint64_t *)(uintptr_t)veh - GAME_BASE;
+    for (uint64_t c : HOTAS_VT_HELI)
+        if (vt == c)
+            return 1;
+    for (uint64_t c : HOTAS_VT_PLANE)
+        if (vt == c)
+            return 2;
+    return 0;
+}
+/* the player's vehicle's kind (hotas_kind), logged when the vehicle changes */
 static int hotas_aircraft(void)
 {
     const uint64_t veh = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + HOTAS_VA_VEHICLE);
@@ -163,18 +179,9 @@ static int hotas_aircraft(void)
     if (veh == s_veh)
         return s_kind;
     s_veh = veh;
-    s_kind = 0;
-    uint64_t vt = 0;
-    if (veh >= 0x100000000ull && veh < 0x80000000000ull)
-    {
-        vt = *(volatile uint64_t *)(uintptr_t)veh - GAME_BASE;
-        for (uint64_t c : HOTAS_VT_HELI)
-            if (c && vt == c)
-                s_kind = 1;
-        for (uint64_t c : HOTAS_VT_PLANE)
-            if (c && vt == c)
-                s_kind = 2;
-    }
+    s_kind = hotas_kind(veh);
+    const uint64_t vt =
+        veh >= 0x100000000ull && veh < 0x80000000000ull ? *(volatile uint64_t *)(uintptr_t)veh - GAME_BASE : 0;
     flog(HOTAS_LOG, "flight stick: vehicle class %#llx - %s\n", (unsigned long long)vt,
          s_kind == 1 ? "a helicopter: the flight stick flies it" : s_kind == 2 ? "a plane: the flight stick flies it"
          : veh ? "not an aircraft" : "on foot");
@@ -216,7 +223,7 @@ static void hotas_apply(uint8_t *d, uint64_t now)
     /* the throttle lever: a plane's R2 (fully back = none); a helicopter's climb (R2) forward of the middle and
      * descend (L2) behind it, the middle's 128 +- 20 hovering. The rocker to the left: a plane's L2 (brake) */
     int r2 = 0, l2 = 0;
-    const int t = s.throttle;
+    const int t = 255 - (int)s.throttle; /* 0 fully back .. 255 fully forward */
     if (kind == 2)
     {
         r2 = t < 8 ? 0 : t;

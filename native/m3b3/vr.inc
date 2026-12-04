@@ -1942,9 +1942,9 @@ static void vr_cf_measure(const float *f)
     static bool s_car_pressed = false;
     if (thr <= 0.0f)
         return;
-    if (g_vr_cf_flying)
-    { /* flying: the camera turns with the flight, measured as forced - it switched again and again (console
-       * 2026-12-10). Nothing armed until 3 s of first person after */
+    if (g_vr_cf_flying || hotas_kind(vr_vehicle()))
+    { /* flying (the menu's, or a helicopter / plane): the camera turns with the flight, measured as forced - it
+       * switched again and again (console 2026-12-10). Nothing armed until 3 s of first person after */
         s_hot = 0, s_fp_ms = 0;
         g_vr_cf_tri_tsc = 0;
         return;
@@ -2095,7 +2095,10 @@ static void vr_ph_measure(float fz)
     if (now == g_vr_ph_prev_time)
         return;
     const float p = asinf(fz > 1.0f ? 1.0f : (fz < -1.0f ? -1.0f : fz));
-    if (g_vr_pitch_hold > 0.0f && g_vr_ph_have_prev && g_vr_ph_sent_time == now && vr_world_live(now))
+    /* not in a helicopter or plane: their camera pitches with the flight - the hold pulled it back toward level, up to
+     * 12 degrees a frame, in loops and inverted (console 2026-12-11, the owner's Duster) */
+    if (g_vr_pitch_hold > 0.0f && g_vr_ph_have_prev && g_vr_ph_sent_time == now && vr_world_live(now) &&
+        !hotas_kind(vr_vehicle()))
     {
         const float e = p - (g_vr_ph_prev + g_vr_ph_sent); /* what moved the pitch besides the input */
         g_vr_ph_frames++;
@@ -2728,7 +2731,10 @@ static bool vr_record_begin(uint64_t seq)
                     model >= 0x100000000ull && model < 0x80000000000ull ? *(volatile uint64_t *)(uintptr_t)(model + 0x60u) : 0;
                 flog(VR_LOG, "vehicle: class %#llx, model %016llx%s\n",
                      (unsigned long long)(*(volatile uint64_t *)(uintptr_t)veh - GAME_BASE), (unsigned long long)hash,
-                     vr_two_wheels(veh) ? " - two wheels: the eyes raised in first person" : "");
+                     vr_two_wheels(veh)       ? " - two wheels: the eyes raised in first person"
+                     : hotas_kind(veh) == 1 ? " - a helicopter: no pitch hold, no comfort switch"
+                     : hotas_kind(veh) == 2 ? " - a plane: no pitch hold, no comfort switch"
+                                            : "");
             }
             else
                 flog(VR_LOG, "vehicle: none\n");

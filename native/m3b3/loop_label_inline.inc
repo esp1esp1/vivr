@@ -411,6 +411,7 @@ static inline void blk_stage(blk_kind) {}
 #include "lsfg_hdr.inc" /* LSFG with 10-bit (HDR) display buffers: its views read/written as 2_10_10_10 per block */
 #include "post_rcas.inc" /* FidelityFX RCAS sharpening + optional color/contrast polish (SDR + 10-bit HDR) */
 #endif
+#include "hotas.inc" /* the flight stick (libScePad's special port): before vr.inc, which asks it for aircraft */
 #if G6_VR
 #include "vr.inc" /* the picture in the PSVR2 headset (VR-DESIGN.md), switched live by /data/ps5-fg-vr */
 #endif
@@ -505,7 +506,6 @@ __attribute__((target("avx2,clflushopt"))) static void frame_copy(void *dst, con
     g_copies++;
 }
 
-#include "hotas.inc" /* the flight-stick probe (libScePad's special port), polled by menu_poll */
 #include "menu.inc" /* the in-game menu: pad hook, the /data switches, blended into every shown frame while open */
 
 /* our buffer b, filled from src, flipped; true when VideoOut took it */
