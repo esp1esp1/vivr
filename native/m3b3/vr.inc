@@ -1694,14 +1694,14 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
 
 /* VR_6DOF_FLAG: the drawn camera moves with the head - its position since the last recentre (the tracker's metres,
  * x right, y up, z back) turned into the head's own axes, which the drawn frame's rows are (right, forward, up), and
- * added to the frame's position (+0x30; GTA's units are metres) times the flag's scale, at most VR_6DOF_MAX. Like the
+ * added to the frame's position (+0x30; GTA's units are metres) times the flag's scale, as far as the head goes (the
+ * 0.5 m cap is gone: owner 2026-12-11, it "locked" the view past it). Like the
  * turn's dead zone, the camera holds a position while the head stays within VR_6DOF_DEAD of it and is dragged at
  * that edge: GTA's TAA rebuilds detail only while its camera holds still, and a tracked head shakes by millimetres.
  * The held position is the render pose's, so Hmd2 corrects the rest.
  * The camera moves where the aim hook turns it, at the publisher (vr_6dof_publish), and the published frame with its
  * copies: moved only in the camera function, NPCs' hair stayed with the view (console 2026-12-10: on with it) */
 #define VR_6DOF_FLAG "/data/ps5-fg-vr-6dof"
-#define VR_6DOF_MAX 0.5f
 #define VR_6DOF_DEAD 0.01f
 static volatile float g_vr_6dof = 0.0f;     /* the scale, 0 = off */
 static float g_vr_6dof_ref[3];             /* the head's position at the last recentre (the tracker's metres) */
@@ -1753,8 +1753,8 @@ static void vr_cam_move_copies(const float w[3], const float *at)
         memcpy(t.pwrit, out, sizeof(out));
     }
 }
-/* the head's offset from the recentre position in its own axes (x right, y up, z back; metres, scaled, at most
- * VR_6DOF_MAX); false while off or without a pose */
+/* the head's offset from the recentre position in its own axes (x right, y up, z back; metres, scaled); false while
+ * off or without a pose */
 static bool vr_6dof_offset(const vr_pose &h, float l[3])
 {
     const float k = g_vr_6dof;
@@ -1766,10 +1766,6 @@ static bool vr_6dof_offset(const vr_pose &h, float l[3])
         t[i] = (h.pos[i] - g_vr_6dof_ref[i]) * k;
     for (int c = 0; c < 3; c++) /* the head's axes: R^T t */
         l[c] = m[0 * 3 + c] * t[0] + m[1 * 3 + c] * t[1] + m[2 * 3 + c] * t[2];
-    const float len = sqrtf(l[0] * l[0] + l[1] * l[1] + l[2] * l[2]);
-    if (len > VR_6DOF_MAX)
-        for (int i = 0; i < 3; i++)
-            l[i] *= VR_6DOF_MAX / len;
     return true;
 }
 /* GTA's thread: the recentre position and the held one for head (whose position becomes the held one); false while
