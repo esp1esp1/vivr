@@ -795,6 +795,7 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRTURN, VR_TURN_FLAG, 1.0f, 3, {0.0f, 1.0f, 2.0f}},
     {IT_VRBIKE, VR_BIKE_RAISE_FLAG, VR_BIKE_RAISE_DEFAULT, 5, {0.0f, 10.0f, 20.0f, 30.0f, 40.0f}},
     {IT_VRAIMBACK, VR_AIM_BACK_FLAG, VR_AIM_BACK_DEFAULT, 5, {0.0f, 10.0f, 15.0f, 20.0f, 25.0f}},
+    {IT_VRAIMFOV, VR_AIM_FOV_FLAG, VR_AIM_FOV_DEFAULT, 5, {30.0f, 40.0f, 50.0f, 60.0f, 70.0f}},
     /* the VR render resolution (the VR patches page): 0 = AUTO, the switch removed (native/one/patches.inc gp_vr_res) */
     {IT_VRPRES, "/data/ps5-fg-vr-res", 0.0f, 7, {0.0f, 1440.0f, 1368.0f, 1344.0f, 1296.0f, 1080.0f, 720.0f}},
 };

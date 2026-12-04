@@ -2,17 +2,20 @@
 
 ## Make scoped weapons work in VR
 
-Built, not yet tried on the console (2026-12-11): the First person FOV patch's call goes through a wrapper
-(`make_xml.py` `fov_vr70`, 0x936bc00) that leaves a field of view under 30° (a scope) as the game has it, and the
-headset shows it flat and magnified (`vr.inc` `VR_SCOPE_FOV_DEG`, `ps5-fg-vr-scope-off`). Aiming without a scope:
-the aiming eye (`ps5-fg-vr-aim-eye`) and the pull-back (`ps5-fg-vr-aim-back`).
+Built, not yet tried on the console with a scope (2026-12-11): the First person FOV patch's call goes through a wrapper
+(`make_xml.py` `fov_vr70`, 0x936bc00). While aiming in first person (the payload writes the Aim field of view to
+0xebc5fbc) it raises the game's field of view to that, except under 15° (taken for a scope), which the headset shows
+flat and magnified (`vr.inc` `VR_SCOPE_FOV_DEG`, `ps5-fg-vr-scope-off`). Measured live: GTA's first-person aiming
+zooms to 21.1° (view state 2) or 50.8° (view state 0); the view state reads 0 while aiming as in third person, so the
+payload takes the view from before L2 was pressed.
 
 To do:
 
 - On the console: a scoped weapon in first person - the `scope:` log line (the game's field of view), magnified, flat.
-- Tune the 30° threshold from those lines if a red dot or holographic sight crosses it (it would go flat).
+  If a scope's value is over 15° it is taken for iron sights (raised to the Aim field of view): move the threshold.
 - Check the scope's overlay (the 2D ring and reticle on the HUD layer) in the headset.
-- The shot that "snaps down a few degrees" on firing (owner 2026-12-11, SMOOTH aim): A/B against AIM.
+- The shot that "snaps down a few degrees" on firing (owner 2026-12-11, SMOOTH aim): the aim mode flipped to third
+  person's while aiming (the view state 0) until this build - recheck.
 
 ## Fly like Superman (hidden from the menu)
 

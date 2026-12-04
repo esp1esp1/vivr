@@ -108,11 +108,11 @@
       <Line Type="bytes" Address="0x04fbe045" Value="e996b23a049090909090909090909090909090" />
     </PatchList>
   </Metadata>
-  <Metadata Title="the game" Name="First person FOV (VR 70)" Note="First person 70 degrees tall on foot (54 as shipped), at least 74.3 in a vehicle, no aim zoom (the VR menu's Aim zoom brings it back), scopes (under 30 degrees) left as the game has them: the headset shows the game at true size and magnifies a scope. On by itself with VR." Author="nayr (VI-Patch)" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+  <Metadata Title="the game" Name="First person FOV (VR 70)" Note="First person 70 degrees tall on foot (54 as shipped), at least 74.3 in a vehicle, no aim zoom (the VR menu's Aim zoom brings it back); with VR, aiming down the sights at the VR menu's Aim field of view and scopes (under 15 degrees) left as the game has them: the headset shows the game at true size. On by itself with VR." Author="nayr (VI-Patch)" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x0936a300" Value="4883ec08e837ceb0f74883c408488b05e4dc85054885c00f849100000083b898000000020f8584000000b809eda53fc5f96ec0c5fa590585c68b04c5fa100d8dc68b04b8cdcc4c3ec5f96ed0c5f25ccab84fec443fc5f96ed0c5f259cac5e857d2c5f25fcab80000803fc5f96ed0c5f25dcab820869442c5f96ed0c5f259cac5fa5fc1b800008c42c5f96ed0c5fa5fd2c5fa11152cbc8505833d21bc8505007504c5f828c2c5fa110513c68b04c3c7050cbc850500000000c30f1f8000000000" />
       <Line Type="bytes" Address="0x0936a3c0" Value="48893d31dc8505554889e54157e9542fc5fb" />
-      <Line Type="bytes" Address="0x0936bc00" Value="4883ec08e837b5b0f74883c408b80000f041c5f96ec8c5f82f0da2ad8b047705e9e8e6ffffc3" />
+      <Line Type="bytes" Address="0x0936bc00" Value="4883ec08e837b5b0f74883c408c5fa100da7a38505c5e857d2c5f82fca7626b800007041c5f96ed0c5f82f1590ad8b047712c5f82f0d86ad8b047608c5fa110d7cad8b04c3e9c3e6ffff" />
       <Line Type="bytes" Address="0x04b26d54" Value="e8a74e8404" />
       <Line Type="bytes" Address="0x04fbd320" Value="e99bd03a0490" />
     </PatchList>
