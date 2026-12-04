@@ -2018,6 +2018,7 @@ static void *menu_thread(void *arg)
             v.real_fps = g_mstat_real, v.gen_fps = g_mstat_gen;
             v.hdr = hdr;
             v.hotas = g_hotas_present;
+            v.hotas_name = g_hotas_name;
             const uint64_t t0 = tsc();
             md_render(g_mpic.cv, v);
 #if G6_VR

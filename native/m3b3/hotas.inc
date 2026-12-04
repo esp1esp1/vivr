@@ -26,6 +26,13 @@ extern "C" int32_t scePadReadState(int32_t handle, void *data);
 extern "C" int32_t scePadGetControllerInformation(int32_t handle, void *info);
 extern "C" int32_t scePadDeviceClassParseData(int32_t handle, const void *data, void *out);
 extern "C" int32_t sceUserServiceGetForegroundUser(int32_t *user);
+/* libScePad 13.60, read from its code (2026-12-11, offsets from the module's text: GetLicenseControllerInformation
+ * +0x107b0, GetDeviceInfo +0xcf90): the first zeroes 0x4c8 bytes of its output and fills them from two driver
+ * requests - +0x10 and +0x111 strings of up to 0x101 bytes (the maker's and the product's names [inferred]), +0x212 a
+ * length, +0x214 that much descriptor; the second is one driver request (ioctl 0xc0184852) with up to 0xa8 bytes out */
+extern "C" int32_t scePadGetLicenseControllerInformation(int32_t handle, void *info);
+extern "C" int32_t scePadGetDeviceInfo(int32_t handle, void *info);
+static char g_hotas_name[64]; /* the flight stick's product name (the menu shows it), "" = not known */
 
 struct hotas_snap
 {
@@ -62,6 +69,34 @@ static int32_t hotas_open(void)
     memcpy(&cls, info + 0x10, 4);
     flog(HOTAS_LOG, "flight stick: user %#x, special port %#x, information %#x: connected %u, device class %d%s\n",
          (unsigned)u, (unsigned)h, (unsigned)irc, info[0x0c], cls, cls == 8 ? " (a flight stick)" : "");
+    if (h >= 0)
+    { /* its names: logged whole, the product's (else the maker's) kept for the menu */
+        alignas(16) static uint8_t lic[0x500], dev[0x100];
+        memset(lic, 0, sizeof(lic));
+        memset(dev, 0, sizeof(dev));
+        const int32_t lrc = scePadGetLicenseControllerInformation(h, lic);
+        const int32_t drc = scePadGetDeviceInfo(h, dev);
+        auto clean = [](char *o, size_t cap, const uint8_t *s, size_t n) {
+            size_t k = 0;
+            for (size_t i = 0; i < n && s[i] && k + 1 < cap; i++)
+                o[k++] = s[i] >= 0x20 && s[i] < 0x7f ? (char)s[i] : '?';
+            o[k] = 0;
+        };
+        char maker[64], product[64], lh[0x40 * 2 + 4], dh[0xa8 * 2 + 4];
+        clean(maker, sizeof(maker), lic + 0x10, 0x101);
+        clean(product, sizeof(product), lic + 0x111, 0x101);
+        hotas_hex(lh, sizeof(lh), lic, 0x10);
+        hotas_hex(dh, sizeof(dh), dev, 0xa8);
+        uint16_t dl = 0;
+        memcpy(&dl, lic + 0x212, 2);
+        flog(HOTAS_LOG,
+             "flight stick: license information %#x: \"%s\" \"%s\", descriptor %u bytes | %s | tail %08x %02x%02x\n"
+             "flight stick: device information %#x | %s\n",
+             (unsigned)lrc, maker, product, dl, lh, *(const uint32_t *)(lic + 0x414), lic[0x418], lic[0x419],
+             (unsigned)drc, dh);
+        if (lrc == 0)
+            memcpy(g_hotas_name, product[0] ? product : maker, sizeof(g_hotas_name));
+    }
     return h;
 }
 static void *hotas_thread(void *)

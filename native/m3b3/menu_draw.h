@@ -418,7 +418,8 @@ struct md_view
     int vals[MD_MAX_ITEMS]; /* the page's values, a row each */
     int real_fps, gen_fps;  /* < 0: still measuring */
     bool hdr;
-    bool hotas; /* a flight stick connected (hotas.inc): the HOTAS chip */
+    bool hotas;            /* a flight stick connected (hotas.inc): the HOTAS chip */
+    const char *hotas_name; /* its product name, nullptr / "" = not known */
 };
 static inline const md_item *md_page_items(int page, int *count)
 {
@@ -771,7 +772,13 @@ static void md_render(uint16_t *cv, const md_view &v)
         else
             snprintf(s, sizeof(s), "-- GEN");
         x = md_text(cv, MF_STAT, x + 26, y, s, md_rgb{245, 205, 235}, 2.f) + 56.f;
-        md_text(cv, MF_STAT, x, y, v.hdr ? "HDR 10-BIT" : "SDR 8-BIT", md_rgb{150, 158, 190}, 2.f);
+        x = md_text(cv, MF_STAT, x, y, v.hdr ? "HDR 10-BIT" : "SDR 8-BIT", md_rgb{150, 158, 190}, 2.f);
+        if (v.hotas && v.hotas_name && v.hotas_name[0])
+        { /* the flight stick's name under its chip, right-aligned (MF_HELP: all of ASCII; MF_STAT has capitals) */
+            char cut[64];
+            const char *n = md_fit(MF_HELP, v.hotas_name, MD_W - L - x - 30.f, cut, sizeof(cut));
+            md_text(cv, MF_HELP, MD_W - L - md_text_w(MF_HELP, n, 0.f), y + 2, n, md_rgb{150, 215, 170}, 0.f);
+        }
     }
     md_hline(cv, MD_INSET + 252, 1.2f, L - 10, MD_W - L + 10, MD_WHITE, 0.7f, true);
     if (v.hotas)
