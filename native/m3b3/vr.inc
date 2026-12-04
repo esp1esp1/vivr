@@ -2720,8 +2720,9 @@ static bool vr_record_begin(uint64_t seq)
      * inside the view, the menu's lists twice (owner 2026-12-11); the map is opaque and ui_menu still covers it */
     pc.stab = (g_fg_stab_seq == seq ? 1u : 0u) | (g_vr_hud && g_vr_ui_mapped && !g_vr_paused ? 2u : 0u) |
               (g_vr_hud_pull << 8);
-    { /* the aiming eye (VR_AIM_EYE_FLAG): pc.stab bits 16-23, signed, +127 = all of the disparity in the left eye (the
-       * right one sees the frame as drawn), -127 the reverse; eased over VR_AIM_EYE_EASE_NS */
+    { /* the aiming eye (VR_AIM_EYE_FLAG): pc.stab bits 2-7, signed, +31 = all of the disparity in the left eye (the
+       * right one sees the frame as drawn), -31 the reverse; eased over VR_AIM_EYE_EASE_NS. Not bits 16-31: tilt
+       * stereo's roll is there (below), and sharing them made the picture jump side to side (console 2026-12-11) */
         static float s_bias = 0.0f;
         static uint64_t s_t = 0;
         static int s_said = 0;
@@ -2732,7 +2733,7 @@ static bool vr_record_begin(uint64_t seq)
         const float step = s_t ? (float)TSC_NS(s_t, now) / (float)VR_AIM_EYE_EASE_NS : 1.0f;
         s_t = now;
         s_bias = target > s_bias ? fminf(target, s_bias + step) : fmaxf(target, s_bias - step);
-        pc.stab |= ((uint32_t)(int32_t)lrintf(s_bias * 127.0f) & 0xffu) << 16;
+        pc.stab |= ((uint32_t)(int32_t)lrintf(s_bias * 31.0f) & 0x3fu) << 2;
         const int said = aiming ? eye : 0;
         if (said != s_said)
         {

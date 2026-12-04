@@ -61,7 +61,8 @@ layout(push_constant) uniform PC
     float rot[9]; // the head's frame to the window's, rows (x right, y up, -z ahead)
     float sharp;  // contrast-adaptive sharpening, 0 = off .. 1
     float white;  // HDR output: the nits shown as the headset's white
-    uint stab;    // bit 0: B's depth steadied over frames (mvfg.comp PASS 1) is in stabz; bits 16-31: baseline()'s roll
+    uint stab;    // bit 0: B's depth steadied over frames (mvfg.comp PASS 1) is in stabz; bit 1: the HUD pulled in; bits 2-7:
+                  // the aiming eye's bias (eye_share); bits 8-15: the HUD's pull; bits 16-31: baseline()'s roll
     float tg;     // this pair's content time (1 = the real frame)
     uint eye_geom; // packed: bits 0-9 eye_w/32, 10-19 eye_h/8, 20-29 guard/32 (tex_w = 2*eye_w + 3*guard)
 } pc;
@@ -255,11 +256,11 @@ float texel_disparity(ivec2 r)
 ivec2 texel_at(vec2 q) { return clamp(ivec2(q / vec2(pc.sx, pc.sy)), ivec2(0), ivec2(int(pc.rw) - 1, int(pc.rh) - 1)); }
 // phase 1: the disparity of the frame at 4K position q, from phase 0's map
 float disparity(vec2 q) { return imageLoad(dmap, texel_at(q)).x; }
-// each eye's share of the disparity: a half each, or while aiming (pc.stab bits 16-23, signed, vr.inc VR_AIM_EYE_FLAG)
+// each eye's share of the disparity: a half each, or while aiming (pc.stab bits 2-7, signed, vr.inc VR_AIM_EYE_FLAG)
 // all of it in one eye, so the other sees the frame as GTA drew it - the gun's sights over the target
 float eye_share(int e)
 {
-    const float b = float(bitfieldExtract(int(pc.stab), 16, 8)) * (0.5 / 127.0);
+    const float b = float(bitfieldExtract(int(pc.stab), 2, 6)) * (0.5 / 31.0);
     return e == 0 ? 0.5 + b : 0.5 - b;
 }
 // HDR output: the frame image holds the game's packed 2:10:10:10 words in its R8G8B8A8 bytes (mvfg.inc), which a
