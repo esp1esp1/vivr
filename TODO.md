@@ -31,12 +31,11 @@ time (PSSR at 35 %, its early snapshot, the compile arena): see `docs/upstream-v
 
 Measured 2026-12-04 (`docs/upstream-v09-frame-time.md`, "Console results"): about 2 ms less GPU wait a block than
 1296p in the club, sharper, less stutter; light effects look flatter. Built in as VR resolution `35` (c83). Open:
-- **Memory.** It worked once (E1: 1076 MiB free before the eye buffer); every PSSR launch since left 118 MiB, even
-  after a console restart. Memory maps (2026-12-04): with PSSR live the game's blocks outside the TileHeap are ~957
-  MiB larger (Pro-sized, as in pro mode), while the TileHeap's own use (counter `0xe55d3a0`) is ~3.2 GiB of 4700 in
-  both. c85 shrinks the TileHeap a further 640 MiB with PSSR kept (`/data/ps5-fg-pssr-shrink`). To test: VR starts,
-  eye scale, the counter's peak in busy places (over the budget the game only raises a soft flag). E1's 1076 MiB is
-  still unexplained (the settings block `0xc00..0xe00` is unchanged).
+- **Memory: fixed in c85** (`886d1c5`). With PSSR live the game's blocks outside the TileHeap are ~957 MiB larger
+  (Pro-sized, as in pro mode); the TileHeap's own use (counter `0xe55d3a0`) is ~3.2 GiB in both. c85 shrinks the
+  TileHeap a further 640 MiB with PSSR kept: 732 MiB free at VR start, eye scale 1.35, owner: picture and HUD right;
+  three save loads fine. Open: the counter's peak in busy places (seen 3336 of 4060 in the first minutes; over the
+  budget the game only raises a soft flag). E1's 1076 MiB with the old 4700 is still unexplained.
 - **Flat lights [INFERENCE].** Resolution-dependent effects at 756p; try PSSR 40/45/50 % (each needs its UI-layer
   probe, `/data/ps5-fg-dcbdump`).
 - Port upstream's early snapshot only if grain shows up. Cheap extras: the 1260p VR rung, the shader-compiler arena

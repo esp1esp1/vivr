@@ -174,6 +174,12 @@ black screen.
   3200 MiB used at 1296p, 3178 at PSSR 35 % (`~/opt/g6/pssr35/budget-*.json`). The game's settings block
   (`0xc00..0xe00`) is the same as the night before. So c85 shrinks the TileHeap a further 640 MiB with PSSR kept
   (`PSSR_SHRINK_DEFAULT_MIB`, `/data/ps5-fg-pssr-shrink`), as pro mode does.
+- **c85 on the console.** TileHeap 5212 -> 4060 MiB, 732 MiB free before the eye buffer, eye scale 1.35 (523 MiB),
+  Hmd2 reprojection up, the PSSR-35 HUD layer mapped; the owner: picture and HUD right. TileHeap use 2447 MiB, 3336
+  at most in the first minutes. One save load crashed the game: its own abort (`int 0x41` at VA `0xc94e9c`, a pool
+  free whose pointer is outside the pool, called from a loop freeing 0x170-byte entries), while ps5debug-NG read the
+  TileHeap counter every 2 s. The same setup without reads: three save loads, no crash. [INFERENCE: the reads, not
+  the smaller heap; one crash, not proven.]
 
 ### Merge cost
 - **E1:** none.
