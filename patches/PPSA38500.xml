@@ -131,4 +131,69 @@
       <Line Type="bytes" Address="0x066eadc0" Value="c78790000000abaaaa3ec78794000000abaaaa3ec3" />
     </PatchList>
   </Metadata>
+  <Metadata Title="the game" Name="No vignette" Note="Removes the dark corners when driving fast or aiming. On by itself at a VR launch." Author="ZiZc3" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x00e724cd" Value="e93101000090" />
+      <Line Type="bytes" Address="0x00e722af" Value="e9a400000090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="No dark edges" Note="Removes the dark shading at the top, bottom and sides of the screen (not the vignette: use both). On by itself at a VR launch." Author="OverkillLabs3" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x068b7466" Value="c5f81005e2767c03" />
+      <Line Type="bytes" Address="0x068b7481" Value="c5fa100557f77d03" />
+      <Line Type="bytes" Address="0x068b748f" Value="c5f8c60548f77d034c" />
+      <Line Type="bytes" Address="0x068b754b" Value="c5fa10058df67d03" />
+      <Line Type="bytes" Address="0x068b7559" Value="c5f8c6057ef67d034c" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="No depth of field" Note="Turns off the depth of field blur, so the background stays sharp. On by itself at a VR launch." Author="ZiZc3" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x044252bb" Value="00" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Fast exposure adaptation" Note="Eyes adjust to bright and dark scenes in about 0.2 s instead of about 1.5 s. On by itself at a VR launch." Author="nayr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x068b546e" Value="c5fa1005ea4d5f03" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Prone (double-tap Circle)" Note="Stand still and double-tap Circle to lie down (from standing or crouched); double-tap again to get up. On by itself at a VR launch." Author="nayr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0936be60" Value="50515256b30131f6488d15c1770f05b9040000000b72304881c2c0050000ffc975f283e6200fb60568c1850540883561c1850585f6743985c075358b056fd7820589c12b0d47c18505890541c1850581f9900100007719b3008d88bc020000890d23c185052d10270000890520c1850584db74228b050ec185052b0530d782057e143dbc020000770d5e5a595848c704243e45f600c35e5a595884db74054183ff02c34885e4c3" />
+      <Line Type="bytes" Address="0x00f64415" Value="e8467a40080f847801000090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="No motion blur (full)" Note="Removes motion blur completely (the setting and Motion blur off only lower it). On by itself at a VR launch." Author="ZiZc3" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x03cec0ef" Value="c5f857c090" />
+      <Line Type="bytes" Address="0x03cec232" Value="c5f857c090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Low volumetrics" Note="Volumetric fog, clouds and light shafts at their lowest quality: GPU headroom. On by itself at a VR launch." Author="nayr (HSgod's low_volumetric)" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x043741b9" Value="31c090909090" />
+      <Line Type="bytes" Address="0x043741c5" Value="31c090909090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="No RT shadows" Note="No ray-traced shadows from cars, people and lamps, the fast soft-shadow filter: GPU headroom. On by itself at a VR launch." Author="nayr (HSgod's low_shadows)" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x045bc678" Value="b10090909090" />
+      <Line Type="bytes" Address="0x0332e07d" Value="b10090909090" />
+      <Line Type="bytes" Address="0x04374350" Value="31c090909090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Low BVH" Note="The ray-tracing geometry at its lowest quality: less ray-tracing work. On by itself at a VR launch." Author="nayr (HSgod's low_bvh)" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0437444f" Value="31c090909090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Shadow maps 1280" Note="Sun shadow maps 1280 instead of 2048 / 4096: GPU headroom. On by itself at a VR launch." Author="HSgod" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x04374417" Value="b80100000090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Reflections half size" Note="Reflection map 128 instead of 256: GPU headroom. On by itself at a VR launch." Author="HSgod" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x04373f11" Value="39c09090909090" />
+    </PatchList>
+  </Metadata>
 </Patch>
