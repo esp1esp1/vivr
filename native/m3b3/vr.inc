@@ -152,10 +152,10 @@ static volatile bool g_vr_aim_ok = false; /* aiming down the sights in first per
 #define VR_TILT_OFF_FLAG "/data/ps5-fg-vr-tilt-off"
 #define VR_FP_START_OFF_FLAG "/data/ps5-fg-vr-fp-start-off" /* exists: no first person at the start (vr_fp_tick) */
 #define VR_HUD_OFF_FLAG "/data/ps5-fg-vr-hud-off" /* exists: the HUD is not pulled into view (vrstereo.comp hud_at) */
-/* edge-guided depth (vrstereo.comp disparity, pc.phase bit 5: outlines follow the 4K picture's colour edges, not the
- * render grid): 1 on, 0 off (each eye pixel's depth its nearest depth texel's, as before 2026-12-04), absent = on only
- * where a depth texel spans more than 2 4K pixels (PSSR 35 %, 720p). It costs 0.57 ms a block in the club (3.58 vs
- * 3.01 ms warp, 2026-12-04), for a slight gain at 1296p (owner). Live */
+/* exists with 1: edge-guided depth (vrstereo.comp disparity, pc.phase bit 5: outlines follow the 4K picture's colour
+ * edges, not the render grid); absent or 0: each eye pixel's depth its nearest depth texel's. Off by default: it costs
+ * 0.57 ms a block at 1296p (3.58 vs 3.01 ms warp, the club) and 0.69 at PSSR 35 % (3.75 vs 3.06, the beach club), for
+ * "slightly better" at 1296p and no better at PSSR 35 %, still jaggy there (owner, 2026-12-04). Live */
 #define VR_EDGE_GUIDE_FLAG "/data/ps5-fg-vr-edge-guide"
 /* how far in the HUD is drawn (vrstereo.comp hud_at): the strips' outer edges at this share of the nose-side tangent,
  * 0.3 .. 0.95; absent = 0.55 (menu NEAR; owner 2026-12-10 asked for it nearer than the first 0.85, now EDGE). Live */
@@ -442,7 +442,7 @@ static volatile bool g_vr_fovea_show = false;          /* VR_FOVEATE_SHOW_FLAG: 
 static volatile bool g_vr_tilt = true;                 /* not VR_TILT_OFF_FLAG: the baseline follows the head's roll */
 static volatile bool g_vr_fp_start = true;              /* not VR_FP_START_OFF_FLAG: vr_fp_tick presses into first person */
 static volatile bool g_vr_hud = true;                   /* not VR_HUD_OFF_FLAG: the HUD's sides drawn again in view */
-static volatile int g_vr_edge_guide = -1;               /* VR_EDGE_GUIDE_FLAG: 1 on, 0 off, -1 by the render size */
+static volatile bool g_vr_edge_guide = false;           /* VR_EDGE_GUIDE_FLAG: vrstereo.comp pc.phase bit 5 */
 static volatile uint32_t g_vr_hud_pull = 55;            /* VR_HUD_PULL_FLAG in hundredths (pc.stab bits 8-15) */
 static volatile uint64_t g_vr_fp_press_until = 0;       /* tsc: until then the pad hook adds R3 + D-pad right */
 static uint64_t g_vr_frames = 0, g_vr_ok = 0, g_vr_begin_fails = 0, g_vr_queue_full = 0, g_vr_submit_fails = 0;
@@ -509,6 +509,7 @@ static uint32_t g_vr_ui_words[8] = {0xfbdfda00u, 0xc3800000u, 0x021bc3bfu, 0x91b
 static VkImageView g_vr_ui_view = VK_NULL_HANDLE;
 static volatile bool g_vr_ui_mapped = false; /* the layer's whole range mapped (vr_ui_poll) */
 static volatile bool g_vr_ui_known = false;  /* the words are this setup's: the file's, or a built-in one's */
+static volatile int g_vr_pssr_launch = 0;   /* this launch's PSSR scale in % (pssr-NN in VR_GAME_PATCHES_FILE), 0: none */
 static const uint32_t VR_UI_WORDS_PSSR35[8] = {0xfbe75a00u, 0xc3800000u, 0x021bc3bfu, 0x91b00facu,
                                                0x00000000u, 0x00700000u, 0x006b0000u, 0x00fbe958u};
 static uint64_t vr_ui_base(void) { return ((uint64_t)(g_vr_ui_words[1] & 0xffu) << 32 | g_vr_ui_words[0]) << 8; }
@@ -1185,6 +1186,14 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
             memcpy(g_vr_ui_words, VR_UI_WORDS_PSSR35, sizeof(g_vr_ui_words));
         g_vr_ui_known = from_file || pssr35 || (pro && strstr(gp, "\npssr-off\n") != nullptr);
         g_vr_fp_patch = strstr(gp, "\nfp-toggle\n") != nullptr;
+        g_vr_pssr_launch = 0;
+        for (int pct = 35; pro && pct <= 50; pct += 5)
+        {
+            char id[16];
+            snprintf(id, sizeof(id), "\npssr-%d\n", pct);
+            if (strstr(gp, id) != nullptr)
+                g_vr_pssr_launch = pct;
+        }
         g_vr_ui_view = mv_dummy_view(device, allocator, VK_FORMAT_R8G8B8A8_UNORM);
         if (g_vr_ui_view)
             ps5vk_ps5_set_raw_view(g_vr_ui_view, g_vr_ui_words);
@@ -2948,8 +2957,7 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
     pc.slot = (uint32_t)(frame % VR_EYES);
     pc.tg = gen >= 0 ? t : 1.0f;
     const uint32_t turned = turn && gen >= 0 && t < 1.0f ? 16u : 0u; /* vrstereo.comp: the window's turned edges */
-    const bool coarse = g_vr_edge_guide < 0 && pc.sx > 2.0f;         /* a depth texel over 2 4K px wide */
-    const uint32_t guide = g_vr_edge_guide > 0 || coarse ? 32u : 0u; /* vrstereo.comp disparity: edge-guided depth */
+    const uint32_t guide = g_vr_edge_guide ? 32u : 0u;               /* vrstereo.comp disparity: edge-guided depth */
     if (turned)
     {
         vr_pose id = {}, tq = {};
@@ -4621,6 +4629,84 @@ static bool vr_hmd_present(void)
     return !(sw_text("/data/ps5-fg-vr-hmd", h, sizeof(h)) > 0 && h[0] == '0');
 }
 
+/* LIVE PSSR SCALE (the VR resolution row between PSSR values, a PS5 Pro). The built-in pssr-NN (patches/make_xml.py
+ * pssr_scale) sends PSSR's render-size function through a stub that takes the scale from the float at
+ * VR_VA_PSSR_APPLIED (0: the launch's), and copies VR_VA_PSSR_WANT into it only while the game runs its device reset
+ * (VR_IN_RESET), where it re-makes its render targets from the new size: queries before it keep the targets' size
+ * (upstream's upscale_live.inc rule). Here: /data/ps5-fg-vr-res changed to a PSSR value at most the launch's (the
+ * boot-time targets are the launch's size) writes WANT and sets the game's reset request byte, as its own setter
+ * 0x852f9a0 does, only with the renderer up, no reset pending or running and PSSR the active upscaler (kind 5);
+ * again every 3 s while APPLIED differs, 8 times at most. The UI layer can move on a reset (upstream #183), so HUD in
+ * view goes off after the first switch. */
+#define VR_VA_PSSR_WANT 0xe7c5fb0u
+#define VR_VA_PSSR_APPLIED 0xe7c5fb4u
+static_assert(VR_VA_PSSR_WANT >= 0xe7c55d8u && VR_VA_PSSR_APPLIED + 4u <= VR_VA_FOV_AIM,
+              "the free .bss after mv_pub, below the FOV wrapper's floats");
+#define VR_RESET_PENDING (GAME_BASE + 0xe3bdd40ull) /* byte: the game's device-reset request */
+#define VR_IN_RESET (GAME_BASE + 0xe3bdd41ull)      /* byte: 1 while 0x852fa50 runs a reset */
+#define VR_RENDERER_UP (GAME_BASE + 0xe38418cull)   /* byte: the game asks for a reset only when this is 1 */
+#define VR_UPSCALER_KIND (GAME_BASE + 0xb3d2158ull) /* the active upscaler's kind: 5 PSSR, 6 the fallback */
+static void vr_pssr_live_poll(void)
+{
+    static int s_want = 0, s_refused = 0, s_tries = 0;
+    static uint64_t s_next = 0;
+    if (!g_vr_pssr_launch)
+        return;
+    if (!s_want)
+        s_want = g_vr_pssr_launch; /* the row starts at the launch's value: nothing to switch */
+    const int p = (int)(vr_read_number("/data/ps5-fg-vr-res", 0.0f, 0.0f, 2000.0f) + 0.5f);
+    if ((p == 35 || p == 40 || p == 45 || p == 50) && p != s_want)
+    {
+        if (p > g_vr_pssr_launch)
+        {
+            if (p != s_refused)
+                flog(VR_LOG, "pssr live: %d %% is above this launch's %d %% (its targets are that size): at the next "
+                             "launch\n", p, g_vr_pssr_launch);
+            s_refused = p;
+            return;
+        }
+        s_want = p;
+        s_tries = 0;
+        s_next = 0;
+        *(volatile float *)(uintptr_t)(GAME_BASE + VR_VA_PSSR_WANT) = (float)p * 0.01f;
+        if (g_vr_ui_known)
+            flog(VR_LOG, "pssr live: HUD in view off (the UI layer can move on the game's reset)\n");
+        g_vr_ui_known = false;
+        flog(VR_LOG, "pssr live: %d %% wanted (%dx%d; launched at %d %%)\n", p, 3840 * p / 100, 2160 * p / 100,
+             g_vr_pssr_launch);
+    }
+    if (!s_want)
+        return;
+    const float applied = *(volatile float *)(uintptr_t)(GAME_BASE + VR_VA_PSSR_APPLIED);
+    const float now_scale = applied != 0.0f ? applied : (float)g_vr_pssr_launch * 0.01f;
+    if (fabsf(now_scale - (float)s_want * 0.01f) < 0.001f)
+    {
+        if (s_tries)
+            flog(VR_LOG, "pssr live: %d %% running (after %d reset request%s)\n", s_want, s_tries, s_tries > 1 ? "s" : "");
+        s_tries = 0;
+        return;
+    }
+    const uint64_t now = tsc();
+    if (s_tries >= 8 || now < s_next)
+        return;
+    const uint8_t up = *(volatile uint8_t *)(uintptr_t)VR_RENDERER_UP;
+    const uint8_t pend = *(volatile uint8_t *)(uintptr_t)VR_RESET_PENDING;
+    const uint8_t inr = *(volatile uint8_t *)(uintptr_t)VR_IN_RESET;
+    const uint32_t kind = *(volatile uint32_t *)(uintptr_t)VR_UPSCALER_KIND;
+    if (up != 1 || pend || inr || kind != 5u)
+    {
+        s_next = now + NS_TO_TSC(500000000ull);
+        return;
+    }
+    *(volatile uint8_t *)(uintptr_t)VR_RESET_PENDING = 1; /* what the game's 0x852f9a0 does */
+    s_tries++;
+    s_next = now + NS_TO_TSC(3000000000ull);
+    flog(VR_LOG, "pssr live: the game's reset requested for %d %% (try %d of 8; running %.0f %%)\n", s_want, s_tries,
+         (double)(now_scale * 100.0f));
+    if (s_tries == 8)
+        flog(VR_LOG, "pssr live: %d %% did not take after 8 resets - giving up until the row changes\n", s_want);
+}
+
 /* the flag: exists = on; its content, a number = the window's half-width tangent, `auto` = the game's field of view
  * (vr_record). The baseline file's, the eye baseline in mm (0 = flat). */
 static bool vr_poll_flag(void)
@@ -4779,8 +4865,8 @@ static bool vr_poll_flag(void)
     g_vr_tilt = !sw_on(VR_TILT_OFF_FLAG);
     g_vr_fp_start = !sw_on(VR_FP_START_OFF_FLAG);
     g_vr_hud = !sw_on(VR_HUD_OFF_FLAG);
-    const float edge_guide = vr_read_number(VR_EDGE_GUIDE_FLAG, -1.0f, -1.0f, 1.0f);
-    g_vr_edge_guide = edge_guide < -0.5f ? -1 : edge_guide < 0.5f ? 0 : 1;
+    g_vr_edge_guide = vr_read_number(VR_EDGE_GUIDE_FLAG, 0.0f, 0.0f, 1.0f) >= 0.5f;
+    vr_pssr_live_poll();
     vr_ui_poll(g_vr_hud);
     g_vr_hud_pull = (uint32_t)(vr_read_number(VR_HUD_PULL_FLAG, VR_HUD_PULL_DEFAULT, 0.3f, 0.95f) * 100.0f + 0.5f);
     g_vr_aim_zoom = sw_on(VR_AIM_ZOOM_FLAG);

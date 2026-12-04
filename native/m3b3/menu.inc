@@ -781,7 +781,7 @@ struct mvr_num
     const char *path;
     float dflt;
     int n;
-    float v[8]; /* the row's values, MD_IT's names in order */
+    float v[12]; /* the row's values, MD_IT's names in order */
 };
 static const mvr_num MVR_NUM[] = {
     {IT_VRSHARP, VR_SHARP_FLAG, VR_SHARP_DEFAULT, 4, {0.0f, 0.35f, 0.7f, 1.0f}},
@@ -800,9 +800,10 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRAIMBACK, VR_AIM_BACK_FLAG, VR_AIM_BACK_DEFAULT, 5, {0.0f, 10.0f, 15.0f, 20.0f, 25.0f}},
     {IT_VRAIMFOV, VR_AIM_FOV_FLAG, VR_AIM_FOV_DEFAULT, 5, {30.0f, 40.0f, 50.0f, 60.0f, 70.0f}},
     {IT_VRGAZEDY, VR_GAZE_DY_FLAG, 0.0f, 7, {-3.0f, -2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f}},
-    /* the VR render resolution (the VR patches page): 0 = AUTO, the switch removed; 35 = PSSR kept at 35 % (native/one/
-     * patches.inc gp_vr_res) */
-    {IT_VRPRES, "/data/ps5-fg-vr-res", 0.0f, 8, {0.0f, 1440.0f, 1368.0f, 1344.0f, 1296.0f, 1080.0f, 720.0f, 35.0f}},
+    /* the VR render resolution (the VR patches page): 0 = AUTO, the switch removed; 35 / 40 / 45 / 50 = PSSR kept at that
+     * scale (native/one/patches.inc gp_vr_res) */
+    {IT_VRPRES, "/data/ps5-fg-vr-res", 0.0f, 11,
+     {0.0f, 1440.0f, 1368.0f, 1344.0f, 1296.0f, 1080.0f, 720.0f, 35.0f, 40.0f, 45.0f, 50.0f}},
 };
 /* the on / off rows: the switch there = value 1 */
 static const struct

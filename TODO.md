@@ -36,8 +36,13 @@ Measured 2026-12-04 (`docs/upstream-v09-frame-time.md`, "Console results"): abou
   TileHeap a further 640 MiB with PSSR kept: 732 MiB free at VR start, eye scale 1.35, owner: picture and HUD right;
   three save loads fine. Open: the counter's peak in busy places (seen 3336 of 4060 in the first minutes; over the
   budget the game only raises a soft flag). E1's 1076 MiB with the old 4700 is still unexplained.
-- **Flat lights [INFERENCE].** Resolution-dependent effects at 756p; try PSSR 40/45/50 % (each needs its UI-layer
-  probe, `/data/ps5-fg-dcbdump`).
+- **Vehicles too fast with PSSR (owner, 2026-12-04).** Suspect: the PS5 preset (22 readers of the "is a Pro" byte
+  redirected to 0) splitting a Pro-dependent vehicle physics step [INFERENCE]. With PSSR 50 % and the preset off the
+  game's camera clock (`0xe799610`, ms) ran 1.01x real time while driving (30 game frames a second) and the owner
+  thinks physics looked normal. Next: the same clock measurement with the preset on; if fast, bisect the 22 sites.
+- **Flat lights [INFERENCE].** Resolution-dependent effects at 756p: PSSR 40/45/50 % are built in (c86) and switch
+  live (c87); the owner: 50 % "looks better" than 35 %. Their UI layers are not probed: the probe's command-chain walk
+  stops after 6 links at 50 % (`dcbprobe.inc`), so HUD in view stays off there.
 - Port upstream's early snapshot only if grain shows up. Cheap extras: the 1260p VR rung, the shader-compiler arena
   `f4c1f5f`.
 

@@ -314,8 +314,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "Stand still and double-tap Circle to lie down; again\nto get up. Applies at the next VR launch."},
     {"▦", "GPU headroom", 2, {"AUTO", "OFF"},
      "Lower volumetrics, RT shadows, BVH, shadow maps and\nreflections. Applies at the next VR launch."},
-    {"▦", "Render resolution", 8, {"AUTO", "1440P", "1368P", "1344P", "1296P", "1080P", "720P", "PSSR 35%"},
-     "In VR only (Graphics' is for the TV). AUTO: 1296P on a\nPS5 Pro, 1080P on a base. PSSR 35%: Pro. Next launch."},
+    {"▦", "Render resolution", 11, {"AUTO", "1440P", "1368P", "1344P", "1296P", "1080P", "720P", "PSSR 35%", "PSSR 40%", "PSSR 45%", "PSSR 50%"},
+     "In VR only (Graphics' is for the TV). AUTO: 1296P Pro,\n1080P base. PSSR (Pro): live, not above the launch's."},
     {"↻", "Fly like Superman", 2, {"OFF", "ON"},
      "ON: you hover; R2 flies where you look, L2 back. Land\nbefore OFF: a high fall can kill. Experimental."},
 };

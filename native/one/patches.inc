@@ -260,11 +260,12 @@ static int gp_psp_over(int i, char *name, size_t cap) {
     return 0;
 }
 /* the render resolution of a VR launch: /data/ps5-fg-vr-res (the VR patches page) - 1440 = the game's own, 1368 /
- * 1344 / 1296 / 1080 / 720, or 35 = PSSR kept at 35 % (a Pro: 1344x756 upscaled by PSSR to 4K, pssr-35 + ps5-preset);
- * absent = 1296p on a Pro, 1080p on a base PS5 (~60% of a Pro's GPU, and the eye images). The player's own Render
- * resolution (/data/ps5-fg-patch-res-*) is a flat launch's. Its patch id into id ("" = none); 1: PSSR kept (35 %) */
+ * 1344 / 1296 / 1080 / 720, or 35 / 40 / 45 / 50 = PSSR kept at that scale (a Pro: 3840x2160 times it rendered and
+ * upscaled by PSSR to 4K, pssr-NN + ps5-preset); absent = 1296p on a Pro, 1080p on a base PS5 (~60% of a Pro's GPU,
+ * and the eye images). The player's own Render resolution (/data/ps5-fg-patch-res-*) is a flat launch's. Its patch id
+ * into id ("" = none); 1: PSSR kept */
 #define GP_VR_RES_FLAG "/data/ps5-fg-vr-res"
-#define GP_VR_RES_PSSR 35
+static int gp_vr_pssr_scale(int p) { return p == 35 || p == 40 || p == 45 || p == 50; }
 static int gp_vr_res(int model, char *id, size_t cap, int say) {
     int p = 0;
     FILE *f = fopen(GP_VR_RES_FLAG, "r");
@@ -274,16 +275,16 @@ static int gp_vr_res(int model, char *id, size_t cap, int say) {
         fclose(f);
     }
     const int set = p > 0;
-    if (p == GP_VR_RES_PSSR && model != GP_MODEL_PRO) {
+    if (gp_vr_pssr_scale(p) && model != GP_MODEL_PRO) {
         if (say)
-            out("game patches: VR launch: PSSR 35 %% needs a PS5 Pro - the VR default instead\n");
+            out("game patches: VR launch: PSSR %d %% needs a PS5 Pro - the VR default instead\n", p);
         p = 0;
     }
-    if (p == GP_VR_RES_PSSR) {
-        snprintf(id, cap, "pssr-35");
+    if (gp_vr_pssr_scale(p)) {
+        snprintf(id, cap, "pssr-%d", p);
         if (say)
-            out("game patches: VR launch: render resolution PSSR 35 %% (1344x756, PSSR kept, upscaled to 4K; %s)\n",
-                GP_VR_RES_FLAG);
+            out("game patches: VR launch: render resolution PSSR %d %% (%dx%d, PSSR kept, upscaled to 4K; %s)\n", p,
+                3840 * p / 100, 2160 * p / 100, GP_VR_RES_FLAG);
         return 1;
     }
     if (p <= 0)
@@ -322,9 +323,10 @@ int one_patch_game(int pid) {
     /* PSSR ON: whether PSSR can really be live decides "PSSR off" and the GPU memory below (read-only here) */
     int pssr = GP_PSSR_NO;
     if (keep && model != GP_MODEL_BASE) {
-        if (!said)
-            out(vr_pssr ? "PSSR: the VR resolution PSSR 35 %% - keeping PSSR\n"
-                        : "PSSR: /data/ps5-fg-keep-pssr is there - keeping PSSR (experimental)\n");
+        if (!said && vr_pssr)
+            out("PSSR: the VR resolution PSSR %s %% - keeping PSSR\n", vr_res + 5);
+        else if (!said)
+            out("PSSR: /data/ps5-fg-keep-pssr is there - keeping PSSR (experimental)\n");
         pssr = gp_pssr_plan((pid_t)pid, base, !said);
         if (pssr == GP_PSSR_UNREADABLE)
             return 0; /* the game's code is not readable yet */
@@ -388,11 +390,13 @@ int one_patch_game(int pid) {
         /* a VR launch: the VR render resolution (gp_vr_res) instead of the player's own, which a flat launch keeps */
         if (vr && strncmp(id, "res-", 4) == 0)
             want[i] = strcmp(id, vr_res) == 0;
-        /* PSSR 35 % and the PS5 preset: PSSR's own patches, written only with PSSR live. At a VR launch the VR
-         * resolution PSSR 35 % puts both in (the preset unless /data/ps5-fg-patch-ps5-preset-off); flat, their switches */
-        if (strcmp(id, "pssr-35") == 0 || strcmp(id, "ps5-preset") == 0) {
+        /* PSSR's scales and the PS5 preset: PSSR's own patches, written only with PSSR live. At a VR launch the VR
+         * resolution PSSR NN % puts its scale and the preset in (the preset unless /data/ps5-fg-patch-ps5-preset-off);
+         * flat, their switches */
+        const int pssr_scale_id = strncmp(id, "pssr-", 5) == 0 && id[5] >= '0' && id[5] <= '9';
+        if (pssr_scale_id || strcmp(id, "ps5-preset") == 0) {
             if (vr)
-                want[i] = vr_pssr && (strcmp(id, "pssr-35") == 0 || !gp_on("ps5-preset-off"));
+                want[i] = vr_pssr && (pssr_scale_id ? strcmp(id, vr_res) == 0 : !gp_on("ps5-preset-off"));
             if (want[i] && !pssr_live) {
                 if (!said)
                     out("game patches: \"%s\" needs PSSR live, and it is not at this launch - not applied\n",

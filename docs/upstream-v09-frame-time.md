@@ -181,6 +181,21 @@ black screen.
   TileHeap counter every 2 s. The same setup without reads: three save loads, no crash. [INFERENCE: the reads, not
   the smaller heap; one crash, not proven.]
 
+### Follow-up (2026-12-04, c86/c87): edge matching, PSSR scales, live switching
+- **Edge matching at PSSR 35 %** (the beach club at dusk, ON/OFF/ON/OFF rounds of 25 s, no headset message up while
+  measuring): warp 3.75 vs 3.06 ms, GPU wait 6.06 vs 5.49; the owner: edges not better, still jaggy. So it is off by
+  default everywhere (`/data/ps5-fg-vr-edge-guide` = 1 turns it on); the jaggies come from elsewhere in the stereo
+  pass (phase 0's per-texel landing marks are the next suspect [INFERENCE]).
+- **PSSR 40 / 45 / 50 %** (c86): the same site with another float (`0x3ecccccd`, `0x3ee66666`, `0x3f000000`).
+  50 % at the same spot: GPU wait 7.11 ms, block 5.69, warp 2.96, flips 90.97, no catch-ups; 1690 MiB free before the
+  eye buffer (35 %: 732; why more at 50 % is open), eye scale 1.40. The owner: "looks better at 50 %".
+- **Live switching** (c87): the site jumps to a 49-byte stub at VA `0x8f6bd00` that loads the scale from `.bss`
+  `0xe7c5fb4` (0: its constant, the launch's) and copies `0xe7c5fb0` into it only while the game's reset runs
+  (`0xe3bdd41`), as upstream's `upscale_live.inc` applies its mode; `vr.inc` `vr_pssr_live_poll` writes the wanted
+  scale and sets `0xe3bdd40` (the game's setter `0x852f9a0` does the same; renderer up `0xe38418c`, upscaler kind
+  `0xb3d2158` = 5). Console: 50 -> 35 -> 50 %, each on the first reset request, no crash, the owner: both switches
+  fine.
+
 ### Merge cost
 - **E1:** none.
 - **E2 (early snapshot only, hand-ported):**

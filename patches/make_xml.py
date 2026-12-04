@@ -26,12 +26,37 @@ pssr_off = [(0x09367550, "ff250a", "31c0c3")]
 # (0x62e5ee0) alone sets "PSSR available" (bit 0x10 of the capability mask 0xb3d212c, or byte [rbx],0x10); without it
 # the upscaler choice (0x64b0f40) takes the fallback, the one frame generation reads, and the rest stays Pro.
 pro_mode = [(0x066e5f1a, "800b10", "0f1f00")]
-# PSSR at 35 %: PSSR::GetRenderDimensions (vtable +0x58 of the PSSR upscaler) takes its scale from a preset table; here
-# a fixed 0.35 (mov eax, 0x3eb33333; vmovd xmm0, eax; jmp to its own multiply and store): 1344x756 rendered, upscaled
-# to 4K. With PSSR kept only (native/one/patches.inc: the VR resolution "PSSR 35 %"). Upstream #164 (bsk193), bytes
-# by NBT, Criminal, HSgod, ZiZc3, EizoVoid, leomars32012-cyber. Console 2026-12-04 (VR, the club): GPU wait 8.1 -> 6.1
-# ms a block against 1296p with PSSR off.
-pssr_35 = [(0x066e6bc5, "4181f870080000751a81f9", "b83333b33ec5f96ec0eb37")]
+# PSSR at 35 / 40 / 45 / 50 %: PSSR::GetRenderDimensions (vtable +0x58 of the PSSR upscaler, 0x62e6b90) takes its
+# scale from a preset table and multiplies the output size by it at 0x62e6c07 (every render-size query runs it). Here
+# it jumps to a stub in the text padding (VA 0x8f6bd00, clear of VI-Patch's pieces, native/one/cave_layout.h) that
+# loads the scale from the float at .bss 0xe7c5fb4 (APPLIED; 0: the stub's own constant, the launch's scale), and,
+# only while the game runs its device reset (byte 0xe3bdd41 = 1, set by 0x852fa50), first copies a non-zero float at
+# 0xe7c5fb0 (WANTED) into APPLIED: the reset is where the game re-makes its render targets from the new size, so the
+# queries before it keep the size the targets have. Our module (native/m3b3/vr.inc vr_pssr_live_poll) writes WANTED
+# and asks for the reset; without it (the PS Patch System alone) the scale is the constant. 3840x2160 times the scale
+# rendered, upscaled by PSSR to 4K. With PSSR kept only (native/one/patches.inc: the VR resolutions "PSSR NN %").
+# Upstream #164 (bsk193, 35 % as a fixed float), bytes by NBT, Criminal, HSgod, ZiZc3, EizoVoid, leomars32012-cyber.
+# Console 2026-12-04 (VR, the club): at 35 % GPU wait 8.1 -> 6.1 ms a block against 1296p with PSSR off.
+PSSR_SITE, PSSR_CONT, PSSR_STUB = 0x62e6bc5, 0x62e6c07, 0x8f6bd00               # VAs
+PSSR_WANT, PSSR_APPLIED, PSSR_IN_RESET = 0xe7c5fb0, 0xe7c5fb4, 0xe3bdd41
+def pssr_scale(scale):
+    import struct as _s
+    def rel(at, n, target): return _s.pack("<i", target - (at + n)).hex()
+    S = PSSR_STUB
+    stub = ("803d" + rel(S, 7, PSSR_IN_RESET) + "00"          # cmp byte [in_reset], 0
+            + "7410"                                          # je .use
+            + "8b05" + rel(S + 9, 6, PSSR_WANT)               # mov eax, [wanted]
+            + "85c0" + "7406"                                 # test eax, eax; jz .use
+            + "8905" + rel(S + 19, 6, PSSR_APPLIED)           # mov [applied], eax
+            + "8b05" + rel(S + 25, 6, PSSR_APPLIED)           # .use: mov eax, [applied]
+            + "85c0" + "7505"                                 # test eax, eax; jnz .ok
+            + "b8" + _s.pack("<f", scale).hex()               # mov eax, <the launch's scale>
+            + "c5f96ec0"                                      # .ok: vmovd xmm0, eax
+            + "e9" + rel(S + 44, 5, PSSR_CONT))               # jmp to the game's multiply
+    assert len(stub) == 49 * 2
+    return [(PSSR_SITE + BASE, "4181f870080000751a81f9", "e9" + rel(PSSR_SITE, 5, S) + "90" * 6),
+            (PSSR_STUB + BASE, "00" * 49, stub)]
+pssr_35 = pssr_scale(0.35)
 # the PS5 preset with PSSR kept: 22 of the readers of the cached "is this a Pro" byte (0xe0e7650) moved to a byte that
 # reads 0, so the game picks the base PS5's graphics preset (not the Pro's ray-traced tiers) while PSSR stays. Criminal,
 # Raul (VI-Patch); upstream #164.
@@ -195,8 +220,11 @@ variants = [
   ("Low BVH", "The ray-tracing geometry at its lowest quality: less ray-tracing work. On by itself at a VR launch.", "nayr (HSgod's low_bvh)", bvh_low),
   ("Shadow maps 1280", "Sun shadow maps 1280 instead of 2048 / 4096: GPU headroom. On by itself at a VR launch.", "HSgod", shadows_1280),
   ("Reflections half size", "Reflection map 128 instead of 256: GPU headroom. On by itself at a VR launch.", "HSgod", reflections_half),
-  ("PSSR 35 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1344x756 and upscales to 4K. Applied by the VR resolution PSSR 35 % (with PSSR kept for that launch).", "NBT, Criminal, HSgod, ZiZc3, EizoVoid, leomars32012-cyber", pssr_35),
-  ("PS5 preset with PSSR", "PS5 Pro with PSSR kept: the base PS5's graphics preset (not the Pro's ray-traced tiers), PSSR stays. Applied with the VR resolution PSSR 35 %.", "Criminal, Raul (VI-Patch)", ps5_preset),
+  ("PSSR 35 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1344x756 and upscales to 4K. Applied by the VR resolution PSSR 35 % (with PSSR kept for that launch). Enable only one PSSR scale.", "NBT, Criminal, HSgod, ZiZc3, EizoVoid, leomars32012-cyber", pssr_35),
+  ("PSSR 40 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1536x864 and upscales to 4K. Applied by the VR resolution PSSR 40 %. Enable only one PSSR scale.", "nayr (upstream #164's PSSR 35 %)", pssr_scale(0.40)),
+  ("PSSR 45 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1728x972 and upscales to 4K. Applied by the VR resolution PSSR 45 %. Enable only one PSSR scale.", "nayr (upstream #164's PSSR 35 %)", pssr_scale(0.45)),
+  ("PSSR 50 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1920x1080 and upscales to 4K. Applied by the VR resolution PSSR 50 %. Enable only one PSSR scale.", "nayr (upstream #164's PSSR 35 %)", pssr_scale(0.50)),
+  ("PS5 preset with PSSR", "PS5 Pro with PSSR kept: the base PS5's graphics preset (not the Pro's ray-traced tiers), PSSR stays. Applied with the VR resolutions PSSR 35 / 40 / 45 / 50 %.", "Criminal, Raul (VI-Patch)", ps5_preset),
 ]
 ok = True
 for name, note, author, lines in variants:
@@ -233,7 +261,8 @@ if len(sys.argv) > 3:
            "Fast exposure": "exposure-fast", "No stealth exposure": "stealth-expo-off", "Prone": "prone", "No motion blur (full)": "noblur-full",
            "Low volumetrics": "vol-low", "No RT shadows": "rtshadows-off", "Low BVH": "bvh-low",
            "Shadow maps 1280": "shadows-1280", "Reflections half": "reflections-half",
-           "PSSR 35 %": "pssr-35", "PS5 preset with PSSR": "ps5-preset"}
+           "PSSR 35 %": "pssr-35", "PSSR 40 %": "pssr-40", "PSSR 45 %": "pssr-45", "PSSR 50 %": "pssr-50",
+           "PS5 preset with PSSR": "ps5-preset"}
     def pid_of(name):
         return next(v for k, v in ids.items() if name.startswith(k))
     def carr(h):
