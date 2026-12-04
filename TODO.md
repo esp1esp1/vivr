@@ -40,10 +40,16 @@ Measured 2026-12-04 (`docs/upstream-v09-frame-time.md`, "Console results"): abou
   read every 4 s while driving: PSSR 50 % with the preset off 1.01x real time, with the preset on 0.998-1.029x
   (30 game frames a second both); the owner: physics normal both times. Watch for it again (which scale, which place);
   if it comes back, the same clock read tells a fast game from a fast vehicle.
-- **Distant haze (owner, 2026-12-04): not reproduced.** Seen late in a PSSR 50 % launch with the preset off and two
-  live switches; the next launch (preset on) was clear before and after 50 -> 35 -> 50. Suspects: the preset off (Pro
-  tier fog) or the game's weather and time of day [INFERENCE]; upstream saw distant blur after live resolution
-  changes too.
+- **Distant haze after live switches, with the preset off (owner, 2026-12-04).** PSSR 50 % launches, the far view
+  asked after each step: preset on, 50 -> 35 -> 50: clear throughout. Preset off (the game's Pro tier): clear at the
+  start and minutes later, clear after the first reset (35 %), hazy after the second (back to 50 %), and still hazy
+  after a third (35 % again) - until a restart, as upstream reported for its live resolution. The game's settings block
+  (`cat_mod.game_settings`, `~/opt/g6/haze/`) is identical before and after; TileHeap 2462 of 4060 MiB in the hazy
+  state. Next: 50 -> 45 -> 40 (two resets, both smaller) tells the second reset from the step up; then compare what
+  the reset re-creates. Until then: live switching with the preset off can leave the distance hazy.
+- **HUD in view with the preset off.** The built-in PSSR 35 % UI layer is the preset-on setup's; with the preset off
+  it drew "a bunch of pixels" on getting in a car (c89 gates it on `ps5-preset`, so HUD in view is off there). Probe
+  that setup (`/data/ps5-fg-dcbdump` with the HUD up) for its own address.
 - **Flat lights [INFERENCE].** Resolution-dependent effects at 756p: PSSR 40/45/50 % are built in (c86) and switch
   live (c87); the owner: 50 % "looks better" than 35 %. Their UI layers are not probed: the probe's command-chain walk
   stops after 6 links at 50 % (`dcbprobe.inc`), so HUD in view stays off there.

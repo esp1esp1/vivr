@@ -1170,9 +1170,11 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         if (from_file)
             memcpy(g_vr_ui_words, w, sizeof(w));
         /* a built-in one only where it was found, on a PS5 Pro: the launcher's pssr-off in the game, or its pssr-35
-         * (PSSR kept). The launcher puts pssr-off in on a base PS5 too (it changes nothing there), and there the layer
-         * is other memory (PR #138: 0xfbdd080000) - so the console too, by the game's direct memory (12438 MiB base,
-         * 13654 MiB Pro; the line native/one/patches.inc and menu.inc draw) */
+         * (PSSR kept) with the PS5 preset (without it the game runs its Pro tier and the layer is other memory:
+         * console 2026-12-04, PSSR 35 %, the preset off, "a bunch of pixels" on getting in a car). The launcher puts
+         * pssr-off in on a base PS5 too (it changes nothing there), and there the layer is other memory (PR #138:
+         * 0xfbdd080000) - so the console too, by the game's direct memory (12438 MiB base, 13654 MiB Pro; the line
+         * native/one/patches.inc and menu.inc draw) */
         char gp[1024] = {};
         if (FILE *const pf = fopen(VR_GAME_PATCHES_FILE, "r"))
         {
@@ -1181,7 +1183,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         }
         const int64_t dms = sceKernelGetDirectMemorySize();
         const bool pro = dms >= (INT64_C(13056) << 20);
-        const bool pssr35 = pro && strstr(gp, "\npssr-35\n") != nullptr;
+        const bool pssr35 = pro && strstr(gp, "\npssr-35\n") != nullptr && strstr(gp, "\nps5-preset\n") != nullptr;
         if (!from_file && pssr35)
             memcpy(g_vr_ui_words, VR_UI_WORDS_PSSR35, sizeof(g_vr_ui_words));
         g_vr_ui_known = from_file || pssr35 || (pro && strstr(gp, "\npssr-off\n") != nullptr);
@@ -1859,6 +1861,67 @@ static bool vr_6dof_hold(vr_pose *head)
     memcpy(head->pos, g_vr_6dof_hold, sizeof(g_vr_6dof_hold));
     return true;
 }
+/* the idle hold (VR_IDLE_HOLD_FLAG): standing still in first person, the camera's position follows the player's head
+ * bone, which the idle animation moves (console 2026-12-04, the published frame read 90 times in 13 s, the headset
+ * still: x 1.5, y 0.8, z 0.4 cm peak to peak, its rows still within 0.03 degrees) - not in the render pose, so Hmd2
+ * cannot take it out and the world sways in the headset. The player's root position (ped +0x70, menu.inc's
+ * FLY_VA_PLAYER) does not move then (0.0 cm in 4 s) and does while walking (3.3 m/s), so while the root stands still
+ * the camera's position is held in a dead zone of the flag's radius, dragged only at its edge (a crouch or a turn
+ * moves it farther and follows, the radius behind); once the root moves the camera is the game's again. Moved as the
+ * head's offset is (vr_cam_offset): the published frame and its copies. Once per game frame (VR_CAM_TIME_MS) at the
+ * publisher, where the frame is the game's own; the camera calls after it in that frame take the same move */
+#define VR_IDLE_HOLD_FLAG "/data/ps5-fg-vr-idle-hold" /* the dead zone's radius in metres; 0 = off */
+#define VR_IDLE_HOLD_DEFAULT 0.02f
+#define VR_IDLE_MOVE_MPS 0.15f /* the root faster than this: walking, driving - the game's position as it is */
+#define VR_VA_PLAYER_PED 0xdcdbcb0ull
+static volatile float g_vr_idle_hold = VR_IDLE_HOLD_DEFAULT;
+static float g_vr_idle_cam[3];  /* the held position (GTA's world, metres) */
+static float g_vr_idle_root[3]; /* the root's position at the last game frame */
+static float g_vr_idle_w[3];    /* this game frame's move */
+static uint32_t g_vr_idle_ms = 0;
+static bool g_vr_idle_seed = false;
+static bool vr_idle_offset(const float *f, float w[3])
+{
+    const uint64_t ped = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_PLAYER_PED);
+    if (g_vr_idle_hold <= 0.0f || !g_vr_view_fp || ped < 0x100000000ull || ped >= 0x80000000000ull)
+    {
+        g_vr_idle_seed = false;
+        return false;
+    }
+    const uint32_t now = *(volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
+    if (!g_vr_idle_seed || now != g_vr_idle_ms)
+    {
+        const volatile float *const p = (const volatile float *)(uintptr_t)(ped + 0x70u);
+        const float root[3] = {p[0], p[1], p[2]};
+        const uint32_t dms = now - g_vr_idle_ms;
+        float mv = 0.0f;
+        for (int c = 0; c < 3; c++)
+            mv += (root[c] - g_vr_idle_root[c]) * (root[c] - g_vr_idle_root[c]);
+        const float lim = VR_IDLE_MOVE_MPS * (float)dms * 0.001f;
+        memcpy(g_vr_idle_root, root, sizeof(root));
+        if (!g_vr_idle_seed || dms > 1000u || mv > lim * lim)
+            memcpy(g_vr_idle_cam, f + 12, sizeof(g_vr_idle_cam)); /* moving (or new): the game's position */
+        else
+        {
+            const float r = g_vr_idle_hold;
+            float d[3], n = 0.0f;
+            for (int c = 0; c < 3; c++)
+                d[c] = f[12 + c] - g_vr_idle_cam[c], n += d[c] * d[c];
+            if (n > r * r)
+            {
+                const float k = 1.0f - r / sqrtf(n);
+                for (int c = 0; c < 3; c++)
+                    g_vr_idle_cam[c] += d[c] * k;
+            }
+        }
+        for (int c = 0; c < 3; c++)
+            g_vr_idle_w[c] = g_vr_idle_cam[c] - f[12 + c];
+        g_vr_idle_ms = now;
+        g_vr_idle_seed = true;
+    }
+    memcpy(w, g_vr_idle_w, sizeof(g_vr_idle_w));
+    return w[0] != 0.0f || w[1] != 0.0f || w[2] != 0.0f;
+}
 static uint64_t vr_fp_ctrl(void);
 /* GTA's thread: the camera's move in the world for the frame f (rows right, forward, up, position): the head's
  * (VR_6DOF_FLAG, held) plus the eyes' raise in first person on two wheels (VR_BIKE_RAISE_FLAG, straight up). Moved
@@ -1875,6 +1938,15 @@ static bool vr_cam_offset(const float *f, vr_pose *head, float w[3])
         for (int c = 0; c < 3; c++) /* right x, forward -z, up y */
             w[c] = l[0] * f[0 + c] - l[2] * f[4 + c] + l[1] * f[8 + c];
         any = true;
+    }
+    {
+        float iw[3];
+        if (vr_idle_offset(f, iw))
+        {
+            for (int c = 0; c < 3; c++)
+                w[c] += iw[c];
+            any = true;
+        }
     }
     if (g_vr_bike_raise > 0.0f && vr_two_wheels(vr_vehicle()))
     {
@@ -4878,6 +4950,7 @@ static bool vr_poll_flag(void)
                            ? vr_read_number(VR_COMFORT_FLAG, VR_COMFORT_DEFAULT, 30.0f, 2000.0f) * 0.017453293f
                            : 0.0f;
     g_vr_6dof = sw_on(VR_6DOF_FLAG) ? vr_read_number(VR_6DOF_FLAG, 1.0f, 0.1f, 3.0f) : 0.0f;
+    g_vr_idle_hold = vr_read_number(VR_IDLE_HOLD_FLAG, VR_IDLE_HOLD_DEFAULT, 0.0f, 0.1f);
     {
         const float mf = sw_on(VR_MIN_FOV_FLAG) ? vr_read_number(VR_MIN_FOV_FLAG, VR_MIN_FOV_DEFAULT, 0.0f, 100.0f)
                                                 : VR_MIN_FOV_DEFAULT;
