@@ -77,7 +77,7 @@ switches one on at every launch.
 | Render resolution | AUTO (1296p on a PS5 Pro, 1080p on a base PS5), 1440P (the game's own), 1368P, 1344P, 1296P, 1080P, 720P: `/data/ps5-fg-vr-res` (`1440`, `1368`, ...; absent = AUTO). At a VR launch it replaces your Graphics > Render resolution, which stays the one of a flat launch | ZiZc3 / HSgod's resolution patch |
 | First person | First person toggle, R3 + D-pad right (`fp-toggle`); First person FOV, VR 70 (`fp-fov-vr`) | ZiZc3 |
 | Clear picture | no vignette (`vignette-off`), no dark edges (`darkedges-off`), no depth of field (`dof-off`), no motion blur at all (`noblur-full`) | ZiZc3; dark edges OverkillLabs3 |
-| Fast eye adaptation | bright and dark scenes adjust in ~0.2 s instead of ~1.5 s (`exposure-fast`) | nayr |
+| Exposure | bright and dark scenes adjust in ~0.2 s instead of ~1.5 s (`exposure-fast`); crouching no longer applies the game's stealth exposure (`SPOTMETER_stealth`: darker by day, brighter at night) (`stealth-expo-off`) | nayr |
 | Prone | stand still and double-tap Circle to lie down, again to get up (`prone`) | nayr |
 | GPU headroom | low volumetrics (`vol-low`), no ray-traced shadows (`rtshadows-off`), low BVH (`bvh-low`), shadow maps 1280 (`shadows-1280`), half-size reflections (`reflections-half`) | from HSgod's ps5-fpsunlocker-gta6 |
 

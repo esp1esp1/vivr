@@ -113,6 +113,11 @@ dark_edges_off = [(0x068b7466, "c5f81005fe2b2e07", "c5f81005e2767c03"),
 dof_off = [(0x044252bb, "02", "00")]
 # eye adaptation in ~0.2 s instead of ~1.5 s: the timecycle's adaptation step multiplier loaded as 5.0 (0.65). nayr.
 exposure_fast = [(0x068b546e, "c5fa1005ca4d2e07", "c5fa1005ea4d5f03")]
+# crouching (stealth) leaves exposure alone: the post-FX modifier pass applies the timecycle modifier SPOTMETER_stealth
+# (joaat 0x4d8b4f4a, the same family as No vignette's SPOTMETER_aiming / _fast) while bit 7 of the flags byte at
+# 0xb7d177c is set; that test's jns becomes a jmp past it. Its exposure limits squeezed toward the middle: daytime
+# darker, night brighter while crouched (console 2026-12-11, timecycle entries 754-793 read live). nayr.
+stealth_expo_off = [(0x00e72361, "0f89aa000000", "e9ab00000090")]
 # prone: the game's built-in prone stance on a double tap of Circle while standing still - a check in the padding,
 # called from the stance code. nayr.
 prone = [(0x0936be60, "00" * 167, "50515256b30131f6488d15c1770f05b9040000000b72304881c2c0050000ffc975f283e6200fb60568c1850540883561c1850585f6743985c075358b056fd7820589c12b0d47c18505890541c1850581f9900100007719b3008d88bc020000890d23c185052d10270000890520c1850584db74228b050ec185052b0530d782057e143dbc020000770d5e5a595848c704243e45f600c35e5a595884db74054183ff02c34885e4c3"),
@@ -160,6 +165,7 @@ variants = [
   ("No dark edges", "Removes the dark shading at the top, bottom and sides of the screen (not the vignette: use both). On by itself at a VR launch.", "OverkillLabs3", dark_edges_off),
   ("No depth of field", "Turns off the depth of field blur, so the background stays sharp. On by itself at a VR launch.", "ZiZc3", dof_off),
   ("Fast exposure adaptation", "Eyes adjust to bright and dark scenes in about 0.2 s instead of about 1.5 s. On by itself at a VR launch.", "nayr", exposure_fast),
+  ("No stealth exposure", "Crouching no longer changes the exposure (the stealth look: darker by day, brighter at night). On by itself at a VR launch.", "nayr", stealth_expo_off),
   ("Prone (double-tap Circle)", "Stand still and double-tap Circle to lie down (from standing or crouched); double-tap again to get up. On by itself at a VR launch.", "nayr", prone),
   ("No motion blur (full)", "Removes motion blur completely (the setting and Motion blur off only lower it). On by itself at a VR launch.", "ZiZc3", motion_blur_full_off),
   ("Low volumetrics", "Volumetric fog, clouds and light shafts at their lowest quality: GPU headroom. On by itself at a VR launch.", "nayr (HSgod's low_volumetric)", volumetrics_low),
@@ -200,7 +206,7 @@ if len(sys.argv) > 3:
            "Render 1368": "res-1368", "Render 1344": "res-1344",
            "Render 1296": "res-1296", "Render 1080": "res-1080", "Render 720": "res-720",
            "No vignette": "vignette-off", "No dark edges": "darkedges-off", "No depth of field": "dof-off",
-           "Fast exposure": "exposure-fast", "Prone": "prone", "No motion blur (full)": "noblur-full",
+           "Fast exposure": "exposure-fast", "No stealth exposure": "stealth-expo-off", "Prone": "prone", "No motion blur (full)": "noblur-full",
            "Low volumetrics": "vol-low", "No RT shadows": "rtshadows-off", "Low BVH": "bvh-low",
            "Shadow maps 1280": "shadows-1280", "Reflections half": "reflections-half"}
     def pid_of(name):

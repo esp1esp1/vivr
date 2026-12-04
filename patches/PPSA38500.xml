@@ -167,6 +167,11 @@
       <Line Type="bytes" Address="0x068b546e" Value="c5fa1005ea4d5f03" />
     </PatchList>
   </Metadata>
+  <Metadata Title="the game" Name="No stealth exposure" Note="Crouching no longer changes the exposure (the stealth look: darker by day, brighter at night). On by itself at a VR launch." Author="nayr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x00e72361" Value="e9ab00000090" />
+    </PatchList>
+  </Metadata>
   <Metadata Title="the game" Name="Prone (double-tap Circle)" Note="Stand still and double-tap Circle to lie down (from standing or crouched); double-tap again to get up. On by itself at a VR launch." Author="nayr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x0936be60" Value="50515256b30131f6488d15c1770f05b9040000000b72304881c2c0050000ffc975f283e6200fb60568c1850540883561c1850585f6743985c075358b056fd7820589c12b0d47c18505890541c1850581f9900100007719b3008d88bc020000890d23c185052d10270000890520c1850584db74228b050ec185052b0530d782057e143dbc020000770d5e5a595848c704243e45f600c35e5a595884db74054183ff02c34885e4c3" />
