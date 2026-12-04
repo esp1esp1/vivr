@@ -26,13 +26,75 @@ extern "C" int32_t scePadReadState(int32_t handle, void *data);
 extern "C" int32_t scePadGetControllerInformation(int32_t handle, void *info);
 extern "C" int32_t scePadDeviceClassParseData(int32_t handle, const void *data, void *out);
 extern "C" int32_t sceUserServiceGetForegroundUser(int32_t *user);
-/* libScePad 13.60, read from its code (2026-12-11, offsets from the module's text: GetLicenseControllerInformation
- * +0x107b0, GetDeviceInfo +0xcf90): the first zeroes 0x4c8 bytes of its output and fills them from two driver
- * requests - +0x10 and +0x111 strings of up to 0x101 bytes (the maker's and the product's names [inferred]), +0x212 a
- * length, +0x214 that much descriptor; the second is one driver request (ioctl 0xc0184852) with up to 0xa8 bytes out */
-extern "C" int32_t scePadGetLicenseControllerInformation(int32_t handle, void *info);
-extern "C" int32_t scePadGetDeviceInfo(int32_t handle, void *info);
+/* its name: libScePad gives none to the game (13.60, read from its code 2026-12-11: GetLicenseControllerInformation
+ * answered -1, GetDeviceInfo 0x803b0003 - the pad driver refuses both for this stick), so the USB device's own strings
+ * are read, as the console's enumeration did: each /dev/ugenB.A's device descriptor (USB_GET_DEVICE_DESC) and its
+ * product / manufacturer string (USB_GET_STRING_DESC, UTF-16LE, US English). Read on the console 2026-12-11 by a
+ * payload: 044f:b67b "Thrustmaster" "T.Flight Hotas"; Sony's (054c: the headset, the DualSense) and the console's
+ * own (class 239, MediaTek's wireless) skipped. FreeBSD's dev/usb/usb_ioctl.h: the numbers and the offsets below */
+#include <sys/ioctl.h>
+#define HOTAS_USB_GET_DEVICE_DESC 0x40125569ul /* _IOR('U', 105, usb_device_descriptor: 18 bytes) */
+#define HOTAS_USB_GET_STRING_DESC 0xc020556eul /* _IOWR('U', 110, usb_gen_descriptor: 32 bytes) */
 static char g_hotas_name[64]; /* the flight stick's product name (the menu shows it), "" = not known */
+/* a string descriptor as ASCII ("" = none) */
+static void hotas_usb_string(int fd, uint8_t idx, char *o, size_t cap)
+{
+    o[0] = 0;
+    if (!idx)
+        return;
+    alignas(8) uint8_t g[32], buf[256];
+    memset(g, 0, sizeof(g));
+    memset(buf, 0, sizeof(buf));
+    void *p = buf;
+    const uint16_t lang = 0x0409, maxlen = sizeof(buf);
+    memcpy(g + 0, &p, 8);       /* ugd_data */
+    memcpy(g + 8, &lang, 2);    /* ugd_lang_id */
+    memcpy(g + 10, &maxlen, 2); /* ugd_maxlen */
+    g[17] = idx;                /* ugd_string_index */
+    if (ioctl(fd, HOTAS_USB_GET_STRING_DESC, g) != 0)
+        return;
+    size_t k = 0;
+    for (size_t i = 2; i + 1 < buf[0] && i + 1 < sizeof(buf) && k + 1 < cap; i += 2)
+        o[k++] = buf[i] >= 0x20 && buf[i] < 0x7f && !buf[i + 1] ? (char)buf[i] : '?';
+    o[k] = 0;
+}
+/* the first USB device neither Sony's nor of a device class of its own: its product name into g_hotas_name; every
+ * device logged */
+static void hotas_usb_name(void)
+{
+    int opened = 0, err = 0; /* err: the last open's errno other than "no such device" */
+    for (int b = 0; b < 4; b++)
+        for (int a = 2; a < 10; a++) /* .1: the root hubs */
+        {
+            char path[24];
+            snprintf(path, sizeof(path), "/dev/ugen%d.%d", b, a);
+            const int fd = open(path, O_RDONLY);
+            if (fd < 0)
+            {
+                if (errno != ENOENT)
+                    err = errno;
+                continue;
+            }
+            opened++;
+            alignas(8) uint8_t dd[18];
+            memset(dd, 0, sizeof(dd));
+            if (ioctl(fd, HOTAS_USB_GET_DEVICE_DESC, dd) == 0)
+            {
+                const unsigned vid = dd[8] | dd[9] << 8, pid = dd[10] | dd[11] << 8;
+                char maker[64], product[64];
+                hotas_usb_string(fd, dd[14], maker, sizeof(maker));
+                hotas_usb_string(fd, dd[15], product, sizeof(product));
+                const bool pick = vid != 0x054cu && dd[4] == 0 && !g_hotas_name[0] && (product[0] || maker[0]);
+                flog(HOTAS_LOG, "flight stick: USB %s %04x:%04x class %u \"%s\" \"%s\"%s\n", path, vid, pid, dd[4], maker,
+                     product, pick ? " - its name" : "");
+                if (pick)
+                    snprintf(g_hotas_name, sizeof(g_hotas_name), "%s", product[0] ? product : maker);
+            }
+            close(fd);
+        }
+    if (!g_hotas_name[0])
+        flog(HOTAS_LOG, "flight stick: no USB name found (%d devices opened, last open error %d)\n", opened, err);
+}
 
 struct hotas_snap
 {
@@ -70,32 +132,9 @@ static int32_t hotas_open(void)
     flog(HOTAS_LOG, "flight stick: user %#x, special port %#x, information %#x: connected %u, device class %d%s\n",
          (unsigned)u, (unsigned)h, (unsigned)irc, info[0x0c], cls, cls == 8 ? " (a flight stick)" : "");
     if (h >= 0)
-    { /* its names: logged whole, the product's (else the maker's) kept for the menu */
-        alignas(16) static uint8_t lic[0x500], dev[0x100];
-        memset(lic, 0, sizeof(lic));
-        memset(dev, 0, sizeof(dev));
-        const int32_t lrc = scePadGetLicenseControllerInformation(h, lic);
-        const int32_t drc = scePadGetDeviceInfo(h, dev);
-        auto clean = [](char *o, size_t cap, const uint8_t *s, size_t n) {
-            size_t k = 0;
-            for (size_t i = 0; i < n && s[i] && k + 1 < cap; i++)
-                o[k++] = s[i] >= 0x20 && s[i] < 0x7f ? (char)s[i] : '?';
-            o[k] = 0;
-        };
-        char maker[64], product[64], lh[0x40 * 2 + 4], dh[0xa8 * 2 + 4];
-        clean(maker, sizeof(maker), lic + 0x10, 0x101);
-        clean(product, sizeof(product), lic + 0x111, 0x101);
-        hotas_hex(lh, sizeof(lh), lic, 0x10);
-        hotas_hex(dh, sizeof(dh), dev, 0xa8);
-        uint16_t dl = 0;
-        memcpy(&dl, lic + 0x212, 2);
-        flog(HOTAS_LOG,
-             "flight stick: license information %#x: \"%s\" \"%s\", descriptor %u bytes | %s | tail %08x %02x%02x\n"
-             "flight stick: device information %#x | %s\n",
-             (unsigned)lrc, maker, product, dl, lh, *(const uint32_t *)(lic + 0x414), lic[0x418], lic[0x419],
-             (unsigned)drc, dh);
-        if (lrc == 0)
-            memcpy(g_hotas_name, product[0] ? product : maker, sizeof(g_hotas_name));
+    {
+        g_hotas_name[0] = 0;
+        hotas_usb_name();
     }
     return h;
 }
