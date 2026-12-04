@@ -112,7 +112,6 @@ enum
     IT_VRPCLEAR,
     IT_VRPEXPO,
     IT_VRPPRONE,
-    IT_VRPINTRO,
     IT_VRPHEAD,
     IT_VRPRES, /* the VR render resolution: /data/ps5-fg-vr-res (menu.inc MVR_NUM; native/one/patches.inc gp_vr_res) */
     IT_FLY,      /* fly like Superman (menu.inc fly_step): memory only, off at every start; on no page (TODO.md) */
@@ -202,7 +201,8 @@ static const md_item MD_IT[IT_COUNT] = {
     {"✚", "Save as preset", 0, {}, ""}, /* help from md_state */
     {"▤", "Overlay", 4, {"OFF", "STATS", "GAME FPS", "BOTH"},
      "STATS: real & total fps, temperatures, clocks (at once).\nGAME FPS: the game’s own counter (next launch)."},
-    {"≈", "Motion blur", 2, {"ON", "OFF"}, "OFF: no blur smearing the generated frames.\nApplies at the next launch."},
+    {"≈", "Motion blur", 2, {"ON", "OFF"},
+     "OFF: less blur in frame generation (every launch).\nIn VR, Clear picture removes it fully. Next launch."},
     {"⇥", "Skip intro logos", 2, {"OFF", "ON"},
      "Skips the logo movie at startup (ZiZc3’s patch).\nApplies at the next launch."},
     {"▦", "Graphics", 0, {}, "Render resolution, draw distance and (PS5 Pro) the\nPro look. Applies at the next launch."},
@@ -297,8 +297,6 @@ static const md_item MD_IT[IT_COUNT] = {
      "Bright and dark scenes adjust in about 0.2 s, not\n1.5 s. Applies at the next VR launch."},
     {"⇥", "Prone", 2, {"AUTO", "OFF"},
      "Stand still and double-tap Circle to lie down; again\nto get up. Applies at the next VR launch."},
-    {"↻", "Skip intro", 2, {"AUTO", "OFF"},
-     "Skips the logo movie at startup (ZiZc3’s patch).\nApplies at the next VR launch."},
     {"▦", "GPU headroom", 2, {"AUTO", "OFF"},
      "Lower volumetrics, RT shadows, BVH, shadow maps and\nreflections. Applies at the next VR launch."},
     {"▦", "Render resolution", 7, {"AUTO", "1440P", "1368P", "1344P", "1296P", "1080P", "720P"},
@@ -431,8 +429,8 @@ static void md_build_pages(const md_state &s)
     static const int SPAWN[] = {IT_SPAWNHELI, IT_SPAWNPLANE, IT_SPAWNCAR, IT_SPAWNBIKE};
     md_page_set(8, SPAWN, (int)(sizeof(SPAWN) / sizeof(SPAWN[0])), s);
     md_page_set(9, RIDE, (int)(sizeof(RIDE) / sizeof(RIDE[0])), s);
-    static const int VRP[] = {IT_VRPSTATUS, IT_VRPRES, IT_VRPFP,     IT_VRPCLEAR,
-                              IT_VRPEXPO,   IT_VRPPRONE, IT_VRPINTRO, IT_VRPHEAD};
+    static const int VRP[] = {IT_VRPSTATUS, IT_VRPRES,   IT_VRPFP, IT_VRPCLEAR,
+                              IT_VRPEXPO,   IT_VRPPRONE, IT_VRPHEAD};
     md_page_set(10, VRP, (int)(sizeof(VRP) / sizeof(VRP[0])), s);
 }
 /* the row an item is on (-1: not on that page now) */

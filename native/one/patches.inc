@@ -196,9 +196,9 @@ static void gp_list_presets(void) {
  * connected) each is on by itself, unless /data/ps5-fg-patch-<id>-off (the menu's VR patches page); its own switch
  * (/data/ps5-fg-patch-<id>) still puts it in at every launch. One the PS Patch System has an entry switched on over (any
  * line of it) is left to that entry: the player's choice, written after us. */
-static const char *const GP_VR_SET[] = {"fp-toggle",     "fp-fov-vr",     "vignette-off", "darkedges-off", "dof-off",
-                                        "noblur-full",   "exposure-fast", "prone",        "skipintro",     "vol-low",
-                                        "rtshadows-off", "bvh-low",       "shadows-1280", "reflections-half"};
+static const char *const GP_VR_SET[] = {"fp-toggle",   "fp-fov-vr",     "vignette-off",  "darkedges-off", "dof-off",
+                                        "noblur-full", "exposure-fast", "prone",         "vol-low",       "rtshadows-off",
+                                        "bvh-low",     "shadows-1280",  "reflections-half"};
 static int gp_in_vr_set(const char *id) {
     for (size_t k = 0; k < sizeof(GP_VR_SET) / sizeof(GP_VR_SET[0]); k++)
         if (strcmp(GP_VR_SET[k], id) == 0)

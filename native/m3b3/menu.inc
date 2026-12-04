@@ -347,7 +347,6 @@ static const struct
     {IT_VRPCLEAR, {"vignette-off", "darkedges-off", "dof-off", "noblur-full"}},
     {IT_VRPEXPO, {"exposure-fast"}},
     {IT_VRPPRONE, {"prone"}},
-    {IT_VRPINTRO, {"skipintro"}},
     {IT_VRPHEAD, {"vol-low", "rtshadows-off", "bvh-low", "shadows-1280", "reflections-half"}},
 };
 /* its first row: this launch VR or flat, as the payload decided it (/data/ps5-fg-vr-launch.txt: "vr" or "flat", then

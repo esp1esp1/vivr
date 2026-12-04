@@ -79,7 +79,6 @@ switches one on at every launch.
 | Clear picture | no vignette (`vignette-off`), no dark edges (`darkedges-off`), no depth of field (`dof-off`), no motion blur at all (`noblur-full`) | ZiZc3; dark edges OverkillLabs3 |
 | Fast eye adaptation | bright and dark scenes adjust in ~0.2 s instead of ~1.5 s (`exposure-fast`) | nayr |
 | Prone | stand still and double-tap Circle to lie down, again to get up (`prone`) | nayr |
-| Skip intro | the startup logo movie skipped (`skipintro`) | ZiZc3 |
 | GPU headroom | low volumetrics (`vol-low`), no ray-traced shadows (`rtshadows-off`), low BVH (`bvh-low`), shadow maps 1280 (`shadows-1280`), half-size reflections (`reflections-half`) | from HSgod's ps5-fpsunlocker-gta6 |
 
 Plugging the headset in after the game started still starts VR, but the VR patches (and the VR render resolution) only
