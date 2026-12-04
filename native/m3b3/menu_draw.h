@@ -344,6 +344,7 @@ struct md_state
     int v[IT_COUNT]; /* the values; v[IT_PRESET] indexes preset_names */
     bool hdr;
     bool pro; /* a PS5 Pro: the PS5 Pro look row */
+    bool no_headset; /* VR on but no PS VR2 connected (vr.inc vr_hmd_present): the flat main page */
     int npresets;                          /* the presets a press steps through */
     const char *preset_names[MD_MAX_VALS]; /* [npresets]: the shown-only name (CUSTOM / STOCK) */
     const char *preset_help, *save_help;
@@ -406,7 +407,7 @@ static void md_build_pages(const md_state &s)
     int gfx[MD_MAX_ITEMS] = {IT_RES, IT_DRAWDIST}, ng = 2;
     if (s.pro)
         gfx[ng++] = IT_PROLOOK;
-    const bool vr = G6_VR && s.v[IT_VR] != 0;
+    const bool vr = G6_VR && s.v[IT_VR] != 0 && !s.no_headset;
     if (vr) /* no Preset or Mode: their frame rates (40 -> 120) are not for the headset, which holds the game at 30 */
     {
         static const int MAIN_VR[] = {IT_VR, IT_VRPIC, IT_VR3D, IT_VREYES, IT_VRHZ, IT_TUNING, IT_PATCHES, IT_SPAWN};

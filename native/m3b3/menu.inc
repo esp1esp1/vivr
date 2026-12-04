@@ -570,6 +570,9 @@ static void menu_refresh(void)
         s.v[id] = g_ival[id];
     s.hdr = menu_hdr_now();
     s.pro = g_menu_model == 2;
+#if G6_VR
+    s.no_headset = !vr_hmd_present();
+#endif
     s.npresets = n;
     for (int k = 0; k < n && k < MD_MAX_VALS - 1; k++)
         s.preset_names[k] = g_mp[k].name;

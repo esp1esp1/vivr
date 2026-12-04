@@ -4576,6 +4576,17 @@ static void vr_fp_tick(uint64_t now)
     flog(VR_LOG, "first person: third person on foot - pressing R3 + D-pad right (%d of 3)\n", tries);
 }
 
+/* the loader's view of USB (ps5fg.c vr_hmd_note): false only when it reads "0" (no PS VR2 connected); no file (an
+ * older loader) = present, as before. Without a headset the flag alone wants nothing: Hmd2 called without one brings up
+ * the system's "you need PlayStation VR2" screen in a game marked as a PS VR2 title, and the generator, the frame
+ * count and the menu would stay set up for a headset that is not there (console 2026-12-04: "30 real, 30 gen" and the
+ * VR menu on the TV) */
+static bool vr_hmd_present(void)
+{
+    char h[4];
+    return !(sw_text("/data/ps5-fg-vr-hmd", h, sizeof(h)) > 0 && h[0] == '0');
+}
+
 /* the flag: exists = on; its content, a number = the window's half-width tangent, `auto` = the game's field of view
  * (vr_record). The baseline file's, the eye baseline in mm (0 = flat). */
 static bool vr_poll_flag(void)
@@ -4893,7 +4904,14 @@ static void *vr_thread(void *arg)
         const uint64_t now = tsc();
         if (now >= next_poll)
         {
-            want = vr_poll_flag();
+            const bool flag = vr_poll_flag();
+            const bool hmd = vr_hmd_present();
+            static bool s_waiting = false;
+            if (flag && !hmd && !s_waiting)
+                flog(VR_LOG, "VR: waiting for the PS VR2 (none on USB): frame generation on the TV meanwhile, the headset "
+                             "libraries stay unloaded\n");
+            s_waiting = flag && !hmd;
+            want = flag && hmd;
             g_fg_vr_wants = want;
             vr_head_arm(want);
             vr_say_poll();
@@ -4913,22 +4931,6 @@ static void *vr_thread(void *arg)
             {
                 usleep(100000);
                 continue;
-            }
-            /* the loader's view of USB (ps5fg.c vr_hmd_note): no PS VR2, no Hmd2 call - Hmd2 without a headset brings
-             * up the system's "you need PlayStation VR2" screen in a game marked as a PS VR2 title (console 2026-12-04).
-             * No file (an older loader): as before */
-            {
-                char h[4];
-                static bool s_said = false;
-                if (sw_text("/data/ps5-fg-vr-hmd", h, sizeof(h)) > 0 && h[0] == '0')
-                {
-                    if (!s_said)
-                        flog(VR_LOG, "VR: waiting for the PS VR2 (none on USB): the headset libraries stay unloaded\n");
-                    s_said = true;
-                    next_try = tsc() + NS_TO_TSC(1000000000ull);
-                    continue;
-                }
-                s_said = false;
             }
             g_vr_state = vr_init();
             startup_stamp(g_vr_state == VR_READY ? "VR: headset libraries ready" : "VR: headset libraries not ready");
