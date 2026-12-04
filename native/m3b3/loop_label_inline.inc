@@ -670,7 +670,15 @@ static void measure_refresh(int32_t handle)
     {
         const double got = (double)g_tsc_hz / (double)vb, use = got >= 90.0 ? 120.0 : 60.0;
         vb = (uint64_t)((double)g_tsc_hz / use);
-        flog("/data/ps5-worker.txt", "refresh: still %.2f Hz - taken as %.0f Hz\n", got, use);
+        /* a guess, so measured again a little later (menu.inc's re-measure, which runs while under 100 Hz): console
+         * 2026-12-04, a 120 Hz screen read 138.73, 110.96, 55.01 Hz at start-up and stayed at 1 generated per real
+         * frame (30 + 30) for the whole session; the same screen had read 119.88 Hz at every launch before */
+        static int s_guesses = 0;
+        const bool again = s_guesses++ < 3;
+        if (again)
+            g_hz_remeasure_t = tsc() + NS_TO_TSC(10000000000ull);
+        flog("/data/ps5-worker.txt", "refresh: still %.2f Hz - taken as %.0f Hz for now%s\n", got, use,
+             again ? ", measured again in 10 s" : "");
     }
     g_refresh_rc = rc;
     const double hz = vb ? (double)g_tsc_hz / (double)vb : 0.0;
