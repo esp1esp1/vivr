@@ -87,6 +87,33 @@ console's ELF loader, typically `nc -w 3 <PS5_IP> 9021 < file.elf`, or through a
   line) and it shows in the headset for 8 s; the player answers L1 + R1 + ✕ (yes) / L1 + R1 + ◯ (no), logged with a
   unix time in `/data/ps5-fg-vr-answers.txt`.
 
+### How flat and VR differ (what decides each)
+
+The VR flag alone decides nothing: every VR choice is "flag AND headset connected". The loader writes
+`/data/ps5-fg-vr-hmd` (`1`/`0`) at launch and every 2 s; the module reads it through `vr_hmd_present()` (`vr.inc`).
+
+| What | Flat (TV) | VR (headset) | Where |
+|---|---|---|---|
+| Game patches | the player's own (`/data/ps5-fg-patch-*`, menu Game patches) | those plus the VR set (`launch: VR` in the loader log) | `native/one/patches.inc` |
+| Render resolution | `/data/ps5-fg-patch-res-*` (menu Game patches > Graphics). **None = the game's 1440p on a PS5 Pro** (1080p on a base PS5 unless `res-1440`) | `/data/ps5-fg-vr-res` (VR patches page), absent = AUTO: 1296p on a Pro, 1080p on a base PS5 | `patches.inc` (`gp_vr_res`) |
+| Frame generator | upstream's `mvfg.comp` at 2560x1440; below that, the size-aware `mvfg_classic.comp` | `mvfg_classic.comp` (unless `/data/ps5-fg-vr-gen92`) | `mvfg.inc` `mvfg_record`, log `live: mvfg generator ...` |
+| Generated frames | by the TV's refresh: 120 Hz → 2 per real (40 → 120), 60 Hz → 1 (30 → 60); the menu's Mode / Preset | the headset's: the game held at 30 fps, frames placed on the 90 Hz grid | `loop_label_inline.inc` `measure_refresh`, `vr_plan_block` |
+| LSFG (`Lossless.dll`) | loaded at start when present | not loaded (saves ~7 s and memory; VR never uses it) | `lsfg_test.cpp`, log `lsfg: ...` |
+| Menu main page | Preset, Mode, Generator, ... ; the VR row on Game patches | the VR rows, shown in the headset | `menu_draw.h` `md_build_pages` |
+| Head tracking, Hmd2 | off, never called | on | `vr.inc` VR thread |
+
+Two traps behind this table, both found the hard way:
+
+- **Upstream's generator is built for a 2560x1440 render.** Its compute passes use fixed `FG_RW x FG_RH`. The Render
+  resolution rows (1296p, 1080p, 720p) are this repo's, not upstream's; upstream's generator at 1296p read motion and
+  depth at the wrong size (outlines round the player, rectangles toward the edges). So anything below 1440p runs
+  `mvfg_classic.comp`, which reads the live render size from the motion texture's descriptor. Keep that rule if you
+  add resolutions or merge upstream's live render size work (upstream #157).
+- **The refresh measurement can misread.** At start-up it waits for 240 vblanks; on one console the readings came out
+  138 / 111 / 55 Hz for a 120 Hz screen and the fallback took 60 Hz (1 generated per real: "30 real, 30 gen" in the
+  menu header). An implausible reading is now a guess, measured again 10 s later (up to 3 times); the running
+  tracker (`refresh: tracked ... ms`) then follows the true rate. A correct reading is never re-measured.
+
 ## Reaching the console from the computer
 
 You need file access to `/data` (FTP from the owner's jailbreak setup, or a file-manager app's API such as PS5Upload's
@@ -115,6 +142,9 @@ Use whatever the owner has; ask, don't install new console software on your own.
 | A patch seems not applied | loader `game patches:` lines, `code area:` lines | The PS Patch System can own the same site (its entry wins or ours is skipped; the line says which) |
 | Console crash after closing the game | kernel log capture around the exit; `/data/ps5-fg-loader-prev.txt` | Report the timing (seconds after exit) and the last lines; check nothing writes system processes at exit |
 | Menu shows VR pages on the TV | `/data/ps5-fg-vr-hmd` | Should be `0` without a headset; an old loader doesn't write it |
+| Menu header "30 real, 30 gen" on a 120 Hz screen | worker log `refresh:` lines | A misread refresh (see "two traps" above); look for `measured again in 10 s` and the corrected `refresh: handle ... -> 2 generated` |
+| Outlines round the player / rectangles at the edges on the TV | worker log `live: mvfg generator` (it names the render size) | At a sub-1440p flat render it must say the VR one (`mvfg_classic.comp`). Some of this is normal for motion-vector generation: Character guard (the player from the real frame) and HUD boxes; compare with Tuning > Character guard OFF / HUD SOFT, or the CLEAN UI / LIGHT presets (LSFG) |
+| LSFG presets look like MOTION | worker log `lsfg:` lines | `not loaded (VR on at start, headset connected ...)` is expected in VR only; in flat check `Lossless.dll` (7,521,280 bytes, Lossless Scaling 3.2.2.0) in `/data/ps5-lsfg/` |
 
 Log lines are written as sentences on purpose: grep them for the quoted text above.
 
@@ -126,4 +156,13 @@ Log lines are written as sentences on purpose: grep them for the quoted text abo
   `G6_MVFG=1` (VR built in), `TESTER=1` (no `Lossless.dll`), `VARIANT=120`.
 - Test changes on the console with the owner: deploy with the game closed, then ask for one specific action per step
   and read the matching log line, rather than asking whether "it works".
-- Upstream is Swordpdf/ps5-mvfg; keep VR-only changes out of upstream-facing branches unless the owner wants them sent.
+
+## Upstream
+
+- Upstream is [Swordpdf/ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg). This repo carries its v0.8 release
+  (`d7a103e`) merged, plus the native 13.60 support from upstream PR #26 and the VR work. Upstream's main has moved on
+  towards v0.9 (live render size #157, refresh checks #166, FSR3 work, exact UI masks, one ELF for both consoles);
+  merge upstream releases, not its work in progress, and re-check the two traps above when you do: our fixes overlap
+  #157 and #166.
+- `thenayr/ps5-mvfg` (the fork) only held PR #26's branch; it is not where work happens. All work goes to this repo.
+- Keep VR-only changes out of anything sent upstream unless the owner wants them sent.
