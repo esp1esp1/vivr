@@ -1744,6 +1744,7 @@ static float g_vr_6dof_ref[3];             /* the head's position at the last re
 static float g_vr_6dof_hold[3];            /* the held position (the dead zone's centre), the render pose's */
 static bool g_vr_6dof_moved = false;       /* the camera's copies hold our offset (vr_cam_move_copies) */
 static float g_vr_6dof_last[3];            /* the offset applied in the last frame (metres, the head's axes), for the log */
+static float g_vr_head_y = 0.0f; /* the headset's height in the tracker's space (metres; its origin: the room setup's floor?) */
 /* the camera system's copies (g_vr_aim_tg) at the drawn camera's position (within a metre of at) move by w too: GTA
  * draws relative to the camera, and parts of the frame read their camera's position from them - with only the drawn
  * copy moved, NPCs' hair stayed with the view as the head moved (console 2026-12-09). A copy the game left as written
@@ -1808,6 +1809,8 @@ static bool vr_6dof_offset(const vr_pose &h, float l[3])
  * off or without a pose */
 static bool vr_6dof_hold(vr_pose *head)
 {
+    if (head->pos[0] != 0.0f || head->pos[1] != 0.0f || head->pos[2] != 0.0f)
+        g_vr_head_y = head->pos[1];
     if (g_vr_6dof <= 0.0f || (head->pos[0] == 0.0f && head->pos[1] == 0.0f && head->pos[2] == 0.0f))
     {
         g_vr_pos_reref = true;
@@ -3788,10 +3791,11 @@ static void vr_timing_log(void)
     if (g_vr_6dof > 0.0f) /* VR_6DOF_FLAG: the head's offset in the last camera call (read across threads: a sample) */
     {
         flog(VR_LOG, "6dof (x%.2f): the head %.1f cm right, %.1f cm up, %.1f cm back of the recentre point | "
-             "publisher calls %u, moves %u (published frame %u) | camera: drawn frame had the move %u, moved here %u\n",
+             "publisher calls %u, moves %u (published frame %u) | camera: drawn frame had the move %u, moved here %u | "
+             "the headset %.1f cm above the tracker's origin\n",
              g_vr_6dof,
              g_vr_6dof_last[0] * 100.0f, g_vr_6dof_last[1] * 100.0f, g_vr_6dof_last[2] * 100.0f, g_vr_6dof_n[0],
-             g_vr_6dof_n[1], g_vr_6dof_n[2], g_vr_6dof_n[3], g_vr_6dof_n[4]);
+             g_vr_6dof_n[1], g_vr_6dof_n[2], g_vr_6dof_n[3], g_vr_6dof_n[4], g_vr_head_y * 100.0f);
         for (int i = 0; i < 5; i++)
             g_vr_6dof_n[i] = 0;
     }
