@@ -4914,6 +4914,22 @@ static void *vr_thread(void *arg)
                 usleep(100000);
                 continue;
             }
+            /* the loader's view of USB (ps5fg.c vr_hmd_note): no PS VR2, no Hmd2 call - Hmd2 without a headset brings
+             * up the system's "you need PlayStation VR2" screen in a game marked as a PS VR2 title (console 2026-12-04).
+             * No file (an older loader): as before */
+            {
+                char h[4];
+                static bool s_said = false;
+                if (sw_text("/data/ps5-fg-vr-hmd", h, sizeof(h)) > 0 && h[0] == '0')
+                {
+                    if (!s_said)
+                        flog(VR_LOG, "VR: waiting for the PS VR2 (none on USB): the headset libraries stay unloaded\n");
+                    s_said = true;
+                    next_try = tsc() + NS_TO_TSC(1000000000ull);
+                    continue;
+                }
+                s_said = false;
+            }
             g_vr_state = vr_init();
             startup_stamp(g_vr_state == VR_READY ? "VR: headset libraries ready" : "VR: headset libraries not ready");
             next_try = tsc() + NS_TO_TSC(5000000000ull);

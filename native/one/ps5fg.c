@@ -899,6 +899,33 @@ static void vr_room_backup(void) {
     out("vr room: the PS VR2 room setup of %s kept in " VR_ROOM_DST " (map %lld KiB)\n", when,
         (long long)s[0].st_size / 1024);
 }
+
+/* the PS VR2 on USB, for the module (vr.inc VR_HMD_FILE): "1" connected, "0" not. The module's VR thread calls Hmd2
+ * only while it reads "1": Hmd2 in a game marked as a PS VR2 title with no headset brings up the system's "you need
+ * PlayStation VR2" screen (console 2026-12-04, a launch with the headset unplugged). Written at the launch and every
+ * 2 s while the game runs, so plugging it in mid-game still starts VR */
+#define VR_HMD_FILE "/data/ps5-fg-vr-hmd"
+static void vr_hmd_note(void) {
+    static int last = -1;
+    static uint64_t next_ms = 0;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    const uint64_t now_ms = (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+    if (last >= 0 && now_ms < next_ms)
+        return;
+    next_ms = now_ms + 2000u;
+    char where[24];
+    const int on = gp_psvr2(where, sizeof(where));
+    if (on == last)
+        return;
+    last = on;
+    const int fd = open(VR_HMD_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0777);
+    if (fd >= 0) {
+        (void)!write(fd, on ? "1" : "0", 1);
+        close(fd);
+    }
+    out("headset: the PS VR2 %s\n", on ? "is connected" : "is not connected (VR waits for it)");
+}
 #endif
 /* the live switches in /data that are not the normal settings: diagnostics that change what frame generation does
  * (nohudextra, hidegens, off, testpad, keep-pssr, ...). A forgotten one cost several test rounds (an 11.60 session's HUD
@@ -947,6 +974,9 @@ int main(void) {
     signal(SIGPIPE, SIG_IGN); /* a dropped 9021 client must not kill us mid-run */
     (void)rename(LOG_PATH, LOG_PREV); /* the last report kept aside, this one starts fresh */
     (void)unlink(AV_REQ); /* no request from an earlier session */
+#if !ONE_CONTROL
+    (void)unlink(VR_HMD_FILE); /* a session's own: written once its game launches */
+#endif
     out("ps5-fg: one payload (" ONE_NAME ") - catch the launch, wait for the game world, load frame generation\n");
     raise_rights();
     report_switches();
@@ -1058,6 +1088,7 @@ int main(void) {
     }
     check_vr_app(pid);           /* VR: will Hmd2 accept the game (its PS VR2 app bit)? */
     install_cam_hook(pid, base); /* VR step 3: inert until the module arms it */
+    vr_hmd_note();               /* before the module: its VR thread reads it */
     const int r = m3b3c_main();
     watch_registrations(pid, base, "during the module load");
     /* the loader's verdict, in words (its own lines above are marked "module:") */
@@ -1085,6 +1116,7 @@ int main(void) {
     for (int i = 0; i < ONE_REG_WATCH_S * 2 && proc_stopped(pid) >= 0; i++) {
         watch_registrations(pid, base, "after the module load");
         av_gate_service(1);
+        vr_hmd_note();
         sleep_ms(500);
     }
     {
@@ -1094,13 +1126,14 @@ int main(void) {
                 (unsigned long)rs.seen_calls, (unsigned long)rs.expand_count, (long)rs.expand_rc);
     }
     out("module loader returned %d\nps5-fg: done\n", r);
-    /* the PSVR2 gate, served while the game runs (the module asks for it whenever the VR flag turns on), and the
-     * service's own bytes back when the game closes. The armed lock goes first: the auto-launcher arms the next
+    /* the PSVR2 gate, served while the game runs (the module asks for it whenever the VR flag turns on; the service
+     * keeps it until a reboot), and the headset's presence. The armed lock goes first: the auto-launcher arms the next
      * launch meanwhile */
     if (r == 0 || r == 5) {
         drop_armed_lock();
         while (lock_proc_start(pid) >= 0) {
             av_gate_service(1);
+            vr_hmd_note();
             sleep_ms(250);
         }
         av_gate_service(0);

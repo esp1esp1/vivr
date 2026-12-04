@@ -81,8 +81,11 @@ switches one on at every launch.
 | Prone | stand still and double-tap Circle to lie down, again to get up (`prone`) | nayr |
 | GPU headroom | low volumetrics (`vol-low`), no ray-traced shadows (`rtshadows-off`), low BVH (`bvh-low`), shadow maps 1280 (`shadows-1280`), half-size reflections (`reflections-half`) | from HSgod's ps5-fpsunlocker-gta6 |
 
-Plugging the headset in after the game started still starts VR, but the VR patches (and the VR render resolution) only
-go in at launch. Turn the PS Patch System's resolution entries off: they write the same place after us and win.
+Without the headset plugged in, the game launches flat with frame generation on the TV, and VR leaves the headset
+libraries alone until the loader sees a PS VR2 on USB (`/data/ps5-fg-vr-hmd`), so the system's "you need PlayStation
+VR2" screen stays away. Plugging the headset in after the game started still starts VR, but the VR patches (and the VR
+render resolution) only go in at launch. Turn the PS Patch System's resolution entries off: they write the same place
+after us and win.
 
 ## Settings
 
