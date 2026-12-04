@@ -1,5 +1,11 @@
 # TODO
 
+## Make scoped weapons work in VR
+
+Weapons with a scope (sniper rifles and other scoped guns) are not usable in the headset yet. To do: find out what
+the scope view does in VR (the zoomed scope camera, its overlay, aiming with head tracking) and make aiming through
+it work.
+
 ## Fly like Superman (hidden from the menu)
 
 The Spawn vehicles page no longer shows the **Fly like Superman** row (`IT_FLY`, `menu_draw.h`). The code stays in
