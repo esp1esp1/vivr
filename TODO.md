@@ -47,16 +47,17 @@ Measured 2026-12-04 (`docs/upstream-v09-frame-time.md`, "Console results"): abou
   (`cat_mod.game_settings`, `~/opt/g6/haze/`) is identical before and after; TileHeap 2462 of 4060 MiB in the hazy
   state. Next: 50 -> 45 -> 40 (two resets, both smaller) tells the second reset from the step up; then compare what
   the reset re-creates. Until then: live switching with the preset off can leave the distance hazy.
-- **Pixels on getting in a car (owner, 2026-12-04, PSSR 35 %, preset off).** Not HUD in view: a c89 launch with it
-  off still showed them, "in the middle / all over", not specks on shiny parts, the TV clean (or not seen). The UI
-  layer with the preset off is the preset-on one (probe: the same 8 words, pass 610 blends it), so HUD in view stays
-  on there. Next: the owner's description; then the generator's HUD boxes (`mvfg_classic.comp` `on_minimap`) and the
-  RT patches (`bvh-low`, `rtshadows-off`) with the Pro tier.
+- **Transparent squares in generated frames: fixed in c93** (PSSR 35 %, preset off). With the dynamic minimap open,
+  and in cars, the game reuses the motion image's memory after PSSR: at the frame's end it held garbage over the whole
+  render (`/data/ps5-mv-capture`: ~10k non-finite and ~35k |mv| > 4000 px texels; minimap closed: none), so only
+  generated frames showed blocks; the real ones and the TV were clean. Not HUD in view, the RT patches, or foveation.
+  The fix is upstream's early snapshot (#164): the motion + depth copy runs in the game's stream right before PSSR.
+  Owner A/B in the headset, minimap open: squares gone with it, back with `/data/ps5-fg-noearlysnap`, gone again;
+  driving clean.
 - **Flat lights [INFERENCE].** Resolution-dependent effects at 756p: PSSR 40/45/50 % are built in (c86) and switch
   live (c87); the owner: 50 % "looks better" than 35 %. Their UI layers are not probed: the probe's command-chain walk
   stops after 6 links at 50 % (`dcbprobe.inc`), so HUD in view stays off there.
-- Port upstream's early snapshot only if grain shows up. Cheap extras: the 1260p VR rung, the shader-compiler arena
-  `f4c1f5f`.
+- Cheap extras: the 1260p VR rung, the shader-compiler arena `f4c1f5f`.
 
 ## Base PS5 VR default: 1116p, not 1080p
 

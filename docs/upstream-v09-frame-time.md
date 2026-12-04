@@ -62,6 +62,13 @@ Side findings, not frame time but important:
   - `early snapshot: running in the game's stream before PSSR (first frame N; built B, missed M)`
   - `early snapshot: not hooked (…)`
 
+**Ported (c93, `mvfg.inc` + `loop_label_inline.inc`):** the classic (VR) generator only; gen92 and upstream's generator
+keep their end-of-frame pass 0. Cause found on the console with PSSR 35 % and the preset off: the dynamic minimap (and
+cars) make the game reuse the motion image after PSSR, and our end-of-frame copy read garbage that looked plausible
+(sanitizing NaN / long vectors in pass 0, c91, did not help). The owner's headset A/B: squares gone with the early
+snapshot, back without it. The slots are on the heap: as a 128 KiB static array they pushed the module past its
+pre-allocated 32 MiB region and VR started flat (c92); `build-m3b3c.sh` now fails a build whose module does not fit.
+
 **Measured (PR #164, PS5 Pro 11.60, 120 Hz, 40→120, SDR, flat):**
 - "Standing still: 40.0 real / 120 shown, about 10 ms spare per real frame."
 - "City drive with the preset: average 39.6 real; 10 % of samples below 115 shown (worst 105). The city is CPU-bound there."

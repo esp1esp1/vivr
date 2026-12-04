@@ -72,6 +72,7 @@ static const struct {
     {0x2afbfc0u, 0x100u, "the upscaler the motion vectors come from"},
     {0x62e8200u, 0xe00u, "the upscaler the motion vectors come from"},
     {0x62eae60u, 0x800u, "the upscaler the motion vectors come from"},
+    {0xa3eb360u, 0x10u, "the early snapshot's hooks on the PSSR library (mvfg.inc)"},
     {0xe7c5500u, VA_EBOOT_END - 0xe7c5500u, "frame generation's shared data"},
 };
 static int up_overlaps(uint32_t a, uint32_t alen, uint32_t b, uint32_t blen) {

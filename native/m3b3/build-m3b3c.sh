@@ -31,6 +31,24 @@ bash "$HERE/build-lsfg.sh" > /dev/null
 
 # 2. embed the module as a raw binary object (symbols _binary_vk_bin_start/_end; relative path avoids the /tmp/ prefix)
 cp /tmp/g6mod/lsfg/mod-native.elf "$HERE/vk.bin"
+# 2a. the module must fit the region the game-side hook pre-allocates for it (MOD_REGION_BYTES): one byte over and the
+# loader falls back to a late allocation that takes the free memory the PS VR2 eye images need - VR then starts flat
+# (2026-12-04: total_size 0x2014000 after a 128 KiB static array). The loader's total_size: lowest PT_LOAD vaddr to the
+# highest end, in 16 KiB pages.
+python3 - "$HERE/vk.bin" "$M2R/reg_shared.h" <<'PY' || exit 1
+import re, struct, sys
+elf = open(sys.argv[1], 'rb').read()
+region = int(re.search(r'#define MOD_REGION_BYTES UINT64_C\((0x[0-9a-fA-F]+)\)', open(sys.argv[2]).read()).group(1), 16)
+phoff, = struct.unpack_from('<Q', elf, 0x20)
+phentsize, phnum = struct.unpack_from('<HH', elf, 0x36)
+loads = [struct.unpack_from('<IIQQQQQQ', elf, phoff + i * phentsize) for i in range(phnum)]
+loads = [(p[3], p[6]) for p in loads if p[0] == 1]
+total = (max(v + m for v, m in loads) - min(v for v, _ in loads) + 0x3fff) & ~0x3fff
+if total > region:
+    sys.exit(f"BUILD FAILED: the module image is {total:#x} bytes, over its pre-allocated region {region:#x} "
+             f"(MOD_REGION_BYTES): move large static data to the heap")
+print(f"build-m3b3c: module image {total:#x} of its {region:#x} region ({(region - total) // 1024} KiB left)")
+PY
 (cd "$HERE" && "$LLVM_BIN/ld.lld" -m elf_x86_64 -r -b binary -o vk_blob.o vk.bin)
 
 # 2b. embed the player's Lossless.dll (written to /data/ps5-lsfg/ by the payload before loading the module)

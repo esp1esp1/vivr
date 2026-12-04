@@ -79,9 +79,24 @@ void main()
     const uvec2 o = gl_GlobalInvocationID.xy;
     if (o.x >= pc.rw || o.y >= pc.rh)
         return;
+    const uint slot = slot_of(pc.seq + 1u);
+    /* stale bit 2: the early snapshot (mvfg.inc es_record), this same pass put into the game's command stream right
+     * before PSSR, already copied frame seq+1's motion + depth and wrote its tag - at the frame's end the game may have
+     * reused the motion image. Only the flags are left (an 8x8 dispatch): a menu (STALE), or a camera cut on a frame
+     * whose early snapshot did run. A frame whose early block was missed keeps an older tag: no generated frames */
+    if ((pc.stale & 4u) != 0u)
+    {
+        if (o.x == 0u && o.y == 0u)
+        {
+            if ((pc.stale & 1u) != 0u)
+                tags.tag[slot] = (pc.seq + 1u) | STALE;
+            else if ((pc.stale & 2u) != 0u && tags.tag[slot] == pc.seq + 1u)
+                tags.tag[slot] = (pc.seq + 1u) | CUT;
+        }
+        return;
+    }
     const vec2 mv = texelFetch(motion_tex, ivec2(o), 0).xy;
     const float d = texelFetch(depth_tex, ivec2(o), 0).x;
-    const uint slot = slot_of(pc.seq + 1u);
     snap.px[slot * RN + o.y * MAX_RW + o.x] = uvec2(packHalf2x16(mv), floatBitsToUint(d));
     if (o.x == 0u && o.y == 0u)
         tags.tag[slot] = (pc.seq + 1u) | ((pc.stale & 1u) != 0u ? STALE : ((pc.stale & 2u) != 0u ? CUT : 0u));
