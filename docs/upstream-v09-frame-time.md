@@ -163,8 +163,17 @@ black screen.
   (`0xfbe75a0000`).
 - **Memory regression.** After E1, no PSSR launch has started VR: 118 MiB free before the eye buffer (58 without the
   PS5 preset: the Pro tier), with c83's built-in route, with E1's exact switches on c83, and after a full console
-  restart. Our allocations are unchanged (`/data/ps5-devmem.txt`), so the game itself holds about 1 GiB more than in
-  E1; the cause is open. One PSSR launch also crashed while our module loaded (`last step marker: '7'`).
+  restart. Our allocations are unchanged (`/data/ps5-devmem.txt`). One PSSR launch also crashed while our module
+  loaded (`last step marker: '7'`).
+- **Where it goes** (ps5debug-NG memory maps, in the world; `~/opt/g6/pssr35/maps-*.json`). The game's own blocks,
+  PSSR 35 % vs 1296p: `0x1000000000` 1207 vs 1198, `0x104…` 3116 vs 2691, `0x10f…/0x110…` 998 vs 475,
+  `0x111…/0x114…` 1043 vs 1043 MiB: +957 MiB, there from the game's first seconds (before our module), so sized at
+  startup, as pro mode's (+1.1 GiB, `checks.inc`). Plus `SceMfsr2` (PSSR) 134 MiB. The TileHeap's budget sites
+  compare a use counter at `0xe55d3a0` (with flag byte `0xe55d398`; sites `movabs 0x185c00000` at VA `0xc7a3df`,
+  `0x148f3b5`, `0x8480de2`, `0x84811d5`, `0x85443a2`, `0x8b032ea`, ...; the XML's addresses are these + 0x400000):
+  3200 MiB used at 1296p, 3178 at PSSR 35 % (`~/opt/g6/pssr35/budget-*.json`). The game's settings block
+  (`0xc00..0xe00`) is the same as the night before. So c85 shrinks the TileHeap a further 640 MiB with PSSR kept
+  (`PSSR_SHRINK_DEFAULT_MIB`, `/data/ps5-fg-pssr-shrink`), as pro mode does.
 
 ### Merge cost
 - **E1:** none.

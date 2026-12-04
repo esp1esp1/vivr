@@ -22,6 +22,11 @@
 #include "fingerprint_bytes.h" /* raw game bytes, git-ignored (eboot_fingerprint.py); diagnostic build only */
 #endif
 #define PRO_SHRINK_DEFAULT_MIB 256 /* pro mode: the TileHeap this much below TILEHEAP_ORIG - TILEHEAP_SHRINK */
+/* PSSR kept: as far below (/data/ps5-fg-pssr-shrink in MiB, 0 = none). With PSSR live the game sizes its blocks
+ * outside the TileHeap for a Pro, ~957 MiB more than with PSSR off (memory maps, console 2026-12-04), which left 118
+ * MiB at VR start - no eye images, no headset. The TileHeap's own use stayed ~3.2 GiB at 1296p and PSSR 35 % alike
+ * (the game's counter 0xe55d3a0), so 4700 - 640 leaves ~880 MiB above it and VR ~760 MiB (eye scale 1.35 + Hmd2) */
+#define PSSR_SHRINK_DEFAULT_MIB 640
 #define PRO_SHRINK_MAX_MIB 1024
 
 /* PSSR kept at this launch: /data/ps5-fg-keep-pssr, or a VR launch at the VR resolution PSSR 35 %. Set by
@@ -152,15 +157,19 @@ int one_verify_game(int pid, uintptr_t base, int native) {
     /* pro mode takes ~1.1 GiB more direct memory than base (console 2026-12-09: 128 MiB free at VR start against
      * 1210, and the headset's 96 MiB reprojection buffer failed), so the TileHeap gives more back: the number in the
      * pro-mode file in MiB, PRO_SHRINK_DEFAULT_MIB without one (the TileHeap's peak use measured in the base mode's
-     * world: 4.2 GiB; 4700 - 256 stays above it) */
+     * world: 4.2 GiB; 4700 - 256 stays above it). PSSR kept: the same, PSSR_SHRINK_DEFAULT_MIB or
+     * /data/ps5-fg-pssr-shrink's number (0 = none) */
     uint64_t th_target = th_small;
-    if (pro) {
-        long extra = PRO_SHRINK_DEFAULT_MIB;
-        FILE *pf = fopen("/data/ps5-fg-patch-pro-mode", "r");
+    if (pro || kept) {
+        long extra = pro ? PRO_SHRINK_DEFAULT_MIB : PSSR_SHRINK_DEFAULT_MIB;
+        FILE *pf = fopen(pro ? "/data/ps5-fg-patch-pro-mode" : "/data/ps5-fg-pssr-shrink", "r");
         char pt[16] = {0};
         if (pf) {
-            if (fgets(pt, sizeof(pt), pf) && pt[0] >= '0' && pt[0] <= '9' && strtol(pt, NULL, 10) >= 16)
-                extra = strtol(pt, NULL, 10); /* "1" (or empty) = on, the default */
+            if (fgets(pt, sizeof(pt), pf) && pt[0] >= '0' && pt[0] <= '9') {
+                const long v = strtol(pt, NULL, 10);
+                if (v >= 16 || (kept && v == 0)) /* pro mode: "1" (or empty) = on, the default */
+                    extra = v;
+            }
             fclose(pf);
         }
         extra = extra < 0 ? 0 : extra > PRO_SHRINK_MAX_MIB ? PRO_SHRINK_MAX_MIB : extra;
