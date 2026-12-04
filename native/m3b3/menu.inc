@@ -336,6 +336,35 @@ static bool mx_psp_refresh(void)
     }
     return changed;
 }
+/* the VR patches page (10): its rows' patch groups - each row's AUTO / OFF is /data/ps5-fg-patch-<id>-off of every id
+ * in its group (native/one/patches.inc GP_VR_SET, applied at a VR launch only) */
+static const struct
+{
+    int it;
+    const char *ids[5];
+} VRP_GROUPS[] = {
+    {IT_VRPFP, {"fp-toggle", "fp-fov-vr"}},
+    {IT_VRPCLEAR, {"vignette-off", "darkedges-off", "dof-off", "noblur-full"}},
+    {IT_VRPEXPO, {"exposure-fast"}},
+    {IT_VRPPRONE, {"prone"}},
+    {IT_VRPINTRO, {"skipintro"}},
+    {IT_VRPHEAD, {"vol-low", "rtshadows-off", "bvh-low", "shadows-1280", "reflections-half"}},
+};
+/* its first row: this launch VR or flat, as the payload decided it (/data/ps5-fg-vr-launch.txt: "vr" or "flat", then
+ * why). Returns whether it changed */
+static bool vrp_status(void)
+{
+    char buf[160];
+    const char *s = "This launch: not known yet";
+    if (menu_read_file("/data/ps5-fg-vr-launch.txt", buf, sizeof(buf)) > 0)
+        s = strncmp(buf, "vr", 2) == 0          ? "This launch: VR, the patches are in"
+            : strstr(buf, "no PS VR2") != nullptr ? "This launch: flat, no headset connected"
+                                                  : "This launch: flat, VR is off";
+    if (strcmp(s, g_md_vrp_status) == 0)
+        return false;
+    snprintf(g_md_vrp_status, sizeof(g_md_vrp_status), "%s", s);
+    return true;
+}
 /* the pad on page 3 (the game's input thread: memory only) */
 static void mx_pad(int s, uint32_t pressed)
 {
@@ -956,6 +985,12 @@ static void menu_read_switches(void)
     g_ival[IT_OVERLAY] = (flag_on("stats") ? OVL_STATS : 0) | (flag_on("patch-fpscounter") ? OVL_GAME : 0);
     g_ival[IT_BLUR] = flag_on("patch-noblur") ? BLUR_OFF : BLUR_ON;
     g_ival[IT_SKIPINTRO] = flag_on("patch-skipintro") ? 1 : 0;
+    for (const auto &g : VRP_GROUPS)
+    {
+        char f[48];
+        snprintf(f, sizeof(f), "patch-%s-off", g.ids[0]);
+        g_ival[g.it] = flag_on(f) ? 1 : 0;
+    }
     /* none: the game's 1440p - but a base PS5 gets 1080p unless /data/ps5-fg-patch-res-1440 (native/one/patches.inc) */
     g_ival[IT_RES] = flag_on("patch-res-1296")   ? 1
                      : flag_on("patch-res-1080") ? 2
@@ -1029,6 +1064,14 @@ static void menu_write_switches(void)
     flag_set("patch-lod-75", g_ival[IT_DRAWDIST] == 1);
     flag_set("patch-lod-50", g_ival[IT_DRAWDIST] == 2);
     flag_set("patch-rt-sun", g_ival[IT_PROLOOK] == 1); /* the payload applies it on a Pro only */
+    for (const auto &g : VRP_GROUPS) /* the VR set: at the next VR launch */
+        for (const char *id : g.ids)
+            if (id)
+            {
+                char f[48];
+                snprintf(f, sizeof(f), "patch-%s-off", id);
+                flag_set(f, g_ival[g.it] == 1);
+            }
 #if G6_VR
     mvr_write(); /* the VR rows (on the VR pages) */
 #endif
@@ -1447,6 +1490,8 @@ static void menu_input(uint32_t b, uint64_t now)
     {
         if (page == MD_XML_PAGE)
             go_to(2, md_row_of(2, IT_XML));
+        else if (page == 10)
+            go_to(2, md_row_of(2, IT_VRPATCHES));
         else if (page == 9)
             go_to(5, md_row_of(5, IT_VRMORE));
         else if (page == 8)
@@ -1488,6 +1533,8 @@ static void menu_input(uint32_t b, uint64_t now)
             go_to(5, 0);
         else if (id == IT_VRMORE && go)
             go_to(9, 0);
+        else if (id == IT_VRPATCHES && go)
+            go_to(10, 1);
         else if (id == IT_VREYES && go)
             go_to(6, 0);
         else if (id == IT_SPAWN && go)
@@ -2247,7 +2294,7 @@ static void menu_poll(void)
         if (open)
         {
             mpad_lock();
-            if (mx_psp_refresh())
+            if (mx_psp_refresh() | vrp_status())
             {
                 mx_build_rows();
                 g_menu_change++;

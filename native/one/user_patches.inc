@@ -471,6 +471,36 @@ static int up_psp_ranges(uint32_t lo, uint32_t hi, uint32_t *va, uint32_t *len, 
     }
     return m;
 }
+/* a PS Patch System entry switched on there writes inside [lo, hi): 1, its name into name (quiet - patches.inc's VR
+ * set leaves such a patch to it); 0: none, or no switches file */
+static int up_psp_touches(uint32_t lo, uint32_t hi, char *name, size_t cap) {
+    const char *sw = up_psp_switches();
+    if (!sw)
+        return 0;
+    const char *psp = "xml_prospero/" TITLE_ID ".xml";
+    int f = 0;
+    while (f < up_nfiles && strcmp(up_files[f].name, psp) != 0)
+        f++;
+    if (f == up_nfiles)
+        return 0;
+    const char *buf = up_files[f].buf;
+    static struct xp_entry e;
+    static struct xp_line l;
+    size_t pos = 0;
+    while (xp_next_entry(buf, up_files[f].len, &pos, &e)) {
+        uint32_t h;
+        if (!up_psp_hash(buf, &e, &h) || !up_psp_enabled(sw, h))
+            continue;
+        size_t lp = e.body;
+        char lwhy[XP_WHY_MAX];
+        while (xp_entry_line(&e, buf, &lp, &l, lwhy, sizeof(lwhy)) == XP_LINE_OK)
+            if (l.addr >= GP_BASE && l.addr - GP_BASE < hi && l.addr - GP_BASE + l.len > lo) {
+                snprintf(name, cap, "%s", e.name);
+                return 1;
+            }
+    }
+    return 0;
+}
 
 static void up_apply(pid_t pid, uintptr_t base, const int *gp_want) {
     char gate[96];

@@ -46,11 +46,11 @@ dropped.
    - Without this bit the headset library refuses the game (`sceHmd2Initialize` returns `0x8a72001f`). A system
      database refresh can undo the bit; it was lost once after a kstuff reinstall. If the VR log says *the game is NOT
      a PS VR2 app*, send `vr-enable.elf` again.
-2. **Optional: copy `Lossless.dll`** to `/data/ps5-lsfg/Lossless.dll` over FTP, for LSFG on the TV. **Recommended:
-   copy [`patches/vr-headroom.xml`](patches/vr-headroom.xml)** to `/data/ps5-fg-patches/` (shadow maps 1280, the
-   lowest soft-shadow filter, half-size reflections: GPU time for the eye images). After one launch switch its three
-   entries on in the menu's Game patches > Your XML patches; they apply from the next launch. That page also lists the
-   PS Patch System's own file: entries switched on there show **ON - PS PATCH** (read-only, live each time the menu
+2. **Optional: copy `Lossless.dll`** to `/data/ps5-lsfg/Lossless.dll` over FTP, for LSFG on the TV. The VR patches need
+   no XML: the payload applies them itself at a VR launch (see [VR patches](#vr-patches)).
+   [`patches/vr-headroom.xml`](patches/vr-headroom.xml) holds two in-between render resolutions (1344p, 1368p) for
+   `/data/ps5-fg-patches/`; switch one on in the menu's Game patches > Your XML patches. That page also lists the PS
+   Patch System's own file: entries switched on there show **ON - PS PATCH** (read-only, live each time the menu
    opens; change them in the PS Patch System, which writes them), the rest can be switched on here.
 3. **Switch VR on.** Create the file `/data/ps5-fg-vr` containing `auto`. For head tracking, also create
    `/data/ps5-fg-vr-head` containing `1`. Or, in the game, open the menu (L1 + R1 + touchpad) and set Game patches >
@@ -59,6 +59,29 @@ dropped.
    resident and arms every game launch. Its log is `/data/ps5-fg-auto.txt`.
 5. **Start the game** with the headset on. Frame generation loads when you reach the game world, and the headset
    switches to the game.
+
+## VR patches
+
+At a **VR launch** (the game started with `/data/ps5-fg-vr` there and the PS VR2 connected over USB), the payload
+applies a set of game patches recommended for the headset. Start the game without the headset and none of them go in:
+the game plays as usual. Your own selections are left alone: a patch you switched on yourself stays on at every launch,
+and a VR patch with an entry switched on in the PS Patch System at the same place is left to that entry. The payload's
+log (`/data/ps5-fg-loader.txt`) has a `launch:` line saying VR or flat and why, and lists the VR patches it applied.
+
+The menu's Game patches > VR patches page shows what this launch was, and sets each group to AUTO (on at a VR launch) or
+OFF, from the next launch. OFF writes `/data/ps5-fg-patch-<id>-off` for each patch of the group; `/data/ps5-fg-patch-<id>`
+switches one on at every launch.
+
+| Row | Patches (ids) | Author |
+|---|---|---|
+| First person | First person toggle, R3 + D-pad right (`fp-toggle`); First person FOV, VR 70 (`fp-fov-vr`) | ZiZc3 |
+| Clear picture | no vignette (`vignette-off`), no dark edges (`darkedges-off`), no depth of field (`dof-off`), no motion blur at all (`noblur-full`) | ZiZc3; dark edges OverkillLabs3 |
+| Fast eye adaptation | bright and dark scenes adjust in ~0.2 s instead of ~1.5 s (`exposure-fast`) | nayr |
+| Prone | stand still and double-tap Circle to lie down, again to get up (`prone`) | nayr |
+| Skip intro | the startup logo movie skipped (`skipintro`) | ZiZc3 |
+| GPU headroom | low volumetrics (`vol-low`), no ray-traced shadows (`rtshadows-off`), low BVH (`bvh-low`), shadow maps 1280 (`shadows-1280`), half-size reflections (`reflections-half`) | from HSgod's ps5-fpsunlocker-gta6 |
+
+Plugging the headset in after the game started still starts VR, but the VR patches only go in at launch.
 
 ## Settings
 
@@ -92,7 +115,7 @@ when frame generation loads.
 | `ps5-fg-vr-6dof` | present = GTA's camera also moves with your head (lean, crouch, step), from where it was at the last recentre (L1+R1+Triangle), up to 50 cm. Its text scales the movement, `0.1` .. `3` (empty = `1`, true size). Needs `ps5-fg-vr-head-aim` other than `0` (the camera moves where it is turned) | off | yes |
 | `ps5-fg-vr-tilt-off` | present = the 3D stays level when you tilt your head (by default the eyes' baseline follows the tilt) | off | yes |
 | `ps5-fg-vr-fp-start-off` | present = no first person at the start. By default, with VR on, the game is switched to first person once (R3 + D-pad right pressed for you) when it is on foot in third person and running for 3 s; switching back by hand stays. The menu's VR eyes & aim page: First-person start | on | yes |
-| `ps5-fg-patch-fp-toggle-off`, `ps5-fg-patch-fp-fov-vr-off` | present = not applied. While `ps5-fg-vr` is there at launch, the payload applies ZiZc3's "First person" (R3 + D-pad right toggles first / third person on foot) and "First person FOV (VR 70)" 2.0 (70° tall on foot, no aim zoom unless the menu's Aim zoom) itself: VR needs neither from the PS Patch System (having them on there too is fine: the same bytes). Without VR, `ps5-fg-patch-fp-toggle` / `ps5-fg-patch-fp-fov-vr` switch them on | on with VR | no (next launch) |
+| `ps5-fg-patch-<id>-off` | present = that VR patch is not applied at a VR launch (ids: [VR patches](#vr-patches)); the menu's VR patches page writes them. Without VR, `ps5-fg-patch-<id>` switches one on | on at a VR launch | no (next launch) |
 | `ps5-fg-vr-eye-scale` | eye image size, 1.0 .. 1.5, read at the game's start (a menu change shows from the next start). Higher is sharper and costs GPU time and memory; a scale that does not fit steps down by 0.05 to the largest that does (1.40, 2688x3024 per eye, fit with and without Pro mode on 2026-12-10) | 1.40 | no |
 | `ps5-fg-vr-sharp` | sharpening, 0 .. 1 | 1.0 | yes |
 | `ps5-fg-vr-gamma` | headset brightness lift, 1 .. 2.5 | 1 | yes |
@@ -196,5 +219,8 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   velocity, the fall-protection flag) as found by voidgrain's [vice-suite](https://github.com/voidgrain/vice-suite)
   for 01.002.001; no code taken.
 - **UI layer (HUD in view):** found with the command-buffer probe of idarius' ps5-mvfg PR #138.
+- **Game patches:** ZiZc3 (VI-Patch: first person, vignette, depth of field, motion blur, skip intro), OverkillLabs3 (no
+  dark edges), HSgod (ps5-fpsunlocker-gta6, GPL-3.0: the GPU headroom sites), as published in their PS Patch System
+  XML; author credit per patch in [`patches/PPSA38500.xml`](patches/PPSA38500.xml).
 - **SQLite:** public domain.
 - **Lossless Scaling's `Lossless.dll`:** not included.

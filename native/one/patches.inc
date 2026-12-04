@@ -3,8 +3,9 @@
  * "Game patches" page writes them; they apply at the next launch):
  *   fps-unlock | fps-40 | fps-full (one of the three), noblur, pssr-off, fpscounter, gpumem (base PS5), lod-75 | lod-50
  *   (one of the two), res-1296 | res-1080 | res-720 (one of the three; none = the game's 1440p), rt-sun (a PS5 Pro,
- *   without pro-mode), fp-toggle and fp-fov-vr (on by themselves while VR is on, unless /data/ps5-fg-patch-<id>-off);
- *   closefix is on unless /data/ps5-fg-patch-closefix-off (v0.7: no menu row).
+ *   without pro-mode); the VR set (GP_VR_SET: first person, the clear-picture, prone and GPU headroom patches) on by
+ *   themselves at a VR launch only, unless /data/ps5-fg-patch-<id>-off; closefix is on unless
+ *   /data/ps5-fg-patch-closefix-off (v0.7: no menu row).
  * Then the players' own XML patches (user_patches.inc), in the same stop.
  * m2inj calls one_patch_game (M2INJ_PATCH) once for a new game process, before anything else - before the game check,
  * which then sees "PSSR off" as the 13.00 backport has it (as native/patch/pssroff.elf does).
@@ -13,6 +14,7 @@
  * (another game build, another patch on the same bytes) is skipped and logged. The writes happen with the game stopped
  * and are read back. */
 #include <strings.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 
 #include "game_patches.h"
@@ -188,6 +190,75 @@ static void gp_list_presets(void) {
 
 #include "user_patches.inc" /* the players' own XML patches */
 
+/* THE VR SET (owner 2026-12-11: VR-recommended patches that never clobber anyone's own choices, and a game started
+ * without the headset that plays as it always did). At a VR launch (gp_vr_launch: /data/ps5-fg-vr there AND the PS VR2
+ * connected) each is on by itself, unless /data/ps5-fg-patch-<id>-off (the menu's VR patches page); its own switch
+ * (/data/ps5-fg-patch-<id>) still puts it in at every launch. One the PS Patch System has an entry switched on over (any
+ * line of it) is left to that entry: the player's choice, written after us. */
+static const char *const GP_VR_SET[] = {"fp-toggle",     "fp-fov-vr",     "vignette-off", "darkedges-off", "dof-off",
+                                        "noblur-full",   "exposure-fast", "prone",        "skipintro",     "vol-low",
+                                        "rtshadows-off", "bvh-low",       "shadows-1280", "reflections-half"};
+static int gp_in_vr_set(const char *id) {
+    for (size_t k = 0; k < sizeof(GP_VR_SET) / sizeof(GP_VR_SET[0]); k++)
+        if (strcmp(GP_VR_SET[k], id) == 0)
+            return 1;
+    return 0;
+}
+/* the PS VR2 connected: its USB device, 054c:0cde (read on the console 2026-12-11 through each /dev/ugenB.A's device
+ * descriptor - FreeBSD's USB_GET_DEVICE_DESC; a payload may open them), its node into where */
+#define GP_USB_GET_DEVICE_DESC 0x40125569ul /* _IOR('U', 105, usb_device_descriptor: 18 bytes) */
+static int gp_psvr2(char *where, size_t cap) {
+    for (int b = 0; b < 4; b++)
+        for (int a = 2; a < 10; a++) { /* .1: the root hubs */
+            char path[24];
+            snprintf(path, sizeof(path), "/dev/ugen%d.%d", b, a);
+            const int fd = open(path, O_RDONLY);
+            if (fd < 0)
+                continue;
+            uint8_t dd[18] = {0};
+            const int ok = ioctl(fd, GP_USB_GET_DEVICE_DESC, dd) == 0;
+            close(fd);
+            if (ok && (dd[8] | dd[9] << 8) == 0x054c && (dd[10] | dd[11] << 8) == 0x0cde) {
+                snprintf(where, cap, "%s", path);
+                return 1;
+            }
+        }
+    return 0;
+}
+/* this launch's kind, decided once a game process: 1 = VR (/data/ps5-fg-vr there and the PS VR2 connected), 0 = flat.
+ * Logged, and written for the menu (its VR patches page says which, and why) */
+#define GP_VR_LAUNCH_FILE "/data/ps5-fg-vr-launch.txt"
+static int gp_vr_launch(int pid) {
+    static int for_pid = -1, kind = 0;
+    if (pid == for_pid)
+        return kind;
+    for_pid = pid;
+    struct stat st;
+    const int flag = stat("/data/ps5-fg-vr", &st) == 0;
+    char where[24] = "";
+    kind = flag && gp_psvr2(where, sizeof(where));
+    const char *why = kind   ? "the PS VR2 is connected and VR is on"
+                      : flag ? "VR is on, but no PS VR2 is connected"
+                             : "VR is off (no /data/ps5-fg-vr)";
+    out("launch: %s - %s%s%s%s: %s\n", kind ? "VR" : "flat", why, kind ? " (" : "", kind ? where : "",
+        kind ? ")" : "", kind ? "the VR patches go in by themselves" : "no VR patches");
+    FILE *f = fopen(GP_VR_LAUNCH_FILE, "w");
+    if (f) {
+        fprintf(f, "%s\n%s\n", kind ? "vr" : "flat", why);
+        fclose(f);
+    }
+    return kind;
+}
+/* a PS Patch System entry switched on over any line of built-in patch i: its name into name */
+static int gp_psp_over(int i, char *name, size_t cap) {
+    for (uint32_t l = 0; l < GP_PATCHES[i].nlines; l++) {
+        const uint32_t va = GP_PATCHES[i].lines[l].addr - GP_BASE;
+        if (up_psp_touches(va, va + GP_PATCHES[i].lines[l].len, name, cap))
+            return 1;
+    }
+    return 0;
+}
+
 /* 0: the game's code is not readable yet (call again); 1: done (applied, skipped or nothing switched on) */
 int one_patch_game(int pid);
 int one_patch_game(int pid) {
@@ -219,6 +290,8 @@ int one_patch_game(int pid) {
      * of its callers (quality tier, memory, ...); "pro-mode" takes PSSR alone out (make_xml.py pro_mode), and frame
      * generation still gets the fallback upscaler. A Pro only; /data/ps5-fg-keep-pssr wins over it. */
     const int pro = gp_on("pro-mode") && model == GP_MODEL_PRO && !keep;
+    const int vr = gp_vr_launch(pid);
+    char vr_on[400] = "", vr_off[200] = "";
     for (int i = 0; i < GP_COUNT; i++) {
         const char *id = GP_PATCHES[i].id;
         want[i] = gp_on(id);
@@ -294,19 +367,26 @@ int one_patch_game(int pid) {
                     pro ? "pro mode is on (its preset has ray-traced sun shadows of its own)" : "this is not a PS5 Pro");
             want[i] = 0;
         }
-        /* first person for the headset: VI-Patch's First person toggle (vr.inc presses it once: start in first person)
-         * and its First person FOV (VR 70), so VR needs neither from the PS Patch System. On while /data/ps5-fg-vr is
-         * there at launch, unless /data/ps5-fg-patch-<id>-off; the PS Patch System writing the same bytes later is fine */
-        if ((strcmp(id, "fp-toggle") == 0 || strcmp(id, "fp-fov-vr") == 0) && !want[i]) {
-            char off[32];
+        /* the VR set (GP_VR_SET): at a VR launch on by itself - unless switched off for VR, or the PS Patch System has
+         * an entry of the player's on over it */
+        if (gp_in_vr_set(id) && !want[i] && vr) {
+            char off[40], psp[96];
             snprintf(off, sizeof(off), "%s-off", id);
-            struct stat st;
-            if (stat("/data/ps5-fg-vr", &st) == 0 && !gp_on(off)) {
-                want[i] = 1;
+            char *list = vr_off;
+            size_t cap = sizeof(vr_off);
+            if (gp_on(off)) {
+                /* switched off for VR: listed */
+            } else if (gp_psp_over(i, psp, sizeof(psp))) {
                 if (!said)
-                    out("game patches: VR is on: \"%s\" switched on automatically (/data/ps5-fg-patch-%s turns it off)\n",
-                        GP_PATCHES[i].name, off);
+                    out("game patches: VR launch: \"%s\" left to the PS Patch System (its \"%s\" is switched on over "
+                        "it)\n", GP_PATCHES[i].name, psp);
+                list = NULL;
+            } else {
+                want[i] = 1;
+                list = vr_on, cap = sizeof(vr_on);
             }
+            if (list && strlen(list) + strlen(id) + 3 < cap)
+                snprintf(list + strlen(list), cap - strlen(list), "%s%s", list[0] ? ", " : "", id);
         }
         if (strcmp(id, "pssr-off") == 0) {
             if (keep) {
@@ -328,6 +408,9 @@ int one_patch_game(int pid) {
         }
         n += want[i];
     }
+    if (!said && vr)
+        out("game patches: VR launch: the VR set on by itself: %s%s%s%s\n", vr_on[0] ? vr_on : "none",
+            vr_off[0] ? " (switched off for VR: " : "", vr_off, vr_off[0] ? ")" : "");
     /* 120 Hz FORCED (the menu) with no frame-rate patch: as shipped the game moves its world on by a fixed step per
      * frame, timed for 30 fps, and frame generation's 40 -> 120 would run it a third too fast (Peynirli's report,
      * reproduced on the owner's Pro 2026-12-01). "40 LOCK" goes on by itself then - unless a frame-rate patch of the

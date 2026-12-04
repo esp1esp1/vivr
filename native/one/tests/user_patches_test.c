@@ -531,6 +531,14 @@ static void test_psp_ranges(void) {
         CHECK(va[1] == 0x8f6a000u && len[1] == 2u, "Weather cycle line 1 %#x+%u", va[1], len[1]);
         CHECK(va[2] == 0x8f6a3efu && len[2] == 1u, "Weather cycle line 3 %#x+%u", va[2], len[2]);
     }
+    /* up_psp_touches (patches.inc's VR set leaves a patch to such an entry): a switched-on entry's line inside the
+     * range, by name; the end exclusive; a switched-off entry's line never */
+    char who[96] = "";
+    CHECK(up_psp_touches(0x3f73ef0u, 0x3f73ef4u, who, sizeof(who)) == 1 &&
+              strcmp(who, "Weather cycle + menu (R3 + D-pad Left)") == 0,
+          "touches: Weather cycle's 0x04373ef3 line (\"%s\")", who);
+    CHECK(up_psp_touches(0x3f73ef5u, 0x3f73f00u, who, sizeof(who)) == 0, "touches: just past that line");
+    CHECK(up_psp_touches(0x8f6a400u, 0x8f6a401u, who, sizeof(who)) == 0, "touches: Weather fix is switched off");
     /* the list (the menu's): the entries switched on there are the PS Patch System's - listed "psp" with their switch,
      * never applied by the payload, even with our own switch on; one switched off there is ours to switch */
     struct up_ent *fp = NULL, *wc = NULL, *wf = NULL;
@@ -568,6 +576,7 @@ static void test_psp_ranges(void) {
     /* no switches file: nothing of the PS Patch System's counts */
     unlink(g_psp_set);
     CHECK(up_psp_ranges(0x8f69300u, 0x8f6c000u, va, len, 8) == 0, "no switches file");
+    CHECK(up_psp_touches(0x3f73ef0u, 0x3f73ef4u, who, sizeof(who)) == 0, "touches: no switches file");
     char cmd[400];
     snprintf(cmd, sizeof(cmd), "rm -rf '%s'", g_dir);
     if (system(cmd) != 0)

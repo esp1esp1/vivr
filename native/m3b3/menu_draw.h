@@ -106,6 +106,14 @@ enum
     IT_SPAWNPLANE, /* the same (SPAWN_PLANE) */
     IT_SPAWNCAR,  /* the same (SPAWN_CAR) */
     IT_SPAWNBIKE, /* the same (SPAWN_BIKE) */
+    IT_VRPATCHES, /* -> the VR patches page (10): the payload's VR set (native/one/patches.inc GP_VR_SET) */
+    IT_VRPSTATUS, /* VR patches: this launch VR or flat (g_md_vrp_status, from /data/ps5-fg-vr-launch.txt) */
+    IT_VRPFP,     /* AUTO / OFF: patch-<id>-off of its group (menu.inc VRP_GROUPS) */
+    IT_VRPCLEAR,
+    IT_VRPEXPO,
+    IT_VRPPRONE,
+    IT_VRPINTRO,
+    IT_VRPHEAD,
     IT_FLY,      /* fly like Superman (menu.inc fly_step): memory only, off at every start; on no page (TODO.md) */
     IT_COUNT
 };
@@ -157,7 +165,7 @@ enum
     OVL_GAME,  /* bit 1: the game's own FPS counter (next launch) */
     OVL_BOTH
 };
-#define MD_PAGES 10 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes & aim, 7 graphics, 8 spawn vehicle, 9 VR head & ride */
+#define MD_PAGES 11 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes & aim, 7 graphics, 8 spawn vehicle, 9 VR head & ride, 10 VR patches */
 #define MD_XML_PAGE 3 /* built at run time (menu.inc); the others from the values (md_build_pages) */
 #define MD_MAX_ITEMS 8 /* rows on a page, at most */
 #define MD_MAX_VALS 16
@@ -170,6 +178,8 @@ struct md_item
     bool info = false;             /* an action row that only tells something: no chevron */
 };
 static const char *const MD_GEN_NAMES[4] = {"MOTION", "LSFG", "FSR3", "HYBRID"};
+/* the VR patches page's first row: what this launch was (menu.inc vrp_status) */
+static char g_md_vrp_status[64] = "This launch: not known yet";
 static const md_item MD_IT[IT_COUNT] = {
     {"★", "Preset", 0, {}, ""}, /* values and help from md_state: the built-in presets and the players' own */
     {"⚡", "Mode", 5, {"40→120", "60→120", "30→60", "UNLOCKED", "OFF", "OTHER"}, ""}, /* help: MD_MODE_HELP */
@@ -274,6 +284,22 @@ static const md_item MD_IT[IT_COUNT] = {
      "Left / right picks one, Cross makes it next to you.\nThe last one made stays when you make another."},
     {"⚙", "Motorcycles", 3, {"SANCHEZ", "ENDURO", "SFB1000"},
      "Left / right picks one, Cross makes it next to you.\nThe last one made stays when you make another."},
+    {"◉", "VR patches", 0, {},
+     "Picture, prone and GPU patches that go in by themselves\nwhen the game starts in the headset."},
+    {"◉", g_md_vrp_status, 0, {},
+     "They go in when the game starts with the PS VR2\nconnected and VR on; without it, none. Off: below.", true},
+    {"◈", "First person", 2, {"AUTO", "OFF"},
+     "The first person toggle and its VR field of view.\nApplies at the next VR launch."},
+    {"✦", "Clear picture", 2, {"AUTO", "OFF"},
+     "No vignette, dark edges, depth of field or motion\nblur. Applies at the next VR launch."},
+    {"☀", "Fast eye adaptation", 2, {"AUTO", "OFF"},
+     "Bright and dark scenes adjust in about 0.2 s, not\n1.5 s. Applies at the next VR launch."},
+    {"⇥", "Prone", 2, {"AUTO", "OFF"},
+     "Stand still and double-tap Circle to lie down; again\nto get up. Applies at the next VR launch."},
+    {"↻", "Skip intro", 2, {"AUTO", "OFF"},
+     "Skips the logo movie at startup (ZiZc3’s patch).\nApplies at the next VR launch."},
+    {"▦", "GPU headroom", 2, {"AUTO", "OFF"},
+     "Lower volumetrics, RT shadows, BVH, shadow maps and\nreflections. Applies at the next VR launch."},
     {"↻", "Fly like Superman", 2, {"OFF", "ON"},
      "ON: you hover; R2 flies where you look, L2 back. Land\nbefore OFF: a high fall can kill. Experimental."},
 };
@@ -376,6 +402,8 @@ static void md_build_pages(const md_state &s)
         if (G6_VR)
             patches[np++] = IT_VR;
     }
+    if (G6_VR)
+        patches[np++] = IT_VRPATCHES;
     md_page_set(1, tuning, n, s);
     md_page_set(2, patches, np, s);
     int pic[MD_MAX_ITEMS], npic = 0;
@@ -400,6 +428,8 @@ static void md_build_pages(const md_state &s)
     static const int SPAWN[] = {IT_SPAWNHELI, IT_SPAWNPLANE, IT_SPAWNCAR, IT_SPAWNBIKE};
     md_page_set(8, SPAWN, (int)(sizeof(SPAWN) / sizeof(SPAWN[0])), s);
     md_page_set(9, RIDE, (int)(sizeof(RIDE) / sizeof(RIDE[0])), s);
+    static const int VRP[] = {IT_VRPSTATUS, IT_VRPFP, IT_VRPCLEAR, IT_VRPEXPO, IT_VRPPRONE, IT_VRPINTRO, IT_VRPHEAD};
+    md_page_set(10, VRP, (int)(sizeof(VRP) / sizeof(VRP[0])), s);
 }
 /* the row an item is on (-1: not on that page now) */
 static inline int md_row_of(int page, int id)
@@ -740,7 +770,8 @@ static void md_render(uint16_t *cv, const md_view &v)
     const float L = MD_L;
     md_text(cv, MF_TITLE, L, MD_INSET + 34, "FRAME GEN", MD_WHITE, 3.f, MD_TITLE_GRAD);
     md_text(cv, MF_SUB, L + 2, MD_INSET + 136,
-            v.page == 9   ? "VR HEAD & RIDE"
+            v.page == 10  ? "VR PATCHES"
+            : v.page == 9 ? "VR HEAD & RIDE"
             : v.page == 8 ? "SPAWN VEHICLES"
             : v.page == 7 ? "GRAPHICS"
             : v.page == 6 ? "VR EYES & AIM"

@@ -87,6 +87,45 @@ def render(scale):
     import struct as _s
     s = _s.pack("<f", scale).hex()
     return [(0x066eadc0, "c4e2791805230c9903c5f8138790000000c3cccccc", "c78790000000" + s + "c78794000000" + s + "c3")]
+# ---- the VR set (native/one/patches.inc GP_VR_SET): on by themselves at a VR launch (the headset connected and
+# /data/ps5-fg-vr there), unless /data/ps5-fg-patch-<id>-off; each also has its own switch for every launch. Bytes as
+# published in the PS Patch System's XML (the console's xml_prospero file, 2026-12-11), their authors credited below.
+# the vignette (dark corners driving fast or aiming): two branches into its draw always taken. ZiZc3.
+vignette_off = [(0x00e724cd, "0f8530010000", "e93101000090"),
+                (0x00e722af, "0f85a3000000", "e9a400000090")]
+# the dark shading at the screen's top, bottom and sides: its five constants loaded from neutral values instead.
+# OverkillLabs3's "No Dark Edges" (not the vignette: the two go together).
+dark_edges_off = [(0x068b7466, "c5f81005fe2b2e07", "c5f81005e2767c03"),
+                  (0x068b7481, "c5fa1005ff2b2e07", "c5fa100557f77d03"),
+                  (0x068b748f, "c5f8c605f42b2e074c", "c5f8c60548f77d034c"),
+                  (0x068b754b, "c5fa10058d2b2e07", "c5fa10058df67d03"),
+                  (0x068b7559, "c5f8c605822b2e074c", "c5f8c6057ef67d034c")]
+# depth of field off: its quality byte 2 -> 0. ZiZc3.
+dof_off = [(0x044252bb, "02", "00")]
+# eye adaptation in ~0.2 s instead of ~1.5 s: the timecycle's adaptation step multiplier loaded as 5.0 (0.65). nayr.
+exposure_fast = [(0x068b546e, "c5fa1005ca4d2e07", "c5fa1005ea4d5f03")]
+# prone: the game's built-in prone stance on a double tap of Circle while standing still - a check in the padding,
+# called from the stance code. nayr.
+prone = [(0x0936be60, "00" * 167, "50515256b30131f6488d15c1770f05b9040000000b72304881c2c0050000ffc975f283e6200fb60568c1850540883561c1850585f6743985c075358b056fd7820589c12b0d47c18505890541c1850581f9900100007719b3008d88bc020000890d23c185052d10270000890520c1850584db74228b050ec185052b0530d782057e143dbc020000770d5e5a595848c704243e45f600c35e5a595884db74054183ff02c34885e4c3"),
+         (0x00f64415, "b3014183ff020f8477010000", "e8467a40080f847801000090")]
+# motion blur removed completely (the setting only lowers it): its two strength computations become zero. ZiZc3.
+motion_blur_full_off = [(0x03cec0ef, "e8fc180000", "c5f857c090"),
+                        (0x03cec232, "e8b9170000", "c5f857c090")]
+# volumetric fog, clouds and light shafts at their lowest raymarch and lighting quality. nayr, from HSgod's
+# low_volumetric (ps5-fpsunlocker-gta6, GPL-3.0): sites and bytes as published.
+volumetrics_low = [(0x043741b9, "8b83a80d0000", "31c090909090"),
+                   (0x043741c5, "8b83a40d0000", "31c090909090")]
+# ray-traced dynamic and LOD-light shadows off, the fast soft-shadow filter. nayr, from HSgod's low_shadows level 3
+# without its smaller sun map (GPL-3.0).
+rt_shadows_off = [(0x045bc678, "8a884d050000", "b10090909090"),
+                  (0x0332e07d, "8a8b3c010000", "b10090909090"),
+                  (0x04374350, "8b8068050000", "31c090909090")]
+# the ray-tracing geometry tree at its lowest quality. nayr, from HSgod's low_bvh (GPL-3.0).
+bvh_low = [(0x0437444f, "8b83bc0c0000", "31c090909090")]
+# directional shadow maps 1280 (tier 1, instead of 2048 / 4096). HSgod's low_shadows=1 (GPL-3.0).
+shadows_1280 = [(0x04374417, "8b83640c0000", "b80100000090")]
+# reflection map 128 instead of 256. HSgod's low_reflections (GPL-3.0).
+reflections_half = [(0x04373f11, "83bb880c000000", "39c09090909090")]
 variants = [
   ("60 FPS", "Criminal's original. Requires 120 HZ screen and 120 HZ forced on in settings menu of PS Patch System.", "Criminal", fps),
   ("Full refresh (60 Hz: 60 cap, 120 Hz: uncapped)", "Untested. Flip rate 0 instead of 1: caps at the screen refresh. 60 Hz screen = 60 without forcing 120 Hz; 120 HZ forced = no cap below 120, use with VRR (Apply to Unsupported Games). Enable only one the game patch.", "Criminal + flip-rate edit", fps + flip(0)),
@@ -106,6 +145,17 @@ variants = [
   ("Render 1296p", "Renders at 2304x1296 instead of 1440p: GPU headroom (VR: heavy scenes). Enable only one render resolution patch.", "nayr (ZiZc3 / HSgod's 1080p patch)", render(0.6)),
   ("Render 1080p", "Renders at 1920x1080 instead of 1440p. Enable only one render resolution patch.", "ZiZc3, HSgod", render(0.5)),
   ("Render 720p", "Renders at 1280x720 instead of 1440p (softer picture). Enable only one render resolution patch.", "ZiZc3, HSgod", render(1.0 / 3.0)),
+  ("No vignette", "Removes the dark corners when driving fast or aiming. On by itself at a VR launch.", "ZiZc3", vignette_off),
+  ("No dark edges", "Removes the dark shading at the top, bottom and sides of the screen (not the vignette: use both). On by itself at a VR launch.", "OverkillLabs3", dark_edges_off),
+  ("No depth of field", "Turns off the depth of field blur, so the background stays sharp. On by itself at a VR launch.", "ZiZc3", dof_off),
+  ("Fast exposure adaptation", "Eyes adjust to bright and dark scenes in about 0.2 s instead of about 1.5 s. On by itself at a VR launch.", "nayr", exposure_fast),
+  ("Prone (double-tap Circle)", "Stand still and double-tap Circle to lie down (from standing or crouched); double-tap again to get up. On by itself at a VR launch.", "nayr", prone),
+  ("No motion blur (full)", "Removes motion blur completely (the setting and Motion blur off only lower it). On by itself at a VR launch.", "ZiZc3", motion_blur_full_off),
+  ("Low volumetrics", "Volumetric fog, clouds and light shafts at their lowest quality: GPU headroom. On by itself at a VR launch.", "nayr (HSgod's low_volumetric)", volumetrics_low),
+  ("No RT shadows", "No ray-traced shadows from cars, people and lamps, the fast soft-shadow filter: GPU headroom. On by itself at a VR launch.", "nayr (HSgod's low_shadows)", rt_shadows_off),
+  ("Low BVH", "The ray-tracing geometry at its lowest quality: less ray-tracing work. On by itself at a VR launch.", "nayr (HSgod's low_bvh)", bvh_low),
+  ("Shadow maps 1280", "Sun shadow maps 1280 instead of 2048 / 4096: GPU headroom. On by itself at a VR launch.", "HSgod", shadows_1280),
+  ("Reflections half size", "Reflection map 128 instead of 256: GPU headroom. On by itself at a VR launch.", "HSgod", reflections_half),
 ]
 ok = True
 for name, note, author, lines in variants:
@@ -136,7 +186,11 @@ if len(sys.argv) > 3:
            "Skip intro": "skipintro", "Close game fix": "closefix", "PSSR off, Pro": "pro-mode",
            "Draw distance 75": "lod-75", "Draw distance 50": "lod-50", "Ray-traced sun": "rt-sun",
            "First person (": "fp-toggle", "First person FOV": "fp-fov-vr",
-           "Render 1296": "res-1296", "Render 1080": "res-1080", "Render 720": "res-720"}
+           "Render 1296": "res-1296", "Render 1080": "res-1080", "Render 720": "res-720",
+           "No vignette": "vignette-off", "No dark edges": "darkedges-off", "No depth of field": "dof-off",
+           "Fast exposure": "exposure-fast", "Prone": "prone", "No motion blur (full)": "noblur-full",
+           "Low volumetrics": "vol-low", "No RT shadows": "rtshadows-off", "Low BVH": "bvh-low",
+           "Shadow maps 1280": "shadows-1280", "Reflections half": "reflections-half"}
     def pid_of(name):
         return next(v for k, v in ids.items() if name.startswith(k))
     def carr(h):
