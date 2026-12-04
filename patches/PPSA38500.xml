@@ -212,4 +212,35 @@
       <Line Type="bytes" Address="0x04373f11" Value="39c09090909090" />
     </PatchList>
   </Metadata>
+  <Metadata Title="the game" Name="PSSR 35 % (PSSR kept)" Note="PS5 Pro with PSSR kept: PSSR renders 1344x756 and upscales to 4K. Applied by the VR resolution PSSR 35 % (with PSSR kept for that launch)." Author="NBT, Criminal, HSgod, ZiZc3, EizoVoid, leomars32012-cyber" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x066e6bc5" Value="b83333b33ec5f96ec0eb37" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="PS5 preset with PSSR" Note="PS5 Pro with PSSR kept: the base PS5's graphics preset (not the Pro's ray-traced tiers), PSSR stays. Applied with the VR resolution PSSR 35 %." Author="Criminal, Raul (VI-Patch)" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x01471014" Value="c05bc208" />
+      <Line Type="bytes" Address="0x02096653" Value="81050008" />
+      <Line Type="bytes" Address="0x03909c44" Value="8fcf7806" />
+      <Line Type="bytes" Address="0x03ce6abd" Value="17013b06" />
+      <Line Type="bytes" Address="0x0420fb6b" Value="6870e805" />
+      <Line Type="bytes" Address="0x04371ee0" Value="f44cd205" />
+      <Line Type="bytes" Address="0x045c5882" Value="5213ad05" />
+      <Line Type="bytes" Address="0x048a46e3" Value="f1247f05" />
+      <Line Type="bytes" Address="0x0499bcad" Value="27af6f05" />
+      <Line Type="bytes" Address="0x0499d560" Value="74966f05" />
+      <Line Type="bytes" Address="0x067ef6b0" Value="23758a03" />
+      <Line Type="bytes" Address="0x07356c17" Value="bcffd302" />
+      <Line Type="bytes" Address="0x08828de8" Value="ebdd8601" />
+      <Line Type="bytes" Address="0x08828e05" Value="cedd8601" />
+      <Line Type="bytes" Address="0x08828ec5" Value="0edd8601" />
+      <Line Type="bytes" Address="0x08828ee2" Value="f1dc8601" />
+      <Line Type="bytes" Address="0x0882a875" Value="5ec38601" />
+      <Line Type="bytes" Address="0x0882a892" Value="41c38601" />
+      <Line Type="bytes" Address="0x0882a956" Value="7dc28601" />
+      <Line Type="bytes" Address="0x0882a973" Value="60c28601" />
+      <Line Type="bytes" Address="0x0891ca7b" Value="58a17701" />
+      <Line Type="bytes" Address="0x08f6eab8" Value="1c811201" />
+    </PatchList>
+  </Metadata>
 </Patch>

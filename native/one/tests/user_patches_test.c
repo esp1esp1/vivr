@@ -112,8 +112,8 @@ static void test_repo_xml(const char *path) {
     static struct xp_line l;
     size_t pos = 0;
     int n = 0;
-    uint32_t ids[32];
-    while (xp_next_entry(b, len, &pos, &e) && n < 32) {
+    uint32_t ids[UP_MAX]; /* as many as the loader keeps */
+    while (xp_next_entry(b, len, &pos, &e) && n < UP_MAX) {
         CHECK(strcmp(e.appver, "01.002.001") == 0, "entry %d AppVer %s", n, e.appver);
         CHECK(strcmp(e.appelf, "eboot.bin") == 0, "entry %d AppElf %s", n, e.appelf);
         CHECK(!e.bad && !e.unsupported && e.nlines > 0, "entry %d \"%s\": bad %d unsupported %d lines %d (%s)", n,

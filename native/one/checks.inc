@@ -24,6 +24,10 @@
 #define PRO_SHRINK_DEFAULT_MIB 256 /* pro mode: the TileHeap this much below TILEHEAP_ORIG - TILEHEAP_SHRINK */
 #define PRO_SHRINK_MAX_MIB 1024
 
+/* PSSR kept at this launch: /data/ps5-fg-keep-pssr, or a VR launch at the VR resolution PSSR 35 %. Set by
+ * one_patch_game (patches.inc), which m2inj runs before this check */
+static int g_gp_keep_pssr = 0;
+
 int one_verify_game(int pid, uintptr_t base, int native);
 int one_verify_game(int pid, uintptr_t base, int native) {
     static uint8_t buf[0x1000];
@@ -135,14 +139,14 @@ int one_verify_game(int pid, uintptr_t base, int native) {
      * further than the "GPU memory -1 GiB" patch main switches on for it, which the check above accepts as a start).
      * After idarius's c795080 (#26 review). */
     struct stat ks;
-    const int kept = stat("/data/ps5-fg-keep-pssr", &ks) == 0 && pssr == FP_PSSR_ORIG_HEAD;
+    const int kept = g_gp_keep_pssr && pssr == FP_PSSR_ORIG_HEAD;
     /* pro mode (patches.inc): the stub and its cached answer are the game's "is this a Pro" for every Pro feature;
      * PSSR alone is out by the launch-time "pro-mode" patch, so both stay as they are - only if that patch is really in
      * (else PSSR would be live under frame generation): the PSSR resolver's "or byte [rbx],0x10" is a nop */
     static const uint8_t PRO_NOP[3] = {0x0f, 0x1f, 0x00};
     uint8_t pro_now[3] = {0};
     const int pro = !kept && pssr == FP_PSSR_ORIG_HEAD && stat("/data/ps5-fg-patch-pro-mode", &ks) == 0 &&
-                    stat("/data/ps5-fg-keep-pssr", &ks) != 0 &&
+                    !g_gp_keep_pssr &&
                     rd((pid_t)pid, base + 0x62e5f1au, pro_now, sizeof(pro_now)) == 0 &&
                     memcmp(pro_now, PRO_NOP, sizeof(PRO_NOP)) == 0;
     /* pro mode takes ~1.1 GiB more direct memory than base (console 2026-12-09: 128 MiB free at VR start against

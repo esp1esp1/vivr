@@ -88,6 +88,10 @@ console's ELF loader, typically `nc -w 3 <PS5_IP> 9021 < file.elf`, or through a
   in `/data/ps5-fg-vr-answers.txt`; an answer deletes the file) or until you delete the file. **Delete it when the
   step is done** - a plain message ("thanks", "test done") has no answer, so it stays up until you do. A file left
   from an earlier session is removed when frame generation loads (`say: an earlier session's message removed`).
+- **Headset messages cost frame time** (owner, 2026-12-04: everything slows until the banner has fully faded). For any
+  performance measurement: show the message, delete the file, wait at least 6 s, measure, stop measuring, and only
+  then send the next message. An answer also shows a "YES/NO - sent" banner for 2.5 s. Countdowns are fine between
+  measurements, never during one. Read `/data/ps5-fg-vr-answers.txt` after every prompt: the player answers there.
 
 ### How flat and VR differ (what decides each)
 
@@ -97,7 +101,7 @@ The VR flag alone decides nothing: every VR choice is "flag AND headset connecte
 | What | Flat (TV) | VR (headset) | Where |
 |---|---|---|---|
 | Game patches | the player's own (`/data/ps5-fg-patch-*`, menu Game patches); with 120 Hz forced (the AUTO preset) and no frame-rate patch, "Locked 40 FPS" goes on by itself | those plus the VR set (`launch: VR` in the loader log); never the automatic 40 lock (the headset holds the game at 30, which the stock game is timed for) | `native/one/patches.inc` |
-| Render resolution | `/data/ps5-fg-patch-res-*` (menu Game patches > Graphics). **None = the game's 1440p on a PS5 Pro** (1080p on a base PS5 unless `res-1440`) | `/data/ps5-fg-vr-res` (VR patches page), absent = AUTO: 1296p on a Pro, 1080p on a base PS5 | `patches.inc` (`gp_vr_res`) |
+| Render resolution | `/data/ps5-fg-patch-res-*` (menu Game patches > Graphics). **None = the game's 1440p on a PS5 Pro** (1080p on a base PS5 unless `res-1440`) | `/data/ps5-fg-vr-res` (VR patches page), absent = AUTO: 1296p on a Pro, 1080p on a base PS5. `35` = PSSR kept at 35 % (Pro): `pssr-35` + `ps5-preset` (needed: without it the Pro tier left no memory for the headset's 96 MiB reprojection buffer), TileHeap 4700 MiB, the UI layer at `0xfbe75a0000` (vr.inc) | `patches.inc` (`gp_vr_res`, `g_gp_keep_pssr` for `checks.inc`) |
 | Frame generator | upstream's `mvfg.comp` at 2560x1440; below that, the size-aware `mvfg_classic.comp` | `mvfg_classic.comp` (unless `/data/ps5-fg-vr-gen92`) | `mvfg.inc` `mvfg_record`, log `live: mvfg generator ...` |
 | Generated frames | by the TV's refresh: 120 Hz → 2 per real (40 → 120), 60 Hz → 1 (30 → 60); the menu's Mode / Preset | the headset's: the game held at 30 fps, frames placed on the 90 Hz grid | `loop_label_inline.inc` `measure_refresh`, `vr_plan_block` |
 | LSFG (`Lossless.dll`) | loaded at start when present | not loaded (saves ~7 s and memory; VR never uses it) | `lsfg_test.cpp`, log `lsfg: ...` |

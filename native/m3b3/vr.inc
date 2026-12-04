@@ -152,6 +152,11 @@ static volatile bool g_vr_aim_ok = false; /* aiming down the sights in first per
 #define VR_TILT_OFF_FLAG "/data/ps5-fg-vr-tilt-off"
 #define VR_FP_START_OFF_FLAG "/data/ps5-fg-vr-fp-start-off" /* exists: no first person at the start (vr_fp_tick) */
 #define VR_HUD_OFF_FLAG "/data/ps5-fg-vr-hud-off" /* exists: the HUD is not pulled into view (vrstereo.comp hud_at) */
+/* edge-guided depth (vrstereo.comp disparity, pc.phase bit 5: outlines follow the 4K picture's colour edges, not the
+ * render grid): 1 on, 0 off (each eye pixel's depth its nearest depth texel's, as before 2026-12-04), absent = on only
+ * where a depth texel spans more than 2 4K pixels (PSSR 35 %, 720p). It costs 0.57 ms a block in the club (3.58 vs
+ * 3.01 ms warp, 2026-12-04), for a slight gain at 1296p (owner). Live */
+#define VR_EDGE_GUIDE_FLAG "/data/ps5-fg-vr-edge-guide"
 /* how far in the HUD is drawn (vrstereo.comp hud_at): the strips' outer edges at this share of the nose-side tangent,
  * 0.3 .. 0.95; absent = 0.55 (menu NEAR; owner 2026-12-10 asked for it nearer than the first 0.85, now EDGE). Live */
 #define VR_HUD_PULL_FLAG "/data/ps5-fg-vr-hud-pull"
@@ -437,6 +442,7 @@ static volatile bool g_vr_fovea_show = false;          /* VR_FOVEATE_SHOW_FLAG: 
 static volatile bool g_vr_tilt = true;                 /* not VR_TILT_OFF_FLAG: the baseline follows the head's roll */
 static volatile bool g_vr_fp_start = true;              /* not VR_FP_START_OFF_FLAG: vr_fp_tick presses into first person */
 static volatile bool g_vr_hud = true;                   /* not VR_HUD_OFF_FLAG: the HUD's sides drawn again in view */
+static volatile int g_vr_edge_guide = -1;               /* VR_EDGE_GUIDE_FLAG: 1 on, 0 off, -1 by the render size */
 static volatile uint32_t g_vr_hud_pull = 55;            /* VR_HUD_PULL_FLAG in hundredths (pc.stab bits 8-15) */
 static volatile uint64_t g_vr_fp_press_until = 0;       /* tsc: until then the pad hook adds R3 + D-pad right */
 static uint64_t g_vr_frames = 0, g_vr_ok = 0, g_vr_begin_fails = 0, g_vr_queue_full = 0, g_vr_submit_fails = 0;
@@ -487,9 +493,12 @@ static VkDescriptorSet g_vr_st_real[3] = {};   /* [frame count % 3] */
  * PR #138's command-buffer probe (dcbprobe.inc, console 2026-12-10: the one draw blending a 3840x2160 layer onto the
  * display buffer samples 0xfbdfda0000) - used only when the launcher put pssr-off in the game (it lists it in
  * VR_GAME_PATCHES_FILE; PR #138 found 0xfbdd080000 on a base PS5 and 0xfbdbf80000 on a Pro with PSSR kept, both of
- * them other memory here: "colored square pixels"). /data/ps5-fg-uidesc.txt (8 hex words, as PR #138 reads it)
- * overrides it, and is the only way on other setups. The GPU must never read unmapped memory: the layer's range is
- * queried every poll, and the HUD is drawn only while all of it is mapped. (2026-12-10: the display alpha as the
+ * them other memory here: "colored square pixels"). With the VR resolution PSSR 35 % (pssr-35 in that file: PSSR
+ * kept, TileHeap 4700 MiB) the same probe found 0xfbe75a0000 (console 2026-12-04: pass 732 draws it, 733 blends it;
+ * the words differ in the address and the last one); the PSSR-off address there drew other memory after the radio
+ * wheel ("a ton of colored pixels where the UI blocks go"). /data/ps5-fg-uidesc.txt (8 hex words, as PR #138 reads
+ * it) overrides both, and is the only way on other setups. The GPU must never read unmapped memory: the layer's range
+ * is queried every poll, and the HUD is drawn only while all of it is mapped. (2026-12-10: the display alpha as the
  * mark instead, upstream's rule for base consoles, passed the whole strips on this Pro.) */
 extern "C" int64_t sceKernelGetDirectMemorySize(void); /* libkernel: tells a Pro from a base PS5 */
 extern "C" int sceKernelQueryMemoryProtection(void *addr, void **start, void **end, uint32_t *prot) __attribute__((weak));
@@ -499,7 +508,9 @@ static uint32_t g_vr_ui_words[8] = {0xfbdfda00u, 0xc3800000u, 0x021bc3bfu, 0x91b
                                     0x00000000u, 0x00700000u, 0x006b0000u, 0x00fbe1d8u};
 static VkImageView g_vr_ui_view = VK_NULL_HANDLE;
 static volatile bool g_vr_ui_mapped = false; /* the layer's whole range mapped (vr_ui_poll) */
-static volatile bool g_vr_ui_known = false;  /* the words are this setup's: the file's, or the default with pssr-off */
+static volatile bool g_vr_ui_known = false;  /* the words are this setup's: the file's, or a built-in one's */
+static const uint32_t VR_UI_WORDS_PSSR35[8] = {0xfbe75a00u, 0xc3800000u, 0x021bc3bfu, 0x91b00facu,
+                                               0x00000000u, 0x00700000u, 0x006b0000u, 0x00fbe958u};
 static uint64_t vr_ui_base(void) { return ((uint64_t)(g_vr_ui_words[1] & 0xffu) << 32 | g_vr_ui_words[0]) << 8; }
 /* is [base, base + 3840 x 2160 x 4) mapped? Mappings that each start where the last ended, up to 16 (PR #138 e324503:
  * on a Pro the layer spans several); a gap or a failed query is "no" */
@@ -1157,10 +1168,10 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         const bool from_file = vr_ui_read_file(w);
         if (from_file)
             memcpy(g_vr_ui_words, w, sizeof(w));
-        /* the default only where it was found: the launcher's pssr-off in the game on a PS5 Pro. The launcher puts
-         * pssr-off in on a base PS5 too (it changes nothing there), and there the layer is other memory (PR #138:
-         * 0xfbdd080000) - so the console too, by the game's direct memory (12438 MiB base, 13654 MiB Pro; the line
-         * native/one/patches.inc and menu.inc draw) */
+        /* a built-in one only where it was found, on a PS5 Pro: the launcher's pssr-off in the game, or its pssr-35
+         * (PSSR kept). The launcher puts pssr-off in on a base PS5 too (it changes nothing there), and there the layer
+         * is other memory (PR #138: 0xfbdd080000) - so the console too, by the game's direct memory (12438 MiB base,
+         * 13654 MiB Pro; the line native/one/patches.inc and menu.inc draw) */
         char gp[1024] = {};
         if (FILE *const pf = fopen(VR_GAME_PATCHES_FILE, "r"))
         {
@@ -1168,13 +1179,20 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
             fclose(pf);
         }
         const int64_t dms = sceKernelGetDirectMemorySize();
-        g_vr_ui_known = from_file || (strstr(gp, "\npssr-off\n") != nullptr && dms >= (INT64_C(13056) << 20));
+        const bool pro = dms >= (INT64_C(13056) << 20);
+        const bool pssr35 = pro && strstr(gp, "\npssr-35\n") != nullptr;
+        if (!from_file && pssr35)
+            memcpy(g_vr_ui_words, VR_UI_WORDS_PSSR35, sizeof(g_vr_ui_words));
+        g_vr_ui_known = from_file || pssr35 || (pro && strstr(gp, "\npssr-off\n") != nullptr);
         g_vr_fp_patch = strstr(gp, "\nfp-toggle\n") != nullptr;
         g_vr_ui_view = mv_dummy_view(device, allocator, VK_FORMAT_R8G8B8A8_UNORM);
         if (g_vr_ui_view)
             ps5vk_ps5_set_raw_view(g_vr_ui_view, g_vr_ui_words);
         flog(VR_LOG, "hud: the UI layer's view (%#llx, %s) -> %s\n", (unsigned long long)vr_ui_base(),
-             from_file ? "from " VR_UIDESC_FILE : g_vr_ui_known ? "built in: a Pro, pssr-off is in" : "built in, not this setup's",
+             from_file  ? "from " VR_UIDESC_FILE
+             : pssr35   ? "built in: a Pro, PSSR 35 %"
+             : g_vr_ui_known ? "built in: a Pro, pssr-off is in"
+                             : "built in, not this setup's",
              g_vr_ui_view ? "ok" : "FAILED: no HUD in view");
     }
     VkDescriptorPool pool = VK_NULL_HANDLE;
@@ -2930,6 +2948,8 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
     pc.slot = (uint32_t)(frame % VR_EYES);
     pc.tg = gen >= 0 ? t : 1.0f;
     const uint32_t turned = turn && gen >= 0 && t < 1.0f ? 16u : 0u; /* vrstereo.comp: the window's turned edges */
+    const bool coarse = g_vr_edge_guide < 0 && pc.sx > 2.0f;         /* a depth texel over 2 4K px wide */
+    const uint32_t guide = g_vr_edge_guide > 0 || coarse ? 32u : 0u; /* vrstereo.comp disparity: edge-guided depth */
     if (turned)
     {
         vr_pose id = {}, tq = {};
@@ -2944,11 +2964,11 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
     if (frame < VR_LAND_CLEAR_RUN)
         vr_pair_phase(cmd, pc, 2u | (tag << 16), eye_gx, eye_gy, BLK_CLEAR);
     vr_pair_phase(cmd, pc, 0u | (tag << 16), (pc.rw + 7u) / 8u, (pc.rh + 7u) / 8u, BLK_MARK);
-    vr_pair_phase(cmd, pc, 1u | turned | (tag << 16), eye_gx, eye_gy, BLK_PAIR); /* the eye images; the bands are black already */
+    vr_pair_phase(cmd, pc, 1u | turned | guide | (tag << 16), eye_gx, eye_gy, BLK_PAIR); /* the eye images; the bands are black already */
     /* the periphery's 2x2 blocks, a thread each, when the say header's fovea word is on (vrstereo.comp main). Always
      * dispatched: the word and g_vr_foveate_deg change apart, and without it phase 1 would leave those blocks unwritten.
      * Off: a quarter grid of threads that end at once */
-    vr_pair_phase(cmd, pc, 3u | turned | (tag << 16), (g_vr_eye_w + 7u) / 8u, ((g_vr_eye_h + 1u) / 2u + 7u) / 8u, BLK_PAIR);
+    vr_pair_phase(cmd, pc, 3u | turned | guide | (tag << 16), (g_vr_eye_w + 7u) / 8u, ((g_vr_eye_h + 1u) / 2u + 7u) / 8u, BLK_PAIR);
     if (tag > VR_LAND_TAGS - VR_LAND_CLEAR_RUN)
         vr_pair_phase(cmd, pc, 2u | (tag << 16), eye_gx, eye_gy, BLK_CLEAR);
     return frame;
@@ -4759,6 +4779,8 @@ static bool vr_poll_flag(void)
     g_vr_tilt = !sw_on(VR_TILT_OFF_FLAG);
     g_vr_fp_start = !sw_on(VR_FP_START_OFF_FLAG);
     g_vr_hud = !sw_on(VR_HUD_OFF_FLAG);
+    const float edge_guide = vr_read_number(VR_EDGE_GUIDE_FLAG, -1.0f, -1.0f, 1.0f);
+    g_vr_edge_guide = edge_guide < -0.5f ? -1 : edge_guide < 0.5f ? 0 : 1;
     vr_ui_poll(g_vr_hud);
     g_vr_hud_pull = (uint32_t)(vr_read_number(VR_HUD_PULL_FLAG, VR_HUD_PULL_DEFAULT, 0.3f, 0.95f) * 100.0f + 0.5f);
     g_vr_aim_zoom = sw_on(VR_AIM_ZOOM_FLAG);

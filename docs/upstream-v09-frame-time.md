@@ -1,6 +1,6 @@
 # Upstream ps5-mvfg since v0.8: what could buy back GPU frame time for the PS VR2 mod
 
-> Desk research, 2026-12-04, against upstream main `acffb49` (not released; v0.9 test builds). Nothing here is measured on the console yet: numbers come from upstream's commits and PRs or from our own earlier measurements, and estimates are marked [INFERENCE]. The cost A/B in candidate 1's test plan is the next step.
+> Desk research, 2026-12-04, against upstream main `acffb49` (not released; v0.9 test builds). Candidate 1 has since been measured on the console (section 1, "Console results"); the rest are numbers from upstream's commits and PRs or from our own earlier measurements, with estimates marked [INFERENCE].
 
 Range: `v0.8` (`d7a103e`) .. `main` (`acffb49`), 117 commits (GitHub compare API: "ahead_by": 117). Sources are the GitHub commit `.patch` pages, the PR pages (#164, #157, #178, #182, #138, #124), raw files on `main`, and our worktree `~/code/ps5-vi-vr-wt` (branch `merge-v0.8`). Anything not backed by a source is marked **[INFERENCE]**.
 
@@ -115,6 +115,56 @@ Side findings, not frame time but important:
 - **E2 quality (after the port below):** toggle `/data/ps5-fg-noearlysnap` live; grain should come back when it is off. Watch the `missed` count. Have the owner judge wires, twigs and near-object edges against 1296p.
 - **Pass:** catch-ups/s and GPU wait at least as good as 1080p, and the owner calls it sharper than 1296p.
 - **Abort:** black screen (memory), an eye-scale step-down, or launch panics (PR #164's known issue).
+
+### Console results (2026-12-04, PS5 Pro 13.60, c81, the club, same spot, `~/gta6-catalog/bench.py`)
+E1 = `/data/ps5-fg-keep-pssr` + upstream's two entries as a player XML (`/data/ps5-fg-patches/pssr35-test.xml`, ids
+`462c2272` PSSR scale 35 %, `65379d28` PS5 preset), no code change. Loader: "PSSR: the game's own check is in place -
+PSSR stays on", GPU memory -1 GiB on by itself, TileHeap 5212 -> 4700 MiB, both entries applied; worker:
+`mvview: PSSR apply hooked`, `live: mvfg generator the VR one (mvfg_classic.comp) (render 1344x756)`. No crash, no
+black screen.
+
+| | E0: 1296p, PSSR off | E1: PSSR 35 % + PS5 preset |
+|---|---|---|
+| headset flips/s (min) | 90.95 (88) | 91.02 (90) |
+| Hmd2 catch-ups/s | 0.01 | 0.00 |
+| GPU wait mean / p95 | 8.09 / 11.9 ms | 6.11 / 8.0 ms |
+| our block mean / max | 6.17 / 8.54 ms | 4.82 / 6.30 ms |
+| game frame still on the GPU at our block | 43.5 % | 22 % |
+| warp mean | 2.71 ms | 2.90 ms |
+| eye images | 1.35 (stepped down: 252 MiB free) | 1.40 (1076 MiB free) |
+
+- The owner: "image looks much sharper", "performance running around the city seems much better overall, way less
+  stutter in normal gameplay"; but "edges look pretty jaggy".
+- Memory is better, not worse: the keep-PSSR TileHeap shrink leaves 1076 MiB before the eye buffer (E0: 252).
+- No grain reported from motion/depth read after PSSR (no early snapshot): the port is not needed for that so far.
+- **HUD in view with PSSR:** the built-in UI-layer descriptor (`0xfbdfda0000`) is the PSSR-off setup's; a stale
+  `/data/ps5-fg-uidesc.txt` holding it made the HUD copies draw other memory ("a ton of colored pixels where the UI
+  blocks go", after the radio wheel). `/data/ps5-fg-dcbdump` + `dcb_probe_decode.py` on this setup: the layer is
+  `0xfbe75a0000` (pass 732, blended onto the display in pass 733), words
+  `fbe75a00 c3800000 021bc3bf 91b00fac 00000000 00700000 006b0000 00fbe958` (only the address and the last word
+  differ from the PSSR-off one).
+- Jaggy edges, likely cause [INFERENCE]: the stereo pass takes each 4K pixel's disparity from the nearest depth texel
+  (`vrstereo.comp` `texel_at`); at 1344x756 a texel covers 2.86 x 2.86 4K pixels (1296p: 1.67), so outlines step on
+  that grid. Or PSSR's own output from 756p. A/B: `/data/ps5-fg-vr-ipd` = 0 (flat) live at a jaggy edge.
+
+### Follow-up (2026-12-04, c82/c83)
+- **Jaggies are the stereo pass's.** `/data/ps5-fg-vr-ipd` = 0 (flat) at a jaggy edge: "jaggies gone". c82
+  `vrstereo.comp` `disparity()` now picks, at a depth edge, the texel whose colour is nearest the pixel's (bilinear
+  where the 4 texels agree within 0.5). At 1296p the owner calls it "slightly better, not significant"; at 756p the
+  texels are coarser, so it should matter more there [INFERENCE] (untested: see memory).
+- **Its cost** (1296p, the club, standing still, rounds ON/OFF/ON/OFF of 25 s each, no headset message up while
+  measuring): warp 3.58 ms a block on (3.55, 3.61) vs 3.01 off (2.99, 3.02); our block 7.14 vs 6.60 ms; flips 91.1
+  vs 91.0, no catch-ups either way. Every `disparity()` call reads 4 depth texels instead of 1, and the warp calls it
+  up to ~12 times an eye pixel. So `/data/ps5-fg-vr-edge-guide` (`1` on, `0` off) defaults to on only where a depth
+  texel spans more than 2 4K pixels (PSSR 35 %: 2.86, 720p: 3; 1296p: 1.67, 1080p: 2.0 stay off).
+- **Map fade.** The map fades in under the old 0.6 alpha cut, so the HUD copies showed for about 1 s; c82 cuts at
+  0.05. Confirmed: no flash.
+- **Built in (c83).** VR resolution `35` applies `pssr-35` + `ps5-preset`, keeps PSSR and picks the PSSR-35 UI layer
+  (`0xfbe75a0000`).
+- **Memory regression.** After E1, no PSSR launch has started VR: 118 MiB free before the eye buffer (58 without the
+  PS5 preset: the Pro tier), with c83's built-in route, with E1's exact switches on c83, and after a full console
+  restart. Our allocations are unchanged (`/data/ps5-devmem.txt`), so the game itself holds about 1 GiB more than in
+  E1; the cause is open. One PSSR launch also crashed while our module loaded (`last step marker: '7'`).
 
 ### Merge cost
 - **E1:** none.

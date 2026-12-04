@@ -219,15 +219,17 @@ vec4 hud_at(vec2 f, float th)
     const vec2 g = (vec2(tx, ty) / vec2(pc.tw, th) + 1.0) * vec2(0.5 * float(SRC_W), 0.5 * float(SRC_H));
     return textureLod(ui, g / vec2(float(SRC_W), float(SRC_H)), 0.0);
 }
-// a pause menu, the map or a weapon wheel is up: the UI layer opaque at 3 or more of 8 points around the middle (the
-// HUD itself never is there; the crosshair at the very middle is left out)
+// a pause menu, the map or a weapon wheel is up: the UI layer covered at 3 or more of 8 points around the middle (the
+// HUD itself never is there; the crosshair at the very middle is left out). Any coverage, not only opaque: the map
+// and the pause menu fade in over about a second, and while their alpha stayed under the old 0.6 the copies showed
+// the half-drawn menu's sides (owner 2026-12-04: "the UI blocks overlaid on top for about a second")
 bool ui_menu()
 {
     const vec2 P[8] = vec2[8](vec2(0.3, 0.3), vec2(0.5, 0.3), vec2(0.7, 0.3), vec2(0.3, 0.5), vec2(0.7, 0.5), vec2(0.3, 0.7),
                               vec2(0.5, 0.7), vec2(0.7, 0.7));
     uint n = 0u;
     for (int i = 0; i < 8; ++i)
-        n += textureLod(ui, P[i], 0.0).a > 0.6 ? 1u : 0u;
+        n += textureLod(ui, P[i], 0.0).a > 0.05 ? 1u : 0u;
     return n >= 3u;
 }
 // the reversed-Z depth at render texel r (0: none). Steadied (pc.stab): the real frame's is B's steadied depth there;
@@ -254,8 +256,6 @@ float texel_disparity(ivec2 r)
 }
 // the depth texel under the frame's 4K position q
 ivec2 texel_at(vec2 q) { return clamp(ivec2(q / vec2(pc.sx, pc.sy)), ivec2(0), ivec2(int(pc.rw) - 1, int(pc.rh) - 1)); }
-// phase 1: the disparity of the frame at 4K position q, from phase 0's map
-float disparity(vec2 q) { return imageLoad(dmap, texel_at(q)).x; }
 // each eye's share of the disparity: a half each, or while aiming (pc.stab bits 2-7, signed, vr.inc VR_AIM_EYE_FLAG)
 // all of it in one eye, so the other sees the frame as GTA drew it - the gun's sights over the target
 float eye_share(int e)
@@ -275,6 +275,41 @@ vec4 fetch(ivec2 p)
     const uvec4 u = uvec4(b * 255.0 + 0.5);
     const uint w = u.r | (u.g << 8u) | (u.b << 16u) | (u.a << 24u);
     return vec4(float(w & 1023u), float((w >> 10u) & 1023u), float((w >> 20u) & 1023u), float(w >> 30u) * 341.0) / 1023.0;
+}
+// phase 1: the disparity of the frame at 4K position q, from phase 0's map. Without pc.phase bit 5: the nearest depth
+// texel's. With it (vr.inc VR_EDGE_GUIDE_FLAG): a depth texel covers sx x sy 4K pixels (2.86 at PSSR's
+// 1344x756, 1.67 at 1296p), and the nearest texel's disparity put every outline on that grid - the eye images showed
+// it as jagged edges, gone in a flat picture (owner 2026-12-04, PSSR 35 %). Of the four texels around q: where they
+// agree (within the fixed-point steps' 0.5 eye px) their bilinear mix; at an edge the one whose centre's colour is
+// nearest q's own (a small distance term breaks ties toward the nearest), so the outline follows the 4K picture's own
+// edges
+float disparity(vec2 q)
+{
+    if ((pc.phase & 32u) == 0u)
+        return imageLoad(dmap, texel_at(q)).x;
+    const vec2 s = vec2(pc.sx, pc.sy);
+    const vec2 g = q / s - 0.5; // in texels, from the texel centres
+    const ivec2 i = ivec2(floor(g)), last = ivec2(int(pc.rw) - 1, int(pc.rh) - 1);
+    const ivec2 t0 = clamp(i, ivec2(0), last), t1 = clamp(i + ivec2(1, 0), ivec2(0), last);
+    const ivec2 t2 = clamp(i + ivec2(0, 1), ivec2(0), last), t3 = clamp(i + ivec2(1, 1), ivec2(0), last);
+    const vec4 d = vec4(imageLoad(dmap, t0).x, imageLoad(dmap, t1).x, imageLoad(dmap, t2).x, imageLoad(dmap, t3).x);
+    const vec2 f = g - vec2(i);
+    if (max(max(d.x, d.y), max(d.z, d.w)) - min(min(d.x, d.y), min(d.z, d.w)) <= 0.5)
+        return mix(mix(d.x, d.y, f.x), mix(d.z, d.w, f.x), f.y);
+    const vec3 c = fetch(ivec2(q)).rgb;
+    const vec3 e0 = fetch(ivec2((vec2(t0) + 0.5) * s)).rgb - c, e1 = fetch(ivec2((vec2(t1) + 0.5) * s)).rgb - c;
+    const vec3 e2 = fetch(ivec2((vec2(t2) + 0.5) * s)).rgb - c, e3 = fetch(ivec2((vec2(t3) + 0.5) * s)).rgb - c;
+    const vec2 o0 = vec2(t0) - g, o1 = vec2(t1) - g, o2 = vec2(t2) - g, o3 = vec2(t3) - g;
+    const vec4 score = vec4(dot(e0, e0), dot(e1, e1), dot(e2, e2), dot(e3, e3)) +
+                       0.02 * vec4(dot(o0, o0), dot(o1, o1), dot(o2, o2), dot(o3, o3));
+    float best = score.x, bd = d.x;
+    if (score.y < best)
+        best = score.y, bd = d.y;
+    if (score.z < best)
+        best = score.z, bd = d.z;
+    if (score.w < best)
+        bd = d.w;
+    return bd;
 }
 
 // the frame at 4K position q, bilinear (the packed 10-bit words unpacked first)

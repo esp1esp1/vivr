@@ -27,14 +27,19 @@ Render resolution row (Upscaling page) vs ours (`ps5-fg-patch-res-*`, VR resolut
 PERFORMANCE (HYBRID gone, LSFG out of the presets); logs moving to `/data/ps5-framegen-logs/`. Candidates for VR frame
 time (PSSR at 35 %, its early snapshot, the compile arena): see `docs/upstream-v09-frame-time.md`.
 
-## VR frame time: try PSSR at 35 %
+## VR frame time: PSSR at 35 %
 
-Desk research (`docs/upstream-v09-frame-time.md`, 2026-12-04) ranks upstream's PSSR 35 % (#164: render 1344x756,
-PSSR to 4K, the "PS5 preset" so the game doesn't pick the Pro ray-tracing tier) as the one change that could buy back
-real GPU time in VR, at a cost: depth for the stereo pass drops to 1344x756. Nothing measured yet. Next step is the
-no-code cost A/B (its E0/E1 plan): `/data/ps5-fg-keep-pssr` plus upstream's two XML entries as a player XML, in the
-club against 1296p and 720p. Only if it wins: port upstream's early snapshot (motion + depth before PSSR) for quality.
-Cheap extras: the 1260p VR rung, the shader-compiler arena `f4c1f5f`.
+Measured 2026-12-04 (`docs/upstream-v09-frame-time.md`, "Console results"): about 2 ms less GPU wait a block than
+1296p in the club, sharper, less stutter; light effects look flatter. Built in as VR resolution `35` (c83). Open:
+- **Memory.** It worked once (E1: 1076 MiB free before the eye buffer). Every PSSR launch since, including E1's exact
+  switches and after a console restart, leaves 118 MiB (58 without the PS5 preset), so the eye buffer and Hmd2's
+  96 MiB don't fit and VR falls back to flat. Our own allocations are the same each time (`/data/ps5-devmem.txt`: 64 +
+  128 + 256 + 256 MiB, then the eye buffer), so the game takes about 1 GiB more than in E1. Next: log the game's own
+  allocations (`native/m2r/allocmon.c`) on a PSSR launch and compare with a PSSR-off one.
+- **Flat lights [INFERENCE].** Resolution-dependent effects at 756p; try PSSR 40/45/50 % (each needs its UI-layer
+  probe, `/data/ps5-fg-dcbdump`).
+- Port upstream's early snapshot only if grain shows up. Cheap extras: the 1260p VR rung, the shader-compiler arena
+  `f4c1f5f`.
 
 ## Base PS5 VR default: 1116p, not 1080p
 
