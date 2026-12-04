@@ -100,7 +100,7 @@ when frame generation loads.
 | `ps5-fg-vr-hud-pull` | how far in the HUD is drawn: the outer edges at this share of the view to the nose side, `0.3` .. `0.95` (menu NEAR `0.55`, MID `0.7`, EDGE `0.85`) | 0.55 | yes |
 | `ps5-fg-uidesc.txt` | the game's UI layer's image descriptor, 8 hex words. Built in for a PS5 Pro with the launcher's PSSR off; anywhere else find it with `ps5-fg-dcbdump` (below) | built in | at HUD in view ON |
 | `ps5-fg-dcbdump` | create it in game: a one-shot dump of one frame's GPU commands to `/data/ps5-dcb.bin` / `.txt` (one hitch). `python3 native/tools/dcb_probe_decode.py ps5-dcb.bin ps5-dcb.txt` names the pass that draws into the display buffer from a 3840x2160 fmt 56 layer: that layer is the UI's | absent | yes |
-| `ps5-fg-vr-menu-scale` | the window's size while a pause menu or map shows, 0.3 .. 1 (`1` = no change) | 0.6 | yes |
+| `ps5-fg-vr-menu-scale` | the window's size while a pause menu, the map, the L1 loadout or the radio shows, 0.3 .. 1 (`1` = no change) | 0.6 | yes |
 | `ps5-fg-vr-gaze` | present = eye tracking on: a green ring where you look and a `gaze:` line a second in the VR log | off | yes |
 | `ps5-fg-vr-gaze-dx`, `ps5-fg-vr-gaze-dy` | degrees added to where the eye tracker says you look (right +, up +), -15 .. 15 | 0 | yes |
 | `ps5-fg-vr-foveate` | degrees around where you look that the eye images are drawn at full quality (a further 4° blends); outside them they are drawn cheaper (bilinear, unsharpened, one warp per 2x2 pixels). Turns eye tracking on; `0` = off. The menu offers 5, 10, 15, 20 | off | yes |
@@ -187,9 +187,9 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
 - **Stick turns.** Turning with the right stick smears more than turning your head.
 - **HUD.** Only the minimap and compass are held flat where the game draws them; the rest of the HUD there takes the
   depth of the scene behind it. The copies drawn in view (HUD in view) are flat.
-- **Pause menu.** While GTA is paused the picture goes flat (no depth) and smaller (`ps5-fg-vr-menu-scale`), so the
-  menu reads. The pause is seen only while GTA renders no new 3D frame; tabs that keep the world or map rendering stay
-  in depth at full size.
+- **Menus and wheels.** While GTA is paused (its clock stopped, or no new 3D frame), or its menu flag is up (the L1
+  loadout, the radio, the pause menu), the picture goes flat (no depth), smaller (`ps5-fg-vr-menu-scale`) and stays
+  where you were looking, so the menu reads and does not follow your head. The HUD copies in view are off meanwhile.
 
 ## Uninstall
 

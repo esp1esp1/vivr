@@ -2618,7 +2618,10 @@ static bool vr_record_begin(uint64_t seq)
     {
         /* PAUSED: no new frames for VR_MENU_ENTER blocks, or the game's clock (VR_CAM_TIME_MS) stopped for 0.25 s -
          * GTA's settings pages draw the world again behind the menu, and new frames alone turned head tracking and
-         * the depth back on there (owner 2026-12-11); while the clock stands still it stays paused */
+         * the depth back on there (owner 2026-12-11); while the clock stands still it stays paused. Or GTA's menu
+         * flag (byte 0xadb71ac bit 2, 01.002.001: lowbit's viradio research, credited by VI-Patch - the radio's, and
+         * up as well for the L1 loadout and the pause menu, console 2026-12-11): the loadout runs on in slow motion,
+         * and in 3D at full size, head-tracked, it was "very large" and its parts doubled */
         static uint32_t s_still = 0, s_moving = 0, s_gt = 0;
         static uint64_t s_gt_tsc = 0;
         const bool still = g_fg_zero_run >= FG_STALE_RUN;
@@ -2629,15 +2632,17 @@ static bool vr_record_begin(uint64_t seq)
         if (gt != s_gt || !s_gt_tsc)
             s_gt = gt, s_gt_tsc = nt;
         const bool clock_stopped = TSC_NS(s_gt_tsc, nt) > 250000000ull;
-        const bool paused =
-            g_vr_paused ? s_moving < VR_MENU_LEAVE || clock_stopped : s_still >= VR_MENU_ENTER || clock_stopped;
+        const bool wheel = (*(volatile uint8_t *)(uintptr_t)(GAME_BASE + 0xadb71acull) & 4u) != 0u;
+        const bool paused = wheel || (g_vr_paused ? s_moving < VR_MENU_LEAVE || clock_stopped
+                                                  : s_still >= VR_MENU_ENTER || clock_stopped);
         if (paused != g_vr_paused)
         {
             g_vr_paused = paused;
             g_vr_win_place = paused;
             flog(VR_LOG, "window: %s\n",
-                 paused ? (clock_stopped ? "paused (the game's clock stopped): flat, smaller, fixed where you looked"
-                                         : "a paused menu (no new frames): flat, smaller, fixed where you looked")
+                 paused ? (wheel           ? "a wheel or menu (the game's menu flag): flat, smaller, fixed where you looked"
+                           : clock_stopped ? "paused (the game's clock stopped): flat, smaller, fixed where you looked"
+                                           : "a paused menu (no new frames): flat, smaller, fixed where you looked")
                         : "new frames again: depth, head tracking and its usual size");
         }
         if (paused && g_vr_menu_scale < 0.999f)
@@ -2715,20 +2720,6 @@ static bool vr_record_begin(uint64_t seq)
      * inside the view, the menu's lists twice (owner 2026-12-11); the map is opaque and ui_menu still covers it */
     pc.stab = (g_fg_stab_seq == seq ? 1u : 0u) | (g_vr_hud && g_vr_ui_mapped && !g_vr_paused ? 2u : 0u) |
               (g_vr_hud_pull << 8);
-    { /* GTA's radio menu is open (byte 0xadb71ac bit 2, 01.002.001: lowbit's viradio research, credited by VI-Patch):
-       * its strip at the frame's top is drawn again lower (vrstereo.comp radio_at) */
-        static bool s_radio = false;
-        const bool radio = (*(volatile uint8_t *)(uintptr_t)(GAME_BASE + 0xadb71acull) & 4u) != 0u;
-        if (radio != s_radio)
-        {
-            s_radio = radio;
-            flog(VR_LOG, "radio menu: %s\n", radio ? "open (its strip drawn lower)" : "shut");
-        }
-        /* not while paused: the bit goes up as the pause menu opens too (console 2026-12-11, "radio menu: open" just
-         * before each "window: paused"), and the menu's header and tabs were drawn twice */
-        if (radio && g_vr_hud && g_vr_ui_mapped && !g_vr_paused)
-            pc.stab |= 4u;
-    }
     { /* the aiming eye (VR_AIM_EYE_FLAG): pc.stab bits 16-23, signed, +127 = all of the disparity in the left eye (the
        * right one sees the frame as drawn), -127 the reverse; eased over VR_AIM_EYE_EASE_NS */
         static float s_bias = 0.0f;

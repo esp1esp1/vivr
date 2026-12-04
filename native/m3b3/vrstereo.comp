@@ -229,18 +229,6 @@ bool ui_menu()
         n += textureLod(ui, P[i], 0.0).a > 0.6 ? 1u : 0u;
     return n >= 3u;
 }
-// THE RADIO MENU PULLED DOWN (pc.stab bit 2: vr.inc, GTA's radio-menu flag, while the UI layer is mapped). Its strip
-// across the frame's top - station logos ~31 degrees up, the station's name ~23 (owner 2026-12-11: hard to see) - is
-// drawn again RADIO_DROP 4K px lower, at zero disparity: the logos ~16 degrees up, the name ~6
-const float RADIO_DROP = 480.0;
-vec4 radio_at(vec2 f)
-{
-    const vec2 g = f - vec2(0.0, RADIO_DROP);
-    if (g.x < 900.0 || g.x >= 2940.0 || g.y < 0.0 || g.y >= 700.0)
-        return vec4(0.0);
-    return textureLod(ui, g / vec2(float(SRC_W), float(SRC_H)), 0.0);
-}
-
 // the reversed-Z depth at render texel r (0: none). Steadied (pc.stab): the real frame's is B's steadied depth there;
 // a generated frame's is that of B's texel the scatter moved here ((1 - t) x its motion, which dep.xy holds), so all
 // three frames of a block keep the same steadied edges
@@ -659,7 +647,7 @@ void main()
     // a pause menu, the map or a wheel: nothing pulled in or hidden while it shows (owner 2026-12-10: "the map and
     // pause menu totally break" - they are drawn into the same UI layer). ui_menu's 8 reads only where something
     // would be hidden or drawn
-    const bool hud_on = (pc.stab & 2u) != 0u && hud_pull() != 0.0, radio = (pc.stab & 4u) != 0u;
+    const bool hud_on = (pc.stab & 2u) != 0u && hud_pull() != 0.0;
     // the HUD's originals, where the copies are taken from (owner 2026-12-10: "hide the outer copies"), in SDR. Taking
     // the UI back out (display - ui.rgb) / (1 - ui.a) left "some aspect of them": in two frames of three the HUD's
     // pixels are the generator's, not the frame the layer belongs to, and their edges did not line up. Darkened under
@@ -683,21 +671,16 @@ void main()
     if ((pc.flags & 128u) != 0u)
         c.rgb *= mix(vec3(1.0, 0.45, 0.45), vec3(1.0), fovea(ray)); // the periphery red, the blend between
     c.rgb *= edge;
-    if (hud_on || radio)
+    if (hud_on)
     {
         // the pulled-in HUD over the picture and under the menu panel / banner: a pixel at a time, also in a foveated
         // block (its text would be the block's one pixel four times otherwise)
         for (uint j = 0u; j < (blk ? 4u : 1u); j++)
         {
             const vec2 fj = f + vec2(float(j & 1u), float(j >> 1u)) * spp;
-            vec4 h = hud_on ? hud_at(fj, th) : vec4(0.0);
+            vec4 h = hud_at(fj, th);
             if (h.a > 0.0 && ui_menu())
                 h = vec4(0.0);
-            if (radio)
-            {
-                const vec4 r = radio_at(fj);
-                h = h * (1.0 - r.a) + r;
-            }
             const vec3 cj = c.rgb * (1.0 - h.a) + h.rgb;
             put(o + uvec2(j & 1u, j >> 1u), false, eye_px(vec4(cj * (1.0 - ov.a) + ov.rgb, c.a)));
         }
