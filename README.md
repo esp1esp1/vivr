@@ -194,17 +194,24 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   and `720p` leave even more room.
 - **Frame-rate patches.** Leave `40 FPS` and `60 FPS` off in VR. VR runs the game at 30 frames a second on the
   headset's 90 Hz; `40 FPS` sets the game's frame target to 40, and turning it off made the game feel faster - it
-  most likely ran at three-quarters speed with it on.
+  most likely ran at three-quarters speed with it on. The loader's automatic "Locked 40 FPS" (120 Hz forced with no
+  frame-rate patch, e.g. by the AUTO preset) is left out at a VR launch.
 - **Stick turns.** Turning with the right stick smears more than turning your head.
+- **Rain.** Falling rain looks flat and large in the headset: the game draws its rain streaks without depth, so the
+  3D picture puts each drop at the depth of whatever is behind it (a wall, the sky), where its on-screen size reads as
+  huge. A VR patch that leaves out the falling streaks (wet surfaces and sound kept) is the planned fix (`TODO.md`).
 - **HUD.** Only the minimap and compass are held flat where the game draws them; the rest of the HUD there takes the
   depth of the scene behind it. The copies drawn in view (HUD in view) are flat.
 - **Menus and wheels.** While GTA is paused (its clock stopped, or no new 3D frame), or its menu flag is up (the L1
   loadout, the radio, the pause menu), the picture goes flat (no depth), smaller (`ps5-fg-vr-menu-scale`) and stays
   where you were looking, so the menu reads and does not follow your head. The HUD copies in view are off meanwhile.
-- **Console crash after closing the game (likely cause changed in the loader, 2026-12-11).** The loader used to write
-  the PS VR2 gate's bytes back into `SceSysAvControl` as the game closed, while that service switched the headset and TV
-  output back; the console went down 10-25 s later and the PS VR2 room setup was lost each time. The gate now stays open
-  until the next reboot.
+- **Console crash after closing the game (fixed).** The loader used to write the PS VR2 gate's bytes back into
+  `SceSysAvControl` as the game closed, while that service switched the headset and TV output back; the console went
+  down 10-25 s later and the PS VR2 room setup was lost each time. The gate now stays open until the next reboot; three
+  game exits since (2026-12-04, VR and flat) left the console up with no kernel panic.
+- **Headset off at launch.** The PS VR2 shows up on USB only while it is switched on: started with it off (or
+  unplugged), the game launches flat (`launch: flat` in the loader log). Switch the headset on first, then start the
+  game; switching it on mid-game starts VR without the VR patches.
 
 ## Uninstall
 

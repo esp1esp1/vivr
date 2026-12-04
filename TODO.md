@@ -1,21 +1,59 @@
 # TODO
 
-## Make scoped weapons work in VR
+## Rain in VR: leave out the falling streaks
 
-Built, not yet tried on the console with a scope (2026-12-11): the First person FOV patch's call goes through a wrapper
-(`make_xml.py` `fov_vr70`, 0x936bc00). While aiming in first person (the payload writes the Aim field of view to
-0xebc5fbc) it raises the game's field of view to that, except under 15° (taken for a scope), which the headset shows
-flat and magnified (`vr.inc` `VR_SCOPE_FOV_DEG`, `ps5-fg-vr-scope-off`). Measured live: GTA's first-person aiming
-zooms to 21.1° (view state 2) or 50.8° (view state 0); the view state reads 0 while aiming as in third person, so the
-payload takes the view from before L2 was pressed.
+The game draws its falling rain streaks without depth, so the stereo picture gives each drop the depth of whatever is
+behind it and the drops look flat and large (owner 2026-12-04: falling streaks, not drops on the lens). Plan: a VR-set
+patch (`make_xml.py`, VR patches page) that skips drawing the streaks and keeps wet surfaces, puddles and sound.
 
 To do:
 
-- On the console: a scoped weapon in first person - the `scope:` log line (the game's field of view), magnified, flat.
-  If a scope's value is over 15° it is taken for iron sights (raised to the Aim field of view): move the threshold.
-- Check the scope's overlay (the 2D ring and reticle on the HUD layer) in the headset.
-- The shot that "snaps down a few degrees" on firing (owner 2026-12-11, SMOOTH aim): the aim mode flipped to third
-  person's while aiming (the view state 0) until this build - recheck.
+- Find the rain streak draw in the eboot (static: names are joaat hashes - try candidate names, as for
+  `SPOTMETER_stealth`; then the particle system's update/draw). A read-only memory look while it rains only with the
+  owner's OK.
+- One patch site, in the VR set (`GP_VR_SET`) with its own row; console test in rain.
+
+## PS VR2 room setup restore
+
+The loader copies the room setup (`/system_data/priv/vrtracker2/nobackup`: map, boundary) to `/data/ps5-fg-vr-room/`
+at each start when it changed. Nothing writes it back. A restore writes a system folder: build it only when the owner
+asks, run it only on their word (it may not take if the system discards the files on purpose).
+
+## Merge upstream v0.9 when it is released
+
+Upstream main (v0.8..origin/main, "V0.9 TEST") overlaps our work: live render size (#157) vs our size-aware generator
+choice below 1440p (`mvfg.inc` `mvfg_record`); refresh checks (#166) vs our re-measure (`measure_refresh`); its own
+Render resolution row (Upscaling page) vs ours (`ps5-fg-patch-res-*`, VR resolution); presets AUTO / QUALITY /
+PERFORMANCE (HYBRID gone, LSFG out of the presets); logs moving to `/data/ps5-framegen-logs/`. Candidates for VR frame
+time (PSSR at 35 %, its early snapshot, the compile arena): see `docs/upstream-v09-frame-time.md`.
+
+## VR frame time: try PSSR at 35 %
+
+Desk research (`docs/upstream-v09-frame-time.md`, 2026-12-04) ranks upstream's PSSR 35 % (#164: render 1344x756,
+PSSR to 4K, the "PS5 preset" so the game doesn't pick the Pro ray-tracing tier) as the one change that could buy back
+real GPU time in VR, at a cost: depth for the stereo pass drops to 1344x756. Nothing measured yet. Next step is the
+no-code cost A/B (its E0/E1 plan): `/data/ps5-fg-keep-pssr` plus upstream's two XML entries as a player XML, in the
+club against 1296p and 720p. Only if it wins: port upstream's early snapshot (motion + depth before PSSR) for quality.
+Cheap extras: the 1260p VR rung, the shader-compiler arena `f4c1f5f`.
+
+## Base PS5 VR default: 1116p, not 1080p
+
+Upstream measured (`b873742`, base PS5) that at exactly 1920x1080 the game places its HUD target on the motion
+vectors' memory when the HUD is up (23-25 % garbage motion); 1984x1116 is clean. Our base-PS5 VR default is
+`res-1080`. Untested here (no base PS5); change the default with a base-PS5 tester.
+
+## The start-up refresh measurement reads noisy
+
+On the owner's 120 Hz screen the first readings came out 104-139 Hz (and 55 Hz) in several launches on 2026-12-04,
+while every earlier launch read 119.88 Hz. The re-measure and the running tracker recover it; the cause is not known.
+With the headset running the measurement may count its port's vblanks too.
+
+## Scoped weapons in VR (works for now)
+
+Tried on the console (2026-12-04): aim pull-back and scopes "fine for now". The First person FOV patch's call goes
+through a wrapper (`make_xml.py` `fov_vr70`, 0x936bc00); while aiming in first person it raises the game's field of
+view to the Aim field of view, except under 15° (taken for a scope), which the headset shows flat and magnified
+(`vr.inc` `VR_SCOPE_FOV_DEG`, `ps5-fg-vr-scope-off`). If a scope over 15° turns up, move the threshold.
 
 ## Fly like Superman (hidden from the menu)
 

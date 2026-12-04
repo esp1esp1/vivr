@@ -158,6 +158,8 @@ Log lines are written as sentences on purpose: grep them for the quoted text abo
   `G6_MVFG=1` (VR built in), `TESTER=1` (no `Lossless.dll`), `VARIANT=120`.
 - Test changes on the console with the owner: deploy with the game closed, then ask for one specific action per step
   and read the matching log line, rather than asking whether "it works".
+- Open work and where it stands: `TODO.md` (rain streaks, room setup restore, the v0.9 merge, start-up refresh
+  noise). Upstream changes that could buy VR frame time, with a test plan: `docs/upstream-v09-frame-time.md`.
 
 ## Upstream
 
