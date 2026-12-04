@@ -444,8 +444,10 @@ int one_patch_game(int pid) {
      * frame, timed for 30 fps, and frame generation's 40 -> 120 would run it a third too fast (Peynirli's report,
      * reproduced on the owner's Pro 2026-12-01). "40 LOCK" goes on by itself then - unless a frame-rate patch of the
      * player's own XML is switched on (every one writes the game's frame step at GP_STEP_SITE). The module keeps the
-     * game at the rate it is timed for either way (loop_label_inline.inc, game_fps_read). */
-    if (!fps && gp_on("120hz") && !up_wants_site(GP_STEP_SITE, 4))
+     * game at the rate it is timed for either way (loop_label_inline.inc, game_fps_read). Not at a VR launch: the
+     * headset holds the game at 30, which the stock game is timed for, and a game timed for 40 held at 30 runs at
+     * three-quarters speed (README, Known issues) - the AUTO preset forces 120 Hz, so this came on for VR too */
+    if (!fps && !vr && gp_on("120hz") && !up_wants_site(GP_STEP_SITE, 4))
         for (int i = 0; i < GP_COUNT; i++)
             if (strcmp(GP_PATCHES[i].id, "fps-40") == 0 && !want[i]) {
                 want[i] = 1;

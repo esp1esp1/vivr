@@ -94,7 +94,7 @@ The VR flag alone decides nothing: every VR choice is "flag AND headset connecte
 
 | What | Flat (TV) | VR (headset) | Where |
 |---|---|---|---|
-| Game patches | the player's own (`/data/ps5-fg-patch-*`, menu Game patches) | those plus the VR set (`launch: VR` in the loader log) | `native/one/patches.inc` |
+| Game patches | the player's own (`/data/ps5-fg-patch-*`, menu Game patches); with 120 Hz forced (the AUTO preset) and no frame-rate patch, "Locked 40 FPS" goes on by itself | those plus the VR set (`launch: VR` in the loader log); never the automatic 40 lock (the headset holds the game at 30, which the stock game is timed for) | `native/one/patches.inc` |
 | Render resolution | `/data/ps5-fg-patch-res-*` (menu Game patches > Graphics). **None = the game's 1440p on a PS5 Pro** (1080p on a base PS5 unless `res-1440`) | `/data/ps5-fg-vr-res` (VR patches page), absent = AUTO: 1296p on a Pro, 1080p on a base PS5 | `patches.inc` (`gp_vr_res`) |
 | Frame generator | upstream's `mvfg.comp` at 2560x1440; below that, the size-aware `mvfg_classic.comp` | `mvfg_classic.comp` (unless `/data/ps5-fg-vr-gen92`) | `mvfg.inc` `mvfg_record`, log `live: mvfg generator ...` |
 | Generated frames | by the TV's refresh: 120 Hz → 2 per real (40 → 120), 60 Hz → 1 (30 → 60); the menu's Mode / Preset | the headset's: the game held at 30 fps, frames placed on the 90 Hz grid | `loop_label_inline.inc` `measure_refresh`, `vr_plan_block` |
