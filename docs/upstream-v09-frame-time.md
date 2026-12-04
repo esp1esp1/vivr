@@ -175,6 +175,21 @@ Side findings, not frame time but important:
   - Side finding (b): its `+0xe7c5590` "global" is the module's own `mv_pub.in[13]`.
 - **#124, #166-168, presets, cleanup:** pool decided at run time, refresh checks (these overlap our own fixes, AGENTS.md), live frame step. No GPU effect.
 
+### Outside upstream: ViceTuner's "Dynamic Resolution Scaling" (HSgod, v2.0.0, 2026-12-04; checked the same day)
+- **What it is** (`src/gtavi-unlockfps.c:552-588`, `src/vt/vt_bridge.c:142-153, 303-323`, GPL-3.0): `TAA2U::Update`
+  (`0x62eadc0`, our `res-*` site; its context bytes match our eboot 01.002.001) made to load its scale from a float at
+  `0xa3eda20`, which the daemon lowers or raises in 2 % steps against a target frame rate (floor 45 %, at most 15
+  points under the launch scale, "within the boot VRAM ceiling"). Render targets are never re-made.
+- **Why it is not a frame-time candidate [INFERENCE, strong]:** writing that function's scale live "changed only the
+  upscale, not the cost" (our own test, VR-DESIGN.md:497). Upstream's `upscale_live.inc` explains why: slot 10 runs on
+  ~22 size queries a second with its outputs kept in locals, while the render size (`0xd6fabb0`) and the targets are
+  set only at boot or in the game's device reset. That is why #157 goes through the reset. ViceTuner shows no
+  measurement for DRS (it came in the one v2.0.0 squash commit; no PRs or issues).
+- **Frame generation:** nothing to follow (the motion and depth stay at the launch size). If a live scale ever did
+  shrink the rendering, the generator and the stereo pass would need the used fraction of the images as a UV scale.
+- ViceTuner does not run alongside this mod: the same `TAA2U::Update` site, code caves where VI-Patch's are, and
+  its own frame generation in the game.
+
 ## 5. Merge matrix (our files that conflict)
 
 | Candidate | mvfg.inc | mvfg.comp | loop_label_inline.inc | lsfg_test.cpp | menu.inc | patches.inc | make_xml.py | other |
