@@ -2719,7 +2719,9 @@ static bool vr_record_begin(uint64_t seq)
             s_radio = radio;
             flog(VR_LOG, "radio menu: %s\n", radio ? "open (its strip drawn lower)" : "shut");
         }
-        if (radio && g_vr_hud && g_vr_ui_mapped)
+        /* not while paused: the bit goes up as the pause menu opens too (console 2026-12-11, "radio menu: open" just
+         * before each "window: paused"), and the menu's header and tabs were drawn twice */
+        if (radio && g_vr_hud && g_vr_ui_mapped && !g_vr_paused)
             pc.stab |= 4u;
     }
     { /* the vehicle's class when it changes (a new two-wheel class shows here: vr_two_wheels) */
