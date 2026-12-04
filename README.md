@@ -46,12 +46,12 @@ dropped.
    - Without this bit the headset library refuses the game (`sceHmd2Initialize` returns `0x8a72001f`). A system
      database refresh can undo the bit; it was lost once after a kstuff reinstall. If the VR log says *the game is NOT
      a PS VR2 app*, send `vr-enable.elf` again.
-2. **Optional: copy `Lossless.dll`** to `/data/ps5-lsfg/Lossless.dll` over FTP, for LSFG on the TV. The VR patches need
-   no XML: the payload applies them itself at a VR launch (see [VR patches](#vr-patches)).
-   [`patches/vr-headroom.xml`](patches/vr-headroom.xml) holds two in-between render resolutions (1344p, 1368p) for
-   `/data/ps5-fg-patches/`; switch one on in the menu's Game patches > Your XML patches. That page also lists the PS
-   Patch System's own file: entries switched on there show **ON - PS PATCH** (read-only, live each time the menu
-   opens; change them in the PS Patch System, which writes them), the rest can be switched on here.
+2. **Optional: copy `Lossless.dll`** to `/data/ps5-lsfg/Lossless.dll` over FTP, for LSFG on the TV. The VR patches,
+   the VR render resolution included, need no XML: the payload applies them itself at a VR launch (see
+   [VR patches](#vr-patches)). Your own XML patches go in `/data/ps5-fg-patches/` and are switched on in the menu's
+   Game patches > Your XML patches. That page also lists the PS Patch System's own file: entries switched on there
+   show **ON - PS PATCH** (read-only, live each time the menu opens; change them in the PS Patch System, which writes
+   them), the rest can be switched on here.
 3. **Switch VR on.** Create the file `/data/ps5-fg-vr` containing `auto`. For head tracking, also create
    `/data/ps5-fg-vr-head` containing `1`. Or, in the game, open the menu (L1 + R1 + touchpad) and set Game patches >
    VR headset ON, then VR 3D & head > Head turns camera ON: the menu writes both files.
@@ -74,6 +74,7 @@ switches one on at every launch.
 
 | Row | Patches (ids) | Author |
 |---|---|---|
+| Render resolution | AUTO (1296p on a PS5 Pro, 1080p on a base PS5), 1440P (the game's own), 1368P, 1344P, 1296P, 1080P, 720P: `/data/ps5-fg-vr-res` (`1440`, `1368`, ...; absent = AUTO). At a VR launch it replaces your Graphics > Render resolution, which stays the one of a flat launch | ZiZc3 / HSgod's resolution patch |
 | First person | First person toggle, R3 + D-pad right (`fp-toggle`); First person FOV, VR 70 (`fp-fov-vr`) | ZiZc3 |
 | Clear picture | no vignette (`vignette-off`), no dark edges (`darkedges-off`), no depth of field (`dof-off`), no motion blur at all (`noblur-full`) | ZiZc3; dark edges OverkillLabs3 |
 | Fast eye adaptation | bright and dark scenes adjust in ~0.2 s instead of ~1.5 s (`exposure-fast`) | nayr |
@@ -81,7 +82,8 @@ switches one on at every launch.
 | Skip intro | the startup logo movie skipped (`skipintro`) | ZiZc3 |
 | GPU headroom | low volumetrics (`vol-low`), no ray-traced shadows (`rtshadows-off`), low BVH (`bvh-low`), shadow maps 1280 (`shadows-1280`), half-size reflections (`reflections-half`) | from HSgod's ps5-fpsunlocker-gta6 |
 
-Plugging the headset in after the game started still starts VR, but the VR patches only go in at launch.
+Plugging the headset in after the game started still starts VR, but the VR patches (and the VR render resolution) only
+go in at launch. Turn the PS Patch System's resolution entries off: they write the same place after us and win.
 
 ## Settings
 
@@ -176,9 +178,9 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
 ## Known issues
 
 - **GPU budget.** At the game's own 1440p, busy places (the club, dense downtown) go over it: the headset then gets
-  fewer new frames and judders (club: 54 flips/s, 28 catch-ups/s). Use the PS Patch System's `1296p` patch for VR:
-  91 flips/s and no catch-ups in the same place, with the GPU wait at 7 ms instead of 25. `1080p` and `720p` leave
-  even more room. Turn on only one of them.
+  fewer new frames and judders (club: 54 flips/s, 28 catch-ups/s). The VR render resolution's default, 1296p (the VR
+  patches page), gives 91 flips/s and no catch-ups in the same place, with the GPU wait at 7 ms instead of 25. `1080p`
+  and `720p` leave even more room.
 - **Frame-rate patches.** Leave `40 FPS` and `60 FPS` off in VR. VR runs the game at 30 frames a second on the
   headset's 90 Hz; `40 FPS` sets the game's frame target to 40, and turning it off made the game feel faster - it
   most likely ran at three-quarters speed with it on.

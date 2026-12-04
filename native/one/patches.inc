@@ -2,9 +2,10 @@
  * the PS Patch System is not needed for them. Each one is switched on by /data/ps5-fg-patch-<id> (the in-game menu's
  * "Game patches" page writes them; they apply at the next launch):
  *   fps-unlock | fps-40 | fps-full (one of the three), noblur, pssr-off, fpscounter, gpumem (base PS5), lod-75 | lod-50
- *   (one of the two), res-1296 | res-1080 | res-720 (one of the three; none = the game's 1440p), rt-sun (a PS5 Pro,
- *   without pro-mode); the VR set (GP_VR_SET: first person, the clear-picture, prone and GPU headroom patches) on by
- *   themselves at a VR launch only, unless /data/ps5-fg-patch-<id>-off; closefix is on unless
+ *   (one of the two), res-1368 | res-1344 | res-1296 | res-1080 | res-720 (one at a time; none = the game's 1440p - a
+ *   flat launch's, a VR launch has its own: gp_vr_res), rt-sun (a PS5 Pro, without pro-mode); the VR set (GP_VR_SET:
+ *   first person, the clear-picture, prone and GPU headroom patches) on by themselves at a VR launch only, unless
+ *   /data/ps5-fg-patch-<id>-off; closefix is on unless
  *   /data/ps5-fg-patch-closefix-off (v0.7: no menu row).
  * Then the players' own XML patches (user_patches.inc), in the same stop.
  * m2inj calls one_patch_game (M2INJ_PATCH) once for a new game process, before anything else - before the game check,
@@ -258,6 +259,29 @@ static int gp_psp_over(int i, char *name, size_t cap) {
     }
     return 0;
 }
+/* the render resolution of a VR launch: /data/ps5-fg-vr-res (the VR patches page) - 1440 = the game's own, 1368 /
+ * 1344 / 1296 / 1080 / 720; absent = 1296p on a Pro, 1080p on a base PS5 (~60% of a Pro's GPU, and the eye images).
+ * The player's own Render resolution (/data/ps5-fg-patch-res-*) is a flat launch's. Its patch id into id ("" = none) */
+#define GP_VR_RES_FLAG "/data/ps5-fg-vr-res"
+static void gp_vr_res(int model, char *id, size_t cap, int say) {
+    int p = 0;
+    FILE *f = fopen(GP_VR_RES_FLAG, "r");
+    if (f) {
+        if (fscanf(f, "%d", &p) != 1)
+            p = 0;
+        fclose(f);
+    }
+    const int set = p > 0;
+    if (!set)
+        p = model == GP_MODEL_BASE ? 1080 : 1296;
+    if (p == 1440)
+        id[0] = 0;
+    else
+        snprintf(id, cap, "res-%d", p);
+    if (say)
+        out("game patches: VR launch: render resolution %dp%s (%s)\n", p, p == 1440 ? ", the game's own" : "",
+            set ? GP_VR_RES_FLAG : "the VR default; " GP_VR_RES_FLAG " picks another");
+}
 
 /* 0: the game's code is not readable yet (call again); 1: done (applied, skipped or nothing switched on) */
 int one_patch_game(int pid);
@@ -291,7 +315,9 @@ int one_patch_game(int pid) {
      * generation still gets the fallback upscaler. A Pro only; /data/ps5-fg-keep-pssr wins over it. */
     const int pro = gp_on("pro-mode") && model == GP_MODEL_PRO && !keep;
     const int vr = gp_vr_launch(pid);
-    char vr_on[400] = "", vr_off[200] = "";
+    char vr_on[400] = "", vr_off[200] = "", vr_res[16] = "";
+    if (vr)
+        gp_vr_res(model, vr_res, sizeof(vr_res), !said);
     for (int i = 0; i < GP_COUNT; i++) {
         const char *id = GP_PATCHES[i].id;
         want[i] = gp_on(id);
@@ -336,13 +362,16 @@ int one_patch_game(int pid) {
         /* a base PS5 renders at 1080p unless a resolution is chosen: /data/ps5-fg-patch-res-1296 / -720, or -1440 for
          * the game's own 1440p (the menu writes it there). Its GPU has ~60% of a Pro's for the game and, in VR, the
          * eye images (owner 2026-12-10) */
-        if (strcmp(id, "res-1080") == 0 && !want[i] && model == GP_MODEL_BASE && !gp_on("res-1296") &&
+        if (strcmp(id, "res-1080") == 0 && !want[i] && !vr && model == GP_MODEL_BASE && !gp_on("res-1296") &&
             !gp_on("res-720") && !gp_on("res-1440")) {
             want[i] = 1;
             if (!said)
                 out("game patches: base PS5: \"%s\" switched on automatically (/data/ps5-fg-patch-res-1440 keeps the "
                     "game's 1440p)\n", GP_PATCHES[i].name);
         }
+        /* a VR launch: the VR render resolution (gp_vr_res) instead of the player's own, which a flat launch keeps */
+        if (vr && strncmp(id, "res-", 4) == 0)
+            want[i] = strcmp(id, vr_res) == 0;
         /* one render resolution at a time (the same site): the first in the table (the highest) wins. The PS Patch
          * System's own resolution entries write the same site after us, and theirs is what the game gets */
         if (strncmp(id, "res-", 4) == 0 && want[i]) {

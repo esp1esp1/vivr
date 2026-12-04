@@ -455,7 +455,8 @@ images at any head angle, scale feels true in first person).
   CPU, not the reverse - there is GPU room, its size not measurable at the flip (a stamp in the game's own buffer at
   the upscaler, upstream #43's insertion, would split it). The `game:` line now logs how late our block starts after
   the hand-in, the sign of the GPU being the limit.
-- **GPU cuts for VR (`patches/vr-headroom.xml`, HSgod's sites):** shadow maps 1280, soft-shadow filter low and
+- **GPU cuts for VR (`patches/vr-headroom.xml` then, HSgod's sites; since 2026-12-11 built in, the VR patches, with
+  1344p / 1368p as VR render resolutions):** shadow maps 1280, soft-shadow filter low and
   half-size reflections applied on the console 2026-12-08; their saving not measurable from the flip (above).
   - *1296p with the cuts (club):* 90-91 flips/s, 0 catch-ups; our block 0.33-0.70 ms (mean) after the hand-in,
     over 0.5 ms in 8-14 of 30 frames (0.02-0.06 ms outside the club). Little room left.
