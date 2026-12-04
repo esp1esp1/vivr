@@ -474,6 +474,11 @@ images at any head angle, scale feels true in first person).
   the Game patches page's PS5 Pro look and Draw distance rows, off by default. VI-Patch's "No RT Shadows" does not
   touch RtDirectionalShadows or RtLocalShadows (it zeroes RtDynamicShadows and RtLODLightShadows), so with pro mode
   the Pro's ray-traced sun and local shadows stay on under it.
+- **Foveation 20° vs 5° (2026-12-03, the club, c60, 1296p, eye scale 1.40, the VR patches; back-to-back ~1 min
+  stretches in the same spot, recorded with `~/gta6-catalog/bench.py`):** 20°: 75.3 flips/s (min 26, 31 of 59 s under
+  88), 11.9 catch-ups/s, GPU wait 18.1 ms; 5°: 90.2 flips/s (3 of 56 s under 88), 0.8 catch-ups/s, GPU wait 9.8 ms. Our
+  block 6.79 vs 6.39 ms, warp 3.28 vs 2.87: ~0.4 ms of our own work moved the club off the cliff (above). The owner
+  keeps 5°; it needs the eye tracking calibrated, else the sharp circle misses the gaze.
 - **Eye pass work groups 32x2 instead of 8x8 (2026-12-08, live A/B, 3 rounds of 25 s):** warp 1.17 vs 1.12 ms a
   pair, block 7.16 vs 7.04 ms - no gain, removed. Coalescing the linear eye buffer's writes is not what bounds the warp.
 - **Start-up (2026-12-08, `startup:` lines):** from module start, LSFG backend (its 76 pipelines) +6.9 s, LSFG's
