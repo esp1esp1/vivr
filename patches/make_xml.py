@@ -75,10 +75,15 @@ first_person = [(0x093692e0, "00" * 156, "8b839800000080bbd4000000010f845b5ac5fb
                 (0x04fbe045, "80bbd4000000018b83980000000f84f60c0000", "e996b23a049090909090909090909090909090")]
 # first-person field of view for the headset: x1.296 on foot (54 -> 70 degrees tall), at least 74.3 in a vehicle, no aim
 # zoom unless vr.inc's VR_VA_FOV_ZOOM word is 1 (the menu's Aim zoom). VI-Patch's "First person FOV (VR 70)" 2.0 (nayr,
-# GPL-3.0), bytes as published: its code in the padding, a call at 0x4b26d54 and the camera function's entry 0x4bbd320.
+# GPL-3.0), bytes as published: its code in the padding, the camera function's entry 0x4bbd320. Its call at 0x4b26d54
+# goes to a wrapper (0x936bc00, free padding: not used by the PS Patch System's or VI-Patch's entries) instead: the
+# game's own field of view function (0xe77140), then under 30 degrees tall - a scope - it returns with the game's
+# value untouched (vr.inc VR_SCOPE_FOV_DEG: the headset magnifies it flat), else on into the published code after its
+# own call (0x936a30d). Without it a scope was raised to 70 degrees in first person and could not magnify.
 fov_vr70 = [(0x0936a300, "00" * 192, "4883ec08e837ceb0f74883c408488b05e4dc85054885c00f849100000083b898000000020f8584000000b809eda53fc5f96ec0c5fa590585c68b04c5fa100d8dc68b04b8cdcc4c3ec5f96ed0c5f25ccab84fec443fc5f96ed0c5f259cac5e857d2c5f25fcab80000803fc5f96ed0c5f25dcab820869442c5f96ed0c5f259cac5fa5fc1b800008c42c5f96ed0c5fa5fd2c5fa11152cbc8505833d21bc8505007504c5f828c2c5fa110513c68b04c3c7050cbc850500000000c30f1f8000000000"),
             (0x0936a3c0, "00" * 18, "48893d31dc8505554889e54157e9542fc5fb"),
-            (0x04b26d54, "e8e70335fc", "e8a7358404"),
+            (0x0936bc00, "00" * 38, "4883ec08e837b5b0f74883c408b80000f041c5f96ec8c5f82f0da2ad8b047705e9e8e6ffffc3"),
+            (0x04b26d54, "e8e70335fc", "e8a74e8404"),
             (0x04fbd320, "554889e54157", "e99bd03a0490")]
 # render resolution: TAA2U::Update (0x66eadc0) sets the render scale (two floats at +0x90 / +0x94, of 2160p) from a
 # constant, 0.6667 (1440p) as shipped; a fixed scale goes there instead (mov dword [rdi+0x90], s; mov [rdi+0x94], s;
@@ -141,7 +146,7 @@ variants = [
   ("Draw distance 50%", "LOD scale 0.50: less CPU and GPU time, visible pop-in. Enable only one draw distance patch.", "HSgod", lod(0.50)),
   ("Ray-traced sun shadows (PS5 Pro look)", "PS5 Pro: ray-traced shadows from the sun (the Pro preset's, one tier lower) on the base preset - sharper, accurate shadows. Costs GPU time in busy places. Experimental.", "ps5-vi-vr", rt_sun),
   ("First person (R3 + D-pad right)", "Press R3 + D-pad Right to switch between first and third person on foot. On by itself with VR.", "ZiZc3", first_person),
-  ("First person FOV (VR 70)", "First person 70 degrees tall on foot (54 as shipped), at least 74.3 in a vehicle, no aim zoom (the VR menu's Aim zoom brings it back): the headset shows the game at true size. On by itself with VR.", "nayr (VI-Patch)", fov_vr70),
+  ("First person FOV (VR 70)", "First person 70 degrees tall on foot (54 as shipped), at least 74.3 in a vehicle, no aim zoom (the VR menu's Aim zoom brings it back), scopes (under 30 degrees) left as the game has them: the headset shows the game at true size and magnifies a scope. On by itself with VR.", "nayr (VI-Patch)", fov_vr70),
   ("Render 1368p", "Renders at 2432x1368 instead of 1440p: between 1296p and 1440p. Enable only one render resolution patch.", "nayr (ZiZc3 / HSgod's 1080p patch)", render(1368.0 / 2160.0)),
   ("Render 1344p", "Renders at 2389x1344 instead of 1440p: between 1296p and 1440p. Enable only one render resolution patch.", "nayr (ZiZc3 / HSgod's 1080p patch)", render(1344.0 / 2160.0)),
   ("Render 1296p", "Renders at 2304x1296 instead of 1440p: GPU headroom (VR: heavy scenes). Enable only one render resolution patch.", "nayr (ZiZc3 / HSgod's 1080p patch)", render(0.6)),

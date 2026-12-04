@@ -100,7 +100,9 @@ enum
     IT_VRMOVE,
     IT_VRTILT,
     IT_VRFP,     /* start in first person (vr.inc vr_fp_tick) */
-    IT_VRAIMEYE, /* the eye that sees the sights while L2 is held in first person: vr.inc VR_AIM_EYE_FLAG */
+    IT_VRAIMEYE,  /* the eye that sees the sights while L2 is held in first person: vr.inc VR_AIM_EYE_FLAG */
+    IT_VRAIMBACK, /* the camera pulled back while aiming in first person: vr.inc VR_AIM_BACK_FLAG */
+    IT_VRSCOPE,   /* a scope flat and magnified: not vr.inc VR_SCOPE_OFF_FLAG */
     IT_VRHZ, /* the headset's refresh: on the main page while VR is on */
     IT_SPAWN,    /* -> the spawn vehicle page (menu.inc spawn_*) */
     IT_SPAWNHELI,  /* spawn vehicle: Cross spawns the one shown (SPAWN_HELI) */
@@ -255,8 +257,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "Generated frames follow the head's turn too:\nsmoother turns, more edge artifacts. At once."},
     {"⇥", "Bike eye height", 5, {"OFF", "+10 CM", "+20 CM", "+30 CM", "+40 CM", "OTHER"},
      "Your eyes raised on motorbikes, scooters and bicycles\n(first person sits low there). Applies at once."},
-    {"☰", "More head & ride", 0, {}, "The head's dead zone, head in generated frames and\nthe eye height on two wheels."},
-    {"◉", "VR eyes & aim", 0, {}, "Eye-tracked sharpness, the gaze ring, aiming with\nyour head and the aim zoom."},
+    {"☰", "More head & ride", 0, {}, "Dead zone, head in generated frames, bike eye height,\nfirst-person start, run direction, tilt stereo."},
+    {"◉", "VR eyes & aim", 0, {}, "Eye-tracked sharpness, the gaze ring, aiming with your\nhead, aim zoom, the aiming eye, pull-back, scopes."},
     {"◈", "Foveation", 5, {"OFF", "5°", "10°", "15°", "20°", "OTHER"},
      "Full sharpness only this far around where you look;\ncheaper beyond. Eye tracking. Applies at once."},
     {"◉", "Gaze ring", 2, {"OFF", "ON"}, "A green ring where the eye tracker says you look.\nApplies at once."},
@@ -274,6 +276,10 @@ static const md_item MD_IT[IT_COUNT] = {
      "ON: on foot in third person, VR switches to first\nperson once (R3 + D-pad right). At once."},
     {"◎", "Aiming eye", 3, {"RIGHT", "LEFT", "BOTH"},
      "Holding L2 in first person, that eye sees the game's\npicture as drawn: sights line up. BOTH: off. At once."},
+    {"⇤", "Aim pull-back", 5, {"OFF", "10 CM", "15 CM", "20 CM", "25 CM", "OTHER"},
+     "Holding L2 in first person, the camera eases back:\nthe sights sit further from your eye. At once."},
+    {"⊕", "Scope view", 2, {"ON", "OFF"},
+     "ON: a scope's view is flat and magnified in front of\nyou. OFF: true size (small). At once."},
     {"↻", "Headset refresh", 2, {"90 HZ", "120 HZ"},
      "120 HZ holds the game at 40 fps: over the GPU budget\nin busy places. At the next VR start (VR off and on)."},
     {"✚", "Spawn vehicles", 0, {}, "Helicopters, planes, cars and motorcycles made next\nto you by the game's own cheat spawner."},
@@ -422,9 +428,9 @@ static void md_build_pages(const md_state &s)
     pic[npic++] = IT_VRHUD;
     /* eight rows at most (MD_MAX_ITEMS): the rest of the head's on page 9 */
     static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRSIZE, IT_VRWIDE, IT_VRTURN, IT_VRHEAD, IT_VRMORE};
-    static const int RIDE[] = {IT_VRDEAD, IT_VRRAW, IT_VRBIKE, IT_VRFP};
-    static const int EYES[] = {IT_VRFOVEATE, IT_VRGAZE, IT_VRAIM,  IT_VRAIM3,
-                               IT_VRZOOM,    IT_VRAIMEYE, IT_VRMOVE, IT_VRTILT};
+    static const int RIDE[] = {IT_VRDEAD, IT_VRRAW, IT_VRBIKE, IT_VRFP, IT_VRMOVE, IT_VRTILT};
+    static const int EYES[] = {IT_VRFOVEATE, IT_VRGAZE,   IT_VRAIM,     IT_VRAIM3,
+                               IT_VRZOOM,    IT_VRAIMEYE, IT_VRAIMBACK, IT_VRSCOPE};
     md_page_set(4, pic, npic, s);
     md_page_set(5, VR3D, (int)(sizeof(VR3D) / sizeof(VR3D[0])), s);
     md_page_set(6, EYES, (int)(sizeof(EYES) / sizeof(EYES[0])), s);

@@ -2,19 +2,17 @@
 
 ## Make scoped weapons work in VR
 
-Weapons with a scope (sniper rifles and other scoped guns) are not usable in the headset yet.
-
-What is known (static, 2026-12-11): the built-in "First person FOV (VR 70)" (`fp-fov-vr`, `make_xml.py` `fov_vr70`,
-its code at 0x0936a300) scales the first-person field of view by 1.296 and raises it to at least 70° (74.3° in a
-vehicle) unless the menu's Aim zoom is on (the zoom word at 0xebc5fc0). A scope narrows the field of view to well under
-that, so in first person it is pushed back to 70° and cannot magnify. Third person is not touched by the patch.
+Built, not yet tried on the console (2026-12-11): the First person FOV patch's call goes through a wrapper
+(`make_xml.py` `fov_vr70`, 0x936bc00) that leaves a field of view under 30° (a scope) as the game has it, and the
+headset shows it flat and magnified (`vr.inc` `VR_SCOPE_FOV_DEG`, `ps5-fg-vr-scope-off`). Aiming without a scope:
+the aiming eye (`ps5-fg-vr-aim-eye`) and the pull-back (`ps5-fg-vr-aim-back`).
 
 To do:
 
-- Confirm on the console: a scoped weapon in first person with Aim zoom on (VR eyes & aim) should magnify.
-- Let a field of view below a scope threshold (about 30-35°, from the `window:` lines of a scoped session) through
-  the patch unclamped, so only scopes magnify and ordinary aiming stays at true size.
+- On the console: a scoped weapon in first person - the `scope:` log line (the game's field of view), magnified, flat.
+- Tune the 30° threshold from those lines if a red dot or holographic sight crosses it (it would go flat).
 - Check the scope's overlay (the 2D ring and reticle on the HUD layer) in the headset.
+- The shot that "snaps down a few degrees" on firing (owner 2026-12-11, SMOOTH aim): A/B against AIM.
 
 ## Fly like Superman (hidden from the menu)
 

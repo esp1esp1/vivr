@@ -96,6 +96,21 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 static volatile int g_vr_aim_eye = 1;        /* 1 = right, -1 = left, 0 = both */
 static volatile bool g_vr_view_fp = false;   /* the game's view is first person (vr_poll_flag, [vr_fp_ctrl + 0x98] == 2) */
 static volatile uint64_t g_vr_ads_until = 0; /* tsc: L2 held until about then (menu.inc menu_pad_hook) */
+/* AIM PULL-BACK: while L2 is held in first person the camera eases back this far along the view (vr_cam_offset), on
+ * VR_AIM_EYE_EASE_NS's ease. GTA puts the sights a few cm from the camera: in the headset at the face, the gun huge and
+ * the depth at its extreme; leaning back 10-20 cm while aiming "felt better than the default" (owner 2026-12-11).
+ * cm, 0 = off. Live */
+#define VR_AIM_BACK_FLAG "/data/ps5-fg-vr-aim-back"
+#define VR_AIM_BACK_DEFAULT 15.0f
+static volatile float g_vr_aim_back = VR_AIM_BACK_DEFAULT * 0.01f; /* metres */
+/* SCOPE VIEW: in first person, while the game's field of view is under VR_SCOPE_FOV_DEG (a scope: the FOV patch lets
+ * that through unchanged, patches/make_xml.py fov_vr70's wrapper, same threshold), the picture is flat and the window
+ * keeps VR_SCOPE_SCALE of the unzoomed size (VR_VA_FOV_UNZOOMED), so the scope's view is magnified in front of you.
+ * VR_SCOPE_OFF_FLAG present = off (a scope then shows at true size, as small as it is). Live */
+#define VR_SCOPE_OFF_FLAG "/data/ps5-fg-vr-scope-off"
+#define VR_SCOPE_FOV_DEG 30.0f
+#define VR_SCOPE_SCALE 0.8f
+static volatile bool g_vr_scope = true;
 /* off by default: in a first A/B the block GPU wait went 6.1 -> 13.1 ms at 1 degree (Hmd2 catch-ups 0.16 -> 3.8/s,
  * "lots of judder", console 2026-12-05), but the windows moved between scenes and heavy stretches came with it off
  * too: whether a still camera makes GTA's frame dearer needs a fixed-spot A/B (VR-DESIGN.md step 3) */
@@ -1825,6 +1840,25 @@ static bool vr_cam_offset(const float *f, vr_pose *head, float w[3])
         if (vc && *(volatile int32_t *)(uintptr_t)(vc + 0x98u) == 2)
             w[2] += g_vr_bike_raise, any = true; /* GTA's world: z up, metres */
     }
+    { /* aiming in first person (VR_AIM_BACK_FLAG): the camera eased back along the view; GTA's thread, a call or two a
+       * frame - the ease runs on the clock */
+        static float s_back = 0.0f;
+        static uint64_t s_t = 0;
+        const uint64_t now = tsc();
+        const float full = g_vr_aim_back;
+        const bool aiming =
+            full > 0.0f && g_vr_view_fp && !g_vr_paused && now < __atomic_load_n(&g_vr_ads_until, __ATOMIC_RELAXED);
+        const float target = aiming ? full : 0.0f;
+        const float step = s_t ? (float)TSC_NS(s_t, now) / (float)VR_AIM_EYE_EASE_NS * fmaxf(full, 0.05f) : 1.0f;
+        s_t = now;
+        s_back = target > s_back ? fminf(target, s_back + step) : fmaxf(target, s_back - step);
+        if (s_back > 0.0f)
+        {
+            for (int c = 0; c < 3; c++) /* back: against the forward row */
+                w[c] -= s_back * f[4 + c];
+            any = true;
+        }
+    }
     if (!any && g_vr_6dof_moved)
     {
         vr_cam_move_copies(nullptr, nullptr);
@@ -2594,12 +2628,27 @@ static bool vr_record_begin(uint64_t seq)
      * (the upscaler's input +0x48, FSR2's vertical field of view, radians; 16:9) */
     float tw = g_vr_tan;
     float vfov = g_fg_block_vfov;
-    if (g_vr_aim_zoom)
-    { /* aiming zooms: the window keeps the unzoomed size (VR_AIM_ZOOM_FLAG), the picture is magnified in it */
-        const float u = *(volatile float *)(uintptr_t)(GAME_BASE + VR_VA_FOV_UNZOOMED) * 0.017453293f;
-        if (u > vfov && u < 3.0f)
-            vfov = u;
+    /* a scope in first person (VR_SCOPE_OFF_FLAG): its narrow field of view magnified in a window of the unzoomed size,
+     * flat (pc.k below) */
+    const float u = *(volatile float *)(uintptr_t)(GAME_BASE + VR_VA_FOV_UNZOOMED) * 0.017453293f;
+    const bool scoped = g_vr_scope && g_vr_view_fp && vfov > 0.01f && vfov < VR_SCOPE_FOV_DEG * 0.017453293f &&
+                        u * VR_SCOPE_SCALE > vfov && u < 3.0f;
+    {
+        static bool s_scoped = false;
+        if (scoped != s_scoped)
+        {
+            s_scoped = scoped;
+            if (scoped)
+                flog(VR_LOG, "scope: the game's field of view %.1f degrees tall - flat, magnified x%.1f\n",
+                     (double)(vfov * 57.29578f), (double)(u * VR_SCOPE_SCALE / vfov));
+            else
+                flog(VR_LOG, "scope: off\n");
+        }
     }
+    if (scoped)
+        vfov = u * VR_SCOPE_SCALE;
+    else if (g_vr_aim_zoom && u > vfov && u < 3.0f)
+        vfov = u; /* aiming zooms: the window keeps the unzoomed size (VR_AIM_ZOOM_FLAG), the picture is magnified in it */
     if (g_vr_tan_auto && vfov > 0.2f && vfov < 3.0f)
     {
         tw = fminf(3.0f, tanf(0.5f * vfov) * (16.0f / 9.0f) * g_vr_tan_scale);
@@ -2692,7 +2741,7 @@ static bool vr_record_begin(uint64_t seq)
     pc.near_z = g_fg_block_near;
     /* an eye's focal length in eye pixels (eye_w across the window's 2 x tangent) x the baseline in metres; an eye
      * pixel is window / eye_w wide (half a 4K pixel at scale 1) */
-    pc.k = ipd > 0.0f && !g_vr_paused ? (float)(g_vr_eye_w / 2u) / tw * (ipd * 0.001f) : 0.0f;
+    pc.k = ipd > 0.0f && !g_vr_paused && !scoped ? (float)(g_vr_eye_w / 2u) / tw * (ipd * 0.001f) : 0.0f;
     /* the largest disparity is in eye pixels of the scale-1 eye (1920 wide): the same angle at any eye scale */
     pc.cap = g_vr_cap * (float)g_vr_eye_w / 1920.0f;
     pc.flags = (g_fg_hdr ? 1u : 0u) | (g_fg_hud_mask ? 2u : 0u) | (g_vr_10bit ? 4u : 0u) | (g_vr_fill_mirror ? 8u : 0u) |
@@ -4678,6 +4727,8 @@ static bool vr_poll_flag(void)
             flog(VR_LOG, "aim eye: %s\n", eye > 0 ? "right" : eye < 0 ? "left" : "both (off)");
         }
     }
+    g_vr_aim_back = vr_read_number(VR_AIM_BACK_FLAG, VR_AIM_BACK_DEFAULT, 0.0f, 40.0f) * 0.01f;
+    g_vr_scope = !sw_on(VR_SCOPE_OFF_FLAG);
     *(volatile uint32_t *)(uintptr_t)(GAME_BASE + VR_VA_FOV_ZOOM) = g_vr_aim_zoom ? 1u : 0u; /* the FOV patch reads it */
     { /* the aim mode of the view now: third person's own (VR_HEAD_AIM_3P_FLAG) when set, else VR_HEAD_AIM_FLAG */
         const uint64_t vc = vr_fp_ctrl();
