@@ -24,6 +24,9 @@ generator runs in place of upstream's FSR3 and LSFG generators (the eye images n
 [VR-DESIGN.md](VR-DESIGN.md) has the design, the console measurements behind each choice, and what was tried and
 dropped.
 
+Working on it with an AI coding agent? Point it at [AGENTS.md](AGENTS.md): the repo map, safety rules for the console,
+the build, and a symptom-by-symptom debugging guide.
+
 ## Requirements
 
 - A PS5 on firmware 13.60. The headset library's offsets are 13.60's. Other firmware will not work. Tested on a PS5
