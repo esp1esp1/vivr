@@ -84,8 +84,10 @@ console's ELF loader, typically `nc -w 3 <PS5_IP> 9021 < file.elf`, or through a
   starts VR, but the VR patches only go in at launch.
 - **In-game menu:** hold the touchpad 0.6 s (or L1 + R1 + touchpad). In VR it shows in the headset.
 - **Talking to the player in the headset** (useful for guided tests): write text to `/data/ps5-fg-vr-say` (`|` = new
-  line) and it shows in the headset for 8 s; the player answers L1 + R1 + ✕ (yes) / L1 + R1 + ◯ (no), logged with a
-  unix time in `/data/ps5-fg-vr-answers.txt`.
+  line). It shows in the headset until the player answers (L1 + R1 + ✕ yes / L1 + R1 + ◯ no, logged with a unix time
+  in `/data/ps5-fg-vr-answers.txt`; an answer deletes the file) or until you delete the file. **Delete it when the
+  step is done** - a plain message ("thanks", "test done") has no answer, so it stays up until you do. A file left
+  from an earlier session is removed when frame generation loads (`say: an earlier session's message removed`).
 
 ### How flat and VR differ (what decides each)
 

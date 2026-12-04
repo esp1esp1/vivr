@@ -4449,7 +4449,21 @@ static void vr_say_show(const char *text, uint64_t ns)
 static void vr_say_poll(void)
 {
     struct stat st;
-    const bool have = sw_on(VR_SAY_FLAG) && stat(VR_SAY_FLAG, &st) == 0; /* stat only while it is there (its time) */
+    bool have = sw_on(VR_SAY_FLAG) && stat(VR_SAY_FLAG, &st) == 0; /* stat only while it is there (its time) */
+    /* a message is for the session it was written in: shown until answered or its file is deleted, it had no end, so
+     * one left behind came back at every launch (console 2026-12-04: "Exposure test done - thanks" for a whole
+     * evening). The first poll runs as frame generation loads: a file older than that is an earlier session's */
+    static time_t s_start = 0;
+    if (!s_start)
+    {
+        s_start = time(nullptr);
+        if (have && st.st_mtim.tv_sec < s_start)
+        {
+            unlink(VR_SAY_FLAG);
+            have = false;
+            flog(VR_LOG, "say: an earlier session's message removed (%s)\n", VR_SAY_FLAG);
+        }
+    }
     const int64_t m = have ? (int64_t)st.st_mtim.tv_sec * 1000000000ll + (int64_t)st.st_mtim.tv_nsec : 0;
     if (have && m != g_vr_say_mtime)
     {
