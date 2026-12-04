@@ -1101,16 +1101,30 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     g_fg_cut_blocks += cut;
     pc.stale = (stale ? 1u : 0u) | (cut ? 2u : 0u);
 #if G6_VR
-    /* VR: the VR generator (mvfg_classic.comp) unless /data/ps5-fg-vr-gen92 - the same passes on the same sets, with
-     * its push constants and the live render size from the motion's descriptor (DRS-aware, as it ran) */
-    const bool classic = g_fg_vr_wants && g_fgc_ok && !g_fg_vr_gen92;
-    uint32_t rw = FG_RW, rh = FG_RH;
-    if (classic)
+    /* the live render size from the motion's descriptor (DRS-aware, as it ran). The VR generator (mvfg_classic.comp,
+     * the same passes on the same sets with its own push constants) runs at it; upstream's (mvfg.comp) is built for
+     * FG_RW x FG_RH. So the VR one runs in VR (unless /data/ps5-fg-vr-gen92) and on the TV whenever the game renders
+     * below that - our Render resolution row (1296p, 1080p, 720p), which upstream does not have: upstream's at 1296p
+     * read motion and depth at the wrong size, outlines round the player and rectangles at the edges (console
+     * 2026-12-04, the first flat launches that ran upstream's generator) */
+    uint32_t rw = (((words[0][2] & 0x3fffu) << 2) | (words[0][1] >> 30)) + 1u;
+    uint32_t rh = ((words[0][2] >> 14) & 0x3fffu) + 1u;
+    if (rw < 640u || rw > FG_RW || rh < 360u || rh > FG_RH)
+        rw = FG_RW, rh = FG_RH;
+    const bool sub = rw != FG_RW || rh != FG_RH;
+    const bool classic = g_fgc_ok && !g_fg_vr_gen92 && (g_fg_vr_wants || sub);
+    if (!classic)
+        rw = FG_RW, rh = FG_RH;
     {
-        rw = (((words[0][2] & 0x3fffu) << 2) | (words[0][1] >> 30)) + 1u;
-        rh = ((words[0][2] >> 14) & 0x3fffu) + 1u;
-        if (rw < 640u || rw > FG_RW || rh < 360u || rh > FG_RH)
-            rw = FG_RW, rh = FG_RH;
+        static int s_said = -1;
+        const int now = classic ? (g_fg_vr_wants ? 1 : 2) : 0;
+        if (now != s_said)
+            flog("/data/ps5-worker.txt", "live: mvfg generator %s (render %ux%u)\n",
+                 now == 1   ? "the VR one (mvfg_classic.comp)"
+                 : now == 2 ? "the VR one (mvfg_classic.comp): the game renders below 2560x1440"
+                            : "upstream's (mvfg.comp)",
+                 rw, rh);
+        s_said = now;
     }
     g_fg_block_classic = classic;
 #else
