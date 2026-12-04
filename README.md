@@ -177,6 +177,7 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
 | `/data/ps5-fg-loader.txt` | the loader: game checks, memory, module load |
 | `/data/ps5-fg-auto.txt` | the auto launcher |
 | `/data/ps5-hotas.txt` | the flight stick: found / connected, its USB devices and name, the vehicle class on each change |
+| `/data/ps5-fg-vr-room/` | not a log: a copy of the PS VR2 room setup (`/system_data/priv/vrtracker2/nobackup`: the tracker's map and boundary), refreshed by the loader at each start when it changed. Nothing writes it back yet |
 
 ## Known issues
 
@@ -193,6 +194,10 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
 - **Menus and wheels.** While GTA is paused (its clock stopped, or no new 3D frame), or its menu flag is up (the L1
   loadout, the radio, the pause menu), the picture goes flat (no depth), smaller (`ps5-fg-vr-menu-scale`) and stays
   where you were looking, so the menu reads and does not follow your head. The HUD copies in view are off meanwhile.
+- **Console crash after closing the game (likely cause changed in the loader, 2026-12-11).** The loader used to write
+  the PS VR2 gate's bytes back into `SceSysAvControl` as the game closed, while that service switched the headset and TV
+  output back; the console went down 10-25 s later and the PS VR2 room setup was lost each time. The gate now stays open
+  until the next reboot.
 
 ## Uninstall
 

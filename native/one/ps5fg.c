@@ -843,6 +843,62 @@ static void av_gate_service(int game_running) {
     av_ack(rc == 0 ? '1' : 'x');
     out("ps5-fg: PSVR2 gate (SceSysAvControl) patched -> %s\n", rc == 0 ? "ok" : "FAILED");
 }
+
+/* THE PS VR2 ROOM SETUP (owner 2026-12-11: each console crash on a game's exit meant the room setup again): the
+ * tracker's files, kept aside in VR_ROOM_DST at each start when they changed. After the crash of 2026-12-11 the system
+ * emptied their folder (its time 3 minutes before the new files' at the next room setup). Copied only; nothing is
+ * written back (a restore would be a separate step). A set the tracker writes during the copy is not kept */
+#define VR_ROOM_SRC "/system_data/priv/vrtracker2/nobackup"
+#define VR_ROOM_DST "/data/ps5-fg-vr-room"
+static void vr_room_backup(void) {
+    static const char *const F[] = {"SceMapDb.bin", "SceBoundaryDb.bin", "SceBoundaryMeta.bin"};
+    enum { N = sizeof(F) / sizeof(F[0]) };
+    struct stat s[N], d;
+    char src[96], dst[96], tmp[104];
+    for (int i = 0; i < N; i++) {
+        snprintf(src, sizeof(src), VR_ROOM_SRC "/%s", F[i]);
+        if (stat(src, &s[i]) != 0 || s[i].st_size <= 0)
+            return; /* no room set up (or no PS VR2): nothing to keep */
+    }
+    int same = 1;
+    for (int i = 0; i < N && same; i++) {
+        snprintf(dst, sizeof(dst), VR_ROOM_DST "/%s", F[i]);
+        same = stat(dst, &d) == 0 && d.st_size == s[i].st_size && d.st_mtime >= s[i].st_mtime;
+    }
+    if (same)
+        return;
+    (void)mkdir(VR_ROOM_DST, 0777);
+    static uint8_t buf[1 << 16];
+    for (int i = 0; i < N; i++) {
+        snprintf(src, sizeof(src), VR_ROOM_SRC "/%s", F[i]);
+        snprintf(dst, sizeof(dst), VR_ROOM_DST "/%s", F[i]);
+        snprintf(tmp, sizeof(tmp), "%s.tmp", dst);
+        const int in = open(src, O_RDONLY);
+        const int o = in >= 0 ? open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0666) : -1;
+        long long n = 0;
+        ssize_t r = -1;
+        while (o >= 0 && (r = read(in, buf, sizeof(buf))) > 0 && write(o, buf, (size_t)r) == r)
+            n += r;
+        if (in >= 0)
+            close(in);
+        if (o >= 0)
+            close(o);
+        struct stat after;
+        const int changed = stat(src, &after) != 0 || after.st_mtime != s[i].st_mtime || after.st_size != s[i].st_size;
+        if (o < 0 || r != 0 || n != (long long)s[i].st_size || changed || rename(tmp, dst) != 0) {
+            (void)unlink(tmp);
+            out("vr room: the PS VR2 room setup not kept: %s (%lld of %lld bytes%s)\n", F[i], n,
+                (long long)s[i].st_size, changed ? ", written meanwhile" : "");
+            return;
+        }
+    }
+    char when[24] = "?";
+    struct tm tmv;
+    if (localtime_r(&s[0].st_mtime, &tmv))
+        strftime(when, sizeof(when), "%Y-%m-%d %H:%M", &tmv);
+    out("vr room: the PS VR2 room setup of %s kept in " VR_ROOM_DST " (map %lld KiB)\n", when,
+        (long long)s[0].st_size / 1024);
+}
 #endif
 /* the live switches in /data that are not the normal settings: diagnostics that change what frame generation does
  * (nohudextra, hidegens, off, testpad, keep-pssr, ...). A forgotten one cost several test rounds (an 11.60 session's HUD
@@ -894,6 +950,9 @@ int main(void) {
     out("ps5-fg: one payload (" ONE_NAME ") - catch the launch, wait for the game world, load frame generation\n");
     raise_rights();
     report_switches();
+#if !ONE_CONTROL
+    vr_room_backup();
+#endif
 #if ONE_TESTER
     if (!tester_dll_ok()) {
 #if ONE_60
