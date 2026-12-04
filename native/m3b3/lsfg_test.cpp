@@ -1820,18 +1820,21 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
     }
 
     /* 3. the player's Lossless.dll -> SPIR-V shader modules. Motion-vector builds start without them (the backend's
-     * images only, patch_lsfg_framesonly.py) when VR is on at start - it never uses LSFG, and compiling LSFG's passes
-     * was ~7 s of the start - or when there is no usable Lossless.dll: motion-vector generation and VR need none */
+     * images only, patch_lsfg_framesonly.py) when VR is on at start with the headset connected - VR never uses LSFG,
+     * and compiling LSFG's passes was ~7 s of the start - or when there is no usable Lossless.dll: motion-vector
+     * generation and VR need none. VR on without a headset is a flat launch (vr.inc vr_hmd_present): LSFG loads, so
+     * the menu's LSFG, CLEAN UI and LIGHT work on the TV (console 2026-12-04: they had stayed motion-vector) */
     lsfg::ShaderModules modules;
 #if G6_MVFG
 #if G6_VR
     struct stat vr_st;
-    const bool lsfg_wanted = stat(VR_FLAG, &vr_st) != 0;
+    const bool lsfg_wanted = stat(VR_FLAG, &vr_st) != 0 || !vr_hmd_present();
 #else
     const bool lsfg_wanted = true;
 #endif
     if (!lsfg_wanted)
-        flog("/data/ps5-worker.txt", "lsfg: not loaded (VR on at start: motion-vector generation only)\n");
+        flog("/data/ps5-worker.txt", "lsfg: not loaded (VR on at start, headset connected: motion-vector generation "
+                                     "only)\n");
     else
     {
         const std::string path = lsfg::FindLosslessDll(LSFG_FOLDER);

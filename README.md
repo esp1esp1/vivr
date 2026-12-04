@@ -37,8 +37,9 @@ the build, and a symptom-by-symptom debugging guide.
   ([Swordpdf/ps5-mvfg#26](https://github.com/Swordpdf/ps5-mvfg/pull/26)), which this repository carries.
 - A PS VR2, connected and set up.
 - Optional: your own `Lossless.dll` from Lossless Scaling 3.2.2.0 (7,521,280 bytes) in `/data/ps5-lsfg/`, only for
-  the menu's LSFG generator on the TV. VR and the default motion-vector generator need none, and with VR on at start
-  LSFG is not loaded at all (a faster start). It is never included here, the same as upstream's tester builds.
+  the menu's LSFG generator on the TV. VR and the default motion-vector generator need none, and when the game starts
+  in VR (headset connected) LSFG is not loaded at all (a faster start). It is never included here, the same as
+  upstream's tester builds.
 
 ## Install
 
