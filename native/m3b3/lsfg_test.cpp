@@ -406,10 +406,11 @@ static void stop_loop(const char *why)
 
 static void flog(const char *path, const char *fmt, ...); /* defined with the probes below */
 static void startup_stamp(const char *what);                    /* worker log: a start-up step's time */
-/* the prebuilt driver's open (renamed to this in our copy of libps5vk.ps5.a: build-lsfg.sh). Its bring-up logs - step
- * markers, every pipeline's ISA at its first dispatch, the first allocations - appended to /data on every run, on the
- * worker as each generator first ran; those four files are refused (the driver writes only when open succeeds). Its
- * failure logs (ps5-lsfg-agc.txt, the hang dump) still go through */
+/* the prebuilt driver's and its shader compiler's open (renamed to this in our copies of libps5vk.ps5.a and
+ * libpsbc_driver.ps5.a: build-lsfg.sh). Their bring-up logs - step markers, six a shader compiled, every pipeline's
+ * ISA at its first dispatch, the first allocations - appended to /data on every run, on the worker as each generator
+ * first ran; those four files are refused (they write only when open succeeds). The failure logs (ps5-lsfg-agc.txt,
+ * the hang dump) still go through */
 extern "C" int ps5vk_driver_open(const char *path, int flags, ...)
 {
     static const char *const k_quiet[] = {"/data/ps5-lsfg-dbg.txt", "/data/ps5-isa.txt", "/data/ps5-isa-all.txt",
@@ -1597,6 +1598,10 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
 
     /* diagnostic: dump what the module reads from the shared struct */
     {
+        /* the driver's bring-up logs that builds before c110u left in /data (ps5vk_driver_open refuses them now) */
+        for (const char *p :
+             {"/data/ps5-lsfg-dbg.txt", "/data/ps5-isa.txt", "/data/ps5-isa-all.txt", "/data/ps5-devmem.txt"})
+            (void)unlink(p);
         /* this launch's probe results start empty, so a stale file never reads as a result */
         ftrunc(VIVR_DIR "ps5-probe.txt");
         ftrunc(IMG_LOG);

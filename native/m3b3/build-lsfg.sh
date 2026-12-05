@@ -51,7 +51,8 @@ sh "$CC" $CFLAGS -c "$NAT/tooling/native/app_cpp_runtime.cpp" -o "$O/app_cpp_run
 echo "=== pie link ==="
 # the driver's vkGetInstanceProcAddr (a function) collides with our VKLoader's function pointer of the same name;
 # rename it in a copy of the archive, exactly as link-vk.sh does (the loader calls vk_icdGetInstanceProcAddr instead).
-# Its open goes through lsfg_test.cpp ps5vk_driver_open, which keeps its bring-up logs off /data.
+# Its open goes through lsfg_test.cpp ps5vk_driver_open, which keeps its bring-up logs off /data (the shader
+# compiler's below too: psbc_compile appended six step markers a shader to /data/ps5-lsfg-dbg.txt).
 mkdir -p "$O/driver"
 cp "$VK/lib/libps5vk.ps5.a" "$O/driver/libps5vk.ps5.a"
 "$OBJCOPY" --redefine-sym vkGetInstanceProcAddr=ps5vk_driver_vkGetInstanceProcAddr --redefine-sym open=ps5vk_driver_open \
@@ -60,6 +61,7 @@ cp "$VK/lib/libps5vk.ps5.a" "$O/driver/libps5vk.ps5.a"
 # (u_format_tests: util_format_test_cases, 2.9 MiB of the module's 32 MiB region; nothing references it)
 cp "$VK/lib/libpsbc_driver.ps5.a" "$O/driver/libpsbc_driver.ps5.a"
 "${LLVM_AR:-$(dirname "$OBJCOPY")/llvm-ar}" d "$O/driver/libpsbc_driver.ps5.a" u_format_tests.ps5.o
+"$OBJCOPY" --redefine-sym open=ps5vk_driver_open "$O/driver/libpsbc_driver.ps5.a"
 
 # STUB_DIR: the import stubs (default the SDK's); EXTRA_LIBS: more inputs for the pie link (e.g. libps5platform.a
 # when the tooling's app_crt calls ps5_fp_ieee). Both for building against an SDK without the AGC stubs.

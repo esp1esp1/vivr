@@ -92,7 +92,10 @@ Measured 2026-12-04 (`docs/upstream-v09-frame-time.md`, "Console results"): abou
 - **Default-path diagnostics audit (owner, 2026-12-05: "no profiling or debug code … that would impact the
   performance for everyone").** Done:
   - the prebuilt driver's bring-up logs (step markers, every pipeline's ISA at its first dispatch, the allocation
-    log) are refused at its `open` (`lsfg_test.cpp` `ps5vk_driver_open`); its failure logs still go through;
+    log) are refused at its `open` (`lsfg_test.cpp` `ps5vk_driver_open`); its failure logs still go through. c110u
+    renamed only libps5vk's `open`: the shader compiler's (`libpsbc_driver` `psbc_compile`, six step markers a shader)
+    kept writing `/data/ps5-lsfg-dbg.txt` until c110x (console check 2026-12-05). Module start deletes the four
+    files older builds left;
   - no /data writes from the flip hook, the pad hook or the worker's block: the pacing trace (`EV`), the fly and
     spawn lines, the VR event lines (`window:`, `scope:`, `vehicle:`, `aim eye:`) and the counters file on a pause
     are written by the housekeeping thread (`dlog`, `loop_label_inline.inc`);
