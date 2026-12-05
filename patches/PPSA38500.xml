@@ -249,11 +249,6 @@
       <Line Type="bytes" Address="0x04373f11" Value="39c09090909090" />
     </PatchList>
   </Metadata>
-  <Metadata Title="the game" Name="No first-person push-in (test)" Note="Test for the blackout as the phone comes out: the first-person camera no longer plays its push-in screen effect on a camera switch. Off unless switched on." Author="nayr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
-    <PatchList>
-      <Line Type="bytes" Address="0x06b5ded7" Value="9090909090" />
-    </PatchList>
-  </Metadata>
   <Metadata Title="the game" Name="PSSR 35 % (PSSR kept)" Note="PS5 Pro with PSSR kept: PSSR renders 1344x756 and upscales to 4K. Applied by the VR resolution PSSR 35 % (with PSSR kept for that launch). Enable only one PSSR scale." Author="NBT, Criminal, HSgod, ZiZc3, EizoVoid, leomars32012-cyber" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x066e6bc5" Value="e93651c802909090909090" />
