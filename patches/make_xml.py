@@ -56,6 +56,28 @@ def pssr_scale(scale):
     assert len(stub) == 49 * 2
     return [(PSSR_SITE + BASE, "4181f870080000751a81f9", "e9" + rel(PSSR_SITE, 5, S) + "90" * 6),
             (PSSR_STUB + BASE, "00" * 49, stub)]
+# the heat haze switch (the VR menu's Heat haze row): live switches (native/m3b3/vr.inc vr_pssr_live_poll) left the
+# game's heat haze drawn over everything beyond ~30 m after about half of them, until a restart (console 2026-12-04,
+# preset off, any launch scale; with the haze off through the switches it was wrong too once back on, and off 2.5 s
+# then on again did not clear it). The game's test for an active haze layer (0x62a98f0: four layers in the frame's
+# timecycle data, any with a strength), called by the post effects (0x3837eff) and the upscaler (0x642ab86), goes
+# through a stub: while the byte at .bss HAZE_OFF is 0 (as the game starts) it runs the test's first instruction and
+# goes back; while it is 1 (vr.inc vr_haze_poll: the row's AUTO after a live switch, or OFF) it answers 0, so both
+# take the game's own no-haze path (a 1x1 texture, as on cold days and at night). Answering 0 always: fresh 52, -> 45,
+# -> 52, -> 45, -> 40, -> 52 all clear. nayr.
+HAZE_SITE, HAZE_STUB, HAZE_OFF = 0x62a98f0, 0x8f6bdc0, 0xe7c5fac   # VAs; HAZE_OFF = vr.inc VR_VA_HAZE_OFF
+def heat_haze_live():
+    import struct as _s
+    def rel(at, n, target): return _s.pack("<i", target - (at + n)).hex()
+    S = HAZE_STUB
+    stub = ("803d" + rel(S, 7, HAZE_OFF) + "00"                # cmp byte [haze_off], 0
+            + "750a"                                          # jne .off
+            + "c5fa104f64"                                    # vmovss xmm1, [rdi + 0x64] (the test's first one)
+            + "e9" + rel(S + 14, 5, HAZE_SITE + 5)            # jmp back into the test
+            + "31c0c3")                                       # .off: xor eax, eax; ret (no haze layer)
+    assert len(stub) == 22 * 2
+    return [(HAZE_SITE + BASE, "c5fa104f64", "e9" + rel(HAZE_SITE, 5, S)),
+            (HAZE_STUB + BASE, "00" * 22, stub)]
 pssr_35 = pssr_scale(0.35)
 # the PS5 preset with PSSR kept: 22 of the readers of the cached "is this a Pro" byte (0xe0e7650) moved to a byte that
 # reads 0, so the game picks the base PS5's graphics preset (not the Pro's ray-traced tiers) while PSSR stays. Criminal,
@@ -156,12 +178,6 @@ dark_edges_off = [(0x068b7466, "c5f81005fe2b2e07", "c5f81005e2767c03"),
                   (0x068b7559, "c5f8c605822b2e074c", "c5f8c6057ef67d034c")]
 # depth of field off: its quality byte 2 -> 0. ZiZc3.
 dof_off = [(0x044252bb, "02", "00")]
-# heat haze off: the game's test for an active heat-haze layer (0x62a98f0: four layers in the frame's timecycle data,
-# any with a strength), called by the post effects (0x3837eff) and the upscaler (0x642ab86), returns 0 at once, so both
-# take the game's own no-haze path (a 1x1 texture for the haze, as on cold days and at night). Live PSSR switches left
-# the haze drawn over everything beyond ~30 m until a restart, after about half the switches at any launch scale
-# (console 2026-12-04, preset off); with this, 0 of 6. nayr.
-heat_haze_off = [(0x066a98f0, "c5fa10", "31c0c3")]
 # eye adaptation in ~0.2 s instead of ~1.5 s: the timecycle's adaptation step multiplier loaded as 5.0 (0.65). nayr.
 exposure_fast = [(0x068b546e, "c5fa1005ca4d2e07", "c5fa1005ea4d5f03")]
 # crouching (stealth) leaves exposure alone: the post-FX modifier pass applies the timecycle modifier SPOTMETER_stealth
@@ -218,7 +234,6 @@ variants = [
   ("No vignette", "Removes the dark corners when driving fast or aiming. On by itself at a VR launch.", "ZiZc3", vignette_off),
   ("No dark edges", "Removes the dark shading at the top, bottom and sides of the screen (not the vignette: use both). On by itself at a VR launch.", "OverkillLabs3", dark_edges_off),
   ("No depth of field", "Turns off the depth of field blur, so the background stays sharp. On by itself at a VR launch.", "ZiZc3", dof_off),
-  ("No heat haze", "Turns off the game's heat-wave distortion (the shimmer over distant things on hot days). On by itself at a VR launch.", "nayr", heat_haze_off),
   ("Fast exposure adaptation", "Eyes adjust to bright and dark scenes in about 0.2 s instead of about 1.5 s. On by itself at a VR launch.", "nayr", exposure_fast),
   ("No stealth exposure", "Crouching no longer changes the exposure (the stealth look: darker by day, brighter at night). On by itself at a VR launch.", "nayr", stealth_expo_off),
   ("Prone (double-tap Circle)", "Stand still and double-tap Circle to lie down (from standing or crouched); double-tap again to get up. On by itself at a VR launch.", "nayr", prone),
@@ -233,6 +248,7 @@ variants = [
   ("PSSR 45 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1728x972 and upscales to 4K. Applied by the VR resolution PSSR 45 %. Enable only one PSSR scale.", "nayr (upstream #164's PSSR 35 %)", pssr_scale(0.45)),
   ("PSSR 52 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1984x1116 (31/60 of 4K) and upscales to 4K. Applied by the VR resolution PSSR 52 %. Not exactly 1080p, as the base PS5's 1116p. Enable only one PSSR scale.", "nayr (upstream #164's PSSR 35 %)", pssr_scale(0.51666671)),
   ("PS5 preset with PSSR", "PS5 Pro with PSSR kept: the base PS5's graphics preset (not the Pro's ray-traced tiers), PSSR stays. Applied with the VR resolutions PSSR 35 / 40 / 45 / 52 %.", "Criminal, Raul (VI-Patch)", ps5_preset),
+  ("Heat haze switch (VR menu)", "The VR menu's Heat haze row (VR patches page), live: AUTO turns the game's heat-wave distortion off from the first live PSSR switch until the next launch (a switch can leave it drawn over everything far away); OFF and ON at once. On its own it changes nothing. Applied by itself at a VR launch.", "nayr", heat_haze_live()),
 ]
 ok = True
 for name, note, author, lines in variants:
@@ -265,12 +281,12 @@ if len(sys.argv) > 3:
            "First person (": "fp-toggle", "First person FOV": "fp-fov-vr",
            "Render 1368": "res-1368", "Render 1344": "res-1344",
            "Render 1296": "res-1296", "Render 1116": "res-1116", "Render 1080": "res-1080", "Render 720": "res-720",
-           "No vignette": "vignette-off", "No dark edges": "darkedges-off", "No depth of field": "dof-off", "No heat haze": "heathaze-off",
+           "No vignette": "vignette-off", "No dark edges": "darkedges-off", "No depth of field": "dof-off",
            "Fast exposure": "exposure-fast", "No stealth exposure": "stealth-expo-off", "Prone": "prone", "No motion blur (full)": "noblur-full",
            "Low volumetrics": "vol-low", "No RT shadows": "rtshadows-off", "Low BVH": "bvh-low",
            "Shadow maps 1280": "shadows-1280", "Reflections half": "reflections-half",
            "PSSR 35 %": "pssr-35", "PSSR 40 %": "pssr-40", "PSSR 45 %": "pssr-45", "PSSR 52 %": "pssr-52",
-           "PS5 preset with PSSR": "ps5-preset"}
+           "PS5 preset with PSSR": "ps5-preset", "Heat haze switch": "haze-live"}
     def pid_of(name):
         return next(v for k, v in ids.items() if name.startswith(k))
     def carr(h):

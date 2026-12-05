@@ -40,19 +40,21 @@ Measured 2026-12-04 (`docs/upstream-v09-frame-time.md`, "Console results"): abou
   read every 4 s while driving: PSSR 50 % with the preset off 1.01x real time, with the preset on 0.998-1.029x
   (30 game frames a second both); the owner: physics normal both times. Watch for it again (which scale, which place);
   if it comes back, the same clock read tells a fast game from a fast vehicle.
-- **Heat haze after live switches: fixed in c96** (preset off, owner 2026-12-04). The game's heat-wave distortion,
+- **Heat haze after live switches: fixed in c97** (preset off, owner 2026-12-04). The game's heat-wave distortion,
   drawn over everything beyond ~30 m after some live PSSR switches until a restart: launched at 50 %: 50 -> 45 shimmer,
   -> 50 clear, 50 -> 40 -> 35 -> 50 shimmer; launched at 52 % (c95): -> 45, -> 40, -> 52 clear, then -> 45 shimmer
   and -> 52 still shimmer; every fresh launch clear; HUD in view and our early snapshot off: no change. So not the
-  scale (c95's 52 % rung did not fix it). c96: **No heat haze** (`heathaze-off`, VR set, Clear picture row): the
-  game's test for an active haze layer (`0x62a98f0`: four layers in the frame data at `+0x10ca0`, stride 0x4c, any
-  with a strength) returns 0, so the post effects (`0x3837d00`, flag at `[rsp+0xc0]`) and the upscale dispatch
-  (`0x642a860`) take the game's own no-haze path (1x1 texture). Console: fresh 52, -> 45, -> 52, -> 45, -> 40, -> 52
-  all clear. Turning the haze back on live (ps5debug, the test's original bytes) after those switches: shimmer at once,
-  so the bad state builds up with the haze off too; off for 2.5 s and on again: still shimmer, so a payload toggle
-  after each switch would not help. Not found: why a reset sometimes leaves the haze wrong [INFERENCE: its 480x270
-  ping-pong targets (`0xbf0d930 + 0x350`) feed the next frame and are re-created on a reset]. Not the cause: the haze
-  targets' size, the render-size target's cached size (`0xbefffe8 + 0x68`).
+  scale (c95's 52 % rung did not fix it). The game's test for an active haze layer (`0x62a98f0`: four layers in the
+  frame data at `+0x10ca0`, stride 0x4c, any with a strength) decides the post effects' (`0x3837d00`, flag at
+  `[rsp+0xc0]`) and the upscale dispatch's (`0x642a860`) haze; answering 0 takes the game's own no-haze path (1x1
+  texture). Always 0 (an XML test; c96 built it in): fresh 52, -> 45, -> 52, -> 45, -> 40, -> 52 all clear. Turning
+  the haze back on live (ps5debug) after those switches: shimmer at once, so the bad state builds up with the haze off
+  too; off 2.5 s and on again: still shimmer. So, the owner's call: the haze stays on until the first live switch,
+  then off until the next launch, and a VR menu row turns it OFF / ON live for anyone it goes wrong for (c97
+  `haze-live`, in at every VR launch: a stub at `0x8f6bdc0` reads the byte `0xe7c5fac` that `vr_haze_poll` sets from
+  the VR patches page's Heat haze row, `/data/ps5-fg-vr-haze`). Not found: why a reset sometimes leaves the haze wrong
+  [INFERENCE: its 480x270 ping-pong targets (`0xbf0d930 + 0x350`) feed the next frame and are re-created on a reset].
+  Not the cause: the haze targets' size, the render-size target's cached size (`0xbefffe8 + 0x68`).
 - **Transparent squares in generated frames: fixed in c93** (PSSR 35 %, preset off). With the dynamic minimap open,
   and in cars, the game reuses the motion image's memory after PSSR: at the frame's end it held garbage over the whole
   render (`/data/ps5-mv-capture`: ~10k non-finite and ~35k |mv| > 4000 px texels; minimap closed: none), so only

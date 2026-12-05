@@ -196,9 +196,9 @@ static void gp_list_presets(void) {
  * connected) each is on by itself, unless /data/ps5-fg-patch-<id>-off (the menu's VR patches page); its own switch
  * (/data/ps5-fg-patch-<id>) still puts it in at every launch. One the PS Patch System has an entry switched on over (any
  * line of it) is left to that entry: the player's choice, written after us. */
-static const char *const GP_VR_SET[] = {"fp-toggle",        "fp-fov-vr",     "vignette-off",  "darkedges-off", "dof-off",
-                                        "heathaze-off",     "noblur-full",   "exposure-fast", "stealth-expo-off", "prone",
-                                        "vol-low",          "rtshadows-off", "bvh-low",       "shadows-1280",  "reflections-half"};
+static const char *const GP_VR_SET[] = {"fp-toggle",   "fp-fov-vr",     "vignette-off",  "darkedges-off", "dof-off",
+                                        "noblur-full", "exposure-fast", "stealth-expo-off", "prone",     "vol-low",
+                                        "rtshadows-off", "bvh-low",     "shadows-1280",  "reflections-half"};
 static int gp_in_vr_set(const char *id) {
     for (size_t k = 0; k < sizeof(GP_VR_SET) / sizeof(GP_VR_SET[0]); k++)
         if (strcmp(GP_VR_SET[k], id) == 0)
@@ -268,8 +268,8 @@ static int gp_psp_over(int i, char *name, size_t cap) {
  * (/data/ps5-fg-patch-res-*) is a flat launch's. Its patch id into id ("" = none); 1: PSSR kept */
 #define GP_VR_RES_FLAG "/data/ps5-fg-vr-res"
 /* the PSSR rungs. The top one is 31/60 of 4K (1984x1116), not 50 % (exactly 1920x1080), as the base PS5's 1116p. It was
- * chosen against the heat haze after live switches, which turned out not to depend on the scale (No heat haze, in the
- * VR set, is that fix) */
+ * chosen against the heat haze after live switches, which turned out not to depend on the scale (haze-live is that
+ * fix) */
 static int gp_vr_pssr_scale(int p) { return p == 35 || p == 40 || p == 45 || p == 52; }
 static int gp_pssr_w(int p) { return p == 52 ? 1984 : 3840 * p / 100; }
 static int gp_pssr_h(int p) { return p == 52 ? 1116 : 2160 * p / 100; }
@@ -413,6 +413,10 @@ int one_patch_game(int pid) {
                 want[i] = 0;
             }
         }
+        /* the heat haze switch (make_xml.py heat_haze_live): in at every VR launch, where native/m3b3/vr.inc sets it from
+         * the VR patches page's Heat haze row (AUTO: off from the first live PSSR switch on) */
+        if (strcmp(id, "haze-live") == 0)
+            want[i] = vr;
         /* one render resolution at a time (the same site): the first in the table (the highest) wins. The PS Patch
          * System's own resolution entries write the same site after us, and theirs is what the game gets */
         if (strncmp(id, "res-", 4) == 0 && want[i]) {

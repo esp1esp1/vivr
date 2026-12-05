@@ -510,6 +510,8 @@ static VkImageView g_vr_ui_view = VK_NULL_HANDLE;
 static volatile bool g_vr_ui_mapped = false; /* the layer's whole range mapped (vr_ui_poll) */
 static volatile bool g_vr_ui_known = false;  /* the words are this setup's: the file's, or a built-in one's */
 static volatile int g_vr_pssr_launch = 0;   /* this launch's PSSR scale in % (pssr-NN in VR_GAME_PATCHES_FILE), 0: none */
+static volatile bool g_vr_haze_live = false; /* haze-live in the game (VR_GAME_PATCHES_FILE): vr_haze_poll sets the haze */
+static volatile bool g_vr_pssr_switched = false; /* this launch's PSSR scale was switched live (vr_pssr_live_poll) */
 /* the PSSR rungs (patches/make_xml.py, native/one/patches.inc gp_vr_pssr_scale): 52 is 31/60 of 4K (1984x1116), its
  * float one step above 31/60 so 3840 times it is 1984, not 1983 */
 static bool vr_pssr_rung(int p) { return p == 35 || p == 40 || p == 45 || p == 52; }
@@ -1200,6 +1202,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
             if (pro && strstr(gp, id) != nullptr)
                 g_vr_pssr_launch = pct;
         }
+        g_vr_haze_live = strstr(gp, "\nhaze-live\n") != nullptr;
         g_vr_ui_view = mv_dummy_view(device, allocator, VK_FORMAT_R8G8B8A8_UNORM);
         if (g_vr_ui_view)
             ps5vk_ps5_set_raw_view(g_vr_ui_view, g_vr_ui_words);
@@ -4718,6 +4721,10 @@ static bool vr_hmd_present(void)
 #define VR_VA_PSSR_APPLIED 0xe7c5fb4u
 static_assert(VR_VA_PSSR_WANT >= 0xe7c55d8u && VR_VA_PSSR_APPLIED + 4u <= VR_VA_FOV_AIM,
               "the free .bss after mv_pub, below the FOV wrapper's floats");
+/* make_xml.py heat_haze_live: its stub answers "no heat-haze layer" while this byte is 1 (0 as the game starts;
+ * vr_haze_poll) */
+#define VR_VA_HAZE_OFF 0xe7c5facu
+static_assert(VR_VA_HAZE_OFF >= 0xe7c55d8u && VR_VA_HAZE_OFF + 4u <= VR_VA_PSSR_WANT, "the free .bss below WANT");
 #define VR_RESET_PENDING (GAME_BASE + 0xe3bdd40ull) /* byte: the game's device-reset request */
 #define VR_IN_RESET (GAME_BASE + 0xe3bdd41ull)      /* byte: 1 while 0x852fa50 runs a reset */
 #define VR_RENDERER_UP (GAME_BASE + 0xe38418cull)   /* byte: the game asks for a reset only when this is 1 */
@@ -4750,6 +4757,7 @@ static void vr_pssr_live_poll(void)
         if (g_vr_ui_known)
             flog(VR_LOG, "pssr live: HUD in view off (the UI layer can move on the game's reset)\n");
         g_vr_ui_known = false;
+        g_vr_pssr_switched = true; /* AUTO turns the heat haze off from here on (vr_haze_poll) */
         flog(VR_LOG, "pssr live: %d %% wanted (%dx%d; launched at %d %%)\n", p, (int)(3840.0f * vr_pssr_scale(p) + 0.5f),
              (int)(2160.0f * vr_pssr_scale(p) + 0.5f), g_vr_pssr_launch);
     }
@@ -4783,6 +4791,28 @@ static void vr_pssr_live_poll(void)
          (double)(now_scale * 100.0f));
     if (s_tries == 8)
         flog(VR_LOG, "pssr live: %d %% did not take after 8 resets - giving up until the row changes\n", s_want);
+}
+
+/* THE HEAT HAZE (make_xml.py heat_haze_live's byte): the VR patches page's Heat haze row, read each poll. AUTO (no
+ * file): on until this launch's first live PSSR switch, then off - a switch could leave the haze drawn over everything
+ * beyond ~30 m until a restart, and turning it off and on again did not clear that (console 2026-12-04). OFF (1) and
+ * ON (2): at once, whatever the switches */
+#define VR_HAZE_FLAG "/data/ps5-fg-vr-haze"
+static void vr_haze_poll(void)
+{
+    if (!g_vr_haze_live)
+        return;
+    const int mode = (int)(vr_read_number(VR_HAZE_FLAG, 0.0f, 0.0f, 2.0f) + 0.5f);
+    const uint8_t off = mode == 1 || (mode == 0 && g_vr_pssr_switched);
+    volatile uint8_t *const b = (volatile uint8_t *)(uintptr_t)(GAME_BASE + VR_VA_HAZE_OFF);
+    if (*b == off)
+        return;
+    *b = off;
+    flog(VR_LOG, "heat haze %s (%s)\n", off ? "off" : "on",
+         mode == 1   ? "menu: OFF"
+         : mode == 2 ? "menu: ON"
+         : off       ? "AUTO: off after a live PSSR switch, which can leave it over everything far away"
+                     : "AUTO: no live PSSR switch at this launch");
 }
 
 /* the flag: exists = on; its content, a number = the window's half-width tangent, `auto` = the game's field of view
@@ -4945,6 +4975,7 @@ static bool vr_poll_flag(void)
     g_vr_hud = !sw_on(VR_HUD_OFF_FLAG);
     g_vr_edge_guide = vr_read_number(VR_EDGE_GUIDE_FLAG, 0.0f, 0.0f, 1.0f) >= 0.5f;
     vr_pssr_live_poll();
+    vr_haze_poll();
     vr_ui_poll(g_vr_hud);
     g_vr_hud_pull = (uint32_t)(vr_read_number(VR_HUD_PULL_FLAG, VR_HUD_PULL_DEFAULT, 0.3f, 0.95f) * 100.0f + 0.5f);
     g_vr_aim_zoom = sw_on(VR_AIM_ZOOM_FLAG);

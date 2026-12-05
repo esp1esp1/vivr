@@ -167,11 +167,6 @@
       <Line Type="bytes" Address="0x044252bb" Value="00" />
     </PatchList>
   </Metadata>
-  <Metadata Title="the game" Name="No heat haze" Note="Turns off the game's heat-wave distortion (the shimmer over distant things on hot days). On by itself at a VR launch." Author="nayr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
-    <PatchList>
-      <Line Type="bytes" Address="0x066a98f0" Value="31c0c3" />
-    </PatchList>
-  </Metadata>
   <Metadata Title="the game" Name="Fast exposure adaptation" Note="Eyes adjust to bright and dark scenes in about 0.2 s instead of about 1.5 s. On by itself at a VR launch." Author="nayr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x068b546e" Value="c5fa1005ea4d5f03" />
@@ -270,6 +265,12 @@
       <Line Type="bytes" Address="0x0882a973" Value="60c28601" />
       <Line Type="bytes" Address="0x0891ca7b" Value="58a17701" />
       <Line Type="bytes" Address="0x08f6eab8" Value="1c811201" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Heat haze switch (VR menu)" Note="The VR menu's Heat haze row (VR patches page), live: AUTO turns the game's heat-wave distortion off from the first live PSSR switch until the next launch (a switch can leave it drawn over everything far away); OFF and ON at once. On its own it changes nothing. Applied by itself at a VR launch." Author="nayr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x066a98f0" Value="e9cb24cc02" />
+      <Line Type="bytes" Address="0x0936bdc0" Value="803de5a1850500750ac5fa104f64e922db33fd31c0c3" />
     </PatchList>
   </Metadata>
 </Patch>

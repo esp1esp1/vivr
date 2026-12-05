@@ -344,7 +344,7 @@ static const struct
     const char *ids[5];
 } VRP_GROUPS[] = {
     {IT_VRPFP, {"fp-toggle", "fp-fov-vr"}},
-    {IT_VRPCLEAR, {"vignette-off", "darkedges-off", "dof-off", "heathaze-off", "noblur-full"}},
+    {IT_VRPCLEAR, {"vignette-off", "darkedges-off", "dof-off", "noblur-full"}},
     {IT_VRPEXPO, {"exposure-fast", "stealth-expo-off"}},
     {IT_VRPPRONE, {"prone"}},
     {IT_VRPHEAD, {"vol-low", "rtshadows-off", "bvh-low", "shadows-1280", "reflections-half"}},
@@ -804,6 +804,8 @@ static const mvr_num MVR_NUM[] = {
      * scale (native/one/patches.inc gp_vr_res; 52: 1984x1116) */
     {IT_VRPRES, "/data/ps5-fg-vr-res", 0.0f, 12,
      {0.0f, 1440.0f, 1368.0f, 1344.0f, 1296.0f, 1116.0f, 1080.0f, 720.0f, 35.0f, 40.0f, 45.0f, 52.0f}},
+    /* the heat haze (the VR patches page), live: 0 = AUTO, the switch removed; 1 OFF, 2 ON (vr.inc vr_haze_poll) */
+    {IT_VRPHAZE, "/data/ps5-fg-vr-haze", 0.0f, 3, {0.0f, 1.0f, 2.0f}},
 };
 /* the on / off rows: the switch there = value 1 */
 static const struct
