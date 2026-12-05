@@ -224,8 +224,8 @@ variants = [
   ("PSSR 35 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1344x756 and upscales to 4K. Applied by the VR resolution PSSR 35 % (with PSSR kept for that launch). Enable only one PSSR scale.", "NBT, Criminal, HSgod, ZiZc3, EizoVoid, leomars32012-cyber", pssr_35),
   ("PSSR 40 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1536x864 and upscales to 4K. Applied by the VR resolution PSSR 40 %. Enable only one PSSR scale.", "nayr (upstream #164's PSSR 35 %)", pssr_scale(0.40)),
   ("PSSR 45 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1728x972 and upscales to 4K. Applied by the VR resolution PSSR 45 %. Enable only one PSSR scale.", "nayr (upstream #164's PSSR 35 %)", pssr_scale(0.45)),
-  ("PSSR 50 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1920x1080 and upscales to 4K. Applied by the VR resolution PSSR 50 %. Enable only one PSSR scale.", "nayr (upstream #164's PSSR 35 %)", pssr_scale(0.50)),
-  ("PS5 preset with PSSR", "PS5 Pro with PSSR kept: the base PS5's graphics preset (not the Pro's ray-traced tiers), PSSR stays. Applied with the VR resolutions PSSR 35 / 40 / 45 / 50 %.", "Criminal, Raul (VI-Patch)", ps5_preset),
+  ("PSSR 52 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1984x1116 (31/60 of 4K) and upscales to 4K. Applied by the VR resolution PSSR 52 %. Not exactly 1080p: live switches in a game launched at 1920x1080 left the heat haze drawn over much of the picture. Enable only one PSSR scale.", "nayr (upstream #164's PSSR 35 %)", pssr_scale(0.51666671)),
+  ("PS5 preset with PSSR", "PS5 Pro with PSSR kept: the base PS5's graphics preset (not the Pro's ray-traced tiers), PSSR stays. Applied with the VR resolutions PSSR 35 / 40 / 45 / 52 %.", "Criminal, Raul (VI-Patch)", ps5_preset),
 ]
 ok = True
 for name, note, author, lines in variants:
@@ -262,7 +262,7 @@ if len(sys.argv) > 3:
            "Fast exposure": "exposure-fast", "No stealth exposure": "stealth-expo-off", "Prone": "prone", "No motion blur (full)": "noblur-full",
            "Low volumetrics": "vol-low", "No RT shadows": "rtshadows-off", "Low BVH": "bvh-low",
            "Shadow maps 1280": "shadows-1280", "Reflections half": "reflections-half",
-           "PSSR 35 %": "pssr-35", "PSSR 40 %": "pssr-40", "PSSR 45 %": "pssr-45", "PSSR 50 %": "pssr-50",
+           "PSSR 35 %": "pssr-35", "PSSR 40 %": "pssr-40", "PSSR 45 %": "pssr-45", "PSSR 52 %": "pssr-52",
            "PS5 preset with PSSR": "ps5-preset"}
     def pid_of(name):
         return next(v for k, v in ids.items() if name.startswith(k))

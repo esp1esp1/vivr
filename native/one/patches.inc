@@ -260,14 +260,18 @@ static int gp_psp_over(int i, char *name, size_t cap) {
     return 0;
 }
 /* the render resolution of a VR launch: /data/ps5-fg-vr-res (the VR patches page) - 1440 = the game's own, 1368 /
- * 1344 / 1296 / 1116 / 1080 / 720, or 35 / 40 / 45 / 50 = PSSR kept at that scale (a Pro: 3840x2160 times it rendered and
- * upscaled by PSSR to 4K, pssr-NN + ps5-preset); absent = 1296p on a Pro, 1116p on a base PS5 (~60% of a Pro's GPU,
- * and the eye images; not 1080p: at exactly 1920x1080 the game puts its HUD target on the motion vectors' memory while
- * the HUD is up - upstream b873742, base PS5: 23-25 % garbage, 1116p 0 % - and the VR generator has no passthrough for
- * it: blocks in the generated frames). The player's own Render resolution (/data/ps5-fg-patch-res-*) is a flat launch's.
- * Its patch id into id ("" = none); 1: PSSR kept */
+ * 1344 / 1296 / 1116 / 1080 / 720, or 35 / 40 / 45 / 52 = PSSR kept at that scale (a Pro: 3840x2160 times it rendered and
+ * upscaled by PSSR to 4K, pssr-NN + ps5-preset; 52 is 31/60, 1984x1116); absent = 1296p on a Pro, 1116p on a base PS5
+ * (~60% of a Pro's GPU, and the eye images; not 1080p: at exactly 1920x1080 the game puts its HUD target on the motion
+ * vectors' memory while the HUD is up - upstream b873742, base PS5: 23-25 % garbage, 1116p 0 % - and the VR generator
+ * has no passthrough for it: blocks in the generated frames). The player's own Render resolution
+ * (/data/ps5-fg-patch-res-*) is a flat launch's. Its patch id into id ("" = none); 1: PSSR kept */
 #define GP_VR_RES_FLAG "/data/ps5-fg-vr-res"
-static int gp_vr_pssr_scale(int p) { return p == 35 || p == 40 || p == 45 || p == 50; }
+/* the PSSR rungs. The top one is 31/60 of 4K, not 50 % (exactly 1920x1080): live switches in a game launched at 1080p
+ * left the game's heat haze drawn over much of the picture until a restart (console 2026-12-04, preset off) */
+static int gp_vr_pssr_scale(int p) { return p == 35 || p == 40 || p == 45 || p == 52; }
+static int gp_pssr_w(int p) { return p == 52 ? 1984 : 3840 * p / 100; }
+static int gp_pssr_h(int p) { return p == 52 ? 1116 : 2160 * p / 100; }
 static int gp_vr_res(int model, char *id, size_t cap, int say) {
     int p = 0;
     FILE *f = fopen(GP_VR_RES_FLAG, "r");
@@ -276,6 +280,8 @@ static int gp_vr_res(int model, char *id, size_t cap, int say) {
             p = 0;
         fclose(f);
     }
+    if (p == 50)
+        p = 52; /* a flag the former 50 % rung saved */
     const int set = p > 0;
     if (gp_vr_pssr_scale(p) && model != GP_MODEL_PRO) {
         if (say)
@@ -286,7 +292,7 @@ static int gp_vr_res(int model, char *id, size_t cap, int say) {
         snprintf(id, cap, "pssr-%d", p);
         if (say)
             out("game patches: VR launch: render resolution PSSR %d %% (%dx%d, PSSR kept, upscaled to 4K; %s)\n", p,
-                3840 * p / 100, 2160 * p / 100, GP_VR_RES_FLAG);
+                gp_pssr_w(p), gp_pssr_h(p), GP_VR_RES_FLAG);
         return 1;
     }
     if (p <= 0)

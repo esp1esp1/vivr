@@ -40,13 +40,15 @@ Measured 2026-12-04 (`docs/upstream-v09-frame-time.md`, "Console results"): abou
   read every 4 s while driving: PSSR 50 % with the preset off 1.01x real time, with the preset on 0.998-1.029x
   (30 game frames a second both); the owner: physics normal both times. Watch for it again (which scale, which place);
   if it comes back, the same clock read tells a fast game from a fast vehicle.
-- **Distant haze after live switches, with the preset off (owner, 2026-12-04).** PSSR 50 % launches, the far view
-  asked after each step: preset on, 50 -> 35 -> 50: clear throughout. Preset off (the game's Pro tier): clear at the
-  start and minutes later, clear after the first reset (35 %), hazy after the second (back to 50 %), and still hazy
-  after a third (35 % again) - until a restart, as upstream reported for its live resolution. The game's settings block
-  (`cat_mod.game_settings`, `~/opt/g6/haze/`) is identical before and after; TileHeap 2462 of 4060 MiB in the hazy
-  state. Next: 50 -> 45 -> 40 (two resets, both smaller) tells the second reset from the step up; then compare what
-  the reset re-creates. Until then: live switching with the preset off can leave the distance hazy.
+- **Heat haze after live switches: fixed in c95** (preset off, owner 2026-12-04). The "haze" was the game's heat-wave
+  distortion drawn over much of the picture, only in games launched at PSSR 50 % (exactly 1920x1080): 50 -> 45
+  shimmer, -> 50 clear; 50 -> 40 -> 35 -> 50 shimmer; launched at 40 % (40 -> 35 -> 40) or 45 % (45 -> 40) clear;
+  every fresh launch clear; our early snapshot off: no change. c95 replaces the 50 % rung with 52 % = 1984x1116
+  (31/60): fresh 52, -> 45, -> 40, -> 52 all clear. Notes for a deeper fix: shader `HeatHaze` (init `0x2992f00`),
+  drawn in the post-effects function `0x3837d00` (two variants by the byte at frame data
+  `0xcd4e270 + i*0x11e50 + 0x10ca0`) into fixed 480x270 targets (`0xbf0dc78/80/88`), applied in the upscale dispatch
+  `0x642a860`. Not the cause: the haze targets' size, the cached size of the render-size target held at `0xbefffe8`
+  (`+0x68`, written by `0x3141710` every so often).
 - **Transparent squares in generated frames: fixed in c93** (PSSR 35 %, preset off). With the dynamic minimap open,
   and in cars, the game reuses the motion image's memory after PSSR: at the frame's end it held garbage over the whole
   render (`/data/ps5-mv-capture`: ~10k non-finite and ~35k |mv| > 4000 px texels; minimap closed: none), so only

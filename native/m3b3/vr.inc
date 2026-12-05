@@ -510,6 +510,10 @@ static VkImageView g_vr_ui_view = VK_NULL_HANDLE;
 static volatile bool g_vr_ui_mapped = false; /* the layer's whole range mapped (vr_ui_poll) */
 static volatile bool g_vr_ui_known = false;  /* the words are this setup's: the file's, or a built-in one's */
 static volatile int g_vr_pssr_launch = 0;   /* this launch's PSSR scale in % (pssr-NN in VR_GAME_PATCHES_FILE), 0: none */
+/* the PSSR rungs (patches/make_xml.py, native/one/patches.inc gp_vr_pssr_scale): 52 is 31/60 of 4K (1984x1116), its
+ * float one step above 31/60 so 3840 times it is 1984, not 1983 */
+static bool vr_pssr_rung(int p) { return p == 35 || p == 40 || p == 45 || p == 52; }
+static float vr_pssr_scale(int p) { return p == 52 ? 0.51666671f : (float)p * 0.01f; }
 static const uint32_t VR_UI_WORDS_PSSR35[8] = {0xfbe75a00u, 0xc3800000u, 0x021bc3bfu, 0x91b00facu,
                                                0x00000000u, 0x00700000u, 0x006b0000u, 0x00fbe958u};
 static uint64_t vr_ui_base(void) { return ((uint64_t)(g_vr_ui_words[1] & 0xffu) << 32 | g_vr_ui_words[0]) << 8; }
@@ -1188,11 +1192,12 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         g_vr_ui_known = from_file || pssr35 || (pro && strstr(gp, "\npssr-off\n") != nullptr);
         g_vr_fp_patch = strstr(gp, "\nfp-toggle\n") != nullptr;
         g_vr_pssr_launch = 0;
-        for (int pct = 35; pro && pct <= 50; pct += 5)
+        static const int RUNGS[] = {35, 40, 45, 52};
+        for (int pct : RUNGS)
         {
             char id[16];
             snprintf(id, sizeof(id), "\npssr-%d\n", pct);
-            if (strstr(gp, id) != nullptr)
+            if (pro && strstr(gp, id) != nullptr)
                 g_vr_pssr_launch = pct;
         }
         g_vr_ui_view = mv_dummy_view(device, allocator, VK_FORMAT_R8G8B8A8_UNORM);
@@ -4725,8 +4730,10 @@ static void vr_pssr_live_poll(void)
         return;
     if (!s_want)
         s_want = g_vr_pssr_launch; /* the row starts at the launch's value: nothing to switch */
-    const int p = (int)(vr_read_number("/data/ps5-fg-vr-res", 0.0f, 0.0f, 2000.0f) + 0.5f);
-    if ((p == 35 || p == 40 || p == 45 || p == 50) && p != s_want)
+    int p = (int)(vr_read_number("/data/ps5-fg-vr-res", 0.0f, 0.0f, 2000.0f) + 0.5f);
+    if (p == 50)
+        p = 52; /* a flag the former 50 % rung saved (native/one/patches.inc gp_vr_res) */
+    if (vr_pssr_rung(p) && p != s_want)
     {
         if (p > g_vr_pssr_launch)
         {
@@ -4739,18 +4746,18 @@ static void vr_pssr_live_poll(void)
         s_want = p;
         s_tries = 0;
         s_next = 0;
-        *(volatile float *)(uintptr_t)(GAME_BASE + VR_VA_PSSR_WANT) = (float)p * 0.01f;
+        *(volatile float *)(uintptr_t)(GAME_BASE + VR_VA_PSSR_WANT) = vr_pssr_scale(p);
         if (g_vr_ui_known)
             flog(VR_LOG, "pssr live: HUD in view off (the UI layer can move on the game's reset)\n");
         g_vr_ui_known = false;
-        flog(VR_LOG, "pssr live: %d %% wanted (%dx%d; launched at %d %%)\n", p, 3840 * p / 100, 2160 * p / 100,
-             g_vr_pssr_launch);
+        flog(VR_LOG, "pssr live: %d %% wanted (%dx%d; launched at %d %%)\n", p, (int)(3840.0f * vr_pssr_scale(p) + 0.5f),
+             (int)(2160.0f * vr_pssr_scale(p) + 0.5f), g_vr_pssr_launch);
     }
     if (!s_want)
         return;
     const float applied = *(volatile float *)(uintptr_t)(GAME_BASE + VR_VA_PSSR_APPLIED);
-    const float now_scale = applied != 0.0f ? applied : (float)g_vr_pssr_launch * 0.01f;
-    if (fabsf(now_scale - (float)s_want * 0.01f) < 0.001f)
+    const float now_scale = applied != 0.0f ? applied : vr_pssr_scale(g_vr_pssr_launch);
+    if (fabsf(now_scale - vr_pssr_scale(s_want)) < 0.001f)
     {
         if (s_tries)
             flog(VR_LOG, "pssr live: %d %% running (after %d reset request%s)\n", s_want, s_tries, s_tries > 1 ? "s" : "");
