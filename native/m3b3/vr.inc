@@ -2490,6 +2490,20 @@ static void vr_cf_measure(const float *f)
      * input (head-aim-3p 0), so the way back counts an unmeasured frame as calm (console 2026-12-10) */
     if (!got && !s_auto)
         return;
+    { /* L2 (owner 2026-12-06: "when i hold it to 'interact' with a nearby NPC, it locks onto them and i think targets
+       * the camera to their face, currently this triggers comfort mode almost right away"): the game turns the camera
+       * to whoever L2 locks onto - a gun's aim assist does too - so turns while L2 is held, and for 1 s after, were
+       * asked for: not counted, and the count so far starts again */
+        static uint64_t s_l2_tsc = 0;
+        const uint64_t tn = tsc();
+        if (tn < __atomic_load_n(&g_vr_ads_until, __ATOMIC_RELAXED))
+            s_l2_tsc = tn;
+        if (!s_auto && s_l2_tsc && tn - s_l2_tsc < NS_TO_TSC(1000000000ull))
+        {
+            s_hot = 0;
+            return;
+        }
+    }
     if (!got)
         rate = 0.0f;
     else if (rate > thr)
