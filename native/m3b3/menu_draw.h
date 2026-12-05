@@ -91,8 +91,8 @@ enum
     IT_VRRAW,
     IT_VRBIKE, /* the eye height on two wheels: VR_BIKE_RAISE_FLAG (vr.inc vr_cam_hook) */
     IT_VRMORE, /* -> the VR head & ride page (9) */
-    IT_VREYES,    /* -> the VR eyes & aim page */
-    IT_VRFOVEATE, /* VR eyes & aim */
+    IT_VREYES,    /* -> the VR eyes page (6) */
+    IT_VRFOVEATE, /* VR eyes */
     IT_VRGAZE,
     IT_VRGAZEDY, /* the gaze's height correction: vr.inc VR_GAZE_DY_FLAG */
     IT_VRAIM,
@@ -138,6 +138,7 @@ enum
     IT_DISC3,
     IT_DISCOK,    /* its accept row: /data/vivr/ps5-fg-disclaimer-ok */
     IT_VRPHONE,   /* the view eased back while the phone is out: vr.inc VR_PHONE_BACK_FLAG */
+    IT_VRAIMPG,   /* -> the VR aim page (MD_AIM_PAGE) */
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -188,8 +189,9 @@ enum
     OVL_GAME,  /* bit 1: the game's own FPS counter (next launch) */
     OVL_BOTH
 };
-#define MD_PAGES 14 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes & aim, 7 graphics, 8 spawn vehicle, 9 VR head & ride, 10 VR settings, 11 VR graphics, 12 Pro settings, 13 the disclaimer */
+#define MD_PAGES 15 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes, 7 graphics, 8 spawn vehicle, 9 VR head & ride, 10 VR settings, 11 VR graphics, 12 Pro settings, 13 the disclaimer, 14 VR aim */
 #define MD_DISC_PAGE 13
+#define MD_AIM_PAGE 14
 #define MD_XML_PAGE 3 /* built at run time (menu.inc); the others from the values (md_build_pages) */
 #define MD_MAX_ITEMS 8 /* rows on a page, at most */
 #define MD_MAX_VALS 16
@@ -278,8 +280,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "Generated frames follow the head's turn too:\nsmoother turns, more edge artifacts. At once."},
     {"⇥", "Bike eye height", 5, {"OFF", "+10 CM", "+20 CM", "+30 CM", "+40 CM", "OTHER"},
      "Your eyes raised on motorbikes, scooters and bicycles\n(first person sits low there). Applies at once."},
-    {"☰", "More head & ride", 0, {}, "Head in generated frames, first-person start, run\ndirection, tilt stereo, foveation and eye tracking."},
-    {"◉", "VR eyes & aim", 0, {}, "Aiming with your head, aim zoom, aim field of view,\naiming eye, pull-back, phone distance, scopes."},
+    {"☰", "More head & ride", 0, {}, "Head in generated frames, first-person start, run\ndirection and tilt stereo."},
+    {"◉", "VR eyes", 0, {}, "Foveation (sharp where you look), the eye tracker's\ngaze ring and its height."},
     {"◈", "Foveation", 5, {"OFF", "5°", "10°", "15°", "20°", "OTHER"},
      "Full sharpness this far around where you look (the\nmiddle if untracked); cheaper beyond. Applies at once."},
     {"◉", "Gaze ring", 2, {"OFF", "ON"}, "A green ring where the eye tracker says you look.\nApplies at once."},
@@ -368,6 +370,7 @@ static const md_item MD_IT[IT_COUNT] = {
      "Cross: accept (not shown again). The README has the\nfull disclaimer. Circle: close for now."},
     {"⇤", "Phone distance", 5, {"OFF", "5 CM", "10 CM", "15 CM", "20 CM", "OTHER"},
      "With the phone out in first person, the view eases\nback: the phone sits further from you. At once."},
+    {"◎", "VR aim", 0, {}, "Aiming with your head, aim zoom, aim field of view,\naiming eye, pull-back, phone distance, scopes."},
 };
 /* the help of the rows whose values differ most: one a value */
 static const char *const MD_MODE_HELP[6] = {
@@ -505,7 +508,7 @@ static void md_build_pages(const md_state &s)
         /* the headset: no Preset or Mode (their frame rates, 40 -> 120, are not for it: it holds the game at 30), no
          * Tuning (the generator's rows stay as they are); Graphics and VR settings on the main page, the VR switch
          * and the headset's refresh on VR settings */
-        static const int MAIN_VR[] = {IT_VRPIC, IT_VR3D, IT_VREYES, IT_VRPATCHES, IT_GFX, IT_PATCHES, IT_SPAWN};
+        static const int MAIN_VR[] = {IT_VRPIC, IT_VR3D, IT_VREYES, IT_VRAIMPG, IT_VRPATCHES, IT_GFX, IT_PATCHES, IT_SPAWN};
         md_page_set(0, MAIN_VR, (int)(sizeof(MAIN_VR) / sizeof(MAIN_VR[0])), s);
         patches[np++] = IT_XML;
     }
@@ -559,12 +562,14 @@ static void md_build_pages(const md_state &s)
     /* eight rows at most (MD_MAX_ITEMS): the rest of the head's on page 9 */
     static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRSIZE, IT_VRWIDE, IT_VRTURN, IT_VRHEAD, IT_VRMORE};
     /* Head dead zone stays OFF, on no page (its /data switch still works); Bike eye height is on VR settings */
-    static const int RIDE[] = {IT_VRRAW, IT_VRFP, IT_VRMOVE, IT_VRTILT, IT_VRFOVEATE, IT_VRGAZE, IT_VRGAZEDY};
-    static const int EYES[] = {IT_VRAIM,    IT_VRAIM3,    IT_VRZOOM,  IT_VRAIMFOV,
-                               IT_VRAIMEYE, IT_VRAIMBACK, IT_VRPHONE, IT_VRSCOPE};
+    static const int RIDE[] = {IT_VRRAW, IT_VRFP, IT_VRMOVE, IT_VRTILT};
+    static const int EYES[] = {IT_VRFOVEATE, IT_VRGAZE, IT_VRGAZEDY};
+    static const int AIM[] = {IT_VRAIM,    IT_VRAIM3,    IT_VRZOOM,  IT_VRAIMFOV,
+                              IT_VRAIMEYE, IT_VRAIMBACK, IT_VRPHONE, IT_VRSCOPE};
     md_page_set(4, pic, npic, s);
     md_page_set(5, VR3D, (int)(sizeof(VR3D) / sizeof(VR3D[0])), s);
     md_page_set(6, EYES, (int)(sizeof(EYES) / sizeof(EYES[0])), s);
+    md_page_set(MD_AIM_PAGE, AIM, (int)(sizeof(AIM) / sizeof(AIM[0])), s);
     md_page_set(7, gfx, ng, s);
     static const int SPAWN[] = {IT_FLY, IT_SPAWNHELI, IT_SPAWNPLANE, IT_SPAWNCAR, IT_SPAWNBIKE};
     md_page_set(8, SPAWN, (int)(sizeof(SPAWN) / sizeof(SPAWN[0])), s);
@@ -916,14 +921,15 @@ static void md_render(uint16_t *cv, const md_view &v)
     const float L = MD_L;
     md_text(cv, MF_TITLE, L, MD_INSET + 34, "VIVR", MD_WHITE, 3.f, MD_TITLE_GRAD);
     md_text(cv, MF_SUB, L + 2, MD_INSET + 136,
-            v.page == MD_DISC_PAGE ? "DISCLAIMER"
+            v.page == MD_AIM_PAGE ? "VR AIM"
+            : v.page == MD_DISC_PAGE ? "DISCLAIMER"
             : v.page == 12 ? "PRO SETTINGS"
             : v.page == 11 ? "VR GRAPHICS"
             : v.page == 10 ? "VR SETTINGS"
             : v.page == 9 ? "VR HEAD & RIDE"
             : v.page == 8 ? "SPAWN VEHICLES"
             : v.page == 7 ? "GRAPHICS"
-            : v.page == 6 ? "VR EYES & AIM"
+            : v.page == 6 ? "VR EYES"
             : v.page == 5 ? "VR 3D & HEAD"
             : v.page == 4 ? "VR PICTURE"
             : v.page == 3 ? "YOUR XML PATCHES"
