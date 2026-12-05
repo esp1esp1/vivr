@@ -337,7 +337,8 @@ static bool mx_psp_refresh(void)
     return changed;
 }
 /* the VR patches page (10): its rows' patch groups - each row's AUTO / OFF is /data/vivr/ps5-fg-patch-<id>-off of every id
- * in its group (native/one/patches.inc GP_VR_SET, applied at a VR launch only) */
+ * in its group (native/one/patches.inc GP_VR_SET, applied at a VR launch only); a row with ON (GPU headroom: a PS5 Pro
+ * leaves its patches out by default, patches.inc gp_vr_pro_out) writes /data/vivr/ps5-fg-patch-<id>-on for each */
 static const struct
 {
     int it;
@@ -802,9 +803,10 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRAIMBACK, VR_AIM_BACK_FLAG, VR_AIM_BACK_DEFAULT, 5, {0.0f, 10.0f, 15.0f, 20.0f, 25.0f}},
     {IT_VRAIMFOV, VR_AIM_FOV_FLAG, VR_AIM_FOV_DEFAULT, 5, {30.0f, 40.0f, 50.0f, 60.0f, 70.0f}},
     {IT_VRGAZEDY, VR_GAZE_DY_FLAG, 0.0f, 7, {-3.0f, -2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f}},
-    /* the VR render resolution (the VR patches page): two rows on one switch, the Upscaler row shows one of them
+    /* the VR render resolution (the Graphics page): two rows on one switch, the Upscaler row shows one of them
      * (mvr_upscaler_picked). TAA: 0 = AUTO, the switch removed. PSSR (kept at that scale; 52: 1984x1116): its default
-     * -1 is none of its values, so no pick there removes the switch (= TAA's AUTO) */
+     * -1 is none of its values, so no pick there removes the switch (= TAA's AUTO) - but on a PS5 Pro no switch is PSSR
+     * VR_PSSR_DEFAULT (native/one/patches.inc gp_vr_res), the PSSR row's default there (mvr_dflt) */
     {IT_VRPRES, MVR_RES_FLAG, 0.0f, 8, {0.0f, 1440.0f, 1368.0f, 1344.0f, 1296.0f, 1116.0f, 1080.0f, 720.0f}},
     {IT_VRPPSSR, MVR_RES_FLAG, -1.0f, 4, {35.0f, 40.0f, 45.0f, 52.0f}},
     /* the heat haze (the VR patches page), live: 0 = AUTO, the switch removed; 1 OFF, 2 ON (vr.inc vr_haze_poll) */
@@ -839,17 +841,22 @@ static int mvr_index(float x, const float *v, int n)
             return i;
     return n; /* OTHER */
 }
+/* a row's value with no switch: r.dflt, but the PSSR row's on a PS5 Pro is VR_PSSR_DEFAULT (no switch = PSSR 45 % there) */
+static float mvr_dflt(const mvr_num &r)
+{
+    return r.id == IT_VRPPSSR && g_menu_model == 2 ? (float)VR_PSSR_DEFAULT : r.dflt;
+}
 /* the Upscaler row picked (the pad thread, before the pages are rebuilt): the Render resolution row it shows gets its
- * value at once and mvr_write writes the switch. TAA: AUTO. PSSR: the PSSR value it had before TAA was picked (so
- * TAA and back starts no switch), else this launch's, else 52 % (every PSSR value switches live from a 52 % launch).
- * The other row goes to OTHER, which mvr_write leaves alone. */
+ * value at once and mvr_write writes the switch. TAA: AUTO, but 1296P on a PS5 Pro (no switch is PSSR there). PSSR: the
+ * PSSR value it had before TAA was picked (so TAA and back starts no switch), else this launch's, else the default
+ * (VR_PSSR_DEFAULT). The other row goes to OTHER, which mvr_write leaves alone. */
 static void mvr_upscaler_picked(int v)
 {
     static int s_pssr = -1; /* the PSSR row's value when TAA was picked */
     const int other = MD_IT[IT_VRPPSSR].nvals;
     if (v == 1)
     {
-        const int p = g_vr_pssr_launch ? g_vr_pssr_launch : 52;
+        const int p = g_vr_pssr_launch ? g_vr_pssr_launch : VR_PSSR_DEFAULT;
         g_ival[IT_VRPRES] = MD_IT[IT_VRPRES].nvals;
         g_ival[IT_VRPPSSR] = s_pssr >= 0 && s_pssr < other ? s_pssr : p == 35 ? 0 : p == 40 ? 1 : p == 45 ? 2 : 3;
     }
@@ -857,7 +864,7 @@ static void mvr_upscaler_picked(int v)
     {
         if (g_ival[IT_VRPPSSR] >= 0 && g_ival[IT_VRPPSSR] < other)
             s_pssr = g_ival[IT_VRPPSSR];
-        g_ival[IT_VRPRES] = 0;
+        g_ival[IT_VRPRES] = g_menu_model == 2 ? 4 : 0; /* 4: 1296P (MVR_NUM), a Pro's TAA default before PSSR 45 % */
         g_ival[IT_VRPPSSR] = other;
     }
 }
@@ -880,7 +887,7 @@ static void mvr_read(void)
     for (const mvr_num &r : MVR_NUM)
     {
         const int n = sw_text(r.path, t, sizeof(t));
-        g_ival[r.id] = mvr_index(n > 0 ? strtof(t, nullptr) : r.dflt, r.v, r.n);
+        g_ival[r.id] = mvr_index(n > 0 ? strtof(t, nullptr) : mvr_dflt(r), r.v, r.n);
     }
     /* the Upscaler from the switch: PSSR while it holds a PSSR value (a saved 50 is the 52 % rung, as
      * native/one/patches.inc reads it) */
@@ -944,7 +951,7 @@ static void mvr_write(void)
         if (v < 0 || v >= r.n)
             continue;
         snprintf(s, sizeof(s), "%g", (double)r.v[v]);
-        mvr_put(r.path, r.v[v] == r.dflt ? nullptr : s);
+        mvr_put(r.path, r.v[v] == mvr_dflt(r) ? nullptr : s);
     }
     for (const auto &r : MVR_ON)
         if (g_ival[r.id] != g_mvr_last[r.id])
@@ -1043,9 +1050,10 @@ static void menu_read_switches(void)
     g_ival[IT_SKIPINTRO] = flag_on("patch-skipintro") ? 1 : 0;
     for (const auto &g : VRP_GROUPS)
     {
-        char f[48];
+        char f[48], o[48];
         snprintf(f, sizeof(f), "patch-%s-off", g.ids[0]);
-        g_ival[g.it] = flag_on(f) ? 1 : 0;
+        snprintf(o, sizeof(o), "patch-%s-on", g.ids[0]);
+        g_ival[g.it] = flag_on(f) ? 1 : flag_on(o) ? 2 : 0; /* 2: ON, the GPU headroom row's */
     }
     /* none: the game's 1440p - but a base PS5 gets 1080p unless /data/vivr/ps5-fg-patch-res-1440 (native/one/patches.inc) */
     g_ival[IT_RES] = flag_on("patch-res-1296")   ? 1
@@ -1127,6 +1135,11 @@ static void menu_write_switches(void)
                 char f[48];
                 snprintf(f, sizeof(f), "patch-%s-off", id);
                 flag_set(f, g_ival[g.it] == 1);
+                if (MD_IT[g.it].nvals > 2) /* a row with ON: GPU headroom */
+                {
+                    snprintf(f, sizeof(f), "patch-%s-on", id);
+                    flag_set(f, g_ival[g.it] == 2);
+                }
             }
 #if G6_VR
     mvr_write(); /* the VR rows (on the VR pages) */

@@ -4780,6 +4780,9 @@ static_assert(VR_VA_HAZE_OFF >= 0xe7c55d8u && VR_VA_HAZE_OFF + 4u <= VR_VA_PSSR_
 #define VR_IN_RESET (GAME_BASE + 0xe3bdd41ull)      /* byte: 1 while 0x852fa50 runs a reset */
 #define VR_RENDERER_UP (GAME_BASE + 0xe38418cull)   /* byte: the game asks for a reset only when this is 1 */
 #define VR_UPSCALER_KIND (GAME_BASE + 0xb3d2158ull) /* the active upscaler's kind: 5 PSSR, 6 the fallback */
+/* a Pro's VR render resolution with no /data/vivr/ps5-fg-vr-res: PSSR 45 % (native/one/patches.inc GP_VR_PSSR_DEFAULT;
+ * the menu's PSSR row, menu.inc mvr_dflt) */
+#define VR_PSSR_DEFAULT 45
 static void vr_pssr_live_poll(void)
 {
     static int s_want = 0, s_refused = 0, s_tries = 0, s_ui = 0, s_ui_said = 0;
@@ -4788,7 +4791,9 @@ static void vr_pssr_live_poll(void)
         return;
     if (!s_want)
         s_want = g_vr_pssr_launch; /* the row starts at the launch's value: nothing to switch */
-    int p = (int)(vr_read_number(VIVR_DIR "ps5-fg-vr-res", 0.0f, 0.0f, 2000.0f) + 0.5f);
+    /* no switch: a Pro's default (a PSSR launch is a Pro's), so the menu's pick back to it, which removes the switch,
+     * switches back live */
+    int p = (int)(vr_read_number(VIVR_DIR "ps5-fg-vr-res", (float)VR_PSSR_DEFAULT, 0.0f, 2000.0f) + 0.5f);
     if (p == 50)
         p = 52; /* a flag the former 50 % rung saved (native/one/patches.inc gp_vr_res) */
     if (vr_pssr_rung(p) && p != s_want)

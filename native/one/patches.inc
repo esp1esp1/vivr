@@ -5,7 +5,8 @@
  *   (one of the two), res-1368 | res-1344 | res-1296 | res-1116 | res-1080 | res-720 (one at a time; none = the game's 1440p - a
  *   flat launch's, a VR launch has its own: gp_vr_res), rt-sun (a PS5 Pro, without pro-mode); the VR set (GP_VR_SET:
  *   first person, the clear-picture, prone and GPU headroom patches) on by themselves at a VR launch only, unless
- *   /data/vivr/ps5-fg-patch-<id>-off; closefix is on unless
+ *   /data/vivr/ps5-fg-patch-<id>-off (a PS5 Pro leaves the GPU headroom ones out unless /data/vivr/ps5-fg-patch-<id>-on:
+ *   gp_vr_pro_out); closefix is on unless
  *   /data/vivr/ps5-fg-patch-closefix-off (v0.7: no menu row).
  * Then the players' own XML patches (user_patches.inc), in the same stop.
  * m2inj calls one_patch_game (M2INJ_PATCH) once for a new game process, before anything else - before the game check,
@@ -196,13 +197,26 @@ static void gp_list_presets(void) {
  * without the headset that plays as it always did). At a VR launch (gp_vr_launch: /data/vivr/ps5-fg-vr there AND the PS VR2
  * connected) each is on by itself, unless /data/vivr/ps5-fg-patch-<id>-off (the menu's VR patches page); its own switch
  * (/data/vivr/ps5-fg-patch-<id>) still puts it in at every launch. One the PS Patch System has an entry switched on over (any
- * line of it) is left to that entry: the player's choice, written after us. */
+ * line of it) is left to that entry: the player's choice, written after us. A PS5 Pro leaves the GPU headroom ones out
+ * by default (gp_vr_pro_out). */
 static const char *const GP_VR_SET[] = {"fp-toggle",   "fp-fov-vr",     "vignette-off",  "darkedges-off", "dof-off",
                                         "noblur-full", "exposure-fast", "stealth-expo-off", "prone",     "vol-low",
                                         "rtshadows-off", "bvh-low",     "shadows-1280",  "reflections-half"};
 static int gp_in_vr_set(const char *id) {
     for (size_t k = 0; k < sizeof(GP_VR_SET) / sizeof(GP_VR_SET[0]); k++)
         if (strcmp(GP_VR_SET[k], id) == 0)
+            return 1;
+    return 0;
+}
+/* the VR set's GPU headroom patches, which a PS5 Pro leaves out of a VR launch unless /data/vivr/ps5-fg-patch-<id>-on
+ * (the menu's GPU headroom ON): over four launches they made no measurable difference to the head-turn hitches there
+ * (owner 2026-12-04, docs/vr-tests.md). A base PS5, or a console not known, keeps them in */
+static int gp_vr_pro_out(const char *id, int model) {
+    static const char *const HEADROOM[] = {"vol-low", "rtshadows-off", "bvh-low", "shadows-1280", "reflections-half"};
+    if (model != GP_MODEL_PRO)
+        return 0;
+    for (size_t k = 0; k < sizeof(HEADROOM) / sizeof(HEADROOM[0]); k++)
+        if (strcmp(HEADROOM[k], id) == 0)
             return 1;
     return 0;
 }
@@ -260,14 +274,18 @@ static int gp_psp_over(int i, char *name, size_t cap) {
     }
     return 0;
 }
-/* the render resolution of a VR launch: /data/vivr/ps5-fg-vr-res (the VR patches page) - 1440 = the game's own, 1368 /
- * 1344 / 1296 / 1116 / 1080 / 720, or 35 / 40 / 45 / 52 = PSSR kept at that scale (a Pro: 3840x2160 times it rendered and
- * upscaled by PSSR to 4K, pssr-NN + ps5-preset; 52 is 31/60, 1984x1116); absent = 1296p on a Pro, 1116p on a base PS5
- * (~60% of a Pro's GPU, and the eye images; not 1080p: at exactly 1920x1080 the game puts its HUD target on the motion
- * vectors' memory while the HUD is up - upstream b873742, base PS5: 23-25 % garbage, 1116p 0 % - and the VR generator
- * has no passthrough for it: blocks in the generated frames). The player's own Render resolution
- * (/data/vivr/ps5-fg-patch-res-*) is a flat launch's. Its patch id into id ("" = none); 1: PSSR kept */
+/* the render resolution of a VR launch: /data/vivr/ps5-fg-vr-res (the headset menu's Graphics page) - 1440 = the game's
+ * own, 1368 / 1344 / 1296 / 1116 / 1080 / 720, or 35 / 40 / 45 / 52 = PSSR kept at that scale (a Pro: 3840x2160 times it
+ * rendered and upscaled by PSSR to 4K, pssr-NN + ps5-preset; 52 is 31/60, 1984x1116); absent = PSSR 45 % on a Pro
+ * (GP_VR_PSSR_DEFAULT), 1116p on a base PS5 (~60% of a Pro's GPU, and the eye images; not 1080p: at exactly 1920x1080
+ * the game puts its HUD target on the motion vectors' memory while the HUD is up - upstream b873742, base PS5: 23-25 %
+ * garbage, 1116p 0 % - and the VR generator has no passthrough for it: blocks in the generated frames), 1296p on a
+ * console not known. The player's own Render resolution (/data/vivr/ps5-fg-patch-res-*) is a flat launch's. Its patch
+ * id into id ("" = none); 1: PSSR kept */
 #define GP_VR_RES_FLAG VIVR_DIR "ps5-fg-vr-res"
+/* a Pro's VR default (owner 2026-12-04): at PSSR 45 % the head-turn hitches were gone, 0-6 game overruns a 20 s pan
+ * against 130-140 at 52 % (docs/vr-tests.md). native/m3b3/vr.inc VR_PSSR_DEFAULT is the same */
+#define GP_VR_PSSR_DEFAULT 45
 /* the PSSR rungs. The top one is 31/60 of 4K (1984x1116), not 50 % (exactly 1920x1080), as the base PS5's 1116p. It was
  * chosen against the heat haze after live switches, which turned out not to depend on the scale (haze-live is that
  * fix) */
@@ -290,15 +308,18 @@ static int gp_vr_res(int model, char *id, size_t cap, int say) {
             out("game patches: VR launch: PSSR %d %% needs a PS5 Pro - the VR default instead\n", p);
         p = 0;
     }
+    if (p <= 0 && model == GP_MODEL_PRO)
+        p = GP_VR_PSSR_DEFAULT;
     if (gp_vr_pssr_scale(p)) {
         snprintf(id, cap, "pssr-%d", p);
         if (say)
             out("game patches: VR launch: render resolution PSSR %d %% (%dx%d, PSSR kept, upscaled to 4K; %s)\n", p,
-                gp_pssr_w(p), gp_pssr_h(p), GP_VR_RES_FLAG);
+                gp_pssr_w(p), gp_pssr_h(p),
+                set ? GP_VR_RES_FLAG : "a PS5 Pro's VR default; " GP_VR_RES_FLAG " picks another");
         return 1;
     }
     if (p <= 0)
-        p = model == GP_MODEL_BASE ? 1116 : 1296;
+        p = model == GP_MODEL_BASE ? 1116 : 1296; /* 1296: a console not known (a Pro has its PSSR default) */
     if (p == 1440)
         id[0] = 0;
     else
@@ -326,7 +347,7 @@ int one_patch_game(int pid) {
     const int model = gp_model(&dms_mib);
     static int said; /* this can run more than once for one launch (0 = not readable yet): say it once */
     const int vr = gp_vr_launch(pid);
-    char vr_on[400] = "", vr_off[200] = "", vr_res[16] = "";
+    char vr_on[400] = "", vr_off[200] = "", vr_pro_out[120] = "", vr_res[16] = "";
     const int vr_pssr = vr && gp_vr_res(model, vr_res, sizeof(vr_res), !said);
     const int keep = gp_keep_pssr() || vr_pssr;
     g_gp_keep_pssr = keep && model != GP_MODEL_BASE; /* the game check's (checks.inc) */
@@ -445,12 +466,15 @@ int one_patch_game(int pid) {
         /* the VR set (GP_VR_SET): at a VR launch on by itself - unless switched off for VR, or the PS Patch System has
          * an entry of the player's on over it */
         if (gp_in_vr_set(id) && !want[i] && vr) {
-            char off[40], psp[96];
+            char off[40], on[40], psp[96];
             snprintf(off, sizeof(off), "%s-off", id);
+            snprintf(on, sizeof(on), "%s-on", id);
             char *list = vr_off;
             size_t cap = sizeof(vr_off);
             if (gp_on(off)) {
                 /* switched off for VR: listed */
+            } else if (gp_vr_pro_out(id, model) && !gp_on(on)) {
+                list = vr_pro_out, cap = sizeof(vr_pro_out); /* a Pro's default: listed apart */
             } else if (gp_psp_over(i, psp, sizeof(psp))) {
                 if (!said)
                     out("game patches: VR launch: \"%s\" left to the PS Patch System (its \"%s\" is switched on over "
@@ -484,8 +508,10 @@ int one_patch_game(int pid) {
         n += want[i];
     }
     if (!said && vr)
-        out("game patches: VR launch: the VR set on by itself: %s%s%s%s\n", vr_on[0] ? vr_on : "none",
-            vr_off[0] ? " (switched off for VR: " : "", vr_off, vr_off[0] ? ")" : "");
+        out("game patches: VR launch: the VR set on by itself: %s%s%s%s%s%s%s\n", vr_on[0] ? vr_on : "none",
+            vr_off[0] ? " (switched off for VR: " : "", vr_off, vr_off[0] ? ")" : "",
+            vr_pro_out[0] ? " (a PS5 Pro's default leaves out: " : "", vr_pro_out,
+            vr_pro_out[0] ? "; " VIVR_DIR "ps5-fg-patch-<id>-on puts one in)" : "");
     /* 120 Hz FORCED (the menu) with no frame-rate patch: as shipped the game moves its world on by a fixed step per
      * frame, timed for 30 fps, and frame generation's 40 -> 120 would run it a third too fast (Peynirli's report,
      * reproduced on the owner's Pro 2026-12-01). "40 LOCK" goes on by itself then - unless a frame-rate patch of the

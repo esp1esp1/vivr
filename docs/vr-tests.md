@@ -252,7 +252,10 @@ Owner: no hitches in these pans, smoother than the last session at 52 %.
   live switch never goes above the launch scale: the VR log says `pssr live: 52 % is above this launch's 45 %
   (its targets are that size): at the next launch`. So the second window ran at 45 % too, and the fourth was
   never run.
-- **Not measured: the Pro's default when the flag is absent, TAA 1296p.** Every Pro player but the owner runs it.
+- **Owner's call the same day: PSSR 45 % and GPU headroom OFF are a PS5 Pro's VR defaults from c107**, without a
+  guided run at TAA 1296p (the old default). His launches ran with `ps5-fg-patch-ps5-preset-off` (the game's Pro
+  preset); a Pro's default puts the PS5 preset in, which is lighter ("Pro mode whole: the game's frame 15-17 ms late",
+  `docs/upstream-v09-frame-time.md`).
 
 **How the session went wrong (for the next agent):**
 

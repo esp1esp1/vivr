@@ -35,8 +35,8 @@ A/B the game's frame ran into our block 39 times in 21 s of panning with foveati
 Numbers and method: `docs/vr-tests.md`. Over four launches the owner picked foveated over off in 4 of 4 pairs, and
 the headroom patches made no measurable difference (the first launch was an outlier). Done in c104: foveation on by
 default at 10°. At PSSR 45 % (c106b, 10°) the hitches were gone: 0-6 overruns a 20 s pan against 130-140 at 52 %,
-and the owner saw none. Open: the Pro's default when the flag is absent (TAA 1296p) has not had the guided pans, and
-the default stays until it does.
+and the owner saw none. Done in c107 (owner's call): a PS5 Pro's VR defaults are PSSR 45 % and GPU headroom OFF. Open:
+a base PS5 (1116p TAA, headroom in) has not had the guided pans.
 
 ## VR frame time: PSSR at 35 %
 
