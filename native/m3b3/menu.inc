@@ -2087,14 +2087,21 @@ static void menu_input(uint32_t b, uint64_t now)
         return;
     }
     { /* not accepted yet: the menu opens on the disclaimer by itself, once a launch, 5 s after the player is first in
-       * the world (past the loading screens; the switch cache has read the file by then) */
+       * the world (past the loading screens; the switch cache has read the file by then). A VR launch also waits for
+       * the picture in the headset (owner 2026-12-06: with the headset off it showed on the TV at once), unless VR
+       * failed for this session */
         static uint64_t s_world_t = 0;
         static bool s_disc_done = false;
         if (!s_disc_done)
         {
+            bool seen = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + FLY_VA_PLAYER) != 0;
+#if G6_VR
+            if (g_hz_vr_launch && !g_vr_output && g_vr_state != VR_FAILED)
+                seen = false;
+#endif
             if (flag_on("disclaimer-ok"))
                 s_disc_done = true;
-            else if (*(volatile uint64_t *)(uintptr_t)(GAME_BASE + FLY_VA_PLAYER) == 0)
+            else if (!seen)
                 s_world_t = 0;
             else if (!s_world_t)
                 s_world_t = now;
