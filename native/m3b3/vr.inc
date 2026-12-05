@@ -2519,22 +2519,49 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
             vr_late_turn(old_rows, (const float *)frame);
     }
     vr_cam_move(frame, &head);
-    /* a field of view at least VR_MIN_FOV_FLAG's (degrees tall) outside first person: third person (about 49) and cut
-     * scenes (28-45) drew a narrow window in the headset, black round it (owner 2026-12-10). The frame's +0x50 is the
-     * field of view every camera draws with: the camera function stores the game's (0xdc269c0, clamped 1..130) there
-     * and builds the projection from it after this point (tan of +0x50 * pi / 360). First person is the "First
-     * person FOV (VR 70)" patch's, with the aim zoom: left alone */
-    if (g_vr_min_fov > 1.0f)
+    /* THE FIELD OF VIEW the frame draws with: its +0x50 (degrees tall). The camera function stores the game's
+     * (0xdc269c0, clamped 1..130) there and builds the projection from it after this point (tan of +0x50 * pi / 360).
+     * - Outside first person: at least VR_MIN_FOV_FLAG's. Third person (about 49) and cut scenes (28-45) drew a narrow
+     *   window in the headset, black round it (owner 2026-12-10).
+     * - First person on foot, not aiming: never narrower than the widest since it began. Taking the phone out narrowed
+     *   it (owner 2026-12-06: "zooms in"; read live: 81 -> 70 over 0.6 s and back as it was put away, the view word
+     *   2 throughout - the phone's view takes the game's base 54, x1.296 by the First person FOV patch, not the
+     *   player's wider setting). Aiming (L2; the view word reads 0 then), a seat, leaving first person or a gap in the
+     *   calls (the pause menu, where the setting changes) starts it again, so the aim field of view, the aim zoom and
+     *   a scope stay the patch's */
     {
+        static float s_fp_rest = 0.0f;
+        static uint64_t s_fov_tsc = 0;
+        const uint64_t now = tsc();
+        if (!s_fov_tsc || TSC_NS(s_fov_tsc, now) > 500000000ull)
+            s_fp_rest = 0.0f;
+        s_fov_tsc = now;
         float fv;
         memcpy(&fv, frame + 0x50, sizeof(fv));
-        if (fv > 1.0f && fv < g_vr_min_fov)
+        float want = 0.0f;
+        if (!g_vr_view_fp) /* aiming down the sights reads 0 there too: vr_record_begin's latched view */
         {
-            if (!g_vr_view_fp) /* aiming down the sights reads 0 there too: vr_record_begin's latched view */
+            s_fp_rest = 0.0f;
+            want = g_vr_min_fov > 1.0f ? g_vr_min_fov : 0.0f;
+        }
+        else
+        {
+            const uint64_t vc = g_vr_fp_patch ? vr_fp_ctrl() : 0u;
+            const bool rest = vc && *(volatile int32_t *)(uintptr_t)(vc + 0x98u) == 2 && !vr_seated() &&
+                              now >= __atomic_load_n(&g_vr_ads_until, __ATOMIC_RELAXED);
+            if (!rest)
+                s_fp_rest = 0.0f;
+            else if (fv > 1.0f && fv <= 130.0f)
             {
-                fv = g_vr_min_fov;
-                memcpy(frame + 0x50, &fv, sizeof(fv));
+                if (fv > s_fp_rest)
+                    s_fp_rest = fv;
+                want = s_fp_rest;
             }
+        }
+        if (fv > 1.0f && fv < want)
+        {
+            fv = want;
+            memcpy(frame + 0x50, &fv, sizeof(fv));
         }
     }
     /* the tag (rbp - 0xe2c: the near plane), the pose it stands for and the rows drawn with */
