@@ -67,6 +67,28 @@ Measured 2026-12-04 (`docs/upstream-v09-frame-time.md`, "Console results"): abou
   dcbprobe captures (2026-12-04) put the UI layer at one address a scale whatever the launch's scale or the switches
   before (35 % `0xfbe75a0000` fresh and live, 40 % `0xfbe61f0000`, 45 % `0xfbe4650000` in two sessions, 52 %
   `0xfbe2180000` in three; HUD clean at all four): `vr.inc VR_UI_PSSR`, reinstalled once a live switch has taken.
+- **Garbage after a live PSSR switch: known issue, documented (owner's call, 2026-12-04).** Red/green blocks on
+  reflective surfaces (car chrome, plate-light panels, trunk lip; on the TV too: the game's own frame), or a brief
+  rainbow / blue smog flash at the switch. The owner's tests on c98, all answered in the headset:
+
+  | Launch | State | Garbage |
+  |---|---|---|
+  | 52 % | live 52 → 40, three times (snapshot off for one) | stays, every time |
+  | 52 % | live back to 52, twice | clean |
+  | 52 % | at 40 with Heat haze ON | still there (not `haze-live`) |
+  | 40 % | fresh | clean |
+  | 40 % | live 40 → 35, twice | clean (the second after a brief rainbow / blue smog flash) |
+
+  [INFERENCE] The game's reset frees and remakes its images without clearing them, as upstream found for the
+  heat-haze input (#194, ljk1291: 22-100 % leftover qwords after a reset; a launch gets zeroed pages). An image that
+  is only partly written or accumulated over frames keeps whatever the reused memory held. Not identified: the
+  frame capture (`dcbprobe.inc`) copies descriptor tables of pixel shaders in the first 16 / last 48 links only,
+  and ~900 of the frame's ~1195 passes are compute. The fix to build: wrap the image-create function `0x386a690`
+  (VA; 267 callers; `0x3868f70` makes the haze targets through it) to list the images a reset makes, then clear
+  each one, data and compression metadata, as a launch would. They sit in two kinds of memory: the 3116 MiB
+  CPU read/write mapping `0x104d200000` (the haze input `0x10783a0000`) and the GPU-only page mappings at `0xfb…`
+  (the third haze target, the UI layer), which need fresh zeroed memory mapped over them (upstream `acffb49`) or a
+  GPU fill. The same fix would make the heat haze safe after a switch (instead of AUTO's haze off).
 - Cheap extras: the 1260p VR rung, the shader-compiler arena `f4c1f5f`.
 
 ## Base PS5 VR default: 1116p (c94) - untested on a base PS5
