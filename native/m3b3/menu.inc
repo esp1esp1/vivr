@@ -345,7 +345,9 @@ static bool mx_psp_apply(bool have)
 /* the VR patches' rows: their patch groups - each row's AUTO / OFF is /data/vivr/ps5-fg-patch-<id>-off of every id in
  * its group (native/one/patches.inc GP_VR_SET, applied at a VR launch only); a row with a third value (GPU headroom,
  * Volumetrics: a PS5 Pro leaves their patches out by default, patches.inc gp_vr_pro_out) writes
- * /data/vivr/ps5-fg-patch-<id>-on for each. Volumetrics' NORMAL is its OFF (vol-low out), LOW its ON */
+ * /data/vivr/ps5-fg-patch-<id>-on for each. Volumetrics' NORMAL is its OFF (vol-low out), LOW its ON. A group whose
+ * switches differ (one removed by hand: owner 2026-12-06 kept GPU headroom ON without reflections-half) shows MIXED
+ * (nvals, shown only) and keeps its switches until a value is picked */
 static const struct
 {
     int it;
@@ -1118,10 +1120,17 @@ static void menu_read_switches(void)
     g_ival[IT_SKIPINTRO] = flag_on("patch-skipintro") ? 1 : 0;
     for (const auto &g : VRP_GROUPS)
     {
-        char f[48], o[48];
-        snprintf(f, sizeof(f), "patch-%s-off", g.ids[0]);
-        snprintf(o, sizeof(o), "patch-%s-on", g.ids[0]);
-        g_ival[g.it] = flag_on(f) ? 1 : flag_on(o) ? 2 : 0; /* 2: ON, the GPU headroom row's */
+        int v = -1;
+        for (const char *id : g.ids)
+            if (id)
+            {
+                char f[48], o[48];
+                snprintf(f, sizeof(f), "patch-%s-off", id);
+                snprintf(o, sizeof(o), "patch-%s-on", id);
+                const int w = flag_on(f) ? 1 : flag_on(o) ? 2 : 0; /* 2: ON, the GPU headroom row's */
+                v = v < 0 || v == w ? w : MD_IT[g.it].nvals;     /* the switches differ: MIXED */
+            }
+        g_ival[g.it] = v;
     }
     /* none: the game's 1440p - but a base PS5 gets 1080p unless /data/vivr/ps5-fg-patch-res-1440 (native/one/patches.inc) */
     g_ival[IT_RES] = flag_on("patch-res-1296")   ? 1
@@ -1196,9 +1205,9 @@ static void menu_write_switches(void)
     flag_set("patch-lod-75", g_ival[IT_DRAWDIST] == 1);
     flag_set("patch-lod-50", g_ival[IT_DRAWDIST] == 2);
     flag_set("patch-rt-sun", g_ival[IT_PROLOOK] == 1); /* the payload applies it on a Pro only */
-    for (const auto &g : VRP_GROUPS) /* the VR set: at the next VR launch */
+    for (const auto &g : VRP_GROUPS) /* the VR set: at the next VR launch; MIXED keeps its switches */
         for (const char *id : g.ids)
-            if (id)
+            if (id && g_ival[g.it] >= 0 && g_ival[g.it] < MD_IT[g.it].nvals)
             {
                 char f[48];
                 snprintf(f, sizeof(f), "patch-%s-off", id);
