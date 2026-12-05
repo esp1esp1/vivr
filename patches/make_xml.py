@@ -236,6 +236,17 @@ prone = [(0x0936be60, "00" * 167, "50515256b30131f6488d15c1770f05b9040000000b723
 # motion blur removed completely (the setting only lowers it): its two strength computations become zero. ZiZc3.
 motion_blur_full_off = [(0x03cec0ef, "e8fc180000", "c5f857c090"),
                         (0x03cec232, "e8b9170000", "c5f857c090")]
+# no blink on first-person camera cuts (owner 2026-12-06: taking the phone out, "a black swipe down from top left to
+# bottom right in a couple frames, then fades in with a brief blur effect"): the animated post-effect 0xb3bb5c45 (3
+# layers, played for 400 ms; read live: its instance joins the effect manager's active list 0.4-0.6 s into every raise,
+# 4 of 4, never otherwise). Seven places play it (0x2077df3, 0x32cdf96, 0x436f271, 0x5fa42b2, 0x8280124 and two tail
+# jumps at 0x7eced91 / 0x7ecee63), so the effect manager's play function (0x16fc140) itself returns at once for that
+# hash: its first 6 bytes (push rbp; mov rbp, rsp; push r15) jump to 20 bytes in the text padding (0x9369f00, free on
+# the console: the loader keeps its own pieces off lines written at launch) that compare the hash, return, or run them
+# and jump back. The play function returns nothing (its early out leaves rax as it is). The exposure still settles after
+# the cut (the game's eye adaptation restarts there). nayr.
+blink_off = [(0x016fc140, "554889e54157", "e9bbddc60790"),
+             (0x09369f00, "00" * 20, "81ff455cbbb3740b554889e54157e9332239f8c3")]
 # volumetric fog, clouds and light shafts at their lowest raymarch and lighting quality. nayr, from HSgod's
 # low_volumetric (ps5-fpsunlocker-gta6, GPL-3.0): sites and bytes as published.
 volumetrics_low = [(0x043741b9, "8b83a80d0000", "31c090909090"),
@@ -284,6 +295,7 @@ variants = [
   ("No stealth exposure", "Crouching no longer changes the exposure (the stealth look: darker by day, brighter at night). On by itself at a VR launch.", "nayr", stealth_expo_off),
   ("Prone (double-tap Circle)", "Stand still and double-tap Circle to lie down (from standing or crouched); double-tap again to get up. On by itself at a VR launch.", "nayr", prone),
   ("No motion blur (full)", "Removes motion blur completely (the setting and Motion blur off only lower it). On by itself at a VR launch.", "ZiZc3", motion_blur_full_off),
+  ("No camera-cut blink", "Taking the phone out (and other first-person camera cuts) no longer plays GTA's black wipe and blur transition: the game's 400 ms post effect for them is never started. On by itself at a VR launch.", "nayr", blink_off),
   ("Low volumetrics", "Volumetric fog, clouds and light shafts at their lowest quality: GPU headroom. On by itself at a VR launch.", "nayr (HSgod's low_volumetric)", volumetrics_low),
   ("No RT shadows", "No ray-traced shadows from cars, people and lamps, the fast soft-shadow filter: GPU headroom. On by itself at a VR launch.", "nayr (HSgod's low_shadows)", rt_shadows_off),
   ("Low BVH", "The ray-tracing geometry at its lowest quality: less ray-tracing work. On by itself at a VR launch.", "nayr (HSgod's low_bvh)", bvh_low),
@@ -332,6 +344,7 @@ if len(sys.argv) > 3:
            "Render 1296": "res-1296", "Render 1116": "res-1116", "Render 1080": "res-1080", "Render 720": "res-720",
            "No vignette": "vignette-off", "No dark edges": "darkedges-off", "No depth of field": "dof-off",
            "Fast exposure": "exposure-fast", "No stealth exposure": "stealth-expo-off", "Prone": "prone", "No motion blur (full)": "noblur-full",
+           "No camera-cut blink": "blink-off",
            "Low volumetrics": "vol-low", "No RT shadows": "rtshadows-off", "Low BVH": "bvh-low",
            "Shadow maps 1280": "shadows-1280", "Reflections half": "reflections-half",
            "PSSR 35 %": "pssr-35", "PSSR 40 %": "pssr-40", "PSSR 45 %": "pssr-45", "PSSR 52 %": "pssr-52",

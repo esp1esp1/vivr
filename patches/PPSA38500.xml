@@ -221,6 +221,12 @@
       <Line Type="bytes" Address="0x03cec232" Value="c5f857c090" />
     </PatchList>
   </Metadata>
+  <Metadata Title="the game" Name="No camera-cut blink" Note="Taking the phone out (and other first-person camera cuts) no longer plays GTA's black wipe and blur transition: the game's 400 ms post effect for them is never started. On by itself at a VR launch." Author="nayr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x016fc140" Value="e9bbddc60790" />
+      <Line Type="bytes" Address="0x09369f00" Value="81ff455cbbb3740b554889e54157e9332239f8c3" />
+    </PatchList>
+  </Metadata>
   <Metadata Title="the game" Name="Low volumetrics" Note="Volumetric fog, clouds and light shafts at their lowest quality: GPU headroom. On by itself at a VR launch." Author="nayr (HSgod's low_volumetric)" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x043741b9" Value="31c090909090" />

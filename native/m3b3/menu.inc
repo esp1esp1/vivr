@@ -352,7 +352,7 @@ static const struct
     const char *ids[5];
 } VRP_GROUPS[] = {
     {IT_VRPFP, {"fp-toggle", "fp-fov-vr"}},
-    {IT_VRPCLEAR, {"vignette-off", "darkedges-off", "dof-off", "noblur-full"}},
+    {IT_VRPCLEAR, {"vignette-off", "darkedges-off", "dof-off", "noblur-full", "blink-off"}},
     {IT_VRPEXPO, {"exposure-fast", "stealth-expo-off"}},
     {IT_VRPPRONE, {"prone"}},
     {IT_VRPVOL, {"vol-low"}},
