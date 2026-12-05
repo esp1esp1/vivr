@@ -3117,7 +3117,15 @@ static bool vr_record_begin(uint64_t seq)
             s_hip_fp = v == 2;
         g_vr_view_fp = v == 2 || (v == 0 && s_hip_fp && l2_recent);
         g_vr_aim_ok = l2 && g_vr_view_fp && !vr_seated() && !g_vr_paused;
-        const float aim_fov = !g_vr_aim_ok ? 0.0f : g_vr_aim_zoom ? g_vr_aim_fov : g_vr_aim_keep_deg;
+        /* Aim zoom off: the view kept while aiming and for 1.5 s after - the game's view is still its aiming one at
+         * the release and widens back over ~0.8 s; without the hold it snapped to the patch's floor (70) and widened
+         * back, a zoom in and out at every release (read live 2026-12-06) */
+        static uint64_t s_aim_end = 0;
+        if (g_vr_aim_ok)
+            s_aim_end = now;
+        const bool keep = !g_vr_aim_zoom && g_vr_view_fp && !vr_seated() && !g_vr_paused && s_aim_end &&
+                          TSC_NS(s_aim_end, now) < 1500000000ull;
+        const float aim_fov = g_vr_aim_ok && g_vr_aim_zoom ? g_vr_aim_fov : keep ? g_vr_aim_keep_deg : 0.0f;
         *(volatile float *)(uintptr_t)(GAME_BASE + VR_VA_FOV_AIM) = aim_fov; /* the FOV patch's wrapper reads it */
     }
     /* `auto`: the window spans the game camera's own field of view, so everything shows at its true angular size
