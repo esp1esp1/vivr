@@ -27,6 +27,21 @@ Render resolution row (Upscaling page) vs ours (`ps5-fg-patch-res-*`, VR resolut
 PERFORMANCE (HYBRID gone, LSFG out of the presets); logs moving to `/data/ps5-framegen-logs/`. Candidates for VR frame
 time (PSSR at 35 %, its early snapshot, the compile arena): see `docs/upstream-v09-frame-time.md`.
 
+## Head-turn hitches with foveation off
+
+Owner 2026-12-04: hitches every 0.5-1 s while panning the head, foveation off, PSSR 52 %, headroom OFF. In a guided
+A/B the game's frame ran into our block 39 times in 21 s of panning with foveation off and once with 5° (our block
+7.2 vs 5.4 ms); the owner picked 5° as smoother. Late flip takes were the same in both, so they are not the cause.
+Numbers and method: `docs/vr-tests.md`. With headroom AUTO (next launch) overruns rose to 77 (5°) and 158 (off),
+and 5° won again; patches vs scene is not yet separated. Decide the default: foveation with a fixed centre when
+there is no gaze looks like the lever.
+
+## `/data/ps5-vr.txt` grows without bound
+
+It is appended to across launches (221 MB on 2026-12-04). Its history was useful (per-launch comparisons in
+`docs/vr-tests.md`), but every user's console fills up. Rotate it at VR start, as the loader does with
+`ps5-fg-loader-prev.txt`, keeping one or two launches.
+
 ## VR frame time: PSSR at 35 %
 
 Measured 2026-12-04 (`docs/upstream-v09-frame-time.md`, "Console results"): about 2 ms less GPU wait a block than

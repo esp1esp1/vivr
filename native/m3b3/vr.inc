@@ -3625,15 +3625,19 @@ static void vr_ring_release(void)
 
 /* display timing (VR_TIMING_FLAG): each frame's turn on the VR port (VideoOut's flip status: the number of the frame
  * flipped last, the time it was flipped) against the display time Hmd2 predicted for it, and how far ahead of its
- * begin that prediction lay */
+ * begin that prediction lay. late2 / late5: flips taken over 2 / 5 ms after the line before's earliest take
+ * (g_vr_tm_base). About 8 / 3 a second while panning at either foveation setting (2026-12-04, docs/vr-tests.md):
+ * the head-pan hitches followed the game: line's overruns instead */
 struct vr_timing
 {
     uint64_t n, skipped, none_new;
     float sum, sum2, lo, hi, ahead_lo, ahead_hi;
     int32_t pending_hi;
     uint32_t q_lo, q_hi;
+    uint32_t late2, late5;
 };
-static vr_timing g_vr_tm = {0, 0, 0, 0.0f, 0.0f, 1e9f, -1e9f, 1e9f, -1e9f, 0, ~0u, 0};
+static vr_timing g_vr_tm = {0, 0, 0, 0.0f, 0.0f, 1e9f, -1e9f, 1e9f, -1e9f, 0, ~0u, 0, 0, 0};
+static float g_vr_tm_base = 1e9f; /* the last line's earliest take (flipped - predicted, ms); none yet: nothing late */
 static uint64_t g_vr_tm_disp[256], g_vr_tm_frame[256]; /* by frame & 255: its number, its predicted display time */
 static volatile bool g_vr_timing_on = false;
 static volatile uint32_t g_vr_phase_us = VR_BEGIN_PHASE_US;
@@ -3871,6 +3875,12 @@ static void vr_timing_sample(void)
     m.sum2 += e * e;
     m.lo = e < m.lo ? e : m.lo;
     m.hi = e > m.hi ? e : m.hi;
+    if (e > g_vr_tm_base + 2.0f)
+    {
+        m.late2++;
+        if (e > g_vr_tm_base + 5.0f)
+            m.late5++;
+    }
 }
 
 static void vr_timing_log(void)
@@ -3884,10 +3894,12 @@ static void vr_timing_log(void)
     const uint64_t holds = g_vr_q_holds, skips = g_vr_plan_skips, wait_ns = g_vr_gpu_wait_ns, waits = g_vr_gpu_waits;
     const double wait_ms = waits > s_waits ? (double)(wait_ns - s_wait_ns) / 1e6 / (double)(waits - s_waits) : 0.0;
     flog(VR_LOG, "timing: flipped %llu (skipped %llu, no new flip %llu) | flipped - predicted %.2f +- %.2f ms [%.2f, "
-         "%.2f] | predicted - begin [%.1f, %.1f] ms | flips pending <= %d | queue %u..%u, trims %llu | phase %u us | "
-         "camera pose %s, longest %u us | holds %llu skips %llu, GPU wait %.1f ms a block\n",
+         "%.2f], taken late > 2 ms %u, > 5 ms %u | predicted - begin [%.1f, %.1f] ms | flips pending <= %d | queue "
+         "%u..%u, trims %llu | phase %u us | camera pose %s, longest %u us | holds %llu skips %llu, GPU wait %.1f ms a "
+         "block\n",
          (unsigned long long)m.n, (unsigned long long)m.skipped, (unsigned long long)m.none_new, (double)mean,
-         (double)sd, (double)m.lo, (double)m.hi, (double)m.ahead_lo, (double)m.ahead_hi, (int)m.pending_hi,
+         (double)sd, (double)m.lo, (double)m.hi, m.late2, m.late5, (double)m.ahead_lo, (double)m.ahead_hi,
+         (int)m.pending_hi,
          m.q_lo, m.q_hi, (unsigned long long)g_vr_q_trims, (unsigned)g_vr_phase_us,
          g_vr_head_direct ? "asked in the game's thread" : "published", (unsigned)g_vr_cam_pose_us_max,
          (unsigned long long)(holds - s_holds), (unsigned long long)(skips - s_skips), wait_ms);
@@ -3999,7 +4011,9 @@ static void vr_timing_log(void)
     s_wait_ns = wait_ns;
     s_waits = waits;
     g_vr_cam_pose_us_max = 0;
-    m = {0, 0, 0, 0.0f, 0.0f, 1e9f, -1e9f, 1e9f, -1e9f, 0, ~0u, 0};
+    if (m.n >= 30u) /* a line of most of a second's flips: its earliest take is the next line's baseline */
+        g_vr_tm_base = m.lo;
+    m = {0, 0, 0, 0.0f, 0.0f, 1e9f, -1e9f, 1e9f, -1e9f, 0, ~0u, 0, 0, 0};
 }
 
 /* diagnostics, VR_GRAB_FLAG (file): a crop of each eye of the next VR_GRAB_N frames on show, in their order, copied

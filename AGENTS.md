@@ -101,7 +101,7 @@ The VR flag alone decides nothing: every VR choice is "flag AND headset connecte
 | What | Flat (TV) | VR (headset) | Where |
 |---|---|---|---|
 | Game patches | the player's own (`/data/ps5-fg-patch-*`, menu Game patches); with 120 Hz forced (the AUTO preset) and no frame-rate patch, "Locked 40 FPS" goes on by itself | those plus the VR set (`launch: VR` in the loader log); never the automatic 40 lock (the headset holds the game at 30, which the stock game is timed for) | `native/one/patches.inc` |
-| Render resolution | `/data/ps5-fg-patch-res-*` (menu Game patches > Graphics). **None = the game's 1440p on a PS5 Pro** (1080p on a base PS5 unless `res-1440`) | `/data/ps5-fg-vr-res` (VR patches page), absent = AUTO: 1296p on a Pro, 1080p on a base PS5. `35` / `40` / `45` / `50` = PSSR kept at that scale (Pro): `pssr-NN` + `ps5-preset` (needed: without it the Pro tier left no memory for the headset's 96 MiB reprojection buffer), TileHeap 4060 MiB (`checks.inc` `PSSR_SHRINK_DEFAULT_MIB`); the UI layer built in only for 35 % (`0xfbe75a0000`, vr.inc): the others need a `ps5-fg-dcbdump` probe | `patches.inc` (`gp_vr_res`, `g_gp_keep_pssr` for `checks.inc`) |
+| Render resolution | `/data/ps5-fg-patch-res-*` (menu Game patches > Graphics). **None = the game's 1440p on a PS5 Pro** (1080p on a base PS5 unless `res-1440`) | `/data/ps5-fg-vr-res` (menu in the headset: Graphics > Upscaler + Render resolution; flat: Game patches > VR settings), absent = AUTO: 1296p on a Pro, 1116p on a base PS5. `35` / `40` / `45` / `52` = PSSR kept at that scale (Pro; a saved `50` is `52`): `pssr-NN` + `ps5-preset` (needed: without it the Pro tier left no memory for the headset's 96 MiB reprojection buffer), TileHeap 4060 MiB (`checks.inc` `PSSR_SHRINK_DEFAULT_MIB`); live switches down from the launch's value (`vr.inc vr_pssr_live_poll`); the UI layer built in for each value (`vr.inc VR_UI_PSSR`) | `patches.inc` (`gp_vr_res`, `g_gp_keep_pssr` for `checks.inc`) |
 | Frame generator | upstream's `mvfg.comp` at 2560x1440; below that, the size-aware `mvfg_classic.comp` | `mvfg_classic.comp` (unless `/data/ps5-fg-vr-gen92`) | `mvfg.inc` `mvfg_record`, log `live: mvfg generator ...` |
 | Generated frames | by the TV's refresh: 120 Hz → 2 per real (40 → 120), 60 Hz → 1 (30 → 60); the menu's Mode / Preset | the headset's: the game held at 30 fps, frames placed on the 90 Hz grid | `loop_label_inline.inc` `measure_refresh`, `vr_plan_block` |
 | LSFG (`Lossless.dll`) | loaded at start when present | not loaded (saves ~7 s and memory; VR never uses it) | `lsfg_test.cpp`, log `lsfg: ...` |
@@ -145,6 +145,7 @@ Use whatever the owner has; ask, don't install new console software on your own.
 | "You need PlayStation VR2" screen | VR log near the start | Something called Hmd2 with no headset; the VR thread must stay behind `vr_hmd_present()` |
 | VR doesn't start | `/data/ps5-vr.txt`: `init 0x… open 0x…` | `sceHmd2Initialize 0x8a72001f` = the PS VR2 app bit is missing (send `vr-enable.elf` again: a database refresh can undo it); `open` < 0 = no headset; `EnableVrMode` failure = the output gate (loader line `PSVR2 gate (SceSysAvControl) patched`) |
 | Judder / doubled images in VR | VR log `timing:` (flips should be ~90 per second at 90 Hz), `hmd2 catch-ups`, `block:` GPU times | GPU over budget: lower the VR render resolution (VR patches page; 1296p default on a Pro) or draw distance |
+| Hitches only while turning the head (fine when still), no drop counter moves | VR log `game:` `over 0.5 ms in N of 30` and its `max`, `block:` and `stages` warp ms; profile while panning, not standing | The game's frame ran into our block (panning makes it longer): no slack at that render size. 2026-12-04: foveation off 39 in 21 s, 5° 1. Give back GPU time (foveation, GPU headroom AUTO, lower render size). Test method and numbers: `docs/vr-tests.md` |
 | A patch seems not applied | loader `game patches:` lines, `code area:` lines | The PS Patch System can own the same site (its entry wins or ours is skipped; the line says which) |
 | Console crash after closing the game | kernel log capture around the exit; `/data/ps5-fg-loader-prev.txt` | Report the timing (seconds after exit) and the last lines; check nothing writes system processes at exit |
 | Menu shows VR pages on the TV | `/data/ps5-fg-vr-hmd` | Should be `0` without a headset; an old loader doesn't write it |
@@ -163,7 +164,8 @@ Log lines are written as sentences on purpose: grep them for the quoted text abo
 - Test changes on the console with the owner: deploy with the game closed, then ask for one specific action per step
   and read the matching log line, rather than asking whether "it works".
 - Open work and where it stands: `TODO.md` (rain streaks, room setup restore, the v0.9 merge, start-up refresh
-  noise). Upstream changes that could buy VR frame time, with a test plan: `docs/upstream-v09-frame-time.md`.
+  noise). Upstream changes that could buy VR frame time, with a test plan: `docs/upstream-v09-frame-time.md`. A/B
+  tests run with the owner in the headset (method, what the logs miss, results): `docs/vr-tests.md`.
 
 ## Upstream
 

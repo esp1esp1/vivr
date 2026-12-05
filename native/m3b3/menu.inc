@@ -572,6 +572,7 @@ static void menu_refresh(void)
     s.pro = g_menu_model == 2;
 #if G6_VR
     s.no_headset = !vr_hmd_present();
+    s.vr_pssr_launch = g_vr_pssr_launch;
 #endif
     s.npresets = n;
     for (int k = 0; k < n && k < MD_MAX_VALS - 1; k++)
@@ -783,6 +784,7 @@ struct mvr_num
     int n;
     float v[12]; /* the row's values, MD_IT's names in order */
 };
+#define MVR_RES_FLAG "/data/ps5-fg-vr-res" /* the VR render resolution (native/one/patches.inc gp_vr_res) */
 static const mvr_num MVR_NUM[] = {
     {IT_VRSHARP, VR_SHARP_FLAG, VR_SHARP_DEFAULT, 4, {0.0f, 0.35f, 0.7f, 1.0f}},
     {IT_VRLIFT, VR_GAMMA_FLAG, VR_GAMMA_DEFAULT, 4, {1.0f, 1.2f, 1.4f, 1.7f}},
@@ -800,10 +802,11 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRAIMBACK, VR_AIM_BACK_FLAG, VR_AIM_BACK_DEFAULT, 5, {0.0f, 10.0f, 15.0f, 20.0f, 25.0f}},
     {IT_VRAIMFOV, VR_AIM_FOV_FLAG, VR_AIM_FOV_DEFAULT, 5, {30.0f, 40.0f, 50.0f, 60.0f, 70.0f}},
     {IT_VRGAZEDY, VR_GAZE_DY_FLAG, 0.0f, 7, {-3.0f, -2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f}},
-    /* the VR render resolution (the VR patches page): 0 = AUTO, the switch removed; 35 / 40 / 45 / 52 = PSSR kept at that
-     * scale (native/one/patches.inc gp_vr_res; 52: 1984x1116) */
-    {IT_VRPRES, "/data/ps5-fg-vr-res", 0.0f, 12,
-     {0.0f, 1440.0f, 1368.0f, 1344.0f, 1296.0f, 1116.0f, 1080.0f, 720.0f, 35.0f, 40.0f, 45.0f, 52.0f}},
+    /* the VR render resolution (the VR patches page): two rows on one switch, the Upscaler row shows one of them
+     * (mvr_upscaler_picked). TAA: 0 = AUTO, the switch removed. PSSR (kept at that scale; 52: 1984x1116): its default
+     * -1 is none of its values, so no pick there removes the switch (= TAA's AUTO) */
+    {IT_VRPRES, MVR_RES_FLAG, 0.0f, 8, {0.0f, 1440.0f, 1368.0f, 1344.0f, 1296.0f, 1116.0f, 1080.0f, 720.0f}},
+    {IT_VRPPSSR, MVR_RES_FLAG, -1.0f, 4, {35.0f, 40.0f, 45.0f, 52.0f}},
     /* the heat haze (the VR patches page), live: 0 = AUTO, the switch removed; 1 OFF, 2 ON (vr.inc vr_haze_poll) */
     {IT_VRPHAZE, "/data/ps5-fg-vr-haze", 0.0f, 3, {0.0f, 1.0f, 2.0f}},
 };
@@ -836,6 +839,28 @@ static int mvr_index(float x, const float *v, int n)
             return i;
     return n; /* OTHER */
 }
+/* the Upscaler row picked (the pad thread, before the pages are rebuilt): the Render resolution row it shows gets its
+ * value at once and mvr_write writes the switch. TAA: AUTO. PSSR: the PSSR value it had before TAA was picked (so
+ * TAA and back starts no switch), else this launch's, else 52 % (every PSSR value switches live from a 52 % launch).
+ * The other row goes to OTHER, which mvr_write leaves alone. */
+static void mvr_upscaler_picked(int v)
+{
+    static int s_pssr = -1; /* the PSSR row's value when TAA was picked */
+    const int other = MD_IT[IT_VRPPSSR].nvals;
+    if (v == 1)
+    {
+        const int p = g_vr_pssr_launch ? g_vr_pssr_launch : 52;
+        g_ival[IT_VRPRES] = MD_IT[IT_VRPRES].nvals;
+        g_ival[IT_VRPPSSR] = s_pssr >= 0 && s_pssr < other ? s_pssr : p == 35 ? 0 : p == 40 ? 1 : p == 45 ? 2 : 3;
+    }
+    else
+    {
+        if (g_ival[IT_VRPPSSR] >= 0 && g_ival[IT_VRPPSSR] < other)
+            s_pssr = g_ival[IT_VRPPSSR];
+        g_ival[IT_VRPRES] = 0;
+        g_ival[IT_VRPPSSR] = other;
+    }
+}
 /* the switch holding text (nullptr: no file), written only if it differs */
 static void mvr_put(const char *path, const char *text)
 {
@@ -857,6 +882,12 @@ static void mvr_read(void)
         const int n = sw_text(r.path, t, sizeof(t));
         g_ival[r.id] = mvr_index(n > 0 ? strtof(t, nullptr) : r.dflt, r.v, r.n);
     }
+    /* the Upscaler from the switch: PSSR while it holds a PSSR value (a saved 50 is the 52 % rung, as
+     * native/one/patches.inc reads it) */
+    if (g_ival[IT_VRPPSSR] == MD_IT[IT_VRPPSSR].nvals && sw_text(MVR_RES_FLAG, t, sizeof(t)) > 0 &&
+        fabsf(strtof(t, nullptr) - 50.0f) < 0.5f)
+        g_ival[IT_VRPPSSR] = 3;
+    g_ival[IT_VRPUPS] = g_ival[IT_VRPPSSR] < MD_IT[IT_VRPPSSR].nvals ? 1 : 0;
     for (const auto &r : MVR_ON)
         g_ival[r.id] = sw_on(r.path) ? 1 : 0;
     const int vn = sw_text(VR_FLAG, t, sizeof(t));
@@ -905,9 +936,13 @@ static void mvr_write(void)
     for (const mvr_num &r : MVR_NUM)
     {
         const int v = g_ival[r.id];
-        if (v == g_mvr_last[r.id] || v < 0 || v >= r.n)
+        if (v == g_mvr_last[r.id])
             continue;
+        /* OTHER is remembered too, without a write: the Render resolution rows share a switch, and the one the Upscaler
+         * set to OTHER must write again when it gets back the value it had (mvr_upscaler_picked) */
         g_mvr_last[r.id] = v;
+        if (v < 0 || v >= r.n)
+            continue;
         snprintf(s, sizeof(s), "%g", (double)r.v[v]);
         mvr_put(r.path, r.v[v] == r.dflt ? nullptr : s);
     }
@@ -1511,14 +1546,15 @@ static void menu_input(uint32_t b, uint64_t now)
     {
         if (page == MD_XML_PAGE)
             go_to(2, md_row_of(2, IT_XML));
-        else if (page == 10)
-            go_to(2, md_row_of(2, IT_VRPATCHES));
+        else if (page == 10) /* VR settings: from the main page in the headset, from game patches without it */
+            md_row_of(0, IT_VRPATCHES) >= 0 ? go_to(0, md_row_of(0, IT_VRPATCHES))
+                                            : go_to(2, md_row_of(2, IT_VRPATCHES));
         else if (page == 9)
             go_to(5, md_row_of(5, IT_VRMORE));
         else if (page == 8)
             go_to(0, md_row_of(0, IT_SPAWN));
-        else if (page == 7)
-            go_to(2, md_row_of(2, IT_GFX));
+        else if (page == 7) /* Graphics: the same */
+            md_row_of(0, IT_GFX) >= 0 ? go_to(0, md_row_of(0, IT_GFX)) : go_to(2, md_row_of(2, IT_GFX));
         else if (page == 6)
             go_to(0, md_row_of(0, IT_VREYES));
         else if (page == 5)
@@ -1597,7 +1633,13 @@ static void menu_input(uint32_t b, uint64_t now)
     if (id == IT_PRESET)
         mp_apply(next);
     else
+    {
         g_ival[id] = next;
+#if G6_VR
+        if (id == IT_VRPUPS)
+            mvr_upscaler_picked(next);
+#endif
+    }
     g_menu_values++;
     menu_refresh();
 }
@@ -2130,6 +2172,7 @@ static void *menu_thread(void *arg)
             }
             v.real_fps = g_mstat_real, v.gen_fps = g_mstat_gen;
             v.hdr = hdr;
+            v.vr = vr_panel;
             v.hotas = g_hotas_present;
             v.hotas_name = g_hotas_name;
             const uint64_t t0 = tsc();
