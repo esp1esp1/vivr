@@ -66,11 +66,14 @@ whether foveation off (`ps5-fg-vr-foveate` `0`) changes them.
 - c111l: the phone's own state byte (`vr.inc` `VR_VA_PHONE_STATE`, runtime 0xb30a4a8): 3 while the phone is up,
   found by that diff and a light watch over four raises (the same address after a restart; 1 for a few seconds after
   a put-away and once sprinting). Phone mode now needs it as well as the view at 70, and ends as the phone starts
-  down. The static search found no phone flag in the code: the phone is its own camera taking over. Untested: a
-  call or the phone's apps may move the byte off 3 with the phone still up.
+  down. The static search found no phone flag in the code: the phone is its own camera taking over.
+- c111v: an app open on the phone reads 2 (owner: opening one "triggers another slight zoom back in": phone mode and
+  its pull-back ended; read live: 3 -> 0 for ~0.15 s -> 2, back to 3 out of it). Phone mode takes 2 or 3 and rides
+  over 0.3 s of 0. Untested: a call may use yet another value.
 - c111u: the blackout as the phone comes out (owner: "a black swipe down from top left to bottom right in a couple
   frames, then fades in with a brief blur effect"): the AnimPostFX effect 0xb3bb5c45, kept from playing by the VR-set
-  patch `blink-off`. Untested on the console. Findings and dead ends: `docs/game-patches.md`.
+  patch `blink-off`. Owner 2026-12-06: "the blink is gone and phone looks good". Findings and dead ends:
+  `docs/game-patches.md`.
 
 ## Rain in VR: leave out the falling streaks
 

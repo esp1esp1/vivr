@@ -1863,11 +1863,20 @@ static volatile bool g_vr_phone_fov = false;
 #define VR_PHONE_FOV_MAX 72.0f
 /* GTA's phone state, a byte (01.002.001, read live 2026-12-06: a diff of the game's globals with the phone up and
  * away, then watched over four raises, the same address after a restart): 3 from the end of the raise (the view at
- * 70) to the start of the put-away, about a second before the view widens again; otherwise 0, or 1 for a few seconds
- * after a put-away and now and then sprinting. With the field of view: other first-person moments at the patch's
- * floor are not the phone, and phone mode ends as the phone starts down */
+ * 70) to the start of the put-away, about a second before the view widens again; 2 while an app is open on it (owner:
+ * opening one "triggers another slight zoom back in": phone mode, and with it the pull-back, ended there; read live:
+ * 3 -> 0 for ~0.15 s -> 2, back to 3 out of the app); otherwise 0, or 1 for a few seconds after a put-away and now
+ * and then sprinting. With the field of view: other first-person moments at the patch's floor are not the phone, and
+ * phone mode ends as the phone starts down (VR_PHONE_STATE_GAP_NS after the byte leaves 2 / 3) */
 #define VR_VA_PHONE_STATE 0xaf0a4a8u
 #define VR_PHONE_STATE_UP 3u
+#define VR_PHONE_STATE_APP 2u
+#define VR_PHONE_STATE_GAP_NS 300000000ull /* rides over the 0 between the phone's screen and an app */
+static inline bool vr_phone_state_up(void)
+{
+    const uint8_t s = *(volatile uint8_t *)(uintptr_t)(GAME_BASE + VR_VA_PHONE_STATE);
+    return s == VR_PHONE_STATE_UP || s == VR_PHONE_STATE_APP;
+}
 /* cm the drawn view eases back along the view while the phone is out (vr_cam_offset), so the phone GTA holds close
  * before its camera sits farther from the eyes (owner 2026-12-06: "pull the head back a couple inches when phone
  * comes out"). Only with VR_6DOF_PHONE_FLAG 1 or 2: at the publisher the phone would go back with it. 0 = off. Live */
@@ -2501,14 +2510,13 @@ static void vr_cf_measure(const float *f)
        *   tries to activate comfort mode on occasion as the camera pulls quickly upwards"): the game levels the camera
        *   as the phone comes up. From its first sign to 1 s after the last: D-pad up within 1.5 s (the phone's button
        *   [INFERENCE: GTA V's]), the game's view under 76 degrees in first person (the raise takes it 81 -> 70 in
-       *   0.6 s, read live; walking and sprinting stay over 79), or GTA's phone state up (VR_VA_PHONE_STATE) */
+       *   0.6 s, read live; walking and sprinting stay over 79), or GTA's phone state up or in an app (vr_phone_state_up) */
         static uint64_t s_asked_tsc = 0;
         const uint64_t tn = tsc();
         const uint64_t up = g_vr_cf_up_tsc;
         const bool asked = tn < __atomic_load_n(&g_vr_ads_until, __ATOMIC_RELAXED) ||
                            (up && tn >= up && tn - up < NS_TO_TSC(1500000000ull)) ||
-                           (*mode == 2 && f[20] > 1.0f && f[20] < 76.0f) ||
-                           *(volatile uint8_t *)(uintptr_t)(GAME_BASE + VR_VA_PHONE_STATE) == VR_PHONE_STATE_UP;
+                           (*mode == 2 && f[20] > 1.0f && f[20] < 76.0f) || vr_phone_state_up();
         if (asked)
             s_asked_tsc = tn;
         if (!s_auto && s_asked_tsc && tn - s_asked_tsc < NS_TO_TSC(1000000000ull))
@@ -2640,6 +2648,7 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
         static float s_fp_rest = 0.0f;
         static uint64_t s_fov_tsc = 0;
         static uint64_t s_phone_tsc = 0; /* the last call with the phone out */
+        static uint64_t s_state_tsc = 0; /* the last call with GTA's phone state up or in an app */
         const uint64_t now = tsc();
         const bool phone_hold = s_phone_tsc && TSC_NS(s_phone_tsc, now) < 1000000000ull;
         if ((!s_fov_tsc || TSC_NS(s_fov_tsc, now) > 500000000ull) && !phone_hold)
@@ -2669,8 +2678,10 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
             {
                 if (fv > s_fp_rest)
                     s_fp_rest = fv;
-                phone = fv <= VR_PHONE_FOV_MAX && s_fp_rest - fv > 1.0f &&
-                        *(volatile uint8_t *)(uintptr_t)(GAME_BASE + VR_VA_PHONE_STATE) == VR_PHONE_STATE_UP;
+                if (vr_phone_state_up())
+                    s_state_tsc = now;
+                phone = fv <= VR_PHONE_FOV_MAX && s_fp_rest - fv > 1.0f && s_state_tsc &&
+                        TSC_NS(s_state_tsc, now) < VR_PHONE_STATE_GAP_NS;
                 want = s_fp_rest;
             }
         }
