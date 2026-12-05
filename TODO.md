@@ -8,25 +8,35 @@ Confirmed on the console tonight: the c110v Pro-settings loader line, no driver 
 file one launch long, `vol-low` switched off for VR. Not yet seen: whether the 2x2 squares in the sky are gone (c110z),
 the presets / Pro settings rows in the headset, the high-fall protection past a minute (c110w).
 
+c111b (`d967c43`, built and pushed) is not on the console: the console was off when it was ready. Its payload is
+`~/opt/g6/payloads/ps5-vi-vr-auto-c111b.elf` (redeploy with `redeploy2.py` once the console is up).
+
 The owner's list (2026-12-05, "what i want to finish tomorrow"):
 
-- **HOTAS L3 recenters the view.** Night work: agent HotasRecenter (`hotas.inc`).
-- **Planes and helicopters do not go to first person on entering.** Night work: agent AircraftFP (`vr.inc`).
+- **HOTAS L3 recenters the view.** Done in c111b, untested: `hotas.inc` counts L3 (`0x2`) presses in the reader
+  thread, `vr.inc` adds them to L1 + R1 + Triangle's recenter. Test: L3 → "View recentred", a `recenter:` VR log line;
+  in an aircraft the game does not act on that L3.
+- **Planes and helicopters do not go to first person on entering.** Done in c111b, untested: an aircraft guard in
+  `vr_cf_measure` returned before the seat state machine; aircraft now take the car path (needs `ps5-fg-vr-comfort-3p`,
+  as cars do). Test: a helicopter and a plane; the VR log's `comfort: aircraft kind ...` line. If `view mode` stays `0`
+  when seated, the first-person toggle does not reach an aircraft's camera (the next lead).
 - **Base PS5: settings that make sense, no Pro settings in the VR menu.** Checked: a base PS5's VR graphics page is
   Render resolution (TAA), Draw distance, Volumetrics, GPU headroom, Reset (Preset, Upscaler, Pro settings hidden; the
-  loader applies no Pro row without live PSSR); its help lines no longer name Pro rows (`md_page_set`).
-- **Disclaimer on first launch.** README "Disclaimer"; the launcher's notification while
-  `/data/vivr/ps5-fg-disclaimer-ok` is absent; the menu's disclaimer page (13) on opening until accepted.
+  loader applies no Pro row without live PSSR); its help lines no longer name Pro rows (c111b, `md_page_set`). Not
+  run on a base PS5.
+- **Disclaimer on first launch.** Done in c111b, untested: README "Disclaimer"; the launcher's notification while
+  `/data/vivr/ps5-fg-disclaimer-ok` is absent; the menu opens on its disclaimer page (13) until "I understand -
+  continue" is accepted, and by itself once a launch 5 s after the player is in the world.
 - **Legal: not responsible for anyone's console; no affiliation with Rockstar or associated entities, all rights
-  theirs.** README "Disclaimer" and the menu page.
+  theirs.** Done in c111b: README "Disclaimer" and the menu page.
 - **No third-party content patches referenced in the repo.** Working tree: none (searched names, docs, tests, XML). History:
   one commit message (`8028dae`, 2026-12-02) lists such a third-party PS Patch System entry as switched on during a
   test; removing it means rewriting `main`'s history (force push) - the owner's call.
 - **Finish Superman mode** (the flail): not the ragdoll (blocked by c110s, confirmed on the console) but the ped's
-  airborne animation task. The task tree is mapped (`local://fall-flail.md` §f; live, the manager is `brain + 0x640`,
-  `brain` from the component pool at `0xdcece4c/58/68`, field 0x46). Night work: agent FlyTasks, a flag-gated logger
-  (`ps5-fg-fly-tasks`) of the active tasks flying vs standing; then stub the airborne-only task's update through its
-  RELRO vtable slot while flying, as `fly_fall_stub` does.
+  airborne animation task. The task tree is mapped (live, the manager is `brain + 0x640`, `brain` from the component
+  pool at `0xdcece4c/58/68`, field 0x46). c111b adds a flag-gated logger (`ps5-fg-fly-tasks`, `fly tasks:` lines in
+  `ps5-worker.txt`). Next: create the flag, stand 10 s, fly and hover 10 s; the task only in the flying lines is the
+  airborne one; stub its update through its RELRO vtable slot while flying, as `fly_fall_stub` does.
 
 ## Rain in VR: leave out the falling streaks
 
