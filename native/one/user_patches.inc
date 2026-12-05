@@ -207,6 +207,21 @@ static int up_psp_enabled(const char *sw, uint32_t h) {
     const char *k = strstr(sw, key), *en = k ? strstr(k, "enabled=\"") : NULL, *close = k ? strchr(k, '>') : NULL;
     return en && !(close && en > close) && en[9] && strchr("tT1yY", en[9]);
 }
+/* the PS Patch System's own Settings (not its switches file above): "120 Hz forced" (apply_120hz_videoout) puts the
+ * game's TV output at 120 Hz from its launch */
+#define UP_PSP_GLOBAL "/data/user/patches/!_settings.xml"
+static int up_psp_forces_120hz(void) {
+    char buf[1024];
+    const int fd = open(UP_PSP_GLOBAL, O_RDONLY);
+    if (fd < 0)
+        return 0;
+    const ssize_t got = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (got <= 0)
+        return 0;
+    buf[got] = 0;
+    return strstr(buf, "apply_120hz_videoout=\"1\"") != NULL;
+}
 
 static void up_load_file(const char *path, const char *shown) {
     if (up_nfiles >= UP_MAX_FILES) {

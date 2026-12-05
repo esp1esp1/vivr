@@ -54,13 +54,17 @@ Measured 2026-12-04 (`docs/upstream-v09-frame-time.md`, "Console results"): abou
   if it comes back, the same clock read tells a fast game from a fast vehicle. 2026-12-05 in VR, driving: 0.95-1.06x
   (`~/opt/g6/scripts/clockwatch.py` logs it from a launch); the judder at a car-jack was the game's GPU time (our block
   11.8 ms late, 4-11 Hmd2 catch-ups a second for 5 s).
-- **Game speed while the loop is paused or stopped at 120 Hz: c110p.** The owner, 2026-12-05: "very sped up" on the
-  flat screen at first load. A stock game's 30 fps needs four 120 Hz vblanks; VideoOut's slowest flip rate is every
-  third (40 fps), which `fg_pause` / `stop_loop` restored - a third fast (the game steps its world per frame) for every
-  pause ("worker too far behind" at loading screens, an in-game HDR format change for as long as it lasts) and after an
-  error stop. Now `measure_refresh` sets `g_stopped_period` there: rate 0 and the flip hook holds each forwarded flip to
-  the game's frame (`held_while_off` in the counters line). Before "frame loop armed" the game does not flip (the
-  loader runs `module_start` inside its first SetFlip). To see: the owner's flat-screen start with clockwatch.
+- **Game speed at 120 Hz: c110p + c110q.** The owner, 2026-12-05: "very sped up" on the flat screen at first load,
+  new since 2026-12-04 (it had held its speed before VR for most of the project). The stock game's 30 fps lock is a
+  flip rate (every second vblank): at 120 Hz it is 60 fps, twice its speed (the game steps its world per frame).
+  `3f433e6` (12-01) put "Locked 40 FPS" in at launch with 120 Hz forced; `ffcd71c` (12-04) left it out of VR launches
+  (rightly: it makes the game time its world by its measured frame time, which jitters against the headset's even
+  30), and the same day PSSR made VR's frames cheap enough to reach 60. clockwatch, PS Patch System's 120 Hz force on:
+  1.6-2.6x from the world until the module armed; off (owner's OK, `apply_120hz_videoout="0"`): 1.0x until the
+  module's own 120 Hz switch, then 1.3-1.9x for ~8 s until its limiter armed (the game does flip during
+  `module_start`). c110q: a VR launch leaves the TV at its own refresh (menu.inc `menu_hz_bringup`; the headset paces
+  itself, `vr_low_tv`); the loader warns when the PS Patch System forces 120 Hz with no frame-rate patch. c110p: a
+  paused or stopped loop at 120 Hz holds the game to its frame (`g_stopped_period`, `held_while_off`).
 - **The module's region is full** (c110p: image `0x2000000` of `0x2000000`). The ragdoll trace's stubs took ~20 KB;
   take the trace out once it has done its job, and move large static data to the heap before adding more.
 - **Heat haze after live switches: fixed in c97** (preset off, owner 2026-12-04). The game's heat-wave distortion,

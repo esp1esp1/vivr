@@ -526,8 +526,9 @@ int one_patch_game(int pid) {
      * reproduced on the owner's Pro 2026-12-01). "40 LOCK" goes on by itself then - unless a frame-rate patch of the
      * player's own XML is switched on (every one writes the game's frame step at GP_STEP_SITE). The module keeps the
      * game at the rate it is timed for either way (loop_label_inline.inc, game_fps_read). Not at a VR launch: the
-     * headset holds the game at 30, which the stock game is timed for, and a game timed for 40 held at 30 runs at
-     * three-quarters speed (README, Known issues) - the AUTO preset forces 120 Hz, so this came on for VR too */
+     * patch makes the game time its world by its measured frame time, which jitters against the headset's even 30
+     * frames (3 refreshes each); the stock game's fixed 1/30 s step matches them - the AUTO preset forces 120 Hz, so
+     * this came on for VR too */
     if (!fps && !vr && gp_on("120hz") && !up_wants_site(GP_STEP_SITE, 4))
         for (int i = 0; i < GP_COUNT; i++)
             if (strcmp(GP_PATCHES[i].id, "fps-40") == 0 && !want[i]) {
@@ -538,6 +539,20 @@ int one_patch_game(int pid) {
                         "automatically - as shipped the game is timed for 30 fps and runs fast at 40 (the menu's Frame "
                         "rate picks another)\n", GP_PATCHES[i].name);
             }
+    /* the PS Patch System's own "120 Hz forced" (its Settings): the TV at 120 Hz from launch, where the stock game's
+     * 30 fps lock (every second vblank) lets it run 60 fps - twice its speed, as it steps its world per frame - until
+     * frame generation's limiter is in (console 2026-12-05: 1.6-2.6x on the flat screen before the headset's picture,
+     * 1.0x with it off) */
+    if (!said && up_psp_forces_120hz()) {
+        int lock = up_wants_site(GP_STEP_SITE, 4);
+        for (int i = 0; i < GP_COUNT && !lock; i++)
+            lock = want[i] && gp_is_fps(GP_PATCHES[i].id);
+        if (!lock)
+            out("WARNING: the PS Patch System forces 120 Hz (its Settings: apply_120hz_videoout in " UP_PSP_GLOBAL
+                ") - with no frame-rate patch the game runs 60 fps, twice its speed, from its launch until frame "
+                "generation holds it (about 10 s after the world loads). Turn that setting off: frame generation "
+                "switches to 120 Hz itself on the TV once it holds the game\n");
+    }
     if (!said) {
         out("game patches: this console's direct memory %lld MiB -> %s\n", (long long)dms_mib,
             model == GP_MODEL_BASE ? "base PS5" : model == GP_MODEL_PRO ? "PS5 Pro" : "not known (nothing automatic)");

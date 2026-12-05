@@ -1191,11 +1191,25 @@ static bool menu_hz_apply(int32_t handle, bool configure, const char *when)
          when, (int)handle, (unsigned)sup, (unsigned)cfg, cfg == 0 ? " (ok)" : "");
     return cfg == 0;
 }
-/* bring-up (lsfg_test.cpp), before measure_refresh: always the query (the probe), the call when switched on */
+/* bring-up (lsfg_test.cpp), before measure_refresh: always the query (the probe), the call when switched on. Not at a
+ * VR launch (the flag and a PS VR2 on USB, as lsfg_test.cpp decides LSFG): the TV keeps its own refresh. At 120 Hz
+ * the stock game's 30 fps lock (every second vblank) gave it 60 fps - twice its speed, as it steps its world per
+ * frame - for the ~8 s between this switch and the flip hook's limiter (console 2026-12-05: 1.3-1.9x at +27..+33 s
+ * after the launch, 1.0x before and after); at 60 Hz that lock is its 30. The headset paces itself, and on a TV under
+ * 100 Hz takes 2 generated frames a real one (loop_label_inline.inc vr_low_tv) */
 static void menu_hz_bringup(int32_t handle)
 {
     g_hz_handle = handle;
-    const bool want = flag_on("patch-120hz");
+    bool want = flag_on("patch-120hz");
+#if G6_VR
+    struct stat vr_st;
+    if (want && stat(VR_FLAG, &vr_st) == 0 && vr_hmd_present())
+    {
+        want = false;
+        flog(VIVR_DIR "ps5-worker.txt", "120 Hz output (bring-up): a VR launch - the TV keeps its own refresh (at 120 Hz "
+                                     "the game ran twice its speed until frame generation's limiter was in)\n");
+    }
+#endif
     g_hz_applied = want ? 1 : 0;
     if (menu_hz_apply(handle, want, "bring-up"))
     {

@@ -97,7 +97,10 @@ Without the headset plugged in, the game launches flat: frame generation and the
 off, and VR leaves the headset libraries alone until the loader sees a PS VR2 on USB (`/data/vivr/ps5-fg-vr-hmd`), so the
 system's "you need PlayStation VR2" screen stays away. Plugging the headset in after the game started still starts VR,
 but the VR patches (and the VR render resolution) only go in at launch. Turn the PS Patch System's resolution entries
-off: they write the same place after us and win.
+off: they write the same place after us and win. Leave its **120 Hz forced** setting off too (its Settings,
+`apply_120hz_videoout`): it puts the TV at 120 Hz from the game's launch, and until frame generation holds the game
+(about 10 s after the world loads) the game runs 60 frames a second, twice its speed. Frame generation switches the TV
+to 120 Hz itself once it holds the game (the menu's 120 Hz row); at a VR launch the TV keeps its own refresh.
 
 ## Settings
 
@@ -227,10 +230,11 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   lenses' rim are no longer hidden, and the pass costs more GPU time. The eye images stay 10-bit with the game in SDR.
   For dark scenes raise the game's own brightness or the headset menu's Dark-area lift. The setting is the console's
   own, so turn HDR back on for flat play on the TV.
-- **Frame-rate patches.** Leave `40 FPS` and `60 FPS` off in VR. VR runs the game at 30 frames a second on the
-  headset's 90 Hz; `40 FPS` sets the game's frame target to 40, and turning it off made the game feel faster - it
-  most likely ran at three-quarters speed with it on. The loader's automatic "Locked 40 FPS" (120 Hz forced with no
-  frame-rate patch, e.g. by the AUTO preset) is left out at a VR launch.
+- **Frame-rate patches.** Leave `40 FPS` and `60 FPS` off in VR. VR holds the game at an even 30 frames a second on
+  the headset's 90 Hz (3 refreshes each), which the stock game's fixed 1/30 s step matches exactly; a frame-rate patch
+  makes the game time its world by its own measured frame time instead, which jitters against that cadence. The
+  loader's automatic "Locked 40 FPS" (120 Hz forced with no frame-rate patch, e.g. by the AUTO preset) is left out at
+  a VR launch.
 - **Stick turns.** Turning with the right stick smears more than turning your head.
 - **Rain.** Falling rain looks flat and large in the headset: the game draws its rain streaks without depth, so the
   3D picture puts each drop at the depth of whatever is behind it (a wall, the sky), where its on-screen size reads as
