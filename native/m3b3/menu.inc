@@ -1385,6 +1385,15 @@ static bool g_fly_frozen = false;          /* fly_tick: NO CLIP froze the player
 static float g_fly_clip_pos[3];            /* fly_tick: NO CLIP's position, world metres */
 static uint64_t g_fly_clip_ped = 0;
 static uint32_t g_fly_clip_ms = 0;
+#define FLY_HOLD_GAIN 2.0f /* ON, no vertical input: m/s of correction per metre off the height held */
+#define FLY_HOLD_MAX 3.0f
+static volatile bool g_fly_hold = false;  /* fly_step: no vertical input - ON holds the height */
+static volatile uint32_t g_fly_lifts = 0; /* fly_tick: ON frames it lifted the player off the ground itself */
+static uint32_t g_fly_log_lifts = 0;      /* fly_step: g_fly_lifts at the last log line */
+static float g_fly_last_z = 0.0f, g_fly_hold_z = 0.0f; /* fly_tick, ON: the height a frame ago, the height held */
+static uint32_t g_fly_last_ms = 0;
+static uint64_t g_fly_last_ped = 0;
+static bool g_fly_holding = false;
 static void fly_native(uint64_t va, void *args, int32_t argc)
 {
     alignas(16) uint8_t ret[32] = {};
@@ -1428,6 +1437,8 @@ static void fly_tick(fly_nctx *ctx)
     const bool on = g_fly_on;
     const int protect = g_fly_protect;
     const bool clip = on && g_fly_mode == 2;
+    if ((!on || clip) && g_fly_holding)
+        g_fly_holding = false; /* the next ON hold starts from the height then */
     if (!on && protect == g_fly_flag_set && !g_fly_frozen)
         return;
     const uint32_t ms = *(volatile uint32_t *)(uintptr_t)(GAME_BASE + FLY_VA_TIME_MS);
@@ -1465,9 +1476,34 @@ static void fly_tick(fly_nctx *ctx)
         g_fly_frames++;
     }
     else if (on)
-    {
+    { /* ON: the game's physics. Held down on the ground (its walking sets the velocity every physics step: "ON still
+       * just bounces me back to the ground", owner 2026-12-04), a climb lifts the player itself that frame
+       * (fly_place) until the height follows; in the air the game's fall state takes over (with a parachute its
+       * skydive pose, console 2026-12-04). No vertical input holds the height it had then: the hover lift alone sank
+       * ~0.5 m/s in the fall state */
+        float pos[3];
+        fly_world_pos(pp, pos);
+        float vz = g_fly_v[2];
+        const uint32_t dms = ms - g_fly_last_ms;
+        const float dt = pp == g_fly_last_ped && g_fly_last_ms && dms < 200u ? (float)dms * 0.001f : 0.0f;
+        if (dt > 0.0f && vz > 1.0f && pos[2] - g_fly_last_z < 0.25f * vz * dt)
+        {
+            pos[2] += vz * dt;
+            fly_place(pp, pos);
+            g_fly_lifts++;
+        }
+        if (g_fly_hold)
+        {
+            if (!g_fly_holding)
+                g_fly_hold_z = pos[2], g_fly_holding = true;
+            const float c = (g_fly_hold_z - pos[2]) * FLY_HOLD_GAIN;
+            vz += c < -FLY_HOLD_MAX ? -FLY_HOLD_MAX : c > FLY_HOLD_MAX ? FLY_HOLD_MAX : c;
+        }
+        else
+            g_fly_holding = false;
+        g_fly_last_z = pos[2], g_fly_last_ms = ms, g_fly_last_ped = pp;
         float *const v = (float *)(a + 16);
-        v[0] = g_fly_v[0], v[1] = g_fly_v[1], v[2] = g_fly_v[2], v[3] = 0.0f;
+        v[0] = g_fly_v[0], v[1] = g_fly_v[1], v[2] = vz, v[3] = 0.0f;
         fly_native(FLY_VA_SET_VELOCITY, a, 4);
         g_fly_frames++;
     }
@@ -1564,13 +1600,15 @@ static bool fly_step(const uint8_t *d, uint64_t now)
         g_fly_cur[i] += (want[i] - g_fly_cur[i]) * e;
     g_fly_v[0] = g_fly_cur[0], g_fly_v[1] = g_fly_cur[1];
     g_fly_v[2] = g_fly_cur[2] + (mode == 1 ? FLY_HOVER_LIFT : 0.0f); /* NO CLIP: no gravity to hold up */
+    g_fly_hold = fabsf(g_fly_cur[2]) < 0.3f;
     g_fly_on = true;
     if (ms - g_fly_log_ms >= 5000u)
     { /* the tick at work: its frames, the speed, the height */
         const float s = sqrtf(g_fly_cur[0] * g_fly_cur[0] + g_fly_cur[1] * g_fly_cur[1] + g_fly_cur[2] * g_fly_cur[2]);
-        flog(VIVR_DIR "ps5-worker.txt", "fly: %u game frames in %u ms, %.1f m/s%s, height %.1f m\n",
-             g_fly_frames - g_fly_log_frames, ms - g_fly_log_ms, (double)s, g_fly_fast ? " (fast)" : "", (double)z);
-        g_fly_log_ms = ms, g_fly_log_frames = g_fly_frames;
+        flog(VIVR_DIR "ps5-worker.txt", "fly: %u game frames in %u ms, %.1f m/s%s, height %.1f m, %u lifted\n",
+             g_fly_frames - g_fly_log_frames, ms - g_fly_log_ms, (double)s, g_fly_fast ? " (fast)" : "", (double)z,
+             g_fly_lifts - g_fly_log_lifts);
+        g_fly_log_ms = ms, g_fly_log_frames = g_fly_frames, g_fly_log_lifts = g_fly_lifts;
     }
     return true;
 }

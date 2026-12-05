@@ -181,8 +181,9 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
 - **Fly like Superman** (Spawn vehicles page, off at every start): the left stick flies where you look (look up to
   climb), R1 rises, L1 sinks, a click of L3 switches fast (3×) on and off; let go and you hover. While flying the game
   does not see the left stick, L1, R1 or L3. Not in a vehicle. **ON** moves you through the game's physics: it
-  collides, but the game plays its falling animation (camera locked) once you are in the air, and taking off from the
-  ground fights the game. **NO CLIP** freezes you and moves you itself: no physics, through walls and the ground. You
+  collides, lifts you clear of the ground when you climb from standing, and holds your height when you let go; in the
+  air the game plays its falling animation (camera locked), or **its skydive pose when you carry a parachute**.
+  **NO CLIP** freezes you and moves you itself: no physics, through walls and the ground. You
   cannot be hurt while flying and until you have landed after switching it off (the game's invincibility and fall
   protection). It needs the `script-tick` game patch, on at every launch (`/data/vivr/ps5-fg-patch-script-tick-off`
   turns it off). Experimental: `fly:` lines in `/data/vivr/ps5-worker.txt`.

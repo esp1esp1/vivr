@@ -154,13 +154,14 @@ On the console (c110b, 2026-12-04, the worker log's `fly:` lines and the owner i
   m/s, lands on switching off (the game put the player back on the ground from 20 cm in it); owner: "i can move
   around freely now". **But the falling animation still plays** while frozen in the air, where Leonida's video shows
   the skydive pose. Leonida's "set-coords" native `0x6B641E0` is not one: its handler takes two qwords and a bool.
-- **Skydive instead of the fall (open):** [inference] as in GTA V, a falling player with a parachute skydives;
-  Leonida's Superman only drives the velocity, and it has "Give parachute" / "Infinite parachutes" and the warning
-  "Space! Turn on God mode or Infinite parachutes before you drop" (blob `0x503dfb`, next to its first velocity call).
-  Its give path is not found yet: no parachute name hash (joaat of 114 names in its strings, `gadget_parachute` and
-  the like) is an immediate in its code, the label has no code reference, and natives.json names only 111 of 6649
-  natives (GTA VI's hashes are not GTA V's). Next: the owner flies with a parachute in his inventory; if that
-  skydives, find the give native (Leonida's WEAPON / PED calls near its menu actions, or the game's own pickup code).
+- **Skydive instead of the fall: a parachute does it** (console 2026-12-04: Jason carrying one, NO CLIP up to 210 m,
+  then ON: "yeah im in skydive pose"). Leonida's Superman only drives the velocity; it has "Give parachute" /
+  "Infinite parachutes" and the warning "Space! Turn on God mode or Infinite parachutes before you drop" (blob
+  `0x503dfb`). Its give path is not found yet (no parachute name hash as an immediate in its code - joaat of 114 names
+  from its strings; the label has no code reference; natives.json names 111 of 6649 natives, GTA VI's hashes are not
+  GTA V's): a "Give parachute" of our own needs it. In ON the hover lift alone sank ~0.5 m/s in the air (210.7 ->
+  208.0 m in 5 s) and ON could not take off from the ground ("still just bounces me back"): c110e lifts the player
+  through the transform while a climb does not move it, and holds the height with no vertical input.
 - Still to see: the speeds (`FLY_SPEED` 15 m/s, `FLY_CLIMB` 10, `FLY_FAST` ×3) in the headset; whether the
   first-person camera turns with the body frozen. Leonida also sets a ragdoll config flag through
   `SET_PED_CONFIG_FLAG` whose id we do not have.
