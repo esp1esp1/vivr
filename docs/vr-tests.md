@@ -182,7 +182,32 @@ Without tracked eyes the circle holds the middle of the view (`vr_gaze_poll`), s
 calibration. 10° rather than 5° because an uncalibrated tracker can put a 5° circle beside the gaze. The owner keeps
 5° through the flag.
 
+## 2026-12-04: c105, headroom AUTO again (second launch), 10° vs 5° vs off
+
+**Setup:** c105, PSSR 52 %, headroom AUTO, the same spot, guided 20 s pans. **A test mistake to avoid:** since c104
+the flag absent means 10°, so "off" must be written as `0`. The first run's "off" window removed the flag and was
+really 10° (warp 2.95 ms), so it became an A/A check.
+
+| Window (in order) | Warp | Game frames over | Seconds with any | Worst |
+|---|---|---|---|---|
+| 10° | 2.88 ms | 204 | 17 of 20 | 7.4 ms |
+| 10° (meant to be off) | 2.95 ms | 73 | 8 of 21 | 7.8 ms |
+| 5° | 2.71 ms | 125 | 10 of 20 | 8.2 ms |
+| off (`0`) | 4.45 ms | 61 | 12 of 20 | 7.1 ms |
+| 10° | 2.97 ms | 44 | 8 of 20 | 6.6 ms |
+
+Owner: 10° as smooth as 5°; hitches seen in the first three (all foveated) windows; of the last pair, 10° was
+smoother than off.
+
+**What this adds:**
+- **The overrun count is noisy:** the same 10° gave 204, 73 and 44 in one launch, so one window against one window
+  needs a 3× gap to mean anything. The owner's pick is the steadier signal: foveated was smoother than off in all 3
+  pairs.
+- **Headroom AUTO launches overrun more, even foveated:** 44-204 a window in both AUTO launches against 1 in the one
+  OFF launch, and the owner sees hitches with foveation on. [Inference: one OFF launch only] The headroom patches may
+  hurt while the head moves. To settle it: headroom OFF, relaunch, the same guided pans.
+
 Raw data on the owner's Mac: `~/opt/g6/headroom-before.json`, `headroom-after.json` (settings blocks, flags,
 profile lines), `hitch-test-vr.txt`, `hitch-test-worker.txt` (the logs at the marked test's end),
 `hitch-test3.json`, `hitch-test3-vr.txt` (the guided A/B, headroom OFF), `hitch-test4.json`, `hitch-test4-vr.txt`
-(headroom AUTO).
+(headroom AUTO), `hitch-test5.json`, `hitch-test6.json` and their `-vr.txt` logs (c105, headroom AUTO).
