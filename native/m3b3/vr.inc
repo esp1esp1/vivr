@@ -71,6 +71,7 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_GRAB_FLAG "/data/ps5-fg-vr-grab"
 #define VR_SETTLE_US UINT64_C(2000000) /* least time from EnableVrMode to the first flip: the link retrains ~1 s */
 #define VR_LOG "/data/ps5-vr.txt"
+#define VR_LOG_PREV "/data/ps5-vr-prev.txt" /* the launch before's VR_LOG (set aside at the module's start) */
 #define VR_TAN_DEFAULT 1.1f /* 95 degrees wide; not yet compared in real VR mode */
 #define VR_MODE_90HZ UINT64_C(0x2000c)
 #define VR_MODE_120HZ UINT64_C(0x2000f)

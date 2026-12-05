@@ -36,12 +36,6 @@ Numbers and method: `docs/vr-tests.md`. With headroom AUTO (next launch) overrun
 and 5° won again; patches vs scene is not yet separated. Done in c104: foveation on by default at 10° (it centres
 without tracked eyes). Open: repeat headroom OFF vs AUTO over more launches.
 
-## `/data/ps5-vr.txt` grows without bound
-
-It is appended to across launches (221 MB on 2026-12-04). Its history was useful (per-launch comparisons in
-`docs/vr-tests.md`), but every user's console fills up. Rotate it at VR start, as the loader does with
-`ps5-fg-loader-prev.txt`, keeping one or two launches.
-
 ## VR frame time: PSSR at 35 %
 
 Measured 2026-12-04 (`docs/upstream-v09-frame-time.md`, "Console results"): about 2 ms less GPU wait a block than

@@ -22,7 +22,7 @@ Runtime pieces, in the order they run:
    is `-prev`).
 3. The module inside the game (`native/m3b3/`): frame generation (`mvfg.inc`, `loop_label_inline.inc`), the VR thread
    (`vr.inc`: Hmd2 init, stereo eye images, head tracking, timing), the in-game menu (`menu.inc`, `menu_draw.h`).
-   Logs `/data/ps5-worker.txt` and `/data/ps5-vr.txt` (VR; appended across launches, can be 100+ MB: read its tail).
+   Logs `/data/ps5-worker.txt` and `/data/ps5-vr.txt` (VR: this launch; the one before is `/data/ps5-vr-prev.txt`).
 4. `vr-enable.elf` (`native/vr-enable/`): one-time tool that marks the game as a PS VR2 app in the system's app
    database. Without it Hmd2 refuses the game with `0x8a72001f`.
 
@@ -126,8 +126,8 @@ You need file access to `/data` (FTP from the owner's jailbreak setup, or a file
 local API: list a folder, read a byte range of a file, write, delete, list and kill processes, drain the kernel log).
 Use whatever the owner has; ask, don't install new console software on your own. Useful habits:
 
-- Read big logs by their tail (`/data/ps5-vr.txt`); read `ps5-fg-loader-prev.txt` for a game that just closed (the
-  loader log is rotated when the next launch is armed).
+- Read big logs by their tail (`/data/ps5-vr.txt`); for a game that just closed read `ps5-fg-loader-prev.txt` (the
+  loader log is rotated when the next launch is armed) and, once the next launch has started, `ps5-vr-prev.txt`.
 - Keep a kernel-log capture running while testing exits (poll it every second into a file: each read only returns new
   lines). Look near the exit time for `panic`, `SYSTEM_XO_VIOLATION`, `SceSysAvControl`.
 - Optional live memory reads: [ps5debug-NG](https://github.com/Pharaoh2k/ps5debug-NG) on port 744

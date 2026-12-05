@@ -1587,6 +1587,10 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         ftrunc("/data/ps5-isa-all.txt"); /* the driver appends every pipeline's ISA (patch_driver_isaall.py) */
         ftrunc("/data/ps5-chain.txt");
         ftrunc("/data/ps5-worker.txt");
+#if G6_VR
+        /* one launch a file, the one before kept aside: appended across launches it reached 221 MB (2026-12-04) */
+        (void)rename(VR_LOG, VR_LOG_PREV);
+#endif
         startup_stamp("module start");
         ftrunc("/data/ps5-timing.txt");
         /* the loop's counters and the driver's hang files: empty unless THIS run writes them

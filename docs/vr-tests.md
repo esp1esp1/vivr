@@ -21,8 +21,10 @@ an hour ahead of the owner's Mac).
   `/data/ps5-fg-vr-answers.txt` and writes `answer: YES` into `/data/ps5-vr.txt` between the once-a-second lines, so
   a press lands within a second of the log. It works with no question showing. The press itself shows "YES - sent"
   for 2.5 s. Agree the count first (for example: one press to start, one per hitch for the first three, one to end).
-- **Which launch:** `/data/ps5-vr.txt` is never cleared (221 MB on 2026-12-04). Each VR start writes one
-  `init 0x... fov 0x...` line; split the log by those lines and read only the launch in question.
+- **Which launch:** since c105 `/data/ps5-vr.txt` holds one launch and `/data/ps5-vr-prev.txt` the one before.
+  Before that it was never cleared (221 MB on 2026-12-04); each VR start writes one `init 0x... fov 0x...` line, so
+  split an old log by those lines. The last 40 MB of that history is on the owner's Mac
+  (`~/opt/g6/ps5-vr-history-last40MB-20261204.txt`).
 - **Patch state:** read the patch sites in the game's memory (ps5debug, read only) against `patches/make_xml.py`'s
   `(address, original, patched)` tuples. The game's settings object (`0x10040a8010`) does not change with them.
 

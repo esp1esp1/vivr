@@ -192,7 +192,7 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
 
 | File | Contents |
 |---|---|
-| `/data/ps5-vr.txt` | the VR output: headset start, pose tracking, timings |
+| `/data/ps5-vr.txt` | the VR output: headset start, pose tracking, timings (this launch; the one before is `/data/ps5-vr-prev.txt`) |
 | `/data/ps5-worker.txt` | the frame generator |
 | `/data/ps5-fg-loader.txt` | the loader: game checks, memory, module load |
 | `/data/ps5-fg-auto.txt` | the auto launcher |
