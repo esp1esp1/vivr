@@ -544,7 +544,7 @@ Learned while finding the patches above; runtime addresses, 01.002.001.
 | 0xdc26a14 | the rendered camera frame's flags | bits 0x4 / 0x8 tested as `& 0xc` at 85 sites (camera cut); 0x44 for a frame on a phone raise |
 | 0xebc7ff8 | pointer to the view controller | `[ptr + 0x98]`: 2 first person, 0 third person, and 0 while aiming down the sights |
 | 0xebc5fbc / 0xebc5fc0 / 0xebc5fc4 | the First person FOV patch's words: aim float, aim zoom, unzoomed field of view | `vr.inc` `VR_VA_FOV_AIM` and its neighbours |
-| 0xb30a4a8 | GTA's phone state byte | 3 while the phone is up, 2 while an app is open (0 for ~0.15 s between); 1 for a few seconds after a put-away; also 3 in some menus and wheels with the view at 81, so pair it with the view at 70 |
+| 0xb30a4a8 | GTA's phone state byte | 3 while the phone is up, 2 while an app is open (0 for ~0.15 s between); an app's loading screen reads 0 for up to 1.17 s, then 1 a moment, then 2; 1 for a few seconds after a put-away; also 3 in some menus and wheels with the view at 81, so pair it with the view at 70 |
 | 0xdc26a88 | AnimPostFX: pointer to the effect array | 0x282 entries of 0x30 bytes. `+0` points to a 336-byte object per effect, in one contiguous pool; `+8` u32 is the layer count. The (hash, index) pairs of the hash map follow the entries |
 | 0xdc26a90 | AnimPostFX: entry count | 0x282 (642) |
 | 0xdc26bd8, 0xdc26ce0, 0xdc26df8 | AnimPostFX: active list heads | point at a pool instance node while an effect plays; the node's first qword is its effect's entry |
