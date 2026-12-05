@@ -210,6 +210,12 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   fewer new frames and judders (club: 54 flips/s, 28 catch-ups/s). 1296p gives 91 flips/s and no catch-ups in the
   same place, with the GPU wait at 7 ms instead of 25; `1080p` and `720p` leave even more room. The VR render
   resolution's default (Graphics > Render resolution in the headset) is PSSR 45 % on a PS5 Pro, 1116p on a base PS5.
+- **HDR: turn it off for VR** (PS5 Settings > Screen and Video > Video Output > HDR). The headset can't show HDR (its
+  compositor is fixed SDR), and with HDR on the game hands over packed 10-bit frames that the eye pass unpacks by
+  hand: the picture loses the sharper Catmull-Rom filter (plain bilinear instead), the HUD's original copies at the
+  lenses' rim are no longer hidden, and the pass costs more GPU time. The eye images stay 10-bit with the game in SDR.
+  For dark scenes raise the game's own brightness or the headset menu's Dark-area lift. The setting is the console's
+  own, so turn HDR back on for flat play on the TV.
 - **Frame-rate patches.** Leave `40 FPS` and `60 FPS` off in VR. VR runs the game at 30 frames a second on the
   headset's 90 Hz; `40 FPS` sets the game's frame target to 40, and turning it off made the game feel faster - it
   most likely ran at three-quarters speed with it on. The loader's automatic "Locked 40 FPS" (120 Hz forced with no
