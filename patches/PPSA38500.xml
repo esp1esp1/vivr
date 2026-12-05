@@ -102,6 +102,38 @@
       <Line Type="bytes" Address="0x04639630" Value="b8010000006690" />
     </PatchList>
   </Metadata>
+  <Metadata Title="the game" Name="VR Pro: ray-traced sun shadows, Pro tier" Note="PS5 Pro, the VR graphics page's RT sun shadows PRO on the PS5 preset: the sun's ray-traced shadows at the Pro preset's tier 2, with its smaller sun shadow map (1536). ~10 ms of GPU time a frame in busy places. Applied by the payload at a VR launch." Author="ps5-vi-vr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0332dc61" Value="41be0200000090" />
+      <Line Type="bytes" Address="0x0332e066" Value="4885e40f1f4000" />
+      <Line Type="bytes" Address="0x0332f0a4" Value="be0200000090" />
+      <Line Type="bytes" Address="0x0332f0bb" Value="be0200000090" />
+      <Line Type="bytes" Address="0x0332fae2" Value="41b90200000090" />
+      <Line Type="bytes" Address="0x04639630" Value="b8020000006690" />
+      <Line Type="bytes" Address="0x04374417" Value="b80000000090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="VR Pro: no ray-traced sun shadows" Note="PS5 Pro, the VR graphics page's RT sun shadows OFF under the Pro graphics tier: no ray-traced sun shadows, the base preset's sun shadow map (2048). Applied by the payload at a VR launch." Author="ps5-vi-vr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0332dc61" Value="41be0000000090" />
+      <Line Type="bytes" Address="0x0332e066" Value="4839e40f1f4000" />
+      <Line Type="bytes" Address="0x0332f0a4" Value="be0000000090" />
+      <Line Type="bytes" Address="0x0332f0bb" Value="be0000000090" />
+      <Line Type="bytes" Address="0x0332fae2" Value="41b90000000090" />
+      <Line Type="bytes" Address="0x04639630" Value="b8000000006690" />
+      <Line Type="bytes" Address="0x04374417" Value="b80200000090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="VR Pro: BVH quality 3" Note="PS5 Pro, the VR graphics page's RT detail PRO on the PS5 preset: the ray-tracing geometry at the Pro preset's quality 3. Applied by the payload at a VR launch." Author="ps5-vi-vr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0437444f" Value="b80300000090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="VR Pro: BVH quality 2" Note="PS5 Pro, the VR graphics page's RT detail BASE under the Pro graphics tier: the ray-tracing geometry at the base preset's quality 2. Applied by the payload at a VR launch." Author="ps5-vi-vr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0437444f" Value="b80200000090" />
+    </PatchList>
+  </Metadata>
   <Metadata Title="the game" Name="First person (R3 + D-pad right)" Note="Press R3 + D-pad Right to switch between first and third person on foot. On by itself with VR." Author="ZiZc3" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x093692e0" Value="8b839800000080bbd4000000010f845b5ac5fb48837d80000f845a4dc5fb80bbd0000000000f854d4dc5fb6683bbd6000000000f853f4dc5fb8b0d41a30f0581e10024000081f9002400000f85274dc5fb8b0d2da30f0581e10024000081f9002400000f840f4dc5fb810d11a30f050024000085c00f84935bc5fb83f8020f85f44cc5fb48b9000000000200000048898b9800000031c0e9dc4cc5fb" />
