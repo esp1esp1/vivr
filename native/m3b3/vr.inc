@@ -141,9 +141,14 @@ static volatile bool g_vr_aim_ok = false; /* aiming down the sights in first per
 #define VR_GAZE_DX_FLAG "/data/ps5-fg-vr-gaze-dx"
 #define VR_GAZE_DY_FLAG "/data/ps5-fg-vr-gaze-dy"
 /* degrees around where the eyes look that the eye pass draws at full quality (Catmull-Rom + sharpening); past it, 4
- * degrees of blend, then bilinear and unsharpened. Absent or 0 = off (everywhere full). Eye tracking runs while it is
- * on (the ring only with VR_GAZE_FLAG); a lost gaze holds ~0.1 s, then the middle of the view. Live */
+ * degrees of blend, then bilinear and unsharpened. Absent = VR_FOVEATE_DEFAULT, 0 = off (everywhere full). Eye
+ * tracking runs while it is on (the ring only with VR_GAZE_FLAG); a lost gaze holds ~0.1 s, then the middle of the
+ * view, so it saves GPU time without a calibrated tracker. Live */
 #define VR_FOVEATE_FLAG "/data/ps5-fg-vr-foveate"
+/* on by default (2026-12-04): off, the eye pass costs ~1.3 ms more a block than at 10° (warp 4.26 vs 2.92 ms, PSSR
+ * 52 %), and panning ran the game's frame into our block 39 times in 21 s against once at 5° (docs/vr-tests.md). 10°,
+ * not the owner's 5°: an uncalibrated tracker's circle can miss the gaze (VR-DESIGN.md, foveation 20° vs 5°) */
+#define VR_FOVEATE_DEFAULT 10.0f
 /* exists: the periphery past the foveation's circle is tinted red (vrstereo.comp flags bit 7), to see that it follows
  * the eyes. Live */
 #define VR_FOVEATE_SHOW_FLAG "/data/ps5-fg-vr-foveate-show"
@@ -5024,7 +5029,7 @@ static bool vr_poll_flag(void)
     g_vr_bike_raise = vr_read_number(VR_BIKE_RAISE_FLAG, VR_BIKE_RAISE_DEFAULT, 0.0f, 80.0f) * 0.01f;
     g_vr_gaze_dx = vr_read_number(VR_GAZE_DX_FLAG, 0.0f, -15.0f, 15.0f) * 0.017453293f;
     g_vr_gaze_dy = vr_read_number(VR_GAZE_DY_FLAG, 0.0f, -15.0f, 15.0f) * 0.017453293f;
-    g_vr_foveate_deg = (uint32_t)(vr_read_number(VR_FOVEATE_FLAG, 0.0f, 0.0f, 90.0f) + 0.5f);
+    g_vr_foveate_deg = (uint32_t)(vr_read_number(VR_FOVEATE_FLAG, VR_FOVEATE_DEFAULT, 0.0f, 90.0f) + 0.5f);
     g_vr_fovea_show = sw_on(VR_FOVEATE_SHOW_FLAG);
     g_vr_tilt = !sw_on(VR_TILT_OFF_FLAG);
     g_vr_fp_start = !sw_on(VR_FP_START_OFF_FLAG);

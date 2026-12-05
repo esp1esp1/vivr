@@ -161,6 +161,25 @@ shadow cascades that replace them re-render as the view turns.
 **Next:** repeat headroom OFF vs AUTO, two launches each, to separate the patches from the scene. Until then the
 evidence favours foveation (or any equal GPU saving in our block) over the headroom patches for panning.
 
+## 2026-12-04: what each foveation size costs, and the default
+
+Live steps through the flag (8 s each, the last 4 s averaged; the owner standing in game; PSSR 52 %, headroom AUTO):
+
+| Foveation | Warp | Our block | Warp saved vs off |
+|---|---|---|---|
+| Off | 4.26 ms | 6.92 ms | - |
+| 5° | 2.66 ms | 5.23 ms | 1.60 ms |
+| 10° | 2.92 ms | 5.76 ms | 1.34 ms |
+| 15° | 3.19 ms | 6.12 ms | 1.07 ms |
+| 20° | 3.48 ms | 6.46 ms | 0.78 ms |
+
+A second 5° step read 2.80 / 5.72 ms: the block varies with the scene by about 0.5 ms, the warp by about 0.15.
+
+**Decision (c104):** foveation is on by default at 10° (`VR_FOVEATE_DEFAULT`; the flag absent = 10, `0` = off).
+Without tracked eyes the circle holds the middle of the view (`vr_gaze_poll`), so it saves GPU time with no
+calibration. 10° rather than 5° because an uncalibrated tracker can put a 5° circle beside the gaze. The owner keeps
+5° through the flag.
+
 Raw data on the owner's Mac: `~/opt/g6/headroom-before.json`, `headroom-after.json` (settings blocks, flags,
 profile lines), `hitch-test-vr.txt`, `hitch-test-worker.txt` (the logs at the marked test's end),
 `hitch-test3.json`, `hitch-test3-vr.txt` (the guided A/B, headroom OFF), `hitch-test4.json`, `hitch-test4-vr.txt`

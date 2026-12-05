@@ -481,6 +481,10 @@ images at any head angle, scale feels true in first person).
   88), 11.9 catch-ups/s, GPU wait 18.1 ms; 5°: 90.2 flips/s (3 of 56 s under 88), 0.8 catch-ups/s, GPU wait 9.8 ms. Our
   block 6.79 vs 6.39 ms, warp 3.28 vs 2.87: ~0.4 ms of our own work moved the club off the cliff (above). The owner
   keeps 5°; it needs the eye tracking calibrated, else the sharp circle misses the gaze.
+- **Foveation on by default, 10° (2026-12-04, c104).** Live steps on a Pro at PSSR 52 %, warp / our block: off 4.26 /
+  6.92 ms, 5° 2.66 / 5.23, 10° 2.92 / 5.76, 15° 3.19 / 6.12, 20° 3.48 / 6.46. Off, head pans ran the game's frame into
+  our block (39 times in 21 s vs once at 5°) and the owner saw hitches (`docs/vr-tests.md`). The default is 10° rather
+  than 5° because an uncalibrated tracker can put the circle off the gaze; with no eyes seen it sits in the middle.
 - **Eye pass work groups 32x2 instead of 8x8 (2026-12-08, live A/B, 3 rounds of 25 s):** warp 1.17 vs 1.12 ms a
   pair, block 7.16 vs 7.04 ms - no gain, removed. Coalescing the linear eye buffer's writes is not what bounds the warp.
 - **Start-up (2026-12-08, `startup:` lines):** from module start, LSFG backend (its 76 pipelines) +6.9 s, LSFG's

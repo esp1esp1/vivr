@@ -267,7 +267,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"☰", "More head & ride", 0, {}, "Head in generated frames, first-person start, run\ndirection, tilt stereo, the gaze ring and its height."},
     {"◉", "VR eyes & aim", 0, {}, "Eye-tracked sharpness, aiming with your head, aim zoom,\naim field of view, aiming eye, pull-back, scopes."},
     {"◈", "Foveation", 5, {"OFF", "5°", "10°", "15°", "20°", "OTHER"},
-     "Full sharpness only this far around where you look;\ncheaper beyond. Eye tracking. Applies at once."},
+     "Full sharpness this far around where you look (the\nmiddle if untracked); cheaper beyond. Applies at once."},
     {"◉", "Gaze ring", 2, {"OFF", "ON"}, "A green ring where the eye tracker says you look.\nApplies at once."},
     {"↕", "Gaze height", 7, {"-3°", "-2°", "-1°", "0°", "+1°", "+2°", "+3°", "OTHER"},
      "Moves where the eye tracker says you look (the ring,\nthe sharp area) up or down. Applies at once."},

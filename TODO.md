@@ -33,8 +33,8 @@ Owner 2026-12-04: hitches every 0.5-1 s while panning the head, foveation off, P
 A/B the game's frame ran into our block 39 times in 21 s of panning with foveation off and once with 5° (our block
 7.2 vs 5.4 ms); the owner picked 5° as smoother. Late flip takes were the same in both, so they are not the cause.
 Numbers and method: `docs/vr-tests.md`. With headroom AUTO (next launch) overruns rose to 77 (5°) and 158 (off),
-and 5° won again; patches vs scene is not yet separated. Decide the default: foveation with a fixed centre when
-there is no gaze looks like the lever.
+and 5° won again; patches vs scene is not yet separated. Done in c104: foveation on by default at 10° (it centres
+without tracked eyes). Open: repeat headroom OFF vs AUTO over more launches.
 
 ## `/data/ps5-vr.txt` grows without bound
 
