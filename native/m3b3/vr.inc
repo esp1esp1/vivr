@@ -251,6 +251,7 @@ static volatile int g_vr_cf_car = 0, g_vr_cf_mode = -1; /* the car step (vr_cf_m
 /* set by the menu's pad hook (menu.inc): the last Triangle press on foot (tsc; the game's enter-a-vehicle button), and
  * whether Fly like Superman flies the player - its turns are no forced camera, and comfort leaves them alone */
 static volatile uint64_t g_vr_cf_tri_tsc = 0;
+static volatile uint64_t g_vr_cf_up_tsc = 0; /* the last D-pad up press on foot (tsc): the phone's button (vr_cf_measure) */
 static volatile bool g_vr_cf_flying = false;
 /* Fly like Superman's turn (menu.inc fly_step: the right stick while flying), radians a second, + = left: added to the
  * game camera's look input (vr_look_hook) - in first person the camera stays put while the body turns, until the body
@@ -2492,15 +2493,25 @@ static void vr_cf_measure(const float *f)
      * input (head-aim-3p 0), so the way back counts an unmeasured frame as calm (console 2026-12-10) */
     if (!got && !s_auto)
         return;
-    { /* L2 (owner 2026-12-06: "when i hold it to 'interact' with a nearby NPC, it locks onto them and i think targets
-       * the camera to their face, currently this triggers comfort mode almost right away"): the game turns the camera
-       * to whoever L2 locks onto - a gun's aim assist does too - so turns while L2 is held, and for 1 s after, were
-       * asked for: not counted, and the count so far starts again */
-        static uint64_t s_l2_tsc = 0;
+    { /* turns the game makes for you are not counted, and the count so far starts again:
+       * - L2 (owner 2026-12-06: "when i hold it to 'interact' with a nearby NPC, it locks onto them and i think
+       *   targets the camera to their face, currently this triggers comfort mode almost right away"): the game turns
+       *   the camera to whoever L2 locks onto - a gun's aim assist does too. While L2 is held and 1 s after.
+       * - the phone (owner 2026-12-06: "if i look in certain directions like straight down and open my phone ... it
+       *   tries to activate comfort mode on occasion as the camera pulls quickly upwards"): the game levels the camera
+       *   as the phone comes up. From its first sign to 1 s after the last: D-pad up within 1.5 s (the phone's button
+       *   [INFERENCE: GTA V's]), the game's view under 76 degrees in first person (the raise takes it 81 -> 70 in
+       *   0.6 s, read live; walking and sprinting stay over 79), or GTA's phone state up (VR_VA_PHONE_STATE) */
+        static uint64_t s_asked_tsc = 0;
         const uint64_t tn = tsc();
-        if (tn < __atomic_load_n(&g_vr_ads_until, __ATOMIC_RELAXED))
-            s_l2_tsc = tn;
-        if (!s_auto && s_l2_tsc && tn - s_l2_tsc < NS_TO_TSC(1000000000ull))
+        const uint64_t up = g_vr_cf_up_tsc;
+        const bool asked = tn < __atomic_load_n(&g_vr_ads_until, __ATOMIC_RELAXED) ||
+                           (up && tn >= up && tn - up < NS_TO_TSC(1500000000ull)) ||
+                           (*mode == 2 && f[20] > 1.0f && f[20] < 76.0f) ||
+                           *(volatile uint8_t *)(uintptr_t)(GAME_BASE + VR_VA_PHONE_STATE) == VR_PHONE_STATE_UP;
+        if (asked)
+            s_asked_tsc = tn;
+        if (!s_auto && s_asked_tsc && tn - s_asked_tsc < NS_TO_TSC(1000000000ull))
         {
             s_hot = 0;
             return;

@@ -2355,10 +2355,13 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
     spawn_step(now);
     const bool flying = fly_step(d, now);
 #if G6_VR
-    { /* comfort (vr.inc vr_cf_measure): a Triangle press, the game's enter-a-vehicle button, and the fly */
+    { /* comfort (vr.inc vr_cf_measure): a Triangle press, the game's enter-a-vehicle button, a D-pad up press, the
+       * phone's, and the fly */
         static uint32_t s_prev_b = 0;
         if ((b & ~s_prev_b & MB_TRIANGLE) && !g_menu_open && !flying)
             g_vr_cf_tri_tsc = now;
+        if ((b & ~s_prev_b & MB_UP) && !g_menu_open && !flying)
+            g_vr_cf_up_tsc = now;
         s_prev_b = b;
         g_vr_cf_flying = flying;
     }
