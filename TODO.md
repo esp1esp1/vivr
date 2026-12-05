@@ -150,11 +150,20 @@ On the console (c110b, 2026-12-04, the worker log's `fly:` lines and the owner i
   as GTA V does.
 - c110d adds **NO CLIP** (the row's third value): `FREEZE_ENTITY_POSITION` (`0x6B721A0`; the entity, a BOOL at
   `+0x10`) and the entity's transform method each frame on the script thread (the first fly's mover, vice-suite's).
-  To check: no fall state and a free camera while frozen [inference from GTA V no-clips]; whether the first-person
-  camera still turns with the body frozen; the hover in ON mode away from the ground (`FLY_HOVER_LIFT` 0.16 m/s).
-  Leonida's "set-coords" native `0x6B641E0` is not one: its handler takes two qwords and a bool.
-- Still to see: the speeds (`FLY_SPEED` 15 m/s, `FLY_CLIMB` 10, `FLY_FAST` ×3) in the headset. Leonida also sets a
-  ragdoll config flag through `SET_PED_CONFIG_FLAG` whose id we do not have.
+  **Console 2026-12-04: works** - takes off from the ground, 150 placements per 5 s, holds 100.1 m exactly, fast 30
+  m/s, lands on switching off (the game put the player back on the ground from 20 cm in it); owner: "i can move
+  around freely now". **But the falling animation still plays** while frozen in the air, where Leonida's video shows
+  the skydive pose. Leonida's "set-coords" native `0x6B641E0` is not one: its handler takes two qwords and a bool.
+- **Skydive instead of the fall (open):** [inference] as in GTA V, a falling player with a parachute skydives;
+  Leonida's Superman only drives the velocity, and it has "Give parachute" / "Infinite parachutes" and the warning
+  "Space! Turn on God mode or Infinite parachutes before you drop" (blob `0x503dfb`, next to its first velocity call).
+  Its give path is not found yet: no parachute name hash (joaat of 114 names in its strings, `gadget_parachute` and
+  the like) is an immediate in its code, the label has no code reference, and natives.json names only 111 of 6649
+  natives (GTA VI's hashes are not GTA V's). Next: the owner flies with a parachute in his inventory; if that
+  skydives, find the give native (Leonida's WEAPON / PED calls near its menu actions, or the game's own pickup code).
+- Still to see: the speeds (`FLY_SPEED` 15 m/s, `FLY_CLIMB` 10, `FLY_FAST` ×3) in the headset; whether the
+  first-person camera turns with the body frozen. Leonida also sets a ragdoll config flag through
+  `SET_PED_CONFIG_FLAG` whose id we do not have.
 
 The native context, read from the handlers (2026-12-04): `+0x00` the arguments, `+0x08` the result, `+0x10` an int
 that must not be negative (else the handler writes a hash into the arguments). Arguments go in 8-byte slots: an
