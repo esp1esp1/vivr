@@ -1360,7 +1360,6 @@ typedef void (*fly_xform_fn)(uint8_t *, uint8_t *, int, int, int);
 #define FLY_FAST 3.0f            /* L3 */
 #define FLY_DEAD 0.18f           /* the sticks' dead zone */
 #define FLY_TURN_DEG 120.0f      /* degrees a second, the right stick fully over */
-#define FLY_VA_SET_HEADING 0x6b5fa60ull /* SET_ENTITY_HEADING's: the entity, the heading (degrees, float) at +0x10 */
 static volatile float g_fly_turn = 0.0f; /* fly_step: the right stick's turn, degrees a second (+ = left) */
 #define FLY_EASE 6.0f            /* per second: the velocity eases to the controls' (~0.17 s), no jolt */
 #define FLY_HOVER_LIFT 0.16f     /* m/s up: gravity's pull over a 30 fps frame (g dt / 2), so a hover holds */
@@ -1501,12 +1500,18 @@ static void fly_tick(fly_nctx *ctx)
         float vz = g_fly_v[2];
         const uint32_t dms = ms - g_fly_last_ms;
         const float dt = pp == g_fly_last_ped && g_fly_last_ms && dms < 200u ? (float)dms * 0.001f : 0.0f;
+        bool place = false;
+        float yaw = 0.0f;
         if (dt > 0.0f && vz > 1.0f && pos[2] - g_fly_last_z < 0.25f * vz * dt)
         {
             pos[2] += vz * dt;
-            fly_place(pp, pos, 0.0f);
+            place = true;
             g_fly_lifts++;
         }
+        if (g_fly_turn != 0.0f && dt > 0.0f) /* the right stick: the fall state turns no body (SET_ENTITY_HEADING */
+            yaw = g_fly_turn * dt * (3.14159265f / 180.0f), place = true; /* changed nothing, console 2026-12-04) */
+        if (place)
+            fly_place(pp, pos, yaw);
         if (g_fly_hold)
         {
             if (!g_fly_holding)
@@ -1517,17 +1522,6 @@ static void fly_tick(fly_nctx *ctx)
         else
             g_fly_holding = false;
         g_fly_last_z = pos[2], g_fly_last_ms = ms, g_fly_last_ped = pp;
-        const float turn = g_fly_turn;
-        if (turn != 0.0f && dt > 0.0f)
-        { /* the right stick: the game's fall state does not turn the body */
-            const float fx = *(volatile float *)(uintptr_t)(pp + 0x50), fy = *(volatile float *)(uintptr_t)(pp + 0x54);
-            float hd = atan2f(-fx, fy) * (180.0f / 3.14159265f) + turn * dt; /* the forward row: (-sin h, cos h) */
-            hd = hd < 0.0f ? hd + 360.0f : hd >= 360.0f ? hd - 360.0f : hd;
-            alignas(16) uint8_t b[32] = {};
-            memcpy(b, a, 16);
-            *(float *)(b + 16) = hd;
-            fly_native(FLY_VA_SET_HEADING, b, 2);
-        }
         float *const v = (float *)(a + 16);
         v[0] = g_fly_v[0], v[1] = g_fly_v[1], v[2] = vz, v[3] = 0.0f;
         fly_native(FLY_VA_SET_VELOCITY, a, 4);
@@ -1578,6 +1572,10 @@ static bool fly_step(const uint8_t *d, uint64_t now)
              g_fly_frames - g_fly_on_frames);
     }
     g_fly_was = fly;
+#if G6_VR
+    if (!fly)
+        g_vr_fly_turn = 0.0f;
+#endif
     if (!fly)
     {
         g_fly_on = false;
@@ -1619,6 +1617,9 @@ static bool fly_step(const uint8_t *d, uint64_t now)
         tx = fabsf(tx) > FLY_DEAD ? copysignf(fminf((fabsf(tx) - FLY_DEAD) / (1.0f - FLY_DEAD), 1.0f), tx) : 0.0f;
     }
     g_fly_turn = -tx * FLY_TURN_DEG; /* right = clockwise from above */
+#if G6_VR
+    g_vr_fly_turn = g_fly_turn * (3.14159265f / 180.0f); /* the camera turns with the body (vr.inc vr_look_hook) */
+#endif
     const float *const f = (const float *)(uintptr_t)(GAME_BASE + FLY_VA_CAMERA + 0x10);
     const float h = sqrtf(f[0] * f[0] + f[1] * f[1]);
     const float rx = h > 1e-3f ? f[1] / h : 0.0f, ry = h > 1e-3f ? -f[0] / h : 0.0f; /* level, to the right (z up) */

@@ -163,10 +163,12 @@ On the console (c110b, 2026-12-04, the worker log's `fly:` lines and the owner i
   208.0 m in 5 s) and ON could not take off from the ground ("still just bounces me back"): c110e lifts the player
   through the transform while a climb does not move it, and holds the height with no vertical input.
 - **Turning while flying** (owner 2026-12-04: "i cant turn my body though, only translate"): neither the fall state
-  (ON) nor a frozen body (NO CLIP) turns with the right stick, and in first person the camera follows the body.
-  c110f turns the body itself by the right stick's x (`FLY_TURN_DEG` 120 °/s): ON through `SET_ENTITY_HEADING`
-  (`0x6B5FA60`; the entity, the heading in degrees as a float at `+0x10`, read from its handler), NO CLIP by turning
-  the matrix rows it writes; the right stick's x is hidden from the game while flying. To check in the headset.
+  (ON) nor a frozen body (NO CLIP) turns with the right stick. c110f turned the body by the right stick's x
+  (`FLY_TURN_DEG` 120 °/s; hidden from the game while flying): NO CLIP turned, ON did not (`SET_ENTITY_HEADING`,
+  `0x6B5FA60`, changed nothing in the fall state), and in first person the body "pivots around my head first" - the
+  camera stays put until the body is at its side. c110g: ON turns the body through the transform as NO CLIP, and the
+  turn also goes into the game camera's look input (`vr.inc` `vr_look_hook`, armed whenever head tracking is, every
+  aim mode). Flat (no look hook) the camera still lags the body.
 - Still to see: the speeds (`FLY_SPEED` 15 m/s, `FLY_CLIMB` 10, `FLY_FAST` ×3) in the headset. Leonida also sets a
   ragdoll config flag through `SET_PED_CONFIG_FLAG` whose id we do not have.
 

@@ -245,6 +245,19 @@ static volatile int g_vr_cf_car = 0, g_vr_cf_mode = -1; /* the car step (vr_cf_m
  * whether Fly like Superman flies the player - its turns are no forced camera, and comfort leaves them alone */
 static volatile uint64_t g_vr_cf_tri_tsc = 0;
 static volatile bool g_vr_cf_flying = false;
+/* Fly like Superman's turn (menu.inc fly_step: the right stick while flying), radians a second, + = left: added to the
+ * game camera's look input (vr_look_hook) - in first person the camera stays put while the body turns, until the body
+ * is at its side ("it seems to pivot my body around my head first", owner 2026-12-04) */
+static volatile float g_vr_fly_turn = 0.0f;
+/* g_vr_fly_turn's share of this game frame (radians); 0 at a second call in the same frame */
+static float vr_fly_turn_step(uint32_t now)
+{
+    static uint32_t s_t = 0;
+    const uint32_t dms = now - s_t;
+    s_t = now;
+    const float r = g_vr_fly_turn;
+    return r != 0.0f && dms < 200u ? r * (float)dms * 0.001f : 0.0f;
+}
 static bool g_vr_fp_patch = false; /* the "First person" patch (fp-toggle) is in the game: VR_GAME_PATCHES_FILE */
 #define VR_QUEUE_FULL ((int32_t)0x8a72001a)
 #define VR_NO_DEVICE ((int32_t)0x8a720007) /* sceHmd2Open: the device fds are -1 (Hmd2 loaded before the headset) */
@@ -1726,6 +1739,7 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
         static uint32_t s_ptime = 0;
         s_seeded = false;
         g_vr_look_yaw = 0.0f;
+        helper[0] += vr_fly_turn_step(now);
         if ((g_vr_aim_on && g_vr_aim_mode != VR_AIM_LATE) || now == s_ptime)
             return;
         s_ptime = now;
@@ -1747,7 +1761,8 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
         return;
     }
     s_time = now;
-    s_d[0] = s_d[1] = 0.0f;
+    s_d[0] = vr_fly_turn_step(now), s_d[1] = 0.0f; /* the fly's turn, then the head's */
+    helper[0] += s_d[0];
     if (g_vr_pitch_hold > 0.0f)
     { /* the level pull the camera hook measured in the frame before, taken back */
         helper[1] += g_vr_ph_corr;
@@ -1781,9 +1796,9 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
     {
         float dy = yaw - s_last[0];
         dy = dy > 3.14159265f ? dy - 6.2831853f : (dy < -3.14159265f ? dy + 6.2831853f : dy);
-        s_d[0] = dy;
+        s_d[0] += dy;
         s_d[1] = pitch - s_last[1];
-        helper[0] += s_d[0];
+        helper[0] += dy;
         helper[1] += s_d[1];
         g_vr_ph_sent = helper[1];
         g_vr_yw_sent = helper[0];
