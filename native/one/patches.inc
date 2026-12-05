@@ -3,11 +3,11 @@
  * "Game patches" page writes them; they apply at the next launch):
  *   fps-unlock | fps-40 | fps-full (one of the three), noblur, pssr-off, fpscounter, gpumem (base PS5), lod-75 | lod-50
  *   (one of the two), res-1368 | res-1344 | res-1296 | res-1116 | res-1080 | res-720 (one at a time; none = the game's 1440p - a
- *   flat launch's, a VR launch has its own: gp_vr_res), rt-sun (a PS5 Pro, without pro-mode); the VR set (GP_VR_SET:
- *   first person, the clear-picture, prone and GPU headroom patches) on by themselves at a VR launch only, unless
- *   /data/vivr/ps5-fg-patch-<id>-off (a PS5 Pro leaves the GPU headroom ones out unless /data/vivr/ps5-fg-patch-<id>-on:
- *   gp_vr_pro_out); closefix and script-tick (Fly like Superman's script tick) are on unless
- *   /data/vivr/ps5-fg-patch-<id>-off (no menu rows).
+ *   flat launch's, a VR launch has its own: gp_vr_res), rt-sun (a PS5 Pro, without pro-mode; a VR launch has its own:
+ *   gp_vr_pro); the VR set (GP_VR_SET: first person, the clear-picture, prone and GPU headroom patches) on by themselves
+ *   at a VR launch only, unless /data/vivr/ps5-fg-patch-<id>-off (a PS5 Pro leaves the GPU headroom ones out unless
+ *   /data/vivr/ps5-fg-patch-<id>-on: gp_vr_pro_out); closefix and script-tick (Fly like Superman's script tick) are on
+ *   unless /data/vivr/ps5-fg-patch-<id>-off (no menu rows).
  * Then the players' own XML patches (user_patches.inc), in the same stop.
  * m2inj calls one_patch_game (M2INJ_PATCH) once for a new game process, before anything else - before the game check,
  * which then sees "PSSR off" as the 13.00 backport has it (as native/patch/pssroff.elf does).
@@ -334,6 +334,65 @@ static int gp_vr_res(int model, char *id, size_t cap, int say) {
     return 0;
 }
 
+/* THE VR GRAPHICS PAGE'S PRO SETTINGS (a PS5 Pro, a VR launch with PSSR live; native/m3b3/menu.inc MVR_NUM / MVR_ON):
+ *   /data/vivr/ps5-fg-vr-pro-tier   present = the Pro graphics tier: the game's own Pro preset (GI, ray-traced local
+ *                                   shadows, BVH 3, ray-traced sun at tier 2, ...), no PS5 preset;
+ *   /data/vivr/ps5-fg-vr-rt-sun     "1" = ray-traced sun shadows at tier 1 (rt-sun), "2" = the Pro's tier 2 (rt-sun-pro
+ *                                   on the PS5 preset); none = off (rt-sun-off under the Pro tier);
+ *   /data/vivr/ps5-fg-vr-bvh-pro    present = BVH quality 3 (bvh-pro on the PS5 preset); none = 2 (bvh-base under the
+ *                                   Pro tier).
+ * No source sets the Pro's fields apart (one tier read picks all nine: patches/make_xml.py), so each row patches its
+ * readers. The menu's QUALITY (all three at the Pro's) is the game's own Pro preset, nothing patched; BALANCED and
+ * PERFORMANCE (none) the PS5 preset alone */
+#define GP_VR_PRO_TIER_FLAG VIVR_DIR "ps5-fg-vr-pro-tier"
+#define GP_VR_RT_SUN_FLAG VIVR_DIR "ps5-fg-vr-rt-sun"
+#define GP_VR_BVH_FLAG VIVR_DIR "ps5-fg-vr-bvh-pro"
+struct gp_vr_pro {
+    int tier, sun, bvh;
+};
+static struct gp_vr_pro gp_vr_pro_read(void) {
+    struct gp_vr_pro p = {0, 0, 0};
+    struct stat st;
+    p.tier = stat(GP_VR_PRO_TIER_FLAG, &st) == 0;
+    p.bvh = stat(GP_VR_BVH_FLAG, &st) == 0;
+    FILE *f = fopen(GP_VR_RT_SUN_FLAG, "r");
+    if (f) {
+        if (fscanf(f, "%d", &p.sun) != 1 || p.sun < 0 || p.sun > 2)
+            p.sun = 0;
+        fclose(f);
+    }
+    return p;
+}
+/* whether one of the Pro settings' patches is wanted (vp: they apply at this launch) */
+static int gp_vr_pro_want(const char *id, int vp, struct gp_vr_pro p) {
+    if (strcmp(id, "rt-sun") == 0)
+        return vp && p.sun == 1;
+    if (strcmp(id, "rt-sun-pro") == 0)
+        return vp && !p.tier && p.sun == 2;
+    if (strcmp(id, "rt-sun-off") == 0)
+        return vp && p.tier && p.sun == 0;
+    if (strcmp(id, "bvh-pro") == 0)
+        return vp && !p.tier && p.bvh;
+    if (strcmp(id, "bvh-base") == 0)
+        return vp && p.tier && !p.bvh;
+    return 0;
+}
+static int gp_is_vr_pro(const char *id) {
+    return strcmp(id, "rt-sun-pro") == 0 || strcmp(id, "rt-sun-off") == 0 || strcmp(id, "bvh-pro") == 0 ||
+           strcmp(id, "bvh-base") == 0;
+}
+/* a GPU headroom patch on a site the Pro settings decide (the same bytes): BVH quality unless both rows are the base
+ * preset's, the sun shadow map with the ray-traced sun at the Pro's tier or under the Pro tier */
+static int gp_vr_pro_owns(const char *id, int vp, struct gp_vr_pro p) {
+    if (!vp)
+        return 0;
+    if (strcmp(id, "bvh-low") == 0)
+        return p.tier || p.bvh;
+    if (strcmp(id, "shadows-1280") == 0)
+        return p.tier || p.sun == 2;
+    return 0;
+}
+
 /* 0: the game's code is not readable yet (call again); 1: done (applied, skipped or nothing switched on) */
 int one_patch_game(int pid);
 int one_patch_game(int pid) {
@@ -371,6 +430,15 @@ int one_patch_game(int pid) {
      * of its callers (quality tier, memory, ...); "pro-mode" takes PSSR alone out (make_xml.py pro_mode), and frame
      * generation still gets the fallback upscaler. A Pro only; /data/vivr/ps5-fg-keep-pssr wins over it. */
     const int pro = gp_on("pro-mode") && model == GP_MODEL_PRO && !keep;
+    /* the VR graphics page's Pro settings (gp_vr_pro_read): at a VR launch with PSSR live (a PS5 Pro) */
+    const int vp = vr && vr_pssr && pssr_live;
+    struct gp_vr_pro vpro = {0, 0, 0};
+    if (vp)
+        vpro = gp_vr_pro_read();
+    if (vp && !said)
+        out("game patches: VR launch: Pro settings - graphics tier %s, ray-traced sun shadows %s, BVH quality %s\n",
+            vpro.tier ? "PRO (the game's Pro preset, no PS5 preset)" : "base (the PS5 preset)",
+            vpro.sun == 2 ? "PRO (tier 2)" : vpro.sun == 1 ? "LOW (tier 1)" : "off", vpro.bvh ? "PRO (3)" : "base (2)");
     for (int i = 0; i < GP_COUNT; i++) {
         const char *id = GP_PATCHES[i].id;
         want[i] = gp_on(id);
@@ -434,14 +502,14 @@ int one_patch_game(int pid) {
         if (vr && strncmp(id, "res-", 4) == 0)
             want[i] = strcmp(id, vr_res) == 0;
         /* PSSR's scales and the PS5 preset: PSSR's own patches, written only with PSSR live. At a VR launch the VR
-         * resolution PSSR NN % puts its scale in, and the PS5 preset goes in with it unless
-         * /data/vivr/ps5-fg-patch-ps5-preset-off (owner 2026-12-05: PSSR 45 % with the PS5 preset as the default; the
+         * resolution PSSR NN % puts its scale in, and the PS5 preset goes in with it unless the VR graphics page's Pro
+         * graphics tier is on (gp_vr_pro_read; owner 2026-12-05: PSSR 45 % with the PS5 preset as the default; the
          * beach club at PSSR 35 % with the Pro preset had the game's frame on the GPU into our block in 97 % of frames,
          * 2-6 Hmd2 catch-ups a second, with the PS5 preset 0 % and none); flat, their switches */
         const int pssr_scale_id = strncmp(id, "pssr-", 5) == 0 && id[5] >= '0' && id[5] <= '9';
         if (pssr_scale_id || strcmp(id, "ps5-preset") == 0) {
             if (vr)
-                want[i] = vr_pssr && (pssr_scale_id ? strcmp(id, vr_res) == 0 : !gp_on("ps5-preset-off"));
+                want[i] = vr_pssr && (pssr_scale_id ? strcmp(id, vr_res) == 0 : !vpro.tier);
             if (want[i] && !pssr_live) {
                 if (!said)
                     out("game patches: \"%s\" needs PSSR live, and it is not at this launch - not applied\n",
@@ -469,6 +537,10 @@ int one_patch_game(int pid) {
                         "after us: turn it off there, or its resolution is the one the game gets\n", GP_PATCHES[i].name);
             }
         }
+        /* at a VR launch the VR graphics page's Pro settings decide the ray-traced sun (gp_vr_pro_want), not the flat
+         * launch's PS5 Pro look (rt-sun's own switch); their own patches never go in flat */
+        if ((vr && strcmp(id, "rt-sun") == 0) || gp_is_vr_pro(id))
+            want[i] = gp_vr_pro_want(id, vp, vpro);
         /* the PS5 Pro look: a Pro's GPU time only (the club: the game ~3 ms over its frame on a Pro), and not with pro
          * mode, whose preset has its own tier (2) that this would lower */
         if (strcmp(id, "rt-sun") == 0 && want[i] && (model != GP_MODEL_PRO || pro)) {
@@ -477,9 +549,19 @@ int one_patch_game(int pid) {
                     pro ? "pro mode is on (its preset has ray-traced sun shadows of its own)" : "this is not a PS5 Pro");
             want[i] = 0;
         }
+        /* a GPU headroom patch on a site the Pro settings decide (gp_vr_pro_owns): theirs, whatever its switches */
+        const int owned = gp_vr_pro_owns(id, vp, vpro);
+        if (owned) {
+            char onf[40];
+            snprintf(onf, sizeof(onf), "%s-on", id);
+            if (!said && (want[i] || gp_on(onf)))
+                out("game patches: VR launch: \"%s\" left out - the VR graphics page's Pro settings set the same "
+                    "setting\n", GP_PATCHES[i].name);
+            want[i] = 0;
+        }
         /* the VR set (GP_VR_SET): at a VR launch on by itself - unless switched off for VR, or the PS Patch System has
          * an entry of the player's on over it */
-        if (gp_in_vr_set(id) && !want[i] && vr) {
+        if (gp_in_vr_set(id) && !want[i] && vr && !owned) {
             char off[40], on[40], psp[96];
             snprintf(off, sizeof(off), "%s-off", id);
             snprintf(on, sizeof(on), "%s-on", id);

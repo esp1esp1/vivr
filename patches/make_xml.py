@@ -149,15 +149,34 @@ close_fix = [(0x069743b2, "20", "01")]
 def lod(scale):
     import struct as _s
     return [(0x04373f47, "c5fa1083e80c0000c5fa1105b1298209", "b8" + _s.pack("<f", scale).hex() + "c5f96ec08905b229820990")]
-# ray-traced sun shadows (RtDirectionalShadows, settings +0x134: base preset 0, the PS5 Pro preset 2) at tier 1 on the
-# base preset: its six readers load 1 instead (the cmp with 0 becomes test rsp,rsp: "not zero"). Console 2026-12-10
-# (PS5 Pro, VR, the club): tier 2 cost the game ~10 ms a frame, tier 1 with draw distance 75% ~3 ms. Pro only.
-rt_sun = [(0x0332dc61, "448bb134010000", "41be0100000090"),   # mov r14d,[rcx+0x134]
-          (0x0332e066, "83bb3401000000", "4885e40f1f4000"),   # cmp dword [rbx+0x134],0 (-> setne)
-          (0x0332f0a4, "8bb334010000", "be0100000090"),       # mov esi,[rbx+0x134]
-          (0x0332f0bb, "8bb334010000", "be0100000090"),       # mov esi,[rbx+0x134]
-          (0x0332fae2, "448b8844050000", "41b90100000090"),   # mov r9d,[rax+0x544] (a copy)
-          (0x04639630, "418b8534010000", "b8010000006690")]   # mov eax,[r13+0x134]
+# ray-traced sun shadows (RtDirectionalShadows, settings +0x134: base preset 0, the PS5 Pro preset 2) at a fixed tier:
+# its six readers load the tier instead (the cmp with 0 becomes test rsp,rsp: "not zero", or cmp rsp,rsp: "zero" for
+# tier 0). Console 2026-12-10 (PS5 Pro, VR, the club): tier 2 cost the game ~10 ms a frame, tier 1 with draw distance
+# 75% ~3 ms. Pro only. rt_sun is tier 1 on the base preset (the PS5 Pro look).
+def rt_sun_tier(t):
+    import struct as _s
+    i = _s.pack("<I", t).hex()
+    return [(0x0332dc61, "448bb134010000", "41be" + i + "90"),                     # mov r14d,[rcx+0x134]
+            (0x0332e066, "83bb3401000000", "4885e40f1f4000" if t else "4839e40f1f4000"),  # cmp dword [rbx+0x134],0 (-> setne)
+            (0x0332f0a4, "8bb334010000", "be" + i + "90"),                         # mov esi,[rbx+0x134]
+            (0x0332f0bb, "8bb334010000", "be" + i + "90"),                         # mov esi,[rbx+0x134]
+            (0x0332fae2, "448b8844050000", "41b9" + i + "90"),                     # mov r9d,[rax+0x544] (a copy)
+            (0x04639630, "418b8534010000", "b8" + i + "6690")]                     # mov eax,[r13+0x134]
+rt_sun = rt_sun_tier(1)
+# the VR graphics page's Pro settings (native/one/patches.inc gp_vr_pro), on the PS5 preset or under the Pro's own
+# (the Pro graphics tier row): no source sets the Pro's fields apart - one tier read (0x3ce6abd, a ps5_preset site)
+# picks all nine together - so each is set at its readers, as rt_sun (RE 2026-12-05). The sun shadow map quality
+# (settings +0xc64, read once by the settings apply 0x4373560; table 1536 / 1280 / 2048 / 4096 at quality 0..3): the
+# Pro's 0 goes with its ray-traced sun, the base preset's 2 without it. BVH quality (+0xcbc, the same funnel into
+# 0xad19914): the Pro's 3, the base preset's 2.
+def sun_map(q):
+    import struct as _s
+    return (0x04374417, "8b83640c0000", "b8" + _s.pack("<I", q).hex() + "90")
+def bvh(q):
+    import struct as _s
+    return [(0x0437444f, "8b83bc0c0000", "b8" + _s.pack("<I", q).hex() + "90")]
+rt_sun_pro = rt_sun_tier(2) + [sun_map(0)]
+rt_sun_none = rt_sun_tier(0) + [sun_map(2)]
 # first person on foot, R3 + D-pad right toggles it: the view-mode controller's camera function (0x4bbe045) jumps to a
 # check of the pad's R3 + right press in the padding. ZiZc3's "First person" (VI-Patch), bytes as published. With VR on
 # the payload applies it by itself, and vr.inc vr_fp_tick presses it once (start in first person).
@@ -246,6 +265,10 @@ variants = [
   ("Draw distance 75%", "LOD scale 0.75: less CPU and GPU time, things further away switch to simpler models sooner. Enable only one draw distance patch.", "HSgod", lod(0.75)),
   ("Draw distance 50%", "LOD scale 0.50: less CPU and GPU time, visible pop-in. Enable only one draw distance patch.", "HSgod", lod(0.50)),
   ("Ray-traced sun shadows (PS5 Pro look)", "PS5 Pro: ray-traced shadows from the sun (the Pro preset's, one tier lower) on the base preset - sharper, accurate shadows. Costs GPU time in busy places. Experimental.", "ps5-vi-vr", rt_sun),
+  ("VR Pro: ray-traced sun shadows, Pro tier", "PS5 Pro, the VR graphics page's RT sun shadows PRO on the PS5 preset: the sun's ray-traced shadows at the Pro preset's tier 2, with its smaller sun shadow map (1536). ~10 ms of GPU time a frame in busy places. Applied by the payload at a VR launch.", "ps5-vi-vr", rt_sun_pro),
+  ("VR Pro: no ray-traced sun shadows", "PS5 Pro, the VR graphics page's RT sun shadows OFF under the Pro graphics tier: no ray-traced sun shadows, the base preset's sun shadow map (2048). Applied by the payload at a VR launch.", "ps5-vi-vr", rt_sun_none),
+  ("VR Pro: BVH quality 3", "PS5 Pro, the VR graphics page's RT detail PRO on the PS5 preset: the ray-tracing geometry at the Pro preset's quality 3. Applied by the payload at a VR launch.", "ps5-vi-vr", bvh(3)),
+  ("VR Pro: BVH quality 2", "PS5 Pro, the VR graphics page's RT detail BASE under the Pro graphics tier: the ray-tracing geometry at the base preset's quality 2. Applied by the payload at a VR launch.", "ps5-vi-vr", bvh(2)),
   ("First person (R3 + D-pad right)", "Press R3 + D-pad Right to switch between first and third person on foot. On by itself with VR.", "ZiZc3", first_person),
   ("First person FOV (VR 70)", "First person 70 degrees tall on foot (54 as shipped), at least 74.3 in a vehicle, no aim zoom (the VR menu's Aim zoom brings it back); with VR, aiming down the sights at the VR menu's Aim field of view and scopes (under 15 degrees) left as the game has them: the headset shows the game at true size. On by itself with VR.", "nayr (VI-Patch)", fov_vr70),
   ("Render 1368p", "Renders at 2432x1368 instead of 1440p: between 1296p and 1440p. Enable only one render resolution patch.", "nayr (ZiZc3 / HSgod's 1080p patch)", render(1368.0 / 2160.0)),
@@ -302,6 +325,8 @@ if len(sys.argv) > 3:
            "Built-in FPS": "fpscounter", "Motion blur off": "noblur", "Locked 40": "fps-40",
            "Skip intro": "skipintro", "Close game fix": "closefix", "PSSR off, Pro": "pro-mode",
            "Draw distance 75": "lod-75", "Draw distance 50": "lod-50", "Ray-traced sun": "rt-sun",
+           "VR Pro: ray": "rt-sun-pro", "VR Pro: no ray": "rt-sun-off", "VR Pro: BVH quality 3": "bvh-pro",
+           "VR Pro: BVH quality 2": "bvh-base",
            "First person (": "fp-toggle", "First person FOV": "fp-fov-vr",
            "Render 1368": "res-1368", "Render 1344": "res-1344",
            "Render 1296": "res-1296", "Render 1116": "res-1116", "Render 1080": "res-1080", "Render 720": "res-720",

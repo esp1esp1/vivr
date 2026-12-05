@@ -67,7 +67,7 @@ enum
     IT_GFX,      /* -> the graphics page */
     IT_RES,      /* graphics: render resolution, patch-res-1296 / -1080 / -720 */
     IT_DRAWDIST, /* draw distance: patch-lod-75 / patch-lod-50 */
-    IT_PROLOOK,  /* the PS5 Pro look: patch-rt-sun (a Pro only) */
+    IT_PROLOOK,  /* the PS5 Pro look: patch-rt-sun (a Pro only; a flat launch's: VR has the Pro settings page) */
     IT_XML, /* -> the players' own XML patches */
     IT_VR,  /* the headset: on the main page while it is on, else on game patches (G6_VR builds) */
     IT_VRPIC, /* -> the VR picture page */
@@ -125,6 +125,13 @@ enum
     IT_VRPPSSR, /* the same switch with PSSR: 35 / 40 / 45 / 52 % */
     IT_VRPHAZE, /* the heat haze, live: /data/vivr/ps5-fg-vr-haze (menu.inc MVR_NUM; vr.inc vr_haze_poll) */
     IT_FLY,      /* fly like Superman (menu.inc fly_step / fly_tick): memory only, off at every start */
+    IT_VRGFX,     /* -> the VR graphics page (11), from VR settings off the headset; in it, Graphics goes there */
+    IT_VRGPRESET, /* VR graphics: PERFORMANCE / BALANCED / QUALITY, from the rows it sets (menu.inc mvr_gpreset) */
+    IT_VRPROSET,  /* -> the Pro settings page (12): a PS5 Pro, with PSSR */
+    IT_VRPROTIER, /* Pro settings: the game's Pro preset, /data/vivr/ps5-fg-vr-pro-tier (native/one/patches.inc gp_vr_pro) */
+    IT_VRRTSUN,   /* ray-traced sun shadows OFF / LOW / PRO: /data/vivr/ps5-fg-vr-rt-sun "1" / "2" */
+    IT_VRBVH,     /* BVH quality BASE / PRO: /data/vivr/ps5-fg-vr-bvh-pro */
+    IT_VRGRESET,  /* VR graphics: Reset to defaults (menu.inc mvr_graphics_reset) */
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -175,7 +182,7 @@ enum
     OVL_GAME,  /* bit 1: the game's own FPS counter (next launch) */
     OVL_BOTH
 };
-#define MD_PAGES 11 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes & aim, 7 graphics, 8 spawn vehicle, 9 VR head & ride, 10 VR patches */
+#define MD_PAGES 13 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes & aim, 7 graphics, 8 spawn vehicle, 9 VR head & ride, 10 VR settings, 11 VR graphics, 12 Pro settings */
 #define MD_XML_PAGE 3 /* built at run time (menu.inc); the others from the values (md_build_pages) */
 #define MD_MAX_ITEMS 8 /* rows on a page, at most */
 #define MD_MAX_VALS 16
@@ -221,7 +228,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"◷", "Draw distance", 3, {"FULL", "75%", "50%"},
      "Lower: less CPU and GPU time, simpler far models\n(50%: visible pop-in). Applies at the next launch."},
     {"☀", "PS5 Pro look", 2, {"OFF", "ON"},
-     "Ray-traced sun shadows: sharper and accurate, more\nGPU time in busy places. Applies at the next launch."},
+     "Ray-traced sun shadows on the TV (VR: Pro settings).\nMore GPU time in busy places. Next launch."},
     {"◈", "Your XML patches", 0, {},
      "Your own patches in the PS Patch System's XML format,\nfrom " VIVR_DIR "ps5-fg-patches/ or its xml_prospero folder."},
     {"◉", "VR headset", 2, {"OFF", "ON"},
@@ -306,7 +313,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"⚙", "Motorcycles", 3, {"SANCHEZ", "ENDURO", "SFB1000"},
      "Left / right picks one, Cross makes it next to you.\nThe last one made stays when you make another."},
     {"◉", "VR settings", 0, {},
-     "What this launch was, first person, prone and your\neye height on bikes."},
+     "What this launch was, first person, prone, bike eye\nheight, the clear picture and exposure."},
     {"◉", g_md_vrp_status, 0, {},
      "VR rows apply when the game starts with the PS VR2\nconnected and VR on.", true},
     {"◈", "First person", 2, {"AUTO", "OFF"},
@@ -329,6 +336,19 @@ static const md_item MD_IT[IT_COUNT] = {
      "AUTO: on until a live PSSR switch, then off (a switch\ncan leave it wrong). OFF / ON apply at once."},
     {"↻", "Fly like Superman", 3, {"OFF", "ON", "NO CLIP"},
      "Left stick flies where you look, right stick turns,\nR1 up, L1 down, L3 fast. NO CLIP: through walls."},
+    {"▦", "VR graphics", 0, {},
+     "The VR preset, render resolution, Pro settings and\nGPU headroom. Applies at the next VR launch."},
+    {"★", "Preset", 3, {"PERFORMANCE", "BALANCED", "QUALITY", "CUSTOM"}, ""}, /* help: MD_VRGPRESET_HELP */
+    {"☀", "Pro settings", 0, {},
+     "The PS5 Pro's graphics one at a time, on the PS5's\npreset. Apply at the next launch."},
+    {"☀", "Pro graphics tier", 2, {"OFF", "ON"},
+     "ON: the game's own Pro preset (GI, RT local shadows\nand more); the rows below still apply. Next launch."},
+    {"☀", "RT sun shadows", 3, {"OFF", "LOW", "PRO"},
+     "Ray-traced sun shadows. GPU time in busy places: LOW\nabout 3 ms a frame, PRO (the Pro's) 10. Next launch."},
+    {"▦", "RT detail", 2, {"BASE", "PRO"},
+     "The ray-tracing geometry's detail (BVH): PRO is the\nPro's, for its ray-traced shadows. Next launch."},
+    {"↻", "Reset to defaults", 0, {},
+     "Cross: back to BALANCED (PSSR 45%, no Pro settings),\nfull draw distance, heat haze and headroom AUTO."},
 };
 /* the help of the rows whose values differ most: one a value */
 static const char *const MD_MODE_HELP[6] = {
@@ -348,6 +368,11 @@ static const char *const MD_HUD_HELP[4] = {
     "The minimap and HUD boxes always from the real frame.\nBest in HDR, where seeing them is harder.",
     "As DETECT, but the HUD rectangles are generated with\nthe rest instead of taken from the real frame.",
     "ALWAYS with generated HUD rectangles (set in /data).\nLeft / right picks one of the three."};
+static const char *const MD_VRGPRESET_HELP[4] = {
+    "PSSR 35% on the PS5's preset: the most GPU time to\nspare. Applies at the next launch.",
+    "PSSR 45% on the PS5's preset, the default: detail\nand smooth frames. Applies at the next launch.",
+    "PSSR 52% with the PS5 Pro's own graphics, ray tracing\nincluded: busy places can stutter. Next launch.",
+    "Your own mix of Render resolution and Pro settings.\nLeft / right picks a preset."};
 
 /* what the pages are built from */
 struct md_state
@@ -392,6 +417,8 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
             it.help = MD_HUD_HELP[v >= 0 && v <= HUD_OTHER ? v : 0];
         else if (id == IT_SAVE)
             it.help = s.save_help ? s.save_help : "";
+        else if (id == IT_VRGPRESET)
+            it.help = MD_VRGPRESET_HELP[v >= 0 && v <= 3 ? v : 3];
         else if (id == IT_VRPPSSR && s.vr_pssr_launch)
         {
             /* a PSSR launch: values up to the launch's switch live, the rest wait for the next launch (vr.inc
@@ -442,6 +469,11 @@ static void md_build_pages(const md_state &s)
     int gfx[MD_MAX_ITEMS], ng = 0;
     int vrs[MD_MAX_ITEMS], nvrs = 0;
     vrs[nvrs++] = IT_VRPSTATUS;
+    /* Graphics: the TV's (a flat launch's) rows; the headset's are on VR graphics (11), where Graphics goes in VR */
+    gfx[ng++] = IT_RES;
+    gfx[ng++] = IT_DRAWDIST;
+    if (s.pro)
+        gfx[ng++] = IT_PROLOOK;
     if (vr)
     {
         /* the headset: no Preset or Mode (their frame rates, 40 -> 120, are not for it: it holds the game at 30), no
@@ -450,18 +482,6 @@ static void md_build_pages(const md_state &s)
         static const int MAIN_VR[] = {IT_VRPIC, IT_VR3D, IT_VREYES, IT_VRPATCHES, IT_GFX, IT_PATCHES, IT_SPAWN};
         md_page_set(0, MAIN_VR, (int)(sizeof(MAIN_VR) / sizeof(MAIN_VR[0])), s);
         patches[np++] = IT_XML;
-        /* Graphics: the VR launch's render rows (they replace Render resolution at a VR launch), then the game's
-         * and the VR set's picture rows */
-        if (s.pro)
-            gfx[ng++] = IT_VRPUPS;
-        gfx[ng++] = vr_res;
-        gfx[ng++] = IT_DRAWDIST;
-        if (s.pro)
-            gfx[ng++] = IT_PROLOOK;
-        gfx[ng++] = IT_VRPHAZE;
-        gfx[ng++] = IT_VRPHEAD;
-        gfx[ng++] = IT_VRPCLEAR;
-        gfx[ng++] = IT_VRPEXPO;
     }
     else
     {
@@ -473,18 +493,29 @@ static void md_build_pages(const md_state &s)
             patches[np++] = IT_VR;
             patches[np++] = IT_VRPATCHES;
         }
-        gfx[ng++] = IT_RES;
-        gfx[ng++] = IT_DRAWDIST;
-        if (s.pro)
-            gfx[ng++] = IT_PROLOOK;
-        /* VR settings off the headset: its render rows too, to set them before a VR launch (or after one failed) */
-        if (s.pro)
-            vrs[nvrs++] = IT_VRPUPS;
-        vrs[nvrs++] = vr_res;
+        vrs[nvrs++] = IT_VRGFX; /* off the headset: to set them before a VR launch (or after one failed) */
     }
     vrs[nvrs++] = IT_VRPFP;
     vrs[nvrs++] = IT_VRPPRONE;
     vrs[nvrs++] = IT_VRBIKE;
+    vrs[nvrs++] = IT_VRPCLEAR;
+    vrs[nvrs++] = IT_VRPEXPO;
+    /* VR graphics (11): a Pro's preset and Upscaler, the render resolution, the Pro settings with PSSR, then the game's
+     * and the VR set's rows that cost GPU time */
+    int vgfx[MD_MAX_ITEMS], nvg = 0;
+    if (s.pro)
+    {
+        vgfx[nvg++] = IT_VRGPRESET;
+        vgfx[nvg++] = IT_VRPUPS;
+    }
+    vgfx[nvg++] = vr_res;
+    if (s.pro && s.v[IT_VRPUPS] == 1)
+        vgfx[nvg++] = IT_VRPROSET;
+    vgfx[nvg++] = IT_DRAWDIST;
+    vgfx[nvg++] = IT_VRPHAZE;
+    vgfx[nvg++] = IT_VRPHEAD;
+    vgfx[nvg++] = IT_VRGRESET;
+    static const int PROSET[] = {IT_VRPROTIER, IT_VRRTSUN, IT_VRBVH};
     /* Headset refresh (90 Hz; its switch still works) is on no page, and the VR switch only on game patches without
      * the headset: in it, OFF would also make the next launch flat */
     md_page_set(1, tuning, n, s);
@@ -512,6 +543,8 @@ static void md_build_pages(const md_state &s)
     md_page_set(8, SPAWN, (int)(sizeof(SPAWN) / sizeof(SPAWN[0])), s);
     md_page_set(9, RIDE, (int)(sizeof(RIDE) / sizeof(RIDE[0])), s);
     md_page_set(10, vrs, nvrs, s);
+    md_page_set(11, vgfx, nvg, s);
+    md_page_set(12, PROSET, (int)(sizeof(PROSET) / sizeof(PROSET[0])), s);
 }
 /* the row an item is on (-1: not on that page now) */
 static inline int md_row_of(int page, int id)
@@ -854,7 +887,9 @@ static void md_render(uint16_t *cv, const md_view &v)
     const float L = MD_L;
     md_text(cv, MF_TITLE, L, MD_INSET + 34, "VIVR", MD_WHITE, 3.f, MD_TITLE_GRAD);
     md_text(cv, MF_SUB, L + 2, MD_INSET + 136,
-            v.page == 10  ? "VR SETTINGS"
+            v.page == 12   ? "PRO SETTINGS"
+            : v.page == 11 ? "VR GRAPHICS"
+            : v.page == 10 ? "VR SETTINGS"
             : v.page == 9 ? "VR HEAD & RIDE"
             : v.page == 8 ? "SPAWN VEHICLES"
             : v.page == 7 ? "GRAPHICS"

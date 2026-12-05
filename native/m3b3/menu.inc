@@ -554,6 +554,9 @@ static const char *mp_make_help(int shown, bool stock)
              md_fit(MF_HELP, l2, hw, c2, sizeof(c2)));
     return h;
 }
+#if G6_VR
+static int mvr_gpreset(void);
+#endif
 /* the Preset row's value and the pages, from the values as they are now (the pad thread on a change; the worker,
  * holding the pad lock, when the output or the presets change) */
 static void menu_refresh(void)
@@ -571,6 +574,9 @@ static void menu_refresh(void)
     mp_stock(stock);
     const bool is_stock = shown < 0 && mp_matches(stock);
     g_ival[IT_PRESET] = shown >= 0 ? shown : n;
+#if G6_VR
+    g_ival[IT_VRGPRESET] = mvr_gpreset();
+#endif
     md_state s = {};
     for (int id = 0; id < IT_COUNT; id++)
         s.v[id] = g_ival[id];
@@ -816,6 +822,8 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRPPSSR, MVR_RES_FLAG, -1.0f, 4, {35.0f, 40.0f, 45.0f, 52.0f}},
     /* the heat haze (the VR patches page), live: 0 = AUTO, the switch removed; 1 OFF, 2 ON (vr.inc vr_haze_poll) */
     {IT_VRPHAZE, VIVR_DIR "ps5-fg-vr-haze", 0.0f, 3, {0.0f, 1.0f, 2.0f}},
+    /* Pro settings (native/one/patches.inc gp_vr_pro): ray-traced sun shadows OFF (no switch) / LOW "1" / PRO "2" */
+    {IT_VRRTSUN, VIVR_DIR "ps5-fg-vr-rt-sun", 0.0f, 3, {0.0f, 1.0f, 2.0f}},
 };
 /* the on / off rows: the switch there = value 1 */
 static const struct
@@ -825,7 +833,8 @@ static const struct
 } MVR_ON[] = {{IT_VRFILTER, VR_BILINEAR_FLAG}, {IT_VRGAPS, VR_FILL_BLUR_FLAG}, {IT_VRHEAD, VR_HEAD_FLAG},
               {IT_VRRAW, VR_HEAD_RAW_FLAG},     {IT_VRGAZE, VR_GAZE_FLAG},      {IT_VRZOOM, VR_AIM_ZOOM_FLAG},
               {IT_VRMOVE, VR_MOVE_HEAD_FLAG}, {IT_VRTILT, VR_TILT_OFF_FLAG}, {IT_VRFP, VR_FP_START_OFF_FLAG},
-              {IT_VRSCOPE, VR_SCOPE_OFF_FLAG}};
+              {IT_VRSCOPE, VR_SCOPE_OFF_FLAG}, {IT_VRPROTIER, VIVR_DIR "ps5-fg-vr-pro-tier"},
+              {IT_VRBVH, VIVR_DIR "ps5-fg-vr-bvh-pro"}};
 /* HUD in view: OFF = VR_HUD_OFF_FLAG; NEAR / MID / EDGE = VR_HUD_PULL_FLAG absent (0.55) / "0.7" / "0.85" */
 static const char *const MVR_HUD[4] = {nullptr, nullptr, "0.7", "0.85"};
 /* Aim follows head: VR_HEAD_AIM_FLAG "0" = OFF, "2" (or empty) = AIM, "6" = GUN (vr.inc vr_look_hook), absent (or "7")
@@ -872,6 +881,54 @@ static void mvr_upscaler_picked(int v)
         g_ival[IT_VRPRES] = g_menu_model == 2 ? 4 : 0; /* 4: 1296P (MVR_NUM), a Pro's TAA default before PSSR 45 % */
         g_ival[IT_VRPPSSR] = other;
     }
+}
+/* the VR graphics page's presets (a PS5 Pro): PSSR (the PSSR row's value), the Pro graphics tier, ray-traced sun
+ * shadows, BVH. QUALITY (the Pro's in all three) is the game's own Pro preset; the others the PS5 preset alone */
+static const struct
+{
+    int pssr, tier, sun, bvh;
+} MVR_GPRESETS[3] = {{0 /* 35 % */, 0, 0, 0}, {2 /* 45 % */, 0, 0, 0}, {3 /* 52 % */, 1, 2, 1}};
+/* the preset the rows make, 3 (CUSTOM) when none: a row changed by itself makes it CUSTOM, and only its own setting
+ * changes */
+static int mvr_gpreset(void)
+{
+    if (g_ival[IT_VRPUPS] != 1)
+        return 3;
+    for (int k = 0; k < 3; k++)
+        if (g_ival[IT_VRPPSSR] == MVR_GPRESETS[k].pssr && g_ival[IT_VRPROTIER] == MVR_GPRESETS[k].tier &&
+            g_ival[IT_VRRTSUN] == MVR_GPRESETS[k].sun && g_ival[IT_VRBVH] == MVR_GPRESETS[k].bvh)
+            return k;
+    return 3;
+}
+/* a preset picked (the pad thread: memory only; mvr_write writes the switches) */
+static void mvr_gpreset_apply(int k)
+{
+    if (k < 0 || k > 2)
+        return;
+    if (g_ival[IT_VRPUPS] != 1)
+    {
+        g_ival[IT_VRPUPS] = 1;
+        mvr_upscaler_picked(1);
+    }
+    g_ival[IT_VRPPSSR] = MVR_GPRESETS[k].pssr;
+    g_ival[IT_VRPROTIER] = MVR_GPRESETS[k].tier;
+    g_ival[IT_VRRTSUN] = MVR_GPRESETS[k].sun;
+    g_ival[IT_VRBVH] = MVR_GPRESETS[k].bvh;
+}
+/* Reset to defaults: a Pro's BALANCED (a base PS5's render resolution AUTO), draw distance FULL, heat haze and GPU
+ * headroom AUTO */
+static void mvr_graphics_reset(void)
+{
+    if (g_menu_model == 2)
+        mvr_gpreset_apply(1);
+    else
+    {
+        g_ival[IT_VRPUPS] = 0;
+        g_ival[IT_VRPRES] = 0;
+    }
+    g_ival[IT_DRAWDIST] = 0;
+    g_ival[IT_VRPHAZE] = 0;
+    g_ival[IT_VRPHEAD] = 0;
 }
 /* the switch holding text (nullptr: no file), written only if it differs */
 static void mvr_put(const char *path, const char *text)
@@ -1851,6 +1908,10 @@ static void menu_input(uint32_t b, uint64_t now)
     {
         if (page == MD_XML_PAGE)
             go_to(2, md_row_of(2, IT_XML));
+        else if (page == 12) /* Pro settings: from VR graphics */
+            go_to(11, md_row_of(11, IT_VRPROSET));
+        else if (page == 11) /* VR graphics: from the main page in the headset, from VR settings without it */
+            md_row_of(0, IT_GFX) >= 0 ? go_to(0, md_row_of(0, IT_GFX)) : go_to(10, md_row_of(10, IT_VRGFX));
         else if (page == 10) /* VR settings: from the main page in the headset, from game patches without it */
             md_row_of(0, IT_VRPATCHES) >= 0 ? go_to(0, md_row_of(0, IT_VRPATCHES))
                                             : go_to(2, md_row_of(2, IT_VRPATCHES));
@@ -1858,8 +1919,8 @@ static void menu_input(uint32_t b, uint64_t now)
             go_to(5, md_row_of(5, IT_VRMORE));
         else if (page == 8)
             go_to(0, md_row_of(0, IT_SPAWN));
-        else if (page == 7) /* Graphics: the same */
-            md_row_of(0, IT_GFX) >= 0 ? go_to(0, md_row_of(0, IT_GFX)) : go_to(2, md_row_of(2, IT_GFX));
+        else if (page == 7) /* Graphics (the TV's): from game patches */
+            go_to(2, md_row_of(2, IT_GFX));
         else if (page == 6)
             go_to(0, md_row_of(0, IT_VREYES));
         else if (page == 5)
@@ -1887,8 +1948,20 @@ static void menu_input(uint32_t b, uint64_t now)
             go_to(1, 0);
         else if (id == IT_PATCHES && go)
             go_to(2, 0);
-        else if (id == IT_GFX && go)
-            go_to(7, 0);
+        else if (id == IT_GFX && go) /* in the headset (on the main page): VR graphics */
+            go_to(page == 0 ? 11 : 7, 0);
+        else if (id == IT_VRGFX && go)
+            go_to(11, 0);
+        else if (id == IT_VRPROSET && go)
+            go_to(12, 0);
+#if G6_VR
+        else if (id == IT_VRGRESET && (pressed & MB_CROSS))
+        {
+            mvr_graphics_reset();
+            g_menu_values++;
+            menu_refresh();
+        }
+#endif
         else if (id == IT_VRPIC && go)
             go_to(4, 0);
         else if (id == IT_VR3D && go)
@@ -1937,6 +2010,10 @@ static void menu_input(uint32_t b, uint64_t now)
     const int next = cur < 0 || cur >= n ? (d > 0 ? 0 : n - 1) : (cur + n + d) % n; /* from OTHER / CUSTOM: an end */
     if (id == IT_PRESET)
         mp_apply(next);
+#if G6_VR
+    else if (id == IT_VRGPRESET)
+        mvr_gpreset_apply(next);
+#endif
     else
     {
         g_ival[id] = next;

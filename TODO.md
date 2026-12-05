@@ -37,8 +37,12 @@ the headroom patches made no measurable difference (the first launch was an outl
 default at 10°. At PSSR 45 % (c106b, 10°) the hitches were gone: 0-6 overruns a 20 s pan against 130-140 at 52 %,
 and the owner saw none. Done in c107 / c108 (owner's call): a PS5 Pro's VR defaults are PSSR 45 %, GPU headroom OFF
 and the game's own Pro preset (the PS5 preset only with its switch). c110t (owner 2026-12-05, after the beach club
-tests): the PS5 preset goes in at every PSSR VR launch (`ps5-fg-patch-ps5-preset-off` keeps the Pro preset); PSSR 45 %
-and headroom OFF stay. Open: a base PS5 (1116p TAA, headroom in) has not had the guided pans.
+tests): the PS5 preset goes in at every PSSR VR launch; PSSR 45 % and headroom OFF stay. c110v (owner 2026-12-05):
+the VR graphics page's Preset (PERFORMANCE 35 % / BALANCED 45 %, the PS5 preset; QUALITY 52 %, the Pro's own) and
+Pro settings (the Pro graphics tier, RT sun shadows OFF / LOW / PRO, RT detail) replace `ps5-fg-patch-ps5-preset-off`.
+Untested on the console: the Pro settings' new patches (`rt-sun-pro`, `rt-sun-off`, `bvh-pro`, `bvh-base`; BVH 3 on
+the base preset's memory pool is the one combination no earlier run had). Open: a base PS5 (1116p TAA, headroom in)
+has not had the guided pans.
 
 ## VR frame time: PSSR at 35 %
 
