@@ -342,9 +342,10 @@ static bool mx_psp_apply(bool have)
     }
     return changed;
 }
-/* the VR patches page (10): its rows' patch groups - each row's AUTO / OFF is /data/vivr/ps5-fg-patch-<id>-off of every id
- * in its group (native/one/patches.inc GP_VR_SET, applied at a VR launch only); a row with ON (GPU headroom: a PS5 Pro
- * leaves its patches out by default, patches.inc gp_vr_pro_out) writes /data/vivr/ps5-fg-patch-<id>-on for each */
+/* the VR patches' rows: their patch groups - each row's AUTO / OFF is /data/vivr/ps5-fg-patch-<id>-off of every id in
+ * its group (native/one/patches.inc GP_VR_SET, applied at a VR launch only); a row with a third value (GPU headroom,
+ * Volumetrics: a PS5 Pro leaves their patches out by default, patches.inc gp_vr_pro_out) writes
+ * /data/vivr/ps5-fg-patch-<id>-on for each. Volumetrics' NORMAL is its OFF (vol-low out), LOW its ON */
 static const struct
 {
     int it;
@@ -354,7 +355,8 @@ static const struct
     {IT_VRPCLEAR, {"vignette-off", "darkedges-off", "dof-off", "noblur-full"}},
     {IT_VRPEXPO, {"exposure-fast", "stealth-expo-off"}},
     {IT_VRPPRONE, {"prone"}},
-    {IT_VRPHEAD, {"vol-low", "rtshadows-off", "bvh-low", "shadows-1280", "reflections-half"}},
+    {IT_VRPVOL, {"vol-low"}},
+    {IT_VRPHEAD, {"rtshadows-off", "bvh-low", "shadows-1280", "reflections-half"}},
 };
 /* its first row: this launch VR or flat, as the payload decided it (/data/vivr/ps5-fg-vr-launch.txt: "vr" or "flat", then
  * why - read by the caller, before the pad lock; nullptr: none). Returns whether it changed */
@@ -915,8 +917,8 @@ static void mvr_gpreset_apply(int k)
     g_ival[IT_VRRTSUN] = MVR_GPRESETS[k].sun;
     g_ival[IT_VRBVH] = MVR_GPRESETS[k].bvh;
 }
-/* Reset to defaults: a Pro's BALANCED (a base PS5's render resolution AUTO), draw distance FULL, heat haze and GPU
- * headroom AUTO */
+/* Reset to defaults: a Pro's BALANCED (a base PS5's render resolution AUTO), draw distance FULL, volumetrics and GPU
+ * headroom AUTO - the VR graphics page's rows */
 static void mvr_graphics_reset(void)
 {
     if (g_menu_model == 2)
@@ -927,7 +929,7 @@ static void mvr_graphics_reset(void)
         g_ival[IT_VRPRES] = 0;
     }
     g_ival[IT_DRAWDIST] = 0;
-    g_ival[IT_VRPHAZE] = 0;
+    g_ival[IT_VRPVOL] = 0;
     g_ival[IT_VRPHEAD] = 0;
 }
 /* the switch holding text (nullptr: no file), written only if it differs */

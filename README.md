@@ -76,12 +76,13 @@ the game plays as usual. Your own selections are left alone: a patch you switche
 and a VR patch with an entry switched on in the PS Patch System at the same place is left to that entry. The payload's
 log (`/data/vivr/ps5-fg-loader.txt`) has a `launch:` line saying VR or flat and why, and lists the VR patches it applied.
 
-In the headset, the menu's **VR graphics** page (Preset, Upscaler, Render resolution, Pro settings, draw distance, heat
-haze, GPU headroom, Reset to defaults) and **VR settings** page (what this launch was, First person, Prone, Bike eye
-height, Clear picture, Exposure) set the VR set's groups to AUTO (on at a VR launch; GPU headroom: off on a PS5 Pro, on
-on a base PS5) or OFF, from the next launch; GPU headroom also has ON. Without the headset, Game patches > VR settings
-has the same rows, VR graphics behind its own row. OFF writes `/data/vivr/ps5-fg-patch-<id>-off` for each patch of the
-group, ON `/data/vivr/ps5-fg-patch-<id>-on`; `/data/vivr/ps5-fg-patch-<id>` switches one on at every launch.
+In the headset, the menu's **VR graphics** page (Preset, Upscaler, Render resolution, Pro settings, draw distance,
+Volumetrics, GPU headroom, Reset to defaults) and **VR settings** page (what this launch was, First person, Prone, Bike
+eye height, Clear picture, Exposure, Heat haze) set the VR set's groups to AUTO (on at a VR launch; Volumetrics' LOW and
+GPU headroom: off on a PS5 Pro, on on a base PS5) or OFF, from the next launch; Volumetrics (NORMAL / LOW) and GPU
+headroom also have ON. Without the headset, Game patches > VR settings has the same rows, VR graphics behind its own
+row. OFF writes `/data/vivr/ps5-fg-patch-<id>-off` for each patch of the group, ON `/data/vivr/ps5-fg-patch-<id>-on`;
+`/data/vivr/ps5-fg-patch-<id>` switches one on at every launch.
 
 | Row | Patches (ids) | Author |
 |---|---|---|
@@ -92,7 +93,8 @@ group, ON `/data/vivr/ps5-fg-patch-<id>-on`; `/data/vivr/ps5-fg-patch-<id>` swit
 | Clear picture | no vignette (`vignette-off`), no dark edges (`darkedges-off`), no depth of field (`dof-off`), no motion blur at all (`noblur-full`) | ZiZc3; dark edges OverkillLabs3 |
 | Exposure | bright and dark scenes adjust in ~0.2 s instead of ~1.5 s (`exposure-fast`); crouching no longer applies the game's stealth exposure (`SPOTMETER_stealth`: darker by day, brighter at night) (`stealth-expo-off`) | nayr |
 | Prone | stand still and double-tap Circle to lie down, again to get up (`prone`) | nayr |
-| GPU headroom | low volumetrics (`vol-low`), no ray-traced shadows (`rtshadows-off`), low BVH (`bvh-low`), shadow maps 1280 (`shadows-1280`), half-size reflections (`reflections-half`). AUTO: in at a base PS5's VR launch, **out on a PS5 Pro**: no measurable effect there, at a quiet spot or at the beach club, since the PS5 preset already leaves out most of what they cut (`docs/vr-tests.md`); ON puts them in on a Pro too | from HSgod's ps5-fpsunlocker-gta6 |
+| Volumetrics | **LOW** = volumetric fog, clouds and light shafts at their lowest quality (`vol-low`); **NORMAL** = the game's own (`/data/vivr/ps5-fg-patch-vol-low-off`). AUTO: LOW at a base PS5's VR launch, NORMAL on a PS5 Pro | from HSgod's ps5-fpsunlocker-gta6 |
+| GPU headroom | no ray-traced shadows (`rtshadows-off`), low BVH (`bvh-low`), shadow maps 1280 (`shadows-1280`), half-size reflections (`reflections-half`). AUTO: in at a base PS5's VR launch, **out on a PS5 Pro**: no measurable effect there, at a quiet spot or at the beach club, since the PS5 preset already leaves out most of what they cut (`docs/vr-tests.md`); ON puts them in on a Pro too | from HSgod's ps5-fpsunlocker-gta6 |
 
 Without the headset plugged in, the game launches flat: frame generation and the menu's pages are the TV's, as with VR
 off, and VR leaves the headset libraries alone until the loader sees a PS VR2 on USB (`/data/vivr/ps5-fg-vr-hmd`), so the
@@ -123,7 +125,7 @@ when frame generation loads.
 | `ps5-fg-vr-menu-scale` | the window's size while a pause menu, the map, the L1 loadout or the radio shows, 0.3 .. 1 (`1` = no change) | 0.6 | yes |
 | `ps5-fg-vr-gaze` | present = eye tracking on: a green ring where you look and a `gaze:` line a second in the VR log | off | yes |
 | `ps5-fg-vr-gaze-dx`, `ps5-fg-vr-gaze-dy` | degrees added to where the eye tracker says you look (right +, up +), -15 .. 15. Menu (up and down): More head & ride > Gaze height | 0 | yes |
-| `ps5-fg-vr-haze` | the game's heat haze: absent = AUTO (on until the first live PSSR switch, then off until the next launch), `1` = off, `2` = on. Menu: Graphics > Heat haze (in the headset) | AUTO | yes |
+| `ps5-fg-vr-haze` | the game's heat haze: absent = AUTO (on until the first live PSSR switch, then off until the next launch), `1` = off, `2` = on. Menu: VR settings > Heat haze | AUTO | yes |
 | `ps5-fg-vr-foveate` | degrees around where you look that the eye images are drawn at full quality (a further 4° blends); outside them they are drawn cheaper (bilinear, unsharpened, one warp per 2x2 pixels). Turns eye tracking on; with no eyes tracked the circle stays in the middle of the view, so it needs no calibration to save GPU time. Off costs ~1.3 ms a frame and can make head turns hitch. `0` = off. The menu offers 5, 10, 15, 20 | 10 | yes |
 | `ps5-fg-vr-foveate-show` | present = the cheaper periphery is tinted red, to check that the sharp circle follows your eyes | off | yes |
 | `ps5-fg-vr-aim-zoom` | present = aiming down sights zooms, and the window keeps its size so the zoomed picture fills it. Without it, VI-Patch's "First person FOV (VR 70)" 2.0 keeps first person at 70° or more: no aim zoom, true size | off | yes |
@@ -174,10 +176,10 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   Wide 3rd person, Stick turns, head tracking, and **More head & ride**: head in generated frames, First-person start,
   Run direction, Tilt stereo, the gaze ring and its height), the **VR eyes & aim** page (foveation, aim follows head:
   AIM = mode 2, GUN = mode 6, aim zoom, aim field of view, the aiming eye, aim pull-back and scope view), **VR settings**
-  (what this launch was, First person, Prone, Bike eye height, Clear picture, Exposure) and **VR graphics** (Preset,
-  Upscaler and Render resolution for VR, Pro settings, draw distance, heat haze, GPU headroom, Reset to defaults). They
-  write the files above. Preset,
-  Mode and Tuning are hidden in VR: their 40 -> 120 frame rate and generator settings are not for the headset.
+  (what this launch was, First person, Prone, Bike eye height, Clear picture, Exposure, Heat haze) and **VR graphics**
+  (Preset, Upscaler and Render resolution for VR, Pro settings, draw distance, Volumetrics, GPU headroom, Reset to
+  defaults). They write the files above. Preset, Mode and Tuning are hidden in VR: their 40 -> 120 frame rate and
+  generator settings are not for the headset.
   Sharpening (HIGH), filtering (SHARP), lens matching (1.3), the head dead zone (off) and the headset refresh (90 Hz)
   are on no page; their files still work. VR on / off is on the Game patches page without the headset only (Cross
   only, so a stray left / right never turns it off): it is the switch the launcher reads, so OFF makes the next launch

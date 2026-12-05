@@ -132,6 +132,7 @@ enum
     IT_VRRTSUN,   /* ray-traced sun shadows OFF / LOW / PRO: /data/vivr/ps5-fg-vr-rt-sun "1" / "2" */
     IT_VRBVH,     /* BVH quality BASE / PRO: /data/vivr/ps5-fg-vr-bvh-pro */
     IT_VRGRESET,  /* VR graphics: Reset to defaults (menu.inc mvr_graphics_reset) */
+    IT_VRPVOL,    /* volumetrics AUTO / NORMAL / LOW: the VR set's vol-low, out of GPU headroom (menu.inc VRP_GROUPS) */
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -325,7 +326,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"⇥", "Prone", 2, {"AUTO", "OFF"},
      "Stand still and double-tap Circle to lie down; again\nto get up. Applies at the next VR launch."},
     {"▦", "GPU headroom", 3, {"AUTO", "OFF", "ON"},
-     "Lowers volumetrics, RT shadows, BVH, shadow maps and\nreflections. AUTO: Pro off, base on. Next VR launch."},
+     "Lowers RT shadows, BVH, shadow maps and reflections.\nAUTO: Pro off, base on. Next VR launch."},
     {"▦", "Upscaler", 2, {"TAA", "PSSR"},
      "TAA: the game's own upscaling. PSSR (Pro default): AI\nupscaling, live sizes. A change: at the next launch."},
     {"▦", "Render resolution", 8, {"AUTO", "1440P", "1368P", "1344P", "1296P", "1116P", "1080P", "720P", "OTHER"},
@@ -337,7 +338,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"↻", "Fly like Superman", 3, {"OFF", "ON", "NO CLIP"},
      "Left stick flies where you look, right stick turns,\nR1 up, L1 down, L3 fast. NO CLIP: through walls."},
     {"▦", "VR graphics", 0, {},
-     "The VR preset, render resolution, Pro settings and\nGPU headroom. Applies at the next VR launch."},
+     "The VR preset, render resolution, Pro settings,\nvolumetrics and GPU headroom. Next VR launch."},
     {"★", "Preset", 3, {"PERFORMANCE", "BALANCED", "QUALITY", "CUSTOM"}, ""}, /* help: MD_VRGPRESET_HELP */
     {"☀", "Pro settings", 0, {},
      "The PS5 Pro's graphics one at a time, on the PS5's\npreset. Apply at the next launch."},
@@ -348,7 +349,9 @@ static const md_item MD_IT[IT_COUNT] = {
     {"▦", "RT detail", 2, {"BASE", "PRO"},
      "The ray-tracing geometry's detail (BVH): PRO is the\nPro's, for its ray-traced shadows. Next launch."},
     {"↻", "Reset to defaults", 0, {},
-     "Cross: back to BALANCED (PSSR 45%, no Pro settings),\nfull draw distance, heat haze and headroom AUTO."},
+     "Cross: back to BALANCED (PSSR 45%, no Pro settings),\nfull draw distance, volumetrics and headroom AUTO."},
+    {"▦", "Volumetrics", 3, {"AUTO", "NORMAL", "LOW"},
+     "Fog, clouds and light shafts. LOW saves GPU time;\nAUTO: NORMAL on a Pro, LOW on a base. Next VR launch."},
 };
 /* the help of the rows whose values differ most: one a value */
 static const char *const MD_MODE_HELP[6] = {
@@ -500,6 +503,7 @@ static void md_build_pages(const md_state &s)
     vrs[nvrs++] = IT_VRBIKE;
     vrs[nvrs++] = IT_VRPCLEAR;
     vrs[nvrs++] = IT_VRPEXPO;
+    vrs[nvrs++] = IT_VRPHAZE;
     /* VR graphics (11): a Pro's preset and Upscaler, the render resolution, the Pro settings with PSSR, then the game's
      * and the VR set's rows that cost GPU time */
     int vgfx[MD_MAX_ITEMS], nvg = 0;
@@ -512,7 +516,7 @@ static void md_build_pages(const md_state &s)
     if (s.pro && s.v[IT_VRPUPS] == 1)
         vgfx[nvg++] = IT_VRPROSET;
     vgfx[nvg++] = IT_DRAWDIST;
-    vgfx[nvg++] = IT_VRPHAZE;
+    vgfx[nvg++] = IT_VRPVOL;
     vgfx[nvg++] = IT_VRPHEAD;
     vgfx[nvg++] = IT_VRGRESET;
     static const int PROSET[] = {IT_VRPROTIER, IT_VRRTSUN, IT_VRBVH};
