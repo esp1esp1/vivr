@@ -350,6 +350,10 @@ int main(void) {
            "Log: %s\n", LOG_PATH);
     fflush(stdout);
     notify("Frame generation: automatic mode on.\nLaunch the game whenever you like.");
+    /* the disclaimer (README), until it is accepted in the in-game menu (owner 2026-12-05: "disclaimer on first launch") */
+    if (!exists(VIVR_DIR "ps5-fg-disclaimer-ok"))
+        notify("VIVR is an unofficial fan mod, not affiliated with Rockstar Games, Take-Two or Sony.\n"
+               "Use at your own risk: the authors are not responsible for your console, saves or account.");
     for (unsigned cycle = 1;; cycle++) {
         if (find_game() > 0) {
             logf_("cycle %u: the game is running - waiting for it to close (frame generation arms with the game closed)\n",

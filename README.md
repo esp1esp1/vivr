@@ -8,6 +8,24 @@ everything else on a TV work as upstream describes ([upstream README](https://gi
 The VR part is experimental and has been tested on one console. Expect rough edges. While the headset is on, the VR
 generator runs in place of upstream's FSR3 and LSFG generators (the eye images need its depth).
 
+## Disclaimer
+
+- **Unofficial.** ps5-vi-vr is an unofficial fan project. It is not affiliated with, endorsed by or sponsored by
+  Rockstar Games, Take-Two Interactive, Sony Interactive Entertainment, or any of their subsidiaries or associated
+  entities. Grand Theft Auto, Grand Theft Auto VI, PlayStation, PS5 and PS VR2 are trademarks of their owners, and all
+  rights to the game and its content belong to them. This repository ships no game files or assets: its patches are
+  short byte changes, checked against the original bytes, made in memory to your own copy of the game.
+- **At your own risk.** Running it needs a jailbroken console and patches the game while it runs. That can crash the
+  game, corrupt saves, cause software or hardware faults, or affect your warranty or account. The software is provided
+  "as is", without warranty of any kind (GPL-3.0, sections 15 and 16 of [LICENSE](LICENSE)). The authors and
+  contributors are not responsible or liable for any damage, data loss or other consequence to anyone's console, saves
+  or account from using it. You run it at your own risk, and you are responsible for following the laws and terms of
+  service that apply to you.
+- **Other patches.** The repository ships only the patches listed in this README. Patches from other authors that you
+  add through the PS Patch System are yours to install and are not part of this mod.
+- **In the game.** Until you accept it, the in-game menu opens on a short version of this disclaimer (Cross on "I
+  understand - continue" writes `/data/vivr/ps5-fg-disclaimer-ok`; delete that file to see it again).
+
 ## How it works
 
 - **Frame rate.** The game is held at 30 fps. The motion-vector frame generator makes the two frames between each pair
@@ -132,7 +150,7 @@ when frame generation loads.
 | `ps5-fg-vr-move-head` | with aim mode 6 (GUN): present = on foot you run where you look; absent = you run where your body faces (the left stick is turned back by the head's yaw) | off | yes |
 | `ps5-fg-vr-pitch-hold-off` | present = the game's own levelling of the view's pitch (while running) is left alone. By default, with aim OFF or mode 6 (GUN), it is taken back each frame, so the view stays where your head points; this also cancels weapon recoil's kick to the view. With head tracking on, the game's camera auto-centre is off in every aim mode, except for 2 s after you sit down in a vehicle (the vehicle's camera centres, then where your head points is straight ahead) | absent (hold on) | yes |
 | `ps5-fg-vr-pitch-hold` | the share of the levelling taken back, `0.1` .. `1` | 1 | yes |
-| `ps5-fg-vr-comfort-3p` | present = third person where the game moves you itself. Cars: Triangle on foot in first person shows the walk, the unlock or break-in, Square's steal and the climb in third person until you are seated, then first person; Triangle in the seat shows the exit in third person, then first person 2 s after you are on foot (getting thrown out too). Switching by hand while driving is left alone. On foot, when the game turns the camera itself (a hijack, a fight, a locked animation), the view switches to third person and back to first after 2.5 s of calm: the camera's turn less what your head and stick asked for, over the file's text in degrees per second (empty = `150`); not while flying. Needs the built-in first person. Experimental | off | yes |
+| `ps5-fg-vr-comfort-3p` | present = third person where the game moves you itself. Cars, helicopters and planes: Triangle on foot in first person shows the walk, the unlock or break-in, Square's steal and the climb in third person until you are seated, then first person; Triangle in the seat shows the exit in third person, then first person 2 s after you are on foot (getting thrown out too). Switching by hand while driving or flying is left alone. On foot, when the game turns the camera itself (a hijack, a fight, a locked animation), the view switches to third person and back to first after 2.5 s of calm: the camera's turn less what your head and stick asked for, over the file's text in degrees per second (empty = `150`); not while flying. Needs the built-in first person. Experimental | off | yes |
 | `ps5-fg-vr-min-fov` | the least field of view outside first person, in degrees tall: third person (about 49°) and cut scenes (28–45°) are drawn at least this wide, so they fill more of the headset, things still at their true size. `0` = the game's own. First person (82°+, the aim zoom) is left alone; third person's aim zoom is lost. Needs head tracking. Menu: VR 3D & head > Wide 3rd person | 70 | yes |
 | `ps5-fg-vr-turn` | how the camera's own turns reach the generated frames. `1` (first person): the whole turn of the drawn camera between two real frames (stick, head, comfort) is taken out of the motion, and each generated frame is turned to its point in between, so a stick turn no longer smears; the window's edges stay put and a thin strip at the trailing edge takes the window's edge pixels. `2` = every view (a third-person camera also moves as it orbits: that part is still interpolated, so the character can smear a little); `0` = off (the stick's turn interpolated by its motion vectors, as before). Turns over 29° between two real frames are left to the motion. Needs head tracking. The VR log's `turn:` line counts it. Menu: VR 3D & head > Stick turns (FRAMEGEN / ROTATE / ROTATE ALL) | 1 | yes |
 | `ps5-fg-vr-bike-raise` | cm the first-person camera is raised on a motorbike, scooter or bicycle, where GTA's sits low (`0` = off). Needs head tracking. The VR log's `vehicle:` line names each vehicle's class and model when you get in. Menu: VR settings > Bike eye height | 20 | yes |
@@ -163,6 +181,8 @@ when frame generation loads.
 | `ps5-fg-vr-pro-tier` | present (PS5 Pro, a VR launch with PSSR) = the game's own Pro graphics preset instead of the base PS5's (VR graphics > Pro settings: Pro graphics tier; QUALITY) | off (the PS5 preset) | no (next launch) |
 | `ps5-fg-vr-rt-sun` | `1` = ray-traced sun shadows at tier 1, `2` = at the Pro's tier 2 with its sun shadow map (PS5 Pro, a VR launch with PSSR; VR graphics > Pro settings: RT sun shadows) | off | no (next launch) |
 | `ps5-fg-vr-bvh-pro` | present = BVH quality 3, the Pro's (PS5 Pro, a VR launch with PSSR; VR graphics > Pro settings: RT detail) | 2 | no (next launch) |
+| `ps5-fg-disclaimer-ok` | present = the disclaimer was accepted in the menu: the menu no longer opens on it and the launcher's notice stops. Delete it to see the disclaimer again | absent | yes |
+| `ps5-fg-fly-tasks` | present = a diagnostic: logs the player's active tasks to `ps5-worker.txt` (`fly tasks:` lines) standing and flying, to find the task behind the flailing animation while flying. Only while the file is there | off | yes |
 
 The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refresh: on a 60 Hz TV the game is still held to 30 fps (the TV shows the game's own frames while VR runs).
 
@@ -209,8 +229,9 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   the stick = the left stick (pitch and roll; GTA's invert setting applies), the twist = yaw (□ / ○), the throttle
   lever = a plane's throttle (R2; fully back is idle) or a helicopter's climb / descend (forward / back of the middle,
   the middle hovers), the rocker to the left = a plane's brake (L2), the trigger = shoot (R1), the hat = looking around
-  (right stick); its other buttons are passed on. The DualSense keeps working alongside. Everywhere else the flight
-  stick does nothing. While one is connected the menu shows **HOTAS DETECTED** at the top right, with its USB product
+  (right stick); its other buttons are passed on. Pressing the stick down (L3) recenters the VR view, as L1 + R1 + △,
+  anywhere (in an aircraft the game does not get that L3). The DualSense keeps working alongside. Outside an aircraft
+  the flight stick does nothing else. While one is connected the menu shows **HOTAS DETECTED** at the top right, with its USB product
   name under it (e.g. "T.Flight Hotas"). `/data/vivr/ps5-fg-hotas-off` switches it off; `/data/vivr/ps5-fg-hotas` logs its data
   to `/data/vivr/ps5-hotas.txt` while the file is there.
 

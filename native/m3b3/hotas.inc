@@ -107,6 +107,11 @@ static hotas_snap g_hotas_s[2];
 static volatile uint32_t g_hotas_seq = 0;
 static volatile bool g_hotas_off = false;
 static volatile bool g_hotas_present = false; /* a flight stick connected, its data valid (the menu's HOTAS chip) */
+#if G6_VR
+/* L3 on the stick recenters the VR view (owner 2026-12-05: "bind L3 on HOTAS to recenter screen"). Edge-counted in
+ * hotas_thread, one per press; vr.inc's vr_say_poll folds this into g_vr_recenter_w, the existing recenter request. */
+static volatile uint32_t g_hotas_recenter_w = 0;
+#endif
 
 static void hotas_hex(char *o, size_t cap, const uint8_t *b, size_t n)
 {
@@ -193,6 +198,14 @@ static void *hotas_thread(void *)
             s.rocker = c[0x0e];
             s.t = tsc();
         }
+#if G6_VR
+        /* L3 (ScePad 0x2, as menu.inc MB_L3) on the stick: its rising edge bumps the recenter request (vr.inc) */
+        static bool s_l3 = false;
+        const bool l3 = valid && (s.buttons & 0x2u);
+        if (l3 && !s_l3)
+            __atomic_add_fetch(&g_hotas_recenter_w, 1u, __ATOMIC_RELEASE);
+        s_l3 = l3;
+#endif
         const uint32_t n = g_hotas_seq + 1u;
         g_hotas_s[n & 1u] = s;
         __atomic_store_n(&g_hotas_seq, n, __ATOMIC_RELEASE);
@@ -286,8 +299,14 @@ static void hotas_apply(uint8_t *d, uint64_t now)
         return;
     uint32_t b;
     memcpy(&b, d, 4);
-    /* its own buttons, but its D-pad (the hat, below) and L2 / R2 (would be full throttle) */
-    b |= s.buttons & ~(0xf0u | 0x300u | 0x80000000u);
+    /* its own buttons, but its D-pad (the hat, below) and L2 / R2 (would be full throttle); in VR also L3, which
+     * recenters the view (above) - masked here so the game does not also act on the same press */
+#if G6_VR
+    const uint32_t hotas_drop = 0xf0u | 0x300u | 0x80000000u | 0x2u;
+#else
+    const uint32_t hotas_drop = 0xf0u | 0x300u | 0x80000000u;
+#endif
+    b |= s.buttons & ~hotas_drop;
     /* the stick: pitch and roll, as the DualSense's left stick (GTA's invert setting applies to both) */
     const int x8 = s.x >> 8, y8 = s.y >> 8;
     if (x8 < 122 || x8 > 134 || y8 < 122 || y8 > 134)

@@ -133,6 +133,10 @@ enum
     IT_VRBVH,     /* BVH quality BASE / PRO: /data/vivr/ps5-fg-vr-bvh-pro */
     IT_VRGRESET,  /* VR graphics: Reset to defaults (menu.inc mvr_graphics_reset) */
     IT_VRPVOL,    /* volumetrics AUTO / NORMAL / LOW: the VR set's vol-low, out of GPU headroom (menu.inc VRP_GROUPS) */
+    IT_DISC1,     /* the disclaimer page (13): shown at the menu's first opening until accepted (menu.inc) */
+    IT_DISC2,
+    IT_DISC3,
+    IT_DISCOK,    /* its accept row: /data/vivr/ps5-fg-disclaimer-ok */
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -183,7 +187,8 @@ enum
     OVL_GAME,  /* bit 1: the game's own FPS counter (next launch) */
     OVL_BOTH
 };
-#define MD_PAGES 13 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes & aim, 7 graphics, 8 spawn vehicle, 9 VR head & ride, 10 VR settings, 11 VR graphics, 12 Pro settings */
+#define MD_PAGES 14 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes & aim, 7 graphics, 8 spawn vehicle, 9 VR head & ride, 10 VR settings, 11 VR graphics, 12 Pro settings, 13 the disclaimer */
+#define MD_DISC_PAGE 13
 #define MD_XML_PAGE 3 /* built at run time (menu.inc); the others from the values (md_build_pages) */
 #define MD_MAX_ITEMS 8 /* rows on a page, at most */
 #define MD_MAX_VALS 16
@@ -352,6 +357,14 @@ static const md_item MD_IT[IT_COUNT] = {
      "Cross: back to BALANCED (PSSR 45%, no Pro settings),\nfull draw distance, volumetrics and headroom AUTO."},
     {"▦", "Volumetrics", 3, {"AUTO", "NORMAL", "LOW"},
      "Fog, clouds and light shafts. LOW saves GPU time;\nAUTO: NORMAL on a Pro, LOW on a base. Next VR launch."},
+    {"◉", "Unofficial fan mod", 0, {},
+     "Not affiliated with or endorsed by Rockstar Games,\nTake-Two or Sony. The game and its content are theirs.", true},
+    {"◉", "Use at your own risk", 0, {},
+     "It patches the running game. Crashes, lost saves or\nconsole faults can happen; you run it at your risk.", true},
+    {"◉", "No liability", 0, {},
+     "The authors are not responsible for anything that\nhappens to your console, saves or account.", true},
+    {"✦", "I understand - continue", 0, {},
+     "Cross: accept (not shown again). The README has the\nfull disclaimer. Circle: close for now."},
 };
 /* the help of the rows whose values differ most: one a value */
 static const char *const MD_MODE_HELP[6] = {
@@ -442,6 +455,13 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
             const int pct = v >= 0 && v < 4 ? PCT[v] : 0;
             it.help = pct && pct <= s.vr_pssr_launch ? s_live : s_next;
         }
+        else if (!s.pro && (id == IT_VRGFX || id == IT_VRGRESET || id == IT_VRPRES))
+            /* a base PS5 (or a console not known): no Preset, Upscaler or Pro settings rows to name */
+            it.help = id == IT_VRGFX
+                          ? "Render resolution, draw distance, volumetrics and\nGPU headroom for VR. Next VR launch."
+                      : id == IT_VRGRESET
+                          ? "Cross: render resolution AUTO, full draw distance,\nvolumetrics and headroom AUTO."
+                          : "In VR only (Graphics' is for the TV). AUTO: 1116P\non a base PS5. Applies at the next launch.";
         g_md_rows[page][i] = it;
         g_md_rowid[page][i] = id;
     }
@@ -549,6 +569,8 @@ static void md_build_pages(const md_state &s)
     md_page_set(10, vrs, nvrs, s);
     md_page_set(11, vgfx, nvg, s);
     md_page_set(12, PROSET, (int)(sizeof(PROSET) / sizeof(PROSET[0])), s);
+    static const int DISC[] = {IT_DISC1, IT_DISC2, IT_DISC3, IT_DISCOK};
+    md_page_set(MD_DISC_PAGE, DISC, (int)(sizeof(DISC) / sizeof(DISC[0])), s);
 }
 /* the row an item is on (-1: not on that page now) */
 static inline int md_row_of(int page, int id)
@@ -891,7 +913,8 @@ static void md_render(uint16_t *cv, const md_view &v)
     const float L = MD_L;
     md_text(cv, MF_TITLE, L, MD_INSET + 34, "VIVR", MD_WHITE, 3.f, MD_TITLE_GRAD);
     md_text(cv, MF_SUB, L + 2, MD_INSET + 136,
-            v.page == 12   ? "PRO SETTINGS"
+            v.page == MD_DISC_PAGE ? "DISCLAIMER"
+            : v.page == 12 ? "PRO SETTINGS"
             : v.page == 11 ? "VR GRAPHICS"
             : v.page == 10 ? "VR SETTINGS"
             : v.page == 9 ? "VR HEAD & RIDE"

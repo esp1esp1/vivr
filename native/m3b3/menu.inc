@@ -1665,6 +1665,235 @@ static uint64_t g_fly_t = 0;   /* tsc: the last pad read flying */
 static uint64_t g_fly_ped = 0; /* the ped flown, or protected after */
 static uint32_t g_fly_off_ms = 0, g_fly_still_ms = 0, g_fly_down_ms = 0, g_fly_log_ms = 0, g_fly_log_frames = 0,
                 g_fly_on_frames = 0;
+/* ---- FLY TASKS: a diagnostic that logs the player's active task set, to find the task behind the flying flail
+ * animation (local://fall-flail.md, task-flytasks, 2026-12-05). Gated on /data/vivr/ps5-fg-fly-tasks (flag_on, the
+ * switch cache - zero /data I/O off). Runs on the pad thread (fly_step), at most once a second; a line is written only
+ * when the set changes, every 10 s, or on a fly on/off change. The task manager is resolved as the live ps5debug reads
+ * found it: the player ped's handle -> a game-map slot -> the ped's brain; M = brain + 0x640, with four tree objects
+ * (M+0x10,+0x18,+0x20,+0x28) and direct task pointers (M+0x118, M+0x150..+0x178). The walk is depth 2: a task reached
+ * through a tree field or a direct pointer, then its +0x18/+0x20 children (same offsets). Every pointer is checked
+ * before it is read - a coarse user-pointer bound, then sceKernelQueryMemoryProtection (cached per 16 KiB page) for a
+ * mapped, readable page (game code is execute-only: a page without the read bit is skipped) - and a candidate is only
+ * logged as a task if its first qword (the vtable) is in the RELRO band. A task's +0x10 body object tells anim from
+ * RAG by its vtable ---- */
+#define FLY_TASKS_STRIDE_VA 0xdcece4cull /* *(u32): the game-map stride (live 2026-12-05) */
+#define FLY_TASKS_GM_VA 0xdcece58ull     /* *(u64): the game map (slot = *(u16)(gm + (idx*stride + 0x46)*2)) */
+#define FLY_TASKS_PD_VA 0xdcece68ull     /* *(u64): the ped directory (brain = *(pd+0x460) + slot * *(pd+0x468)) */
+#define FLY_TASKS_M_OFF 0x640u           /* brain + this = the task manager M (vtable at +0) */
+#define FLY_TASKS_TYPE_OFF 0xd0u         /* task + this: *(u32) & 0x7ff = the task type */
+#define FLY_TASKS_RELRO_LO 0x9ecc000ull  /* image VA: the task vtable band (fly_fall's FLY_VA_FALL_VTBL is in it too) */
+#define FLY_TASKS_RELRO_HI 0xa3f0000ull
+#define FLY_TASKS_PED_VTBL 0xa15c0b0ull /* image VA: a task's +0x10 animated-body object -> "anim" */
+#define FLY_TASKS_RAG_VTBL 0xa3b4f20ull /* image VA: ... the ragdoll body -> "RAG" (snapshot B) */
+/* a coarse user-pointer bound - the readability query is the real gate, so this only rejects null, small ints and
+ * absurd values; it does not try to pin the exact heap VA range [INFERENCE] */
+#define FLY_TASKS_PTR_LO 0x100000ull
+#define FLY_TASKS_PTR_HI 0x1000000000000ull
+struct fly_tasks_cache /* per-walk: the 16 KiB pages already queried, so the syscall runs once a page */
+{
+    uint64_t page[64];
+    bool ok[64];
+    int n;
+};
+struct fly_tasks_out
+{
+    char buf[1024]; /* " <path> <va>/<type>" entries, each led by a space */
+    int len;
+    uint64_t sig; /* FNV-1a over the entries (and the body tag): "the set changed" */
+    int anim;     /* 0 none, 1 anim, 2 RAG */
+};
+static uint64_t g_fly_tasks_t = 0;      /* tsc of the last walk */
+static uint64_t g_fly_tasks_sig = 0;    /* the set last logged */
+static uint32_t g_fly_tasks_log_ms = 0; /* game ms of the last line */
+static bool g_fly_tasks_was = false;    /* the fly state at the last line */
+static bool g_fly_tasks_have = false;   /* a line has been written */
+static bool fly_tasks_readable(uint64_t p, fly_tasks_cache *c)
+{
+    if (!sceKernelQueryMemoryProtection || p < FLY_TASKS_PTR_LO || p >= FLY_TASKS_PTR_HI)
+        return false;
+    const uint64_t pg = p & ~0x3fffull;
+    for (int i = 0; i < c->n; i++)
+        if (c->page[i] == pg)
+            return c->ok[i];
+    void *s = nullptr, *e = nullptr;
+    uint32_t prot = 0;
+    const bool ok = sceKernelQueryMemoryProtection((void *)(uintptr_t)p, &s, &e, &prot) == 0 &&
+                    (uint64_t)(uintptr_t)s <= p && (uint64_t)(uintptr_t)e > p && (prot & 0x1u) != 0u;
+    if (c->n < (int)(sizeof(c->page) / sizeof(c->page[0])))
+        c->page[c->n] = pg, c->ok[c->n] = ok, c->n++;
+    return ok;
+}
+/* copy sz bytes from p into out if both the first and the last byte sit on a mapped, readable page */
+static bool fly_tasks_rd(uint64_t p, void *out, int sz, fly_tasks_cache *c)
+{
+    if (!fly_tasks_readable(p, c) || !fly_tasks_readable(p + (uint64_t)sz - 1u, c))
+        return false;
+    memcpy(out, (const void *)(uintptr_t)p, (size_t)sz);
+    return true;
+}
+static void fly_tasks_fold(fly_tasks_out *o, const char *s, int n)
+{
+    for (int i = 0; i < n; i++)
+        o->sig = (o->sig ^ (uint8_t)s[i]) * 1099511628211ull;
+}
+static void fly_tasks_entry(fly_tasks_out *o, const char *path, uint64_t va_img, uint32_t type)
+{
+    char e[48];
+    int n = snprintf(e, sizeof(e), " %s %llx/%u", path, (unsigned long long)va_img, (unsigned)type);
+    if (n < 0)
+        return;
+    if (n > (int)sizeof(e) - 1)
+        n = (int)sizeof(e) - 1;
+    fly_tasks_fold(o, e, n);
+    if (o->len + n < (int)sizeof(o->buf))
+        memcpy(o->buf + o->len, e, (size_t)n), o->len += n, o->buf[o->len] = 0;
+}
+/* is obj a task? - its first qword, less GAME_BASE, is a RELRO-band image VA. On yes, *va_img is that image VA */
+static bool fly_tasks_is_task(uint64_t obj, uint64_t *va_img, fly_tasks_cache *c)
+{
+    uint64_t v = 0;
+    if (!fly_tasks_rd(obj, &v, 8, c) || v < GAME_BASE)
+        return false;
+    const uint64_t img = v - GAME_BASE;
+    if (img < FLY_TASKS_RELRO_LO || img >= FLY_TASKS_RELRO_HI)
+        return false;
+    *va_img = img;
+    return true;
+}
+/* a task's +0x10 body: 2 = ragdoll, 1 = animated ped, 0 = neither / unreadable */
+static int fly_tasks_body(uint64_t task, fly_tasks_cache *c)
+{
+    uint64_t body = 0, v = 0;
+    if (!fly_tasks_rd(task + 0x10u, &body, 8, c) || !body || !fly_tasks_rd(body, &v, 8, c) || v < GAME_BASE)
+        return 0;
+    const uint64_t img = v - GAME_BASE;
+    return img == FLY_TASKS_RAG_VTBL ? 2 : img == FLY_TASKS_PED_VTBL ? 1 : 0;
+}
+static void fly_tasks_visit(uint64_t task, const char *path, fly_tasks_out *o, fly_tasks_cache *c, int depth)
+{
+    uint64_t vimg = 0;
+    if (!fly_tasks_is_task(task, &vimg, c))
+        return;
+    uint32_t type = 0, t = 0;
+    if (fly_tasks_rd(task + FLY_TASKS_TYPE_OFF, &t, 4, c))
+        type = t & 0x7ffu;
+    fly_tasks_entry(o, path, vimg, type);
+    const int body = fly_tasks_body(task, c);
+    if (body > o->anim)
+        o->anim = body; /* RAG (2) beats anim (1) */
+    if (depth <= 0)
+        return;
+    static const uint16_t child_off[2] = {0x18u, 0x20u};
+    for (int k = 0; k < 2; k++)
+    {
+        uint64_t ch = 0;
+        if (!fly_tasks_rd(task + child_off[k], &ch, 8, c) || !ch)
+            continue;
+        char cp[48];
+        snprintf(cp, sizeof(cp), "%s>+%x", path, (unsigned)child_off[k]);
+        fly_tasks_visit(ch, cp, o, c, depth - 1);
+    }
+}
+/* resolve the task manager M for ped, as the live reads did (2026-12-05). false: the handle, map or chain did not hold */
+static bool fly_tasks_resolve_m(uint64_t ped, uint64_t *M, fly_tasks_cache *c)
+{
+    uint32_t h = 0;
+    if (!fly_tasks_rd(ped + 0x9cu, &h, 4, c) || (h & 0x3e0000u) != 0x60000u)
+        return false;
+    const uint32_t idx = h & 0x1ffffu;
+    const uint32_t stride = *(volatile uint32_t *)(uintptr_t)(GAME_BASE + FLY_TASKS_STRIDE_VA);
+    const uint64_t gm = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + FLY_TASKS_GM_VA);
+    const uint64_t pd = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + FLY_TASKS_PD_VA);
+    uint16_t slot = 0xffffu;
+    const uint64_t slot_at = gm + ((uint64_t)idx * stride + 0x46u) * 2u;
+    if (!fly_tasks_rd(slot_at, &slot, 2, c) || slot == 0xffffu)
+        return false;
+    uint64_t base = 0, step = 0;
+    if (!fly_tasks_rd(pd + 0x460u, &base, 8, c) || !fly_tasks_rd(pd + 0x468u, &step, 8, c))
+        return false;
+    *M = base + (uint64_t)slot * step + FLY_TASKS_M_OFF;
+    uint64_t mv = 0;
+    return fly_tasks_rd(*M, &mv, 8, c); /* M+0 vtable: M is readable */
+}
+static void fly_tasks_log(uint64_t ped, float z, bool fly, uint64_t now)
+{
+    if (!flag_on("fly-tasks"))
+        return;
+    const bool trans = g_fly_tasks_have && fly != g_fly_tasks_was;
+    if (!trans && g_fly_tasks_t && now > g_fly_tasks_t && TSC_NS(g_fly_tasks_t, now) < 1000000000ull)
+        return; /* at most once a second, unless a fly on/off change */
+    g_fly_tasks_t = now;
+    fly_tasks_cache cache;
+    cache.n = 0;
+    fly_tasks_out o;
+    o.len = 0, o.buf[0] = 0, o.sig = 14695981039346656037ull, o.anim = 0;
+    uint64_t M = 0;
+    if (ped && fly_tasks_resolve_m(ped, &M, &cache))
+    {
+        static const uint16_t tree_off[4] = {0x10u, 0x18u, 0x20u, 0x28u};
+        static const uint16_t field_off[8] = {0x20u, 0x48u, 0x58u, 0x60u, 0x68u, 0x70u, 0x78u, 0x80u};
+        for (int ti = 0; ti < 4; ti++)
+        {
+            uint64_t tree = 0;
+            if (!fly_tasks_rd(M + tree_off[ti], &tree, 8, &cache) || !tree)
+                continue;
+            for (int f = 0; f < 8; f++)
+            {
+                uint64_t task = 0;
+                if (!fly_tasks_rd(tree + field_off[f], &task, 8, &cache) || !task)
+                    continue;
+                char path[24];
+                snprintf(path, sizeof(path), "M+%x>+%x", (unsigned)tree_off[ti], (unsigned)field_off[f]);
+                fly_tasks_visit(task, path, &o, &cache, 1);
+            }
+        }
+        static const uint16_t direct_off[7] = {0x118u, 0x150u, 0x158u, 0x160u, 0x168u, 0x170u, 0x178u};
+        for (int di = 0; di < 7; di++)
+        {
+            uint64_t task = 0;
+            if (!fly_tasks_rd(M + direct_off[di], &task, 8, &cache) || !task)
+                continue;
+            char path[16];
+            snprintf(path, sizeof(path), "M+%x", (unsigned)direct_off[di]);
+            fly_tasks_visit(task, path, &o, &cache, 1);
+        }
+    }
+    const uint8_t ab = (uint8_t)o.anim;
+    o.sig = (o.sig ^ ab) * 1099511628211ull;
+    const uint32_t ms = *(volatile uint32_t *)(uintptr_t)(GAME_BASE + FLY_VA_TIME_MS);
+    const bool force = trans || !g_fly_tasks_have || (uint32_t)(ms - g_fly_tasks_log_ms) >= 10000u;
+    if (!force && o.sig == g_fly_tasks_sig)
+        return;
+    const char *const on = fly ? "on" : "off";
+    const char *const bodytag = o.anim == 2 ? "RAG" : o.anim == 1 ? "anim" : "?";
+    int off = 0;
+    for (int part = 0; part < 4; part++)
+    { /* dlog caps a line at 240: carry past it on an entry boundary into "fly tasks+" continuation lines */
+        char body[200];
+        int bl = 0;
+        while (off < o.len)
+        {
+            int ee = off + 1;
+            while (ee < o.len && o.buf[ee] != ' ')
+                ee++;
+            int w = ee - off;
+            if (bl > 0 && bl + w >= (int)sizeof(body))
+                break;
+            if (w >= (int)sizeof(body))
+                w = (int)sizeof(body) - 1;
+            memcpy(body + bl, o.buf + off, (size_t)w), bl += w, off = ee;
+        }
+        body[bl] = 0;
+        const char *const more = off < o.len ? " >" : "";
+        if (part == 0)
+            dlog(VIVR_DIR "ps5-worker.txt", "fly tasks: %s z %.1f %s |%s%s\n", on, (double)z, bodytag, body, more);
+        else
+            dlog(VIVR_DIR "ps5-worker.txt", "fly tasks+ %s |%s%s\n", on, body, more);
+        if (off >= o.len)
+            break;
+    }
+    g_fly_tasks_sig = o.sig, g_fly_tasks_log_ms = ms, g_fly_tasks_was = fly, g_fly_tasks_have = true;
+}
 /* each pad read, before the pad is masked: true while flying (the left stick, L1, R1 and L3 are then hidden from the
  * game) */
 static bool fly_step(const uint8_t *d, uint64_t now)
@@ -1675,6 +1904,7 @@ static bool fly_step(const uint8_t *d, uint64_t now)
     const int mode = g_ival[IT_FLY];
     const bool fly = mode != 0 && g_fly_tick_seen && ped && !seated;
     const float z = ped ? *(volatile float *)(uintptr_t)(ped + 0x78) : 0.0f;
+    fly_tasks_log(ped, z, fly, now); /* the task-set diagnostic, gated on /data/vivr/ps5-fg-fly-tasks (off: a cache read) */
     if (fly && !g_fly_fall_tried)
     {
         g_fly_fall_tried = true;
@@ -1810,6 +2040,12 @@ static bool fly_step(const uint8_t *d, uint64_t now)
 /* ---- the game's scePadReadState, through us ---- */
 typedef int32_t (*pad_read_fn)(int32_t, void *);
 static uint64_t g_mbtn_seen[31]; /* each button: the last read it was down at */
+/* the disclaimer (README "Disclaimer"; owner 2026-12-05: "disclaimer on first launch"): the menu opens on its page
+ * until it is accepted - /data/vivr/ps5-fg-disclaimer-ok */
+static int menu_first_page(void)
+{
+    return flag_on("disclaimer-ok") ? 0 : MD_DISC_PAGE;
+}
 static void menu_input(uint32_t b, uint64_t now)
 {
     /* a press: down now and not down at any read in the last 50 ms (an empty read in between is not a release) */
@@ -1850,13 +2086,38 @@ static void menu_input(uint32_t b, uint64_t now)
         g_mpad_hold = false;
         return;
     }
+    { /* not accepted yet: the menu opens on the disclaimer by itself, once a launch, 5 s after the player is first in
+       * the world (past the loading screens; the switch cache has read the file by then) */
+        static uint64_t s_world_t = 0;
+        static bool s_disc_done = false;
+        if (!s_disc_done)
+        {
+            if (flag_on("disclaimer-ok"))
+                s_disc_done = true;
+            else if (*(volatile uint64_t *)(uintptr_t)(GAME_BASE + FLY_VA_PLAYER) == 0)
+                s_world_t = 0;
+            else if (!s_world_t)
+                s_world_t = now;
+            else if (TSC_NS(s_world_t, now) >= 5000000000ull)
+            {
+                s_disc_done = true;
+                if (!g_menu_open)
+                {
+                    g_menu_open = true;
+                    g_menu_page = MD_DISC_PAGE, g_menu_sel = 0;
+                    g_menu_opens++;
+                    g_menu_change++;
+                }
+            }
+        }
+    }
     /* the shortcut: the press that completes L1 + R1 + touchpad toggles the menu */
     if ((b & MENU_COMBO) == MENU_COMBO && (pressed & MENU_COMBO))
     {
         g_menu_open = !g_menu_open;
         if (g_menu_open)
         {
-            g_menu_page = 0, g_menu_sel = 0;
+            g_menu_page = menu_first_page(), g_menu_sel = 0;
             g_menu_opens++;
         }
         g_menu_change++;
@@ -1876,7 +2137,7 @@ static void menu_input(uint32_t b, uint64_t now)
             g_menu_open = !g_menu_open;
             if (g_menu_open)
             {
-                g_menu_page = 0, g_menu_sel = 0;
+                g_menu_page = menu_first_page(), g_menu_sel = 0;
                 g_menu_opens++;
             }
             g_menu_change++;
@@ -1967,6 +2228,11 @@ static void menu_input(uint32_t b, uint64_t now)
             go_to(11, 0);
         else if (id == IT_VRPROSET && go)
             go_to(12, 0);
+        else if (id == IT_DISCOK && (pressed & MB_CROSS))
+        { /* accepted: not shown again */
+            flag_set("disclaimer-ok", true);
+            go_to(0, 0);
+        }
 #if G6_VR
         else if (id == IT_VRGRESET && (pressed & MB_CROSS))
         {

@@ -2289,13 +2289,19 @@ static void vr_cf_measure(const float *f)
             }
         }
     }
-    if (g_vr_cf_flying || hotas_kind(vr_vehicle()))
-    { /* flying (the menu's, or a helicopter / plane): the camera turns with the flight, measured as forced - it
-       * switched again and again (console 2026-12-10). Nothing armed until 3 s of first person after */
+    const int aircraft = hotas_kind(vr_vehicle()); /* 1 a helicopter, 2 a plane, 0 neither */
+    if (g_vr_cf_flying)
+    { /* the menu's fly (superman on foot): the ragdoll block above owns its view. The forced-camera measure read
+       * the flight's own camera turns as forced and switched again and again (console 2026-12-10), so nothing else
+       * runs here */
         s_hot = 0, s_fp_ms = 0;
         g_vr_cf_tri_tsc = 0;
         return;
     }
+    /* a helicopter or plane (owner 2026-12-05: entering one did not reach first person - this guard used to return
+     * before the seat was ever seen) now runs the car state machine below, so the seat switches to first person as a
+     * car does. Its camera turns with the flight, but in the seat s_car is CAR_SEATED, which returns before the
+     * forced-camera measure, so comfort still stands down there */
     const uint64_t tri = g_vr_cf_tri_tsc;
     const bool button = tri && tsc() - tri < NS_TO_TSC(300000000ull);
     if (tri && !button)
@@ -2320,6 +2326,16 @@ static void vr_cf_measure(const float *f)
     }
     g_vr_cf_car = s_car;
     g_vr_cf_mode = *mode;
+    { /* on an aircraft change: the seat's view into the VR log - why first person did or did not follow (owner
+       * 2026-12-05; car step 0 none, 1 getting in, 2 seated, 3 getting out, 4 out; view mode 2 = first person) */
+        static int s_ac = -1;
+        if (aircraft != s_ac)
+        {
+            s_ac = aircraft;
+            dlog(VR_LOG, "comfort: aircraft kind %d (1 heli, 2 plane), car step %d, view mode %d, seated %d\n",
+                 aircraft, s_car, *mode, (int)seated);
+        }
+    }
     switch (s_car)
     {
     case CAR_NONE:
@@ -3135,8 +3151,8 @@ static bool vr_record_begin(uint64_t seq)
                 dlog(VR_LOG, "vehicle: class %#llx, model %016llx%s\n",
                      (unsigned long long)(*(volatile uint64_t *)(uintptr_t)veh - GAME_BASE), (unsigned long long)hash,
                      vr_two_wheels(veh)       ? " - two wheels: the eyes raised in first person"
-                     : hotas_kind(veh) == 1 ? " - a helicopter: no pitch hold, no comfort switch"
-                     : hotas_kind(veh) == 2 ? " - a plane: no pitch hold, no comfort switch"
+                     : hotas_kind(veh) == 1 ? " - a helicopter: no pitch hold, no forced-camera switch; the seat switches to first person"
+                     : hotas_kind(veh) == 2 ? " - a plane: no pitch hold, no forced-camera switch; the seat switches to first person"
                                             : "");
             }
             else
@@ -4794,12 +4810,16 @@ static void vr_say_poll(void)
         g_vr_say_from_file = false;
     }
     g_vr_say_mtime = m;
-    const uint32_t rw = __atomic_load_n(&g_vr_recenter_w, __ATOMIC_ACQUIRE);
+    /* L1 + R1 + Triangle (g_vr_recenter_w), or the flight stick's L3 (hotas.inc g_hotas_recenter_w, owner 2026-12-05):
+     * both counters only grow, so their sum does */
+    const uint32_t rw = __atomic_load_n(&g_vr_recenter_w, __ATOMIC_ACQUIRE) +
+                        __atomic_load_n(&g_hotas_recenter_w, __ATOMIC_ACQUIRE);
     if (rw != g_vr_recenter_r)
     {
         g_vr_recenter_r = rw;
         g_vr_head_recenter = true;
-        flog(VR_LOG, "recenter: L1 + R1 + Triangle (head tracking %s)\n", g_vr_head_on ? "on" : "off");
+        flog(VR_LOG, "recenter: L1 + R1 + Triangle or the flight stick's L3 (head tracking %s)\n",
+             g_vr_head_on ? "on" : "off");
         if (!g_vr_say_from_file)
             vr_say_show("View recentred", 1500000000ull);
     }

@@ -1,5 +1,33 @@
 # TODO
 
+## Status 2026-12-05 (night) and the owner's list for 2026-12-06
+
+On the console: c111a (VR graphics Volumetrics row, the foveated-block fix, the fall-protection, driver-log and
+events fixes); Volumetrics set to NORMAL (`ps5-fg-patch-vol-low-off`); headroom's other four `-on` flags kept.
+Confirmed on the console tonight: the c110v Pro-settings loader line, no driver debug files in `/data`, the events
+file one launch long, `vol-low` switched off for VR. Not yet seen: whether the 2x2 squares in the sky are gone (c110z),
+the presets / Pro settings rows in the headset, the high-fall protection past a minute (c110w).
+
+The owner's list (2026-12-05, "what i want to finish tomorrow"):
+
+- **HOTAS L3 recenters the view.** Night work: agent HotasRecenter (`hotas.inc`).
+- **Planes and helicopters do not go to first person on entering.** Night work: agent AircraftFP (`vr.inc`).
+- **Base PS5: settings that make sense, no Pro settings in the VR menu.** Checked: a base PS5's VR graphics page is
+  Render resolution (TAA), Draw distance, Volumetrics, GPU headroom, Reset (Preset, Upscaler, Pro settings hidden; the
+  loader applies no Pro row without live PSSR); its help lines no longer name Pro rows (`md_page_set`).
+- **Disclaimer on first launch.** README "Disclaimer"; the launcher's notification while
+  `/data/vivr/ps5-fg-disclaimer-ok` is absent; the menu's disclaimer page (13) on opening until accepted.
+- **Legal: not responsible for anyone's console; no affiliation with Rockstar or associated entities, all rights
+  theirs.** README "Disclaimer" and the menu page.
+- **No third-party content patches referenced in the repo.** Working tree: none (searched names, docs, tests, XML). History:
+  one commit message (`8028dae`, 2026-12-02) lists such a third-party PS Patch System entry as switched on during a
+  test; removing it means rewriting `main`'s history (force push) - the owner's call.
+- **Finish Superman mode** (the flail): not the ragdoll (blocked by c110s, confirmed on the console) but the ped's
+  airborne animation task. The task tree is mapped (`local://fall-flail.md` §f; live, the manager is `brain + 0x640`,
+  `brain` from the component pool at `0xdcece4c/58/68`, field 0x46). Night work: agent FlyTasks, a flag-gated logger
+  (`ps5-fg-fly-tasks`) of the active tasks flying vs standing; then stub the airborne-only task's update through its
+  RELRO vtable slot while flying, as `fly_fall_stub` does.
+
 ## Rain in VR: leave out the falling streaks
 
 The game draws its falling rain streaks without depth, so the stereo picture gives each drop the depth of whatever is
