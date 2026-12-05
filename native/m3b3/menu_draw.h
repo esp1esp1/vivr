@@ -34,7 +34,7 @@
 #define MD_TILE_TEXELS 16384u
 #define MD_BUF_TPR 30u /* tiles in a display-buffer row (3840 / 128) */
 #ifndef MD_VERSION
-#define MD_VERSION "V0.8"
+#define MD_VERSION "V0.1.6" /* the mod's release (its vr-vX.Y.Z tag), under the title: bump it with each release */
 #endif
 #ifndef G6_FSR3
 #define G6_FSR3 1 /* PC menu_preview.cpp builds without g6_build_config.h */
@@ -530,7 +530,8 @@ struct md_view
     int sel;
     int vals[MD_MAX_ITEMS]; /* the page's values, a row each */
     int real_fps, gen_fps;  /* < 0: still measuring */
-    bool hdr;
+    bool pro;              /* a PS5 Pro (menu.inc g_menu_model): the green PRO chip */
+    int pssr;              /* the PSSR scale running in %, 0 = none (vr.inc g_vr_pssr_now): its chip */
     bool vr;               /* the headset shows the game (vr.inc vr_panel_wanted): the green VR chip */
     bool hotas;            /* a flight stick connected (hotas.inc): the HOTAS chip */
     const char *hotas_name; /* its product name, nullptr / "" = not known */
@@ -852,7 +853,7 @@ static void md_render(uint16_t *cv, const md_view &v)
 
     /* header: title, subtitle, sparkle */
     const float L = MD_L;
-    md_text(cv, MF_TITLE, L, MD_INSET + 34, "FRAME GEN", MD_WHITE, 3.f, MD_TITLE_GRAD);
+    md_text(cv, MF_TITLE, L, MD_INSET + 34, "VIVR", MD_WHITE, 3.f, MD_TITLE_GRAD);
     md_text(cv, MF_SUB, L + 2, MD_INSET + 136,
             v.page == 10  ? "VR SETTINGS"
             : v.page == 9 ? "VR HEAD & RIDE"
@@ -864,36 +865,42 @@ static void md_render(uint16_t *cv, const md_view &v)
             : v.page == 3 ? "YOUR XML PATCHES"
             : v.page == 2 ? "GAME PATCHES"
             : v.page == 1 ? "TUNING"
-                          : "PS5-MVFG  ·  " MD_VERSION,
+                          : MD_VERSION,
             MD_MAG, 7.f);
     const int sx = MD_W - MD_INSET - 150, sy = MD_INSET + 26;
     md_image(cv, g_mf_glow, sx, sy, MD_MAG, 0.9f);
     md_text(cv, MF_SPARK, (float)sx, (float)sy, "✦", md_rgb{255, 120, 230}, 0.f);
 
-    /* status chips: real fps, generated fps, the output format */
+    /* status chips: real fps, generated fps, the headset, a PS5 Pro, the PSSR scale running */
     {
         const float y = MD_INSET + 196;
         char s[32];
         float x = L;
-        md_dot(cv, x + 8, y + 15, MD_CYAN, 7);
+        const md_rgb green = {90, 230, 140}, green_ink = {170, 240, 190};
+        auto chip = [&](md_rgb dot, const char *text, md_rgb ink) {
+            md_dot(cv, x + 8, y + 15, dot, 7);
+            x = md_text(cv, MF_STAT, x + 26, y, text, ink, 2.f) + 44.f;
+        };
         if (v.real_fps >= 0)
             snprintf(s, sizeof(s), "%d REAL", v.real_fps);
         else
             snprintf(s, sizeof(s), "-- REAL");
-        x = md_text(cv, MF_STAT, x + 26, y, s, md_rgb{200, 230, 245}, 2.f) + 44.f;
-        md_dot(cv, x + 8, y + 15, MD_MAG, 7);
+        chip(MD_CYAN, s, md_rgb{200, 230, 245});
         if (v.gen_fps >= 0)
             snprintf(s, sizeof(s), "%d GEN", v.gen_fps);
         else
             snprintf(s, sizeof(s), "-- GEN");
-        x = md_text(cv, MF_STAT, x + 26, y, s, md_rgb{245, 205, 235}, 2.f) + 56.f;
-        x = md_text(cv, MF_STAT, x, y, v.hdr ? "HDR 10-BIT" : "SDR 8-BIT", md_rgb{150, 158, 190}, 2.f);
-        if (v.vr)
-        { /* the headset shows the game: a green dot and VR */
-            x += 44.f;
-            md_dot(cv, x + 8, y + 15, md_rgb{90, 230, 140}, 7);
-            x = md_text(cv, MF_STAT, x + 26, y, "VR", md_rgb{170, 240, 190}, 2.f);
+        chip(MD_MAG, s, md_rgb{245, 205, 235});
+        if (v.vr) /* the headset shows the game */
+            chip(green, "VR", green_ink);
+        if (v.pro)
+            chip(green, "PRO", green_ink);
+        if (v.pssr > 0)
+        {
+            snprintf(s, sizeof(s), "PSSR %d%%", v.pssr);
+            chip(md_rgb{255, 196, 90}, s, md_rgb{250, 225, 170});
         }
+        x -= 44.f; /* the last chip's gap */
         if (v.hotas && v.hotas_name && v.hotas_name[0])
         { /* the flight stick's name under its chip, right-aligned (MF_HELP: all of ASCII; MF_STAT has capitals) */
             char cut[64];

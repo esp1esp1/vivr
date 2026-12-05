@@ -94,7 +94,7 @@ int main(int argc, char **argv)
     md_init_tiling();
     md_view v = {};
     v.sel = atoi(argv[1]);
-    v.hdr = atoi(argv[2]) != 0;
+    const bool hdr = atoi(argv[2]) != 0;
     v.page = argc > 6 ? atoi(argv[6]) : 0;
     xml_samples(v.page == 6); /* 6: the XML page with sample rows */
     if (v.page == 6)
@@ -102,12 +102,13 @@ int main(int argc, char **argv)
     int ival[IT_COUNT] = {};
     for (int i = 0; i < IT_COUNT && argv[3][i]; i++)
         ival[i] = argv[3][i] - '0';
-    page_samples(ival, v.hdr);
+    page_samples(ival, hdr);
     int count = 0;
     (void)md_page_items(v.page, &count);
     for (int i = 0; i < count; i++)
         v.vals[i] = v.page == MD_XML_PAGE ? (i == 0 || i == 4) : ival[g_md_rowid[v.page][i]];
     v.real_fps = 40, v.gen_fps = 80;
+    v.vr = ival[IT_VR] != 0, v.pro = true, v.pssr = 45; /* the header chips as at a Pro's VR launch at the default */
 
     /* the help lines must fit between the panel's margins: every item's, every value's */
     auto check = [](const char *what, int i, const char *h) {
@@ -157,7 +158,7 @@ int main(int argc, char **argv)
     md_render(cv, v);
     const double t_render = ms_since(t0);
     t0 = std::chrono::steady_clock::now();
-    md_convert(cv, col, alpha, v.hdr);
+    md_convert(cv, col, alpha, hdr);
     const double t_convert = ms_since(t0);
     /* the stats overlay, with sample readings */
     uint16_t *scv = (uint16_t *)aligned_alloc(64, (size_t)MS_W * MS_H * 8u);
@@ -166,10 +167,10 @@ int main(int argc, char **argv)
     const md_stats_view sv = {40, 120, 63, 71, 47, 2230, 38, 186};
     t0 = std::chrono::steady_clock::now();
     md_render_stats(scv, sv);
-    md_convert(scv, scol, salpha, v.hdr, MS_W, MS_H);
+    md_convert(scv, scol, salpha, hdr, MS_W, MS_H);
     printf("stats overlay: render + convert %.1f ms\n", ms_since(t0));
-    const md_layer ly[2] = {{MD_TX0, MD_TY0, MD_TW, MD_TH, col, alpha, v.hdr},
-                            {MS_TX0, MS_TY0, MS_TW, MS_TH, scol, salpha, v.hdr}};
+    const md_layer ly[2] = {{MD_TX0, MD_TY0, MD_TW, MD_TH, col, alpha, hdr},
+                            {MS_TX0, MS_TY0, MS_TW, MS_TH, scol, salpha, hdr}};
     md_copy_frame(dst, src, bytes, nullptr, 0); /* warm-up: the buffers' first touch */
     double t_copy = 1e9, t_plain = 1e9;
     for (int rep = 0; rep < 5; rep++)

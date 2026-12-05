@@ -2114,7 +2114,7 @@ static void *menu_thread(void *arg)
 {
     (void)arg;
     uint32_t drawn_change = 0, drawn_stat = 0, s_drawn_stat = 0;
-    int drawn_hdr = -1, s_drawn_hdr = -1, drawn_hotas = -1;
+    int drawn_hdr = -1, s_drawn_hdr = -1, drawn_hotas = -1, drawn_pssr = -1;
     uint64_t s_drawn_t = 0;
     for (;;)
     {
@@ -2170,8 +2170,14 @@ static void *menu_thread(void *arg)
         }
         /* the menu: when something on it changed */
         const uint32_t ch = g_menu_change;
+#if G6_VR
+        const int pssr = g_vr_pssr_now; /* the header's PSSR chip follows a live switch */
+#else
+        const int pssr = 0;
+#endif
         if (open && (__atomic_load_n(&g_mpic.front, __ATOMIC_SEQ_CST) < 0 || ch != drawn_change || st != drawn_stat ||
-                     (int)hdr != drawn_hdr || (int)g_hotas_present != drawn_hotas || (vr_panel && !vr_panel_shown())))
+                     (int)hdr != drawn_hdr || (int)g_hotas_present != drawn_hotas || pssr != drawn_pssr ||
+                     (vr_panel && !vr_panel_shown())))
         {
             md_view v = {};
             v.page = g_menu_page >= 0 && g_menu_page < MD_PAGES ? g_menu_page : 0;
@@ -2184,7 +2190,8 @@ static void *menu_thread(void *arg)
                 v.vals[i] = v.page == MD_XML_PAGE ? mx_row_val(i) : id >= 0 && id < IT_COUNT ? g_ival[id] : 0;
             }
             v.real_fps = g_mstat_real, v.gen_fps = g_mstat_gen;
-            v.hdr = hdr;
+            v.pro = g_menu_model == 2;
+            v.pssr = pssr;
             v.vr = vr_panel;
             v.hotas = g_hotas_present;
             v.hotas_name = g_hotas_name;
@@ -2199,7 +2206,7 @@ static void *menu_thread(void *arg)
             md_convert(g_mpic.cv, g_mpic.col[back], g_mpic.alpha[back], hdr);
             pic_publish(g_mpic, back, hdr);
             const uint64_t t2 = tsc();
-            drawn_change = ch, drawn_stat = st, drawn_hdr = hdr, drawn_hotas = v.hotas;
+            drawn_change = ch, drawn_stat = st, drawn_hdr = hdr, drawn_hotas = v.hotas, drawn_pssr = pssr;
             if (g_mrenders++ < 3)
                 flog(VIVR_DIR "ps5-worker.txt", "menu: picture %llu (%s): render %llu ms, convert %llu ms\n",
                      (unsigned long long)g_mrenders, hdr ? "HDR" : "SDR",

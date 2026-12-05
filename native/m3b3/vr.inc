@@ -516,6 +516,8 @@ static VkImageView g_vr_ui_view = VK_NULL_HANDLE;
 static volatile bool g_vr_ui_mapped = false; /* the layer's whole range mapped (vr_ui_poll) */
 static volatile bool g_vr_ui_known = false;  /* the words are this setup's: the file's, or a built-in one's */
 static volatile int g_vr_pssr_launch = 0;   /* this launch's PSSR scale in % (pssr-NN in VR_GAME_PATCHES_FILE), 0: none */
+static volatile int g_vr_pssr_now = 0; /* the PSSR scale running in %: the launch's, then each live switch's once it
+                                        * runs (vr_pssr_live_poll); 0: none. The menu header's chip */
 static volatile bool g_vr_haze_live = false; /* haze-live in the game (VR_GAME_PATCHES_FILE): vr_haze_poll sets the haze */
 static volatile bool g_vr_pssr_switched = false; /* this launch's PSSR scale was switched live (vr_pssr_live_poll) */
 /* the PSSR rungs (patches/make_xml.py, native/one/patches.inc gp_vr_pssr_scale): 52 is 31/60 of 4K (1984x1116), its
@@ -1232,6 +1234,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
             if (pro && strstr(gp, id) != nullptr)
                 g_vr_pssr_launch = pct;
         }
+        g_vr_pssr_now = g_vr_pssr_launch;
         const uint32_t *const pssr_w = vr_ui_pssr_words(g_vr_pssr_launch);
         if (!from_file && pssr_w)
             memcpy(g_vr_ui_words, pssr_w, sizeof(g_vr_ui_words));
@@ -4824,6 +4827,7 @@ static void vr_pssr_live_poll(void)
     const float now_scale = applied != 0.0f ? applied : vr_pssr_scale(g_vr_pssr_launch);
     if (fabsf(now_scale - vr_pssr_scale(s_want)) < 0.001f)
     {
+        g_vr_pssr_now = s_want;
         if (s_tries)
             flog(VR_LOG, "pssr live: %d %% running (after %d reset request%s)\n", s_want, s_tries, s_tries > 1 ? "s" : "");
         s_tries = 0;
