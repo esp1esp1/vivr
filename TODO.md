@@ -44,6 +44,17 @@ Not the block's one colour then, nor `vol-low` (NORMAL since c111a); the block's
 one) is still possible. Next: whether they are in the game's own frame (the TV) or only in the headset's, and
 whether foveation off (`ps5-fg-vr-foveate` `0`) changes them.
 
+## The phone in first person
+
+- c111e: the game narrows its first-person field of view while the phone is out (81 -> 70, read live); held at
+  its rest now (`vr_cam_hook`). Confirmed on the console 2026-12-06 (the drawn field of view stayed 81).
+- c111f / c111g: 6DoF with the phone out moves the drawn view alone (`ps5-fg-vr-6dof-phone`, default 1), so the
+  phone stays in the hand as you lean (owner 2026-12-06: works). **Known, accepted for now:** NPCs' hair near you
+  drifts off their heads while you lean with the phone out (the drawn-frame-only move, as on 2026-12-09). A fix
+  needs the hair's camera consumer told apart from the phone's (the copies in `g_vr_aim_tg`, one at a time).
+- c111g: the view eases back 5 cm while the phone is out (`ps5-fg-vr-phone-back`; owner: "pull the head back a
+  couple inches"). Untested.
+
 ## Rain in VR: leave out the falling streaks
 
 The game draws its falling rain streaks without depth, so the stereo picture gives each drop the depth of whatever is

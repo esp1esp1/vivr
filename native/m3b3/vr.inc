@@ -1841,11 +1841,18 @@ static float g_vr_head_y = 0.0f; /* the headset's height in the tracker's space 
  * offset reaches everything downstream - so the phone went with the head. While it is out (first person on foot, the
  * game's field of view under its rest: vr_cam_hook sets g_vr_phone_fov) the publisher leaves the game's camera where
  * the game put it and the camera function moves (1) the drawn frame alone or (2) the drawn frame and the copies.
- * [Which of the game's copies places the phone is not known: VR_6DOF_PHONE_FLAG picks, live; 0 = as everywhere
- * else, 3 / 4 = 1 / 2 all the time (a test).] The drawn view ends where it would have either way */
+ * VR_6DOF_PHONE_FLAG picks, live; absent = 1 (console 2026-12-06: the phone stays in the hand; NPCs' hair near you
+ * drifts off their heads as you lean meanwhile - accepted for now), 0 = as everywhere else, 3 / 4 = 1 / 2 all the
+ * time (a test). The drawn view ends where it would have either way */
 #define VR_6DOF_PHONE_FLAG VIVR_DIR "ps5-fg-vr-6dof-phone"
-static volatile int g_vr_6dof_phone = 0;
+static volatile int g_vr_6dof_phone = 1;
 static volatile bool g_vr_phone_fov = false;
+/* cm the drawn view eases back along the view while the phone is out (vr_cam_offset), so the phone GTA holds close
+ * before its camera sits farther from the eyes (owner 2026-12-06: "pull the head back a couple inches when phone
+ * comes out"). Only with VR_6DOF_PHONE_FLAG 1 or 2: at the publisher the phone would go back with it. 0 = off. Live */
+#define VR_PHONE_BACK_FLAG VIVR_DIR "ps5-fg-vr-phone-back"
+#define VR_PHONE_BACK_DEFAULT 5.0f
+static volatile float g_vr_phone_back = VR_PHONE_BACK_DEFAULT * 0.01f; /* metres */
 static int vr_6dof_late(void)
 {
     const int m = g_vr_6dof_phone;
@@ -2126,6 +2133,23 @@ static bool vr_cam_offset(const float *f, vr_pose *head, float w[3])
         {
             for (int c = 0; c < 3; c++) /* back: against the forward row */
                 w[c] -= s_back * f[4 + c];
+            any = true;
+        }
+    }
+    { /* the phone out (VR_PHONE_BACK_FLAG): the drawn view eased back along the view over 0.3 s, as the game raises it;
+       * only while the head's move is the drawn frame's alone (vr_6dof_late), so the phone stays where GTA holds it */
+        static float s_pb = 0.0f;
+        static uint64_t s_pt = 0;
+        const uint64_t now = tsc();
+        const float full = g_vr_phone_back;
+        const float target = full > 0.0f && g_vr_phone_fov && vr_6dof_late() ? full : 0.0f;
+        const float step = s_pt ? (float)TSC_NS(s_pt, now) / 300000000.0f * fmaxf(full, 0.01f) : 1.0f;
+        s_pt = now;
+        s_pb = target > s_pb ? fminf(target, s_pb + step) : fmaxf(target, s_pb - step);
+        if (s_pb > 0.0f)
+        {
+            for (int c = 0; c < 3; c++) /* back: against the forward row */
+                w[c] -= s_pb * f[4 + c];
             any = true;
         }
     }
@@ -5302,7 +5326,7 @@ static bool vr_poll_flag(void)
                            : 0.0f;
     g_vr_6dof = sw_on(VR_6DOF_FLAG) ? vr_read_number(VR_6DOF_FLAG, 1.0f, 0.1f, 3.0f) : 0.0f;
     {
-        const int m = sw_on(VR_6DOF_PHONE_FLAG) ? (int)(vr_read_number(VR_6DOF_PHONE_FLAG, 1.0f, 0.0f, 4.0f) + 0.5f) : 0;
+        const int m = (int)(vr_read_number(VR_6DOF_PHONE_FLAG, 1.0f, 0.0f, 4.0f) + 0.5f); /* absent: 1 */
         if (m != g_vr_6dof_phone)
             flog(VR_LOG, "6dof with the phone out: %s\n",
                  m == 1   ? "the drawn frame alone moves (1)"
@@ -5312,6 +5336,7 @@ static bool vr_poll_flag(void)
                           : "as everywhere else (0)");
         g_vr_6dof_phone = m;
     }
+    g_vr_phone_back = vr_read_number(VR_PHONE_BACK_FLAG, VR_PHONE_BACK_DEFAULT, 0.0f, 30.0f) * 0.01f;
     g_vr_idle_hold = vr_read_number(VR_IDLE_HOLD_FLAG, VR_IDLE_HOLD_DEFAULT, 0.0f, 0.1f);
     {
         const float mf = sw_on(VR_MIN_FOV_FLAG) ? vr_read_number(VR_MIN_FOV_FLAG, VR_MIN_FOV_DEFAULT, 0.0f, 100.0f)
