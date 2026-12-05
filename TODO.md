@@ -271,6 +271,16 @@ On the console (c110b, 2026-12-04, the worker log's `fly:` lines and the owner i
   returns while `g_fly_no_fall` (flying, or the landing protected) and goes on to the game's method otherwise; the
   5 s `fly:` line counts the falls kept. To check on the console: no flailing while flying high, a fall from a fly
   switched off high up lands without a ragdoll, a hit or a shot still ragdolls.
+- **c110s on the console (2026-12-05, c110v build):** the block holds: two flights (2426 and 4693 game frames, low
+  and up to 47 m) logged `ragdoll 0 frames` with comfort on, the stub kept 78-153 falls per 5 s - **every frame,
+  hovering motionless at 6.5 m too** - and ps5debug reads at ~4 Hz saw only the animated body while flying. One
+  ragdoll on foot (fly off, a jump at ~3-4 m) is the game's own. **What the owner still sees near the ground is the
+  fall task's flailing animation** ("arms and legs flail falling pose") on the animated body: the same high-fall
+  decision that raised the ragdoll now leaves the task's animation. Its source is upstream of the fall event, in the
+  task that raises it each frame (the test is not the vertical speed [INFERENCE]: hovering raises it too);
+  `local://fall-flail.md` (agent FallFlailRE) for the lever. The other GTA VI menu at `/tmp/modmenus/basic` has a
+  notice in every source file forbidding analysis by AI tools: parts of its `Engine.cpp` were read before the notice
+  was seen (2026-12-05); nothing of it is used, and it is not read again.
 - Still to see: the speeds (`FLY_SPEED` 15 m/s, `FLY_CLIMB` 10, `FLY_FAST` ×3) in the headset. Leonida also sets a
   ragdoll config flag through `SET_PED_CONFIG_FLAG` whose id we do not have.
 
