@@ -5572,6 +5572,19 @@ static void *vr_thread(void *arg)
     for (;;)
     {
         const uint64_t now = tsc();
+        { /* a view switch (first <-> third person): the aim mode of the new view at once (vr_poll_flag), not at the
+           * next half-second poll. Its handover (vr_head_arm) takes the facing and the 6DoF position again as straight
+           * ahead: with the switch's own camera cut that jump is hidden; 0 - 1 s after it, it was a snap (owner
+           * 2026-12-06: "a slight snapping that happens about a half a second to a second afterwords", either way;
+           * read live: the game's cut flag within 60 ms of the view word changing, the log's aim / look handover after) */
+            static bool s_view_fp = false;
+            const bool vfp = g_vr_view_fp;
+            if (vfp != s_view_fp)
+            {
+                s_view_fp = vfp;
+                next_poll = now;
+            }
+        }
         if (now >= next_poll)
         {
             const bool flag = vr_poll_flag();
