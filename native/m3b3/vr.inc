@@ -1997,6 +1997,37 @@ static bool vr_6dof_hold(vr_pose *head)
 #define VR_IDLE_HOLD_DEFAULT 0.02f
 #define VR_IDLE_MOVE_MPS 0.15f /* the root faster than this: walking, driving - the game's position as it is */
 #define VR_VA_PLAYER_PED 0xdcdbcb0ull
+/* the player ped's record and its flags (GET_VEHICLE_PED_IS_IN's handler 0x6aeeb50, its lookup 0x11560): the ped's
+ * handle (ped +0x9c, type 3 in bits 17-21), its slot a u16 in the table at [0xdcece58] at (index x the u32 at
+ * 0xdcece4c + 0x47), the record slot x [pool +0x478] + [pool +0x470], pool [0xdcece68]; the handler's vehicle is
+ * +0x8a8 (the last one: kept on foot) under flag 0x20. Read live through two entries, an exit, a shop door and a
+ * Triangle with nothing near (2026-12-06): 0x100000 from the entry's start (3.4 s before the seat: the walk, the door)
+ * to 0.5 s after the seat, 0x20 seated, 0x200000 with 0x100000 getting out; the door and the empty press left 0 */
+#define VR_VA_REC_STRIDE 0xdcece4cull
+#define VR_VA_REC_SLOTS 0xdcece58ull
+#define VR_VA_REC_POOL 0xdcece68ull
+#define VR_REC_ENTERING 0x100000u
+#define VR_REC_LEAVING 0x200000u
+#define VR_REC_SEATED 0x20u
+static uint32_t vr_ped_flags(void)
+{
+    const auto heap = [](uint64_t a) { return a >= 0x100000000ull && a < 0x80000000000ull; };
+    const uint64_t ped = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_PLAYER_PED);
+    if (!heap(ped))
+        return 0;
+    const uint32_t h = *(volatile uint32_t *)(uintptr_t)(ped + 0x9cu);
+    const uint64_t slots = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_REC_SLOTS),
+                   pool = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_REC_POOL);
+    if ((h & 0x3e0000u) != 0x60000u || !heap(slots) || !heap(pool))
+        return 0;
+    const uint32_t idx = (h & 0x1ffffu) * *(volatile uint32_t *)(uintptr_t)(GAME_BASE + VR_VA_REC_STRIDE) + 0x47u;
+    const uint16_t slot = *(volatile uint16_t *)(uintptr_t)(slots + (uint64_t)idx * 2u);
+    if (slot == 0xffffu)
+        return 0;
+    const uint64_t rec = (uint64_t)slot * *(volatile uint64_t *)(uintptr_t)(pool + 0x478u) +
+                         *(volatile uint64_t *)(uintptr_t)(pool + 0x470u);
+    return heap(rec) ? *(volatile uint32_t *)(uintptr_t)(rec + 0x10u) : 0u;
+}
 static volatile float g_vr_idle_hold = VR_IDLE_HOLD_DEFAULT;
 static float g_vr_idle_cam[3];  /* the held position (GTA's world, metres) */
 static float g_vr_idle_root[3]; /* the root's position at the last game frame */
@@ -2343,10 +2374,12 @@ static void vr_cf_measure(const float *f)
     static uint32_t s_hot = 0, s_calm_ms = 0, s_fp_ms = 0;
     static bool s_auto = false;
     static uint64_t s_ctrl = 0;
-    /* a car (owner 2026-12-10): Triangle to get in - third person through the walk, the unlock or break-in, the
-     * Square to steal, the NPCs, until seated; first person in the seat; Triangle to get out - third person through
-     * the exit and 2 s on foot, then first again. In the seat, each switch is the "First person" patch's own toggle
-     * (R3 + D-pad right, as the start in first person), one press a switch: a press flips, so none is repeated */
+    /* a car (owner 2026-12-10): getting in - third person through the walk, the unlock or break-in, the Square to
+     * steal, the NPCs, until seated; first person in the seat; Triangle to get out - third person through the exit
+     * and 2 s on foot, then first again. The way in is the game's own entering flag (vr_ped_flags), not Triangle:
+     * Triangle at a shop door or with nothing near switched to third person for 20 s (owner 2026-12-06). In the
+     * seat, each switch is the "First person" patch's own toggle (R3 + D-pad right, as the start in first person),
+     * one press a switch: a press flips, so none is repeated */
     enum { CAR_NONE, CAR_ENTER, CAR_SEATED, CAR_LEAVING, CAR_OUT };
     static int s_car = CAR_NONE;
     static uint32_t s_car_ms = 0;
@@ -2435,10 +2468,12 @@ static void vr_cf_measure(const float *f)
                  aircraft, s_car, *mode, (int)seated);
         }
     }
+    const uint32_t pf = vr_ped_flags();
+    const bool entering = (pf & (VR_REC_ENTERING | VR_REC_LEAVING | VR_REC_SEATED)) == VR_REC_ENTERING;
     switch (s_car)
     {
     case CAR_NONE:
-        if (button && *mode == 2)
+        if (entering && !seated && *mode == 2)
         { /* the "First person" patch's own switch to third: mode 0, coming from 2 */
             *(volatile uint64_t *)(uintptr_t)(ctrl + 0x98u) = 0x200000000ull;
             s_car = CAR_ENTER, s_car_ms = 0;
@@ -2448,11 +2483,11 @@ static void vr_cf_measure(const float *f)
         }
         break;
     case CAR_ENTER: /* not seated yet: an unlock, a break-in, a steal take their time */
-        s_car_ms += step;
+        s_car_ms = entering ? 0u : s_car_ms + step;
         if (*mode == 2)
             s_car = CAR_NONE; /* first person again by hand */
-        else if (s_car_ms >= 20000u)
-        { /* no seat in 20 s: Triangle was for something else, or the entry gave up */
+        else if (s_car_ms >= 500u)
+        { /* the entry ended without a seat (walked away, the car locked for good) */
             press();
             s_car = CAR_NONE, s_fp_ms = 0;
             g_vr_cf_back++;
