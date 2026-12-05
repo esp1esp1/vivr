@@ -1836,6 +1836,21 @@ static float g_vr_6dof_hold[3];            /* the held position (the dead zone's
 static bool g_vr_6dof_moved = false;       /* the camera's copies hold our offset (vr_cam_move_copies) */
 static float g_vr_6dof_last[3];            /* the offset applied in the last frame (metres, the head's axes), for the log */
 static float g_vr_head_y = 0.0f; /* the headset's height in the tracker's space (metres; its origin: the room setup's floor?) */
+/* THE PHONE (owner 2026-12-06: "the phone locks to my face position for translation, left-right and forward-back"):
+ * GTA holds it up before the camera it publishes, and the publisher's move (vr_6dof_publish) is where the head's
+ * offset reaches everything downstream - so the phone went with the head. While it is out (first person on foot, the
+ * game's field of view under its rest: vr_cam_hook sets g_vr_phone_fov) the publisher leaves the game's camera where
+ * the game put it and the camera function moves (1) the drawn frame alone or (2) the drawn frame and the copies.
+ * [Which of the game's copies places the phone is not known: VR_6DOF_PHONE_FLAG picks, live; 0 = as everywhere
+ * else, 3 / 4 = 1 / 2 all the time (a test).] The drawn view ends where it would have either way */
+#define VR_6DOF_PHONE_FLAG VIVR_DIR "ps5-fg-vr-6dof-phone"
+static volatile int g_vr_6dof_phone = 0;
+static volatile bool g_vr_phone_fov = false;
+static int vr_6dof_late(void)
+{
+    const int m = g_vr_6dof_phone;
+    return m >= 3 ? m - 2 : m >= 1 && g_vr_phone_fov ? m : 0;
+}
 /* the camera system's copies (g_vr_aim_tg) at the drawn camera's position (within a metre of at) move by w too: GTA
  * draws relative to the camera, and parts of the frame read their camera's position from them - with only the drawn
  * copy moved, NPCs' hair stayed with the view as the head moved (console 2026-12-09). A copy the game left as written
@@ -2129,6 +2144,15 @@ static bool vr_cam_offset(const float *f, vr_pose *head, float w[3])
 static void vr_6dof_publish_rows(float *frame, const float *rows, vr_pose head)
 {
     g_vr_6dof_n[0]++;
+    if (vr_6dof_late())
+    { /* the phone: the camera function moves it instead (vr_cam_move); what we moved at the last publish goes back */
+        if (g_vr_6dof_moved)
+        {
+            vr_cam_move_copies(nullptr, nullptr);
+            g_vr_6dof_moved = false;
+        }
+        return;
+    }
     float w[3];
     if (!vr_cam_offset(rows, &head, w))
         return;
@@ -2151,7 +2175,19 @@ static void vr_cam_move(uint8_t *frame, vr_pose *head)
     float w[3];
     if (!vr_cam_offset(f, head, w))
         return;
-    if (g_vr_aim_on)
+    const int late = vr_6dof_late();
+    if (late == 1)
+    { /* the phone, the drawn frame alone (the copies we moved before go back) */
+        if (g_vr_6dof_moved)
+        {
+            vr_cam_move_copies(nullptr, nullptr);
+            g_vr_6dof_moved = false;
+        }
+        for (int c = 0; c < 3; c++)
+            f[12 + c] += w[c];
+        return;
+    }
+    if (g_vr_aim_on && !late)
     { /* moved at the publisher (vr_6dof_publish): the drawn frame is its copy if it is nearer the moved position than
        * the one before; otherwise (the camera function drew from another source) it moves here too */
         const vr_aim_target &p = g_vr_6dof_pub;
@@ -2539,6 +2575,7 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
         float fv;
         memcpy(&fv, frame + 0x50, sizeof(fv));
         float want = 0.0f;
+        bool phone = false; /* the game's own under its rest by over a degree: the phone (VR_6DOF_PHONE_FLAG) */
         if (!g_vr_view_fp) /* aiming down the sights reads 0 there too: vr_record_begin's latched view */
         {
             s_fp_rest = 0.0f;
@@ -2555,8 +2592,18 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
             {
                 if (fv > s_fp_rest)
                     s_fp_rest = fv;
+                phone = s_fp_rest - fv > 1.0f;
                 want = s_fp_rest;
             }
+        }
+        if (phone != g_vr_phone_fov)
+        {
+            g_vr_phone_fov = phone;
+            if (g_vr_6dof_phone > 0 && g_vr_6dof > 0.0f)
+                dlog(VR_LOG, "6dof: the game's field of view %.1f, its rest %.1f - %s\n", (double)fv,
+                     (double)s_fp_rest,
+                     phone ? "the phone: the head's move in the camera function (ps5-fg-vr-6dof-phone)"
+                           : "at the publisher again");
         }
         if (fv > 1.0f && fv < want)
         {
@@ -5254,6 +5301,17 @@ static bool vr_poll_flag(void)
                            ? vr_read_number(VR_COMFORT_FLAG, VR_COMFORT_DEFAULT, 30.0f, 2000.0f) * 0.017453293f
                            : 0.0f;
     g_vr_6dof = sw_on(VR_6DOF_FLAG) ? vr_read_number(VR_6DOF_FLAG, 1.0f, 0.1f, 3.0f) : 0.0f;
+    {
+        const int m = sw_on(VR_6DOF_PHONE_FLAG) ? (int)(vr_read_number(VR_6DOF_PHONE_FLAG, 1.0f, 0.0f, 4.0f) + 0.5f) : 0;
+        if (m != g_vr_6dof_phone)
+            flog(VR_LOG, "6dof with the phone out: %s\n",
+                 m == 1   ? "the drawn frame alone moves (1)"
+                 : m == 2 ? "the drawn frame and the copies move, in the camera function (2)"
+                 : m == 3 ? "the drawn frame alone, all the time (3, a test)"
+                 : m == 4 ? "the drawn frame and the copies in the camera function, all the time (4, a test)"
+                          : "as everywhere else (0)");
+        g_vr_6dof_phone = m;
+    }
     g_vr_idle_hold = vr_read_number(VR_IDLE_HOLD_FLAG, VR_IDLE_HOLD_DEFAULT, 0.0f, 0.1f);
     {
         const float mf = sw_on(VR_MIN_FOV_FLAG) ? vr_read_number(VR_MIN_FOV_FLAG, VR_MIN_FOV_DEFAULT, 0.0f, 100.0f)
