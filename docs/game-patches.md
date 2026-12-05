@@ -308,7 +308,9 @@ sun shadow map quality is settings `+0xc64` (read once by the settings apply 0x4
   the Pro graphics tier.
 - `bvh-pro` = `bvh(3)`, `bvh-base` = `bvh(2)`: the VR graphics page's RT detail PRO / BASE (one line at 0x437444f).
 - `sun_map(q)` is one line at 0x4374417 — the same site as `shadows-1280`; `bvh(q)` shares 0x437444f with `bvh-low`.
-  The VR-launch logic leaves a GPU-headroom patch out where a Pro row owns the same site (`gp_vr_pro_owns`, 987c6d2).
+  The VR-launch logic leaves a GPU-headroom patch out where a Pro row owns the same site (`gp_vr_pro_owns`, 987c6d2):
+  BVH always (c112g: BALANCED / PERFORMANCE keep the PS5 preset's 2, BVH PRO 3; GPU headroom ON had taken it to
+  0), the sun shadow map with RT sun PRO or under the Pro tier.
 - No cave. The VR rows are applied by the payload at a VR launch with PSSR live, deciding `ps5-preset` too
   (`gp_vr_pro_*`, `native/one/patches.inc`). Risk: ~10 ms/frame at tier 2 in busy views; Pro only; experimental.
 
@@ -466,7 +468,7 @@ published.
 - `rtshadows-off`: ray-traced dynamic and LOD-light shadows off, the fast soft-shadow filter — three lines at
   0x45bc678, 0x332e07d, 0x4374350 (HSgod's `low_shadows` level 3 without its smaller sun map).
 - `bvh-low`: the ray-tracing geometry tree at its lowest quality — one line at 0x437444f (HSgod's `low_bvh`). Shares
-  the site with `bvh(q)` above.
+  the site with `bvh(q)` above; a Pro's VR launch with PSSR leaves it out (the preset's BVH row decides, c112g).
 - `shadows-1280`: directional shadow maps 1280 (tier 1) instead of 2048 / 4096 — one line at 0x4374417 (HSgod's
   `low_shadows=1`). Shares the site with `sun_map(q)` above.
 - `reflections-half`: reflection map 128 instead of 256 — one line at 0x4373f11 (HSgod's `low_reflections`).

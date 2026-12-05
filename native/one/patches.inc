@@ -381,13 +381,15 @@ static int gp_is_vr_pro(const char *id) {
     return strcmp(id, "rt-sun-pro") == 0 || strcmp(id, "rt-sun-off") == 0 || strcmp(id, "bvh-pro") == 0 ||
            strcmp(id, "bvh-base") == 0;
 }
-/* a GPU headroom patch on a site the Pro settings decide (the same bytes): BVH quality unless both rows are the base
- * preset's, the sun shadow map with the ray-traced sun at the Pro's tier or under the Pro tier */
+/* a GPU headroom patch on a site the Pro settings decide (the same bytes): BVH quality always - the presets' own, 2
+ * on BALANCED and PERFORMANCE (the PS5 preset's), 3 with BVH PRO (owner 2026-12-06: "lets make BVH 2 for balanced
+ * mode by default"; GPU headroom ON had taken it to 0) - the sun shadow map with the ray-traced sun at the Pro's
+ * tier or under the Pro tier */
 static int gp_vr_pro_owns(const char *id, int vp, struct gp_vr_pro p) {
     if (!vp)
         return 0;
     if (strcmp(id, "bvh-low") == 0)
-        return p.tier || p.bvh;
+        return 1;
     if (strcmp(id, "shadows-1280") == 0)
         return p.tier || p.sun == 2;
     return 0;
