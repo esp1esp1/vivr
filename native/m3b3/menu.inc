@@ -815,8 +815,8 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRBIKE, VR_BIKE_RAISE_FLAG, VR_BIKE_RAISE_DEFAULT, 5, {0.0f, 10.0f, 20.0f, 30.0f, 40.0f}},
     {IT_VRAIMBACK, VR_AIM_BACK_FLAG, VR_AIM_BACK_DEFAULT, 5, {0.0f, 10.0f, 15.0f, 20.0f, 25.0f}},
     {IT_VRPHONE, VR_PHONE_BACK_FLAG, VR_PHONE_BACK_DEFAULT, 5, {0.0f, 5.0f, 10.0f, 15.0f, 20.0f}},
-    /* Aim zoom: absent = ON (vr.inc VR_AIM_ZOOM_FLAG), OFF writes "0" */
-    {IT_VRZOOM, VR_AIM_ZOOM_FLAG, 1.0f, 2, {0.0f, 1.0f}},
+    /* Aim zoom: absent = OFF, no zoom (vr.inc VR_AIM_ZOOM_FLAG); ON writes "1" */
+    {IT_VRZOOM, VR_AIM_ZOOM_FLAG, 0.0f, 2, {0.0f, 1.0f}},
     {IT_VRAIMFOV, VR_AIM_FOV_FLAG, VR_AIM_FOV_DEFAULT, 5, {30.0f, 40.0f, 50.0f, 60.0f, 70.0f}},
     {IT_VRGAZEDY, VR_GAZE_DY_FLAG, 0.0f, 7, {-3.0f, -2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f}},
     /* the VR render resolution (the Graphics page): two rows on one switch, the Upscaler row shows one of them
