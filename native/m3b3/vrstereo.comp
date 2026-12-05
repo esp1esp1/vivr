@@ -56,7 +56,8 @@ layout(push_constant) uniform PC
                   // bits 24-31: the window's edges fade to black over this many tenths of a degree
     uint phase;   // bits 0-1: 0 mark where each depth texel lands, 1 the eye pair, 2 clear the marks; bit 4: the window's
                   // turned edges; bit 5: edge-guided depth; bit 6 (phase 0): UI over the world in front (ui_disparity);
-                  // bits 16-31: the pair's tag, which its marks carry
+                  // bit 7 (phases 1, 3): the UI tinted green (a check of what ui_disparity counts as UI); bits 16-31:
+                  // the pair's tag, which its marks carry
     float tw;     // the window's half-width tangent (16:9)
     float out_l, in_l, out_r, in_r, top, bottom; // the headset's tangents per eye: temple, nose, up, down
     float rot[9]; // the head's frame to the window's, rows (x right, y up, -z ahead)
@@ -408,8 +409,11 @@ vec2 baseline()
 // /data/vivr/ps5-fg-vr-ui-depth-off leaves it out). The game draws its prompts, markers and subtitles into the UI layer
 // with no depth, so each of their pixels took the depth of whatever was under it, and a nearer edge beside them, moved
 // by its larger disparity, slid over the text in one eye (owner 2026-12-06: "In game contextual UI renders too close to
-// object so edges cover text"). A texel the UI covers takes the largest disparity of the texels along the baseline whose
-// move could reach it (within the cap either side): the text shows in front of every surface that could cover it. Left
+// object so edges cover text"). A texel the UI covers - or lies within 16 4K px of it, so the gaps in and between the
+// letters move with them as one piece (c111y moved only the strokes, and the holes between them, filled from the
+// background, still hid the text: "the mirror or blur edge of the object hides the text underneath it") - takes the
+// largest disparity of the texels along the baseline whose move could reach it (within the cap either side): the text
+// shows in front of every surface that could cover it. Left
 // as they are: the crosshair at the very middle (aiming at a far target beside a near edge stays on the target) and the
 // HUD's side strips while they are drawn again inside the view.
 float ui_disparity(ivec2 r, float d)
@@ -419,9 +423,16 @@ float ui_disparity(ivec2 r, float d)
         return d;
     if ((pc.stab & 2u) != 0u && hud_pull() != 0.0 && (f.x < HUD_STRIP_L || f.x >= float(SRC_W) - HUD_STRIP_R))
         return d;
-    // covered: two bilinear reads a quarter of the texel either side of its centre (a glyph's stroke is ~3-6 4K px)
+    // covered: two bilinear reads a quarter of the texel either side of its centre (a glyph's stroke is ~3-6 4K px),
+    // else any of 8 around it, 8 and 16 4K px out
     const vec2 inv = 1.0 / vec2(float(SRC_W), float(SRC_H)), o = 0.25 * s;
-    if (max(textureLod(ui, (f - o) * inv, 0.0).a, textureLod(ui, (f + o) * inv, 0.0).a) <= 0.1)
+    bool covered = max(textureLod(ui, (f - o) * inv, 0.0).a, textureLod(ui, (f + o) * inv, 0.0).a) > 0.1;
+    for (int i = 0; i < 8 && !covered; ++i)
+    {
+        const float a = float(i) * 0.7853982, rad = (i & 1) != 0 ? 16.0 : 8.0;
+        covered = textureLod(ui, (f + rad * vec2(cos(a), sin(a))) * inv, 0.0).a > 0.1;
+    }
+    if (!covered)
         return d;
     const float e2s = float(SRC_W) / float(ew()), reach = max(eye_share(0), eye_share(1));
     const vec2 bl = baseline() * e2s; // 4K px per eye px along the baseline
@@ -716,6 +727,9 @@ void main()
             c.rgb = clamp((c.rgb + (n + so + we + ea) * wgt) / (1.0 + 4.0 * wgt), 0.0, 1.0);
         }
     }
+    // the check (pc.phase bit 7, vr.inc VR_UI_DEPTH_SHOW_FLAG): where the frame shown here has UI, tinted green
+    if ((pc.phase & 128u) != 0u && textureLod(ui, q / vec2(float(SRC_W), float(SRC_H)), 0.0).a > 0.1)
+        c.rgb = mix(c.rgb, vec3(0.0, 1.0, 0.0), 0.4);
     // a pause menu, the map or a wheel: nothing pulled in or hidden while it shows (owner 2026-12-10: "the map and
     // pause menu totally break" - they are drawn into the same UI layer). ui_menu's 8 reads only where something
     // would be hidden or drawn
