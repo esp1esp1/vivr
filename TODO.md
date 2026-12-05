@@ -124,7 +124,7 @@ through a wrapper (`make_xml.py` `fov_vr70`, 0x936bc00); while aiming in first p
 view to the Aim field of view, except under 15° (taken for a scope), which the headset shows flat and magnified
 (`vr.inc` `VR_SCOPE_FOV_DEG`, `ps5-fg-vr-scope-off`). If a scope over 15° turns up, move the threshold.
 
-## Fly like Superman (rebuilt 2026-12-11; not tried on the console yet)
+## Fly like Superman (rebuilt 2026-12-04; flies on the console, landings being fixed)
 
 The Spawn vehicles page shows **Fly like Superman** again (`IT_FLY`, off at every start). It now flies as Leonida
 Menu v0.6 does: once a game frame the game's own `SET_ENTITY_VELOCITY` native (ELF VA `0x6B61490`) moves the player,
@@ -135,19 +135,22 @@ stub: the game's code pages are execute-only, and c110's first try crashed the g
 call says it is in). The pad hook works the velocity out (`fly_step`): left stick where you look, R1 up, L1 down, L3 fast;
 those are hidden from the game while flying.
 
-To check on the console (the worker log's `fly:` lines):
+On the console (c110b, 2026-12-04, the worker log's `fly:` lines and the owner in the headset):
 
-- The first `fly: N game frames in 5000 ms` line: the tick runs (N about 150 at 30 fps) and the native calls hold.
-- Hover: the height holds with nothing held (`FLY_HOVER_LIFT` 0.16 m/s is g·dt/2 at 30 fps; raise or lower it if the
-  player sinks or rises).
-- Whether the game still plays its falling animation or ragdolls while flying. Leonida also sets a ragdoll config
-  flag through `SET_PED_CONFIG_FLAG` (`0x6C3EE80`) whose id we do not have (the natives table has no
-  `SET_PED_CAN_RAGDOLL`).
-- The fall protection (flag `0x419`, vice-suite's: on while flying and until the height holds 2 s after): switch the
-  fly off high up and land.
-- The speeds (`FLY_SPEED` 15 m/s, `FLY_CLIMB` 10, `FLY_FAST` ×3) in the headset.
+- The tick runs: 140-150 velocity calls per 5 s at 30 fps (one window 317: the game's time stepped twice a frame, or
+  the game ran faster there; harmless while hovering, the same velocity twice).
+- Hover holds: 42.1 m over four 5 s windows with nothing held (`FLY_HOVER_LIFT` 0.16 m/s, g·dt/2 at 30 fps).
+- L3 fast / normal works; climbs at 20 m/s (stick + R1).
+- **Touching down killed the player however slowly** with only the fall-protection flag (`0x419`): c110c adds
+  `SET_ENTITY_INVINCIBLE` (`0x6B63A70`; the entity, a BOOL at `+0x10`, read from its handler) on the same schedule
+  (while flying, until the height holds 2 s after). [inference] The fly keeps the game's fall state going and the game
+  judges a landing by the fall's height, as GTA V does. To check: land while flying, and switch off a few metres up.
 
-The native context, read from the handlers (2026-12-11): `+0x00` the arguments, `+0x08` the result, `+0x10` an int
+Still to check: whether the game plays its falling animation or ragdolls while flying (Leonida also sets a ragdoll
+config flag through `SET_PED_CONFIG_FLAG` whose id we do not have; the natives table has no `SET_PED_CAN_RAGDOLL`),
+and the speeds (`FLY_SPEED` 15 m/s, `FLY_CLIMB` 10, `FLY_FAST` ×3) in the headset.
+
+The native context, read from the handlers (2026-12-04): `+0x00` the arguments, `+0x08` the result, `+0x10` an int
 that must not be negative (else the handler writes a hash into the arguments). Arguments go in 8-byte slots: an
 entity is a 16-byte handle (`PLAYER_PED_ID`'s result, two slots), a Vector3 four packed floats (two slots, not one
 slot per float as in GTA V), an int or BOOL one. Every handler takes the game's lock (`0xe6b6f10`) itself. Leonida's

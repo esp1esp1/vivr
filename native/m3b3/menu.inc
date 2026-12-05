@@ -1331,11 +1331,13 @@ static void spawn_step(uint64_t now)
  * tick hands it to the game. The first fly (2026-12-10) wrote the player's matrix from the pad thread, as voidgrain's
  * vice-suite no-clip does: after a second the game put the player in its fall state and the left stick locked; and a
  * native called from the pad thread crashed the game (c34).
- * The native context (the handlers' code, 2026-12-11): +0x00 the arguments, +0x08 the result, +0x10 an int, not
+ * The native context (the handlers' code, 2026-12-04): +0x00 the arguments, +0x08 the result, +0x10 an int, not
  * negative. The arguments in 8-byte slots: an entity 16 bytes (PLAYER_PED_ID's result: two slots), a Vector3 four
- * packed floats (two slots), an int or a BOOL one. The fall-protection flag (SET_PED_CONFIG_FLAG 0x419, vice-suite's)
- * is on while flying and until the player's height has held FLY_LANDED_MS after (FLY_PROTECT_MAX_MS at most). Off:
- * gravity again ---- */
+ * packed floats (two slots), an int or a BOOL one. The protection - the fall-protection flag (SET_PED_CONFIG_FLAG
+ * 0x419, vice-suite's) and SET_ENTITY_INVINCIBLE - is on while flying and until the player's height has held
+ * FLY_LANDED_MS after (FLY_PROTECT_MAX_MS at most). The flag alone did not save a landing (owner 2026-12-04: "it
+ * still seems to kill me no matter how slowly i touch down"): the fly keeps the game's fall state going, and the
+ * game judges a landing by the fall's height [inference, as GTA V], not its speed. Off: gravity again ---- */
 #define FLY_VA_PLAYER 0xdcdbcb0ull
 #define FLY_VA_VEHICLE 0xdcebce0ull /* vice-mod-menu-ps5 LocalPlayerVeh */
 #define FLY_VA_CAMERA 0xd826970ull /* the camera frame: +0x10 its forward row */
@@ -1345,6 +1347,7 @@ static_assert(FLY_VA_TICK_SLOT >= 0xe7c55d8ull && FLY_VA_TICK_SLOT + 8u <= 0xe7c
               "the free .bss after mvview.inc's mv_pub, below vr.inc VR_VA_HAZE_OFF");
 #define FLY_VA_SET_VELOCITY 0x6b61490ull /* SET_ENTITY_VELOCITY's handler (gta6-dump natives.json) */
 #define FLY_VA_SET_PED_FLAG 0x6c3ee80ull /* SET_PED_CONFIG_FLAG's */
+#define FLY_VA_SET_INVINCIBLE 0x6b63a70ull /* SET_ENTITY_INVINCIBLE's: the entity, a BOOL at +0x10 (its handler) */
 #define FLY_FLAG_NO_FALL 0x419u
 #define FLY_SPEED 15.0f          /* metres a second, the stick fully over */
 #define FLY_CLIMB 10.0f          /* R1 / L1 */
@@ -1400,6 +1403,8 @@ static void fly_tick(fly_nctx *ctx)
     {
         *(uint64_t *)(a + 16) = FLY_FLAG_NO_FALL, *(uint64_t *)(a + 24) = (uint64_t)protect;
         fly_native(FLY_VA_SET_PED_FLAG, a, 3);
+        *(uint64_t *)(a + 16) = (uint64_t)protect, *(uint64_t *)(a + 24) = 0;
+        fly_native(FLY_VA_SET_INVINCIBLE, a, 2);
         g_fly_flag_set = protect;
     }
     if (on)

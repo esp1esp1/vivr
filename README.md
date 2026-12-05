@@ -180,9 +180,10 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   spawned vehicle can hang in the air until something touches it.
 - **Fly like Superman** (Spawn vehicles page, off at every start): ON, the left stick flies where you look (look up
   to climb), R1 rises, L1 sinks, a click of L3 switches fast (3×) on and off; let go and you hover. While flying the
-  game does not see the left stick, L1, R1 or L3. Not in a vehicle. The game's fall protection is on while flying and
-  until you have landed after switching it off. It needs the `script-tick` game patch, on at every launch
-  (`/data/vivr/ps5-fg-patch-script-tick-off` turns it off). Experimental: `fly:` lines in `/data/vivr/ps5-worker.txt`.
+  game does not see the left stick, L1, R1 or L3. Not in a vehicle. You cannot be hurt while flying and until you
+  have landed after switching it off (the game's invincibility and fall protection). It needs the `script-tick` game
+  patch, on at every launch (`/data/vivr/ps5-fg-patch-script-tick-off` turns it off). Experimental: `fly:` lines in
+  `/data/vivr/ps5-worker.txt`.
 - **Answers:** L1 + R1 + ✕ = yes, L1 + R1 + ◯ = no. This answers questions shown in the headset; the answers go to
   `/data/vivr/ps5-fg-vr-answers.txt`. Both combinations are hidden from the game.
 - **Recenter:** L1 + R1 + △, or holding Options for 0.6 s, makes the way you face now straight ahead (head tracking),
