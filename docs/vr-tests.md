@@ -38,7 +38,7 @@ All of these are per line, about once a second.
 | `timing:` | `flipped - predicted mean +- sd [lo, hi]` | When VideoOut processed each flip (`SceVideoOutFlipStatus.processTime`) against the display time Hmd2 predicted for it. `hi - lo` 6-8 ms = some flips taken late |
 | `timing:` | `taken late > 2 ms N, > 5 ms M` (c103 on) | Flips taken that much after the line before's earliest take. About 8 and 3 a second at either foveation setting while panning (2026-12-04): not what makes head-pan hitches |
 | `timing:` | `holds`, `skips`, `GPU wait` | Refreshes that re-showed a pair; blocks dropped late; GPU wait per block (the game's next frame, then ours) |
-| `game:` | `over 0.5 ms in N of 30`, `max` | Our block started late because the GPU was still on the game's frame. **The head-pan hitch marker** (2026-12-04): 39 in 21 s of panning with foveation off, 1 with 5° |
+| `game:` | `over 0.5 ms in N of 30`, `max` | Our block started late because the GPU was still on the game's frame. Rises while the head pans (0 standing, 40-200 a 20 s pan at PSSR 52 %), at every foveation and headroom setting, and is noisy: the same setting gave 44-204 in one launch. Compare settings by the owner's pick over several pairs, not by one window's count |
 | `block:` | `ms mean` | Our block's GPU time |
 | `stages` | `warp X (6.00 a block)` | The eye pass in ms; `6.00 a block` is the number of warp passes (3 frames × 2 eyes), not ms |
 | `hmd2 catch-ups` | `N` | BeginFrame handed out the previous refresh's display slot (a missed refresh) |
@@ -203,11 +203,41 @@ smoother than off.
 - **The overrun count is noisy:** the same 10° gave 204, 73 and 44 in one launch, so one window against one window
   needs a 3× gap to mean anything. The owner's pick is the steadier signal: foveated was smoother than off in all 3
   pairs.
-- **Headroom AUTO launches overrun more, even foveated:** 44-204 a window in both AUTO launches against 1 in the one
-  OFF launch, and the owner sees hitches with foveation on. [Inference: one OFF launch only] The headroom patches may
-  hurt while the head moves. To settle it: headroom OFF, relaunch, the same guided pans.
+- **Headroom AUTO launches overran more, even foveated** (44-204 a window against 1 in the first OFF launch). The
+  next launch tested that; see below.
+
+## 2026-12-04: c105, headroom OFF again (second OFF launch), off vs 10° twice
+
+| Window (in order) | Warp | Our block | Game frames over | Seconds with any | Worst | Skipped |
+|---|---|---|---|---|---|---|
+| off (`0`) | 4.22 ms | 6.78 ms | 51 | 7 of 20 | 8.9 ms | 4 |
+| 10° | 2.90 ms | 5.50 ms | 140 | 14 of 21 | 7.3 ms | 5 |
+| off (`0`) | 4.33 ms | 6.98 ms | 151 | 11 of 20 | 9.0 ms | 5 |
+| 10° | 2.92 ms | 5.54 ms | 130 | 13 of 21 | 7.5 ms | 4 |
+
+Owner: the 10° pans were smoother than off; hitches still seen at 10°.
+
+**Conclusions after four launches:**
+
+| Launch | Headroom | Foveated windows: frames over | Off windows | Owner's pick |
+|---|---|---|---|---|
+| 1 | OFF | 1 (5°) | 39 | foveated |
+| 2 | AUTO | 77 (5°) | 158 | foveated |
+| 3 | AUTO | 204, 73, 44 (10°); 125 (5°) | 61 | foveated |
+| 4 | OFF | 140, 130 (10°) | 51, 151 | foveated |
+
+- **Foveation:** the owner picked foveated over off in 4 of 4 pairs and found 10° as smooth as 5°: the c104 default
+  stands. The overrun count does not separate them (launch 4's 10° windows overran more than its first off window);
+  the worst overrun is ~1.5 ms smaller foveated in launches 3 and 4, about what the shorter block saves. [inference]
+  Late pairs come later when our block is longer, which may be what the eye picks up.
+- **Headroom patches: no measurable effect on panning.** Launch 1 was the outlier; launches 2-4 overran at the same
+  rate with the patches on or off. The headroom default stays as it is.
+- **Hitches left at 10°:** the game's own frame grows while the head pans, at every setting, by 50-200 overruns a
+  20 s window at PSSR 52 %. Next lever to test: a lower PSSR scale (45 / 40 %) with the same guided pans.
+
 
 Raw data on the owner's Mac: `~/opt/g6/headroom-before.json`, `headroom-after.json` (settings blocks, flags,
 profile lines), `hitch-test-vr.txt`, `hitch-test-worker.txt` (the logs at the marked test's end),
 `hitch-test3.json`, `hitch-test3-vr.txt` (the guided A/B, headroom OFF), `hitch-test4.json`, `hitch-test4-vr.txt`
-(headroom AUTO), `hitch-test5.json`, `hitch-test6.json` and their `-vr.txt` logs (c105, headroom AUTO).
+(headroom AUTO), `hitch-test5.json`, `hitch-test6.json` and their `-vr.txt` logs (c105, headroom AUTO),
+`hitch-test7.json`, `hitch-test7-vr.txt` (c105, headroom OFF).

@@ -32,9 +32,9 @@ time (PSSR at 35 %, its early snapshot, the compile arena): see `docs/upstream-v
 Owner 2026-12-04: hitches every 0.5-1 s while panning the head, foveation off, PSSR 52 %, headroom OFF. In a guided
 A/B the game's frame ran into our block 39 times in 21 s of panning with foveation off and once with 5° (our block
 7.2 vs 5.4 ms); the owner picked 5° as smoother. Late flip takes were the same in both, so they are not the cause.
-Numbers and method: `docs/vr-tests.md`. With headroom AUTO (next launch) overruns rose to 77 (5°) and 158 (off),
-and 5° won again; patches vs scene is not yet separated. Done in c104: foveation on by default at 10° (it centres
-without tracked eyes). Open: repeat headroom OFF vs AUTO over more launches.
+Numbers and method: `docs/vr-tests.md`. Over four launches the owner picked foveated over off in 4 of 4 pairs, and
+the headroom patches made no measurable difference (the first launch was an outlier). Done in c104: foveation on by
+default at 10°. Open: hitches remain at 10° (the game's frame grows while panning); test PSSR 45 / 40 % next.
 
 ## VR frame time: PSSR at 35 %
 
