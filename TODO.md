@@ -132,11 +132,30 @@ Why it is hidden:
 - After about a second of flying the left stick locks: the game puts the player into its fall state and keeps the
   falling animation running while we hold the position.
 - Holding the player with the game's freeze function, called from the pad-read thread, crashed the game at once (c34,
-  reverted). Per ScriptHook VI that function (`0x6B721A0`) is probably not `FREEZE_ENTITY_POSITION` at all; theirs is
-  at `0x6B641E0`.
+  reverted). The address was right: `0x6B721A0` (ELF VA) IS `FREEZE_ENTITY_POSITION` (natives.json, a clean prologue;
+  `0x6B641E0` is the set-coords native `_0x294E68AB82610485`). The crash was the thread, and calling a native handler
+  as a plain C function: handlers take a native context pointer.
 
-What revisiting needs:
+How Leonida Menu v0.6 flies (static reverse of its unstripped loader, 2026-12-04):
 
-- A read-only memory pass while hovering, to find the fall state the game sets, so it can be cleared or held.
-- Any engine call that touches physics registration must run on a game script thread, not on the pad-read thread.
-  The wildlife-spawning research (a hook inside `PLAYER_PED_ID`, as the Leonida menu does) would provide such a place.
+- It is an external elfldr payload that writes an executor into GTA through ps5debug, and swaps three game callback
+  pointers (runtime `0xa6caff0`, `0xa7df5a0`, `0xa7ea780`) for its own, chaining the originals. One is the controller
+  read; the others run its code on the game's threads.
+- Superman ("R1 up, L1 down, L3 fast"): each frame `SET_ENTITY_VELOCITY(ped, direction × speed)` (handler ELF VA
+  `0x6B61490`) on that thread, ragdoll kept off with `SET_PED_CONFIG_FLAG` (`0x6C3EE80`), optionally
+  `SET_ENTITY_INVINCIBLE` (`0x6B63A70`). The engine moves the ped itself, so no fall state is forced. No clip uses the
+  set-coords native instead.
+- Its invoker: `rdi` = a context of {args pointer, a second pointer at `+0x08` (the return, [inference]), argument
+  count at `+0x10`}; the handler address is the ELF VA + `0x400000`. Console check (read only, 2026-12-04): the
+  velocity, freeze and set-coords handlers read the same bytes live at ELF VA + `0x400000` as in the eboot.
+
+What revisiting needs (estimate: about a day):
+
+- A script-thread tick: detour `PLAYER_PED_ID` (ELF VA `0x6C7C1D0`, called by every script each frame) or take one of
+  Leonida's callback slots. Natives must never be called from the pad or render threads.
+- A small native-call helper building the context. Vector3 arguments take one 8-byte slot per float [inference, from
+  GTA V's convention]. Check the context layout against a known native's reads before the first call.
+- Keep the pad reading in `menu_pad_hook`; hand the stick, R1/L1 and L3 to the tick. On stop, clear the ragdoll flag
+  and keep the existing fall protection (`g_fly_protect`).
+- Leonida's full reverse (addresses, invoker disassembly, a code sketch whose argument packing needs the fix above) is
+  on the owner's Mac: `~/opt/g6/notes/leonida-v0.6-superman.md` (not in this repo: it quotes their binary).
