@@ -178,8 +178,17 @@ On the console (c110b, 2026-12-04, the worker log's `fly:` lines and the owner i
   some frames, and c110h moved every call of the frame by the first one's move: the view "flash[es] and pull[s] me
   towards it and then snap[s] back instantly" (owner). c110j: each call is held from its own frame; over 5 m from the
   average it is left alone (3 frames with no near camera restart the hold), over 0.6 m the average is dragged along;
-  the line logs the jumps. Not done: keeping the skydive near the ground, and the flailing limbs in view - third
-  person (comfort) if they bother.
+  the line logs the jumps. Not done: keeping the skydive near the ground, and the flailing limbs in view.
+- **The fall near the ground is a ragdoll** (console 2026-12-04, ps5debug reads of the player's ped through standing,
+  a climb, the skydive and the fall): the ped (the 0x100-byte object at `0xdcdbcb0`, a slot of the pool at
+  `0xdcece80`) swaps its physics body at `+0x38` - the animated one (vtable `0xa3b4ac0`) standing, climbing and
+  skydiving, the ragdoll one (vtable `0xa3b4f20`, kept at `+0xd8 -> +0xb0`) low over the ground or water and a moment
+  at a take-off: the game's high-fall ragdoll, not an animation, and the first-person camera rides its head. Both
+  bodies are built by `0x11793e0` / `0x1183d10` (pool slot, base `0x11acd30`). c110k: while flying, a ragdoll that
+  lasts 250 ms switches to third person (with comfort on), first person again 1 s after it ends; the fly line logs
+  the ragdoll frames. To do: block it - the game's switch to the ragdoll body and its can-ragdoll check (GTA V:
+  `SET_PED_CAN_RAGDOLL`, the falling ragdoll-blocking flag) are not found yet; Leonida's `SET_PED_CONFIG_FLAG` ids
+  are 0x21, 0x33, 0x39 (with its god mode), 0x45, 0xd6, 0xde, which one is its "No ragdoll" unknown.
 - Still to see: the speeds (`FLY_SPEED` 15 m/s, `FLY_CLIMB` 10, `FLY_FAST` ×3) in the headset. Leonida also sets a
   ragdoll config flag through `SET_PED_CONFIG_FLAG` whose id we do not have.
 

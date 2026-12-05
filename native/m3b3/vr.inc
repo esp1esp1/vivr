@@ -2191,6 +2191,24 @@ static bool vr_world_live(uint32_t now)
         s_calls = c, s_at = now;
     return now - s_at < 100u;
 }
+/* the player's ped in its ragdoll body (console 2026-12-04, read live through standing, a climb, the skydive and the
+ * fall): the ped's physics body (+0x38) is swapped for its ragdoll one, kept at +0xd8 -> +0xb0 - near the ground or
+ * water while flying (the flailing "falling" pose, the first-person camera on its head) and a moment at a take-off.
+ * Standing, climbing and the skydive keep the animated body */
+#define VR_FLY_RAG3_MS 250u  /* flying, the ragdoll this long: third person */
+#define VR_FLY_RAG1_MS 1000u /* no ragdoll this long: first person again */
+static volatile uint32_t g_vr_fly_rag_frames = 0, g_vr_fly_rag3 = 0; /* since menu.inc's last fly line */
+static bool vr_ped_ragdoll(void)
+{
+    const uint64_t ped = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_PLAYER_PED);
+    if (ped < 0x100000000ull || ped >= 0x80000000000ull)
+        return false;
+    const uint64_t body = *(volatile uint64_t *)(uintptr_t)(ped + 0x38),
+                   comp = *(volatile uint64_t *)(uintptr_t)(ped + 0xd8);
+    if (body < 0x100000000ull || body >= 0x80000000000ull || comp < 0x100000000ull || comp >= 0x80000000000ull)
+        return false;
+    return *(volatile uint64_t *)(uintptr_t)(comp + 0xb0) == body;
+}
 /* COMFORT (VR_COMFORT_FLAG): f = the game's own camera frame (rows right, forward, up of x y z w) */
 static void vr_cf_measure(const float *f)
 {
@@ -2236,6 +2254,41 @@ static void vr_cf_measure(const float *f)
     static bool s_car_pressed = false;
     if (thr <= 0.0f)
         return;
+    { /* the fly's ragdoll (vr_ped_ragdoll): third person once it has lasted VR_FLY_RAG3_MS while flying ("put me in
+       * comfort mode when it does", owner 2026-12-04), first person again VR_FLY_RAG1_MS after it ends */
+        static bool s_rag3 = false;
+        static uint32_t s_rag_ms = 0, s_unrag_ms = 0;
+        const uint32_t st = dt_ms < 100u ? dt_ms : 0u;
+        const bool rag = vr_ped_ragdoll();
+        if (rag && g_vr_cf_flying)
+            g_vr_fly_rag_frames++;
+        s_rag_ms = rag ? s_rag_ms + st : 0u;
+        const uint64_t c = g_vr_fp_patch && !g_vr_paused ? vr_fp_ctrl() : 0u;
+        if (c)
+        {
+            volatile int32_t *const md = (volatile int32_t *)(uintptr_t)(c + 0x98u);
+            if (!s_rag3)
+            {
+                if (g_vr_cf_flying && s_rag_ms >= VR_FLY_RAG3_MS && *md == 2)
+                { /* the "First person" patch's own switch to third: mode 0, coming from 2 */
+                    *(volatile uint64_t *)(uintptr_t)(c + 0x98u) = 0x200000000ull;
+                    s_rag3 = true, s_unrag_ms = 0;
+                    g_vr_fly_rag3++;
+                }
+            }
+            else if (*md != 0)
+                s_rag3 = false; /* the view switched by hand: theirs */
+            else
+            {
+                s_unrag_ms = rag ? 0u : s_unrag_ms + st;
+                if (s_unrag_ms >= VR_FLY_RAG1_MS)
+                { /* the patch's toggle, as the start in first person */
+                    g_vr_fp_press_until = tsc() + NS_TO_TSC(150000000ull);
+                    s_rag3 = false;
+                }
+            }
+        }
+    }
     if (g_vr_cf_flying || hotas_kind(vr_vehicle()))
     { /* flying (the menu's, or a helicopter / plane): the camera turns with the flight, measured as forced - it
        * switched again and again (console 2026-12-10). Nothing armed until 3 s of first person after */

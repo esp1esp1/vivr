@@ -1638,16 +1638,18 @@ static bool fly_step(const uint8_t *d, uint64_t now)
 #if G6_VR
         const float held = g_vr_fly_cam_dev * 100.0f, jump = g_vr_fly_cam_jump;
         const uint32_t skips = g_vr_fly_cam_skips, restarts = g_vr_fly_cam_restarts;
+        const uint32_t rag = g_vr_fly_rag_frames, rag3 = g_vr_fly_rag3;
         g_vr_fly_cam_dev = g_vr_fly_cam_jump = 0.0f, g_vr_fly_cam_skips = g_vr_fly_cam_restarts = 0;
+        g_vr_fly_rag_frames = g_vr_fly_rag3 = 0;
 #else
         const float held = 0.0f, jump = 0.0f;
-        const uint32_t skips = 0, restarts = 0;
+        const uint32_t skips = 0, restarts = 0, rag = 0, rag3 = 0;
 #endif
         flog(VIVR_DIR "ps5-worker.txt",
              "fly: %u game frames in %u ms, %.1f m/s%s, height %.1f m, %u lifted, head swing held %.0f cm (jumps to "
-             "%.1f m: %u camera calls left alone, %u restarts)\n",
+             "%.1f m: %u camera calls left alone, %u restarts), ragdoll %u frames (%u to third person)\n",
              g_fly_frames - g_fly_log_frames, ms - g_fly_log_ms, (double)s, g_fly_fast ? " (fast)" : "", (double)z,
-             g_fly_lifts - g_fly_log_lifts, (double)held, (double)jump, skips, restarts);
+             g_fly_lifts - g_fly_log_lifts, (double)held, (double)jump, skips, restarts, rag, rag3);
         g_fly_log_ms = ms, g_fly_log_frames = g_fly_frames, g_fly_log_lifts = g_fly_lifts;
     }
     return true;
