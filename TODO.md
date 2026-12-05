@@ -68,15 +68,9 @@ whether foveation off (`ps5-fg-vr-foveate` `0`) changes them.
   a put-away and once sprinting). Phone mode now needs it as well as the view at 70, and ends as the phone starts
   down. The static search found no phone flag in the code: the phone is its own camera taking over. Untested: a
   call or the phone's apps may move the byte off 3 with the phone still up.
-- c111l..c111u: the blackout as the phone comes out (owner: "the screen blacks out for a second"; slow motion: "a black
-  swipe down from top left to bottom right in a couple frames, then fades in with a brief blur effect and exposure
-  settles"). Not the "phonecamera" / "phoneselfie" view-mode events (c111l's patch, removed in c111q: that block only
-  runs when the on-foot view word changes), not the camManager's switch fade (runtime 0xe0d9134 stays 0), not GTA V's
-  CamPushInNeutral (c111s, removed in c111t: not among GTA VI's 642 effects), not our window. Found (c111u): the raise
-  is a camera cut (the rendered frame's flags, runtime 0xdc26a14, read 0x44 for a frame 0.35 s in) and the effect
-  manager's active list (heads at 0xdc26bd8 / 0xdc26ce0 / 0xdc26df8) holds an instance of effect 600, hash 0xb3bb5c45,
-  0.4-0.6 s into every raise (4 of 4, never otherwise). VR-set patch `blink-off`: the play function returns for that
-  hash. Untested on the console.
+- c111u: the blackout as the phone comes out (owner: "a black swipe down from top left to bottom right in a couple
+  frames, then fades in with a brief blur effect"): the AnimPostFX effect 0xb3bb5c45, kept from playing by the VR-set
+  patch `blink-off`. Untested on the console. Findings and dead ends: `docs/game-patches.md`.
 
 ## Rain in VR: leave out the falling streaks
 

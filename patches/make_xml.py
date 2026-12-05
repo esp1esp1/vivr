@@ -237,14 +237,10 @@ prone = [(0x0936be60, "00" * 167, "50515256b30131f6488d15c1770f05b9040000000b723
 motion_blur_full_off = [(0x03cec0ef, "e8fc180000", "c5f857c090"),
                         (0x03cec232, "e8b9170000", "c5f857c090")]
 # no blink on first-person camera cuts (owner 2026-12-06: taking the phone out, "a black swipe down from top left to
-# bottom right in a couple frames, then fades in with a brief blur effect"): the animated post-effect 0xb3bb5c45 (3
-# layers, played for 400 ms; read live: its instance joins the effect manager's active list 0.4-0.6 s into every raise,
-# 4 of 4, never otherwise). Seven places play it (0x2077df3, 0x32cdf96, 0x436f271, 0x5fa42b2, 0x8280124 and two tail
-# jumps at 0x7eced91 / 0x7ecee63), so the effect manager's play function (0x16fc140) itself returns at once for that
-# hash: its first 6 bytes (push rbp; mov rbp, rsp; push r15) jump to 20 bytes in the text padding (0x9369f00, free on
-# the console: the loader keeps its own pieces off lines written at launch) that compare the hash, return, or run them
-# and jump back. The play function returns nothing (its early out leaves rax as it is). The exposure still settles after
-# the cut (the game's eye adaptation restarts there). nayr.
+# bottom right in a couple frames, then fades in with a brief blur effect"): the play function of the AnimPostFX manager
+# (0x16fc140) returns at once for the effect 0xb3bb5c45, which every phone raise plays (read live, 4 of 4) from one of
+# seven places. Its first 6 bytes jump to 20 bytes in the text padding (0x9369f00) that compare the hash, return, or
+# run them and jump back. Evidence, risk and dead ends: docs/game-patches.md. nayr.
 blink_off = [(0x016fc140, "554889e54157", "e9bbddc60790"),
              (0x09369f00, "00" * 20, "81ff455cbbb3740b554889e54157e9332239f8c3")]
 # volumetric fog, clouds and light shafts at their lowest raymarch and lighting quality. nayr, from HSgod's

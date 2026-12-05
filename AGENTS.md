@@ -73,7 +73,8 @@ repo root, with the BUILD.md environment exported:
   `python3 patches/make_xml.py <decrypted eboot of 01.002.001> patches/PPSA38500.xml native/one/game_patches.h` and
   `bash native/one/tests/run_user_patches_test.sh`. Commit the regenerated `patches/PPSA38500.xml` and
   `native/one/game_patches.h` with the script change. The same goes for `native/m3b3/vrstereo_spv.h` (from
-  `vrstereo.comp`).
+  `vrstereo.comp`). A new game patch also gets its findings in `docs/game-patches.md`: the symptom, the evidence,
+  the bytes and risk, and what was ruled out.
 - Host tests: `native/one/tests/run_*.sh`.
 
 ## Install and operate
@@ -168,7 +169,8 @@ Log lines are written as sentences on purpose: grep them for the quoted text abo
   and read the matching log line, rather than asking whether "it works".
 - Open work and where it stands: `TODO.md` (rain streaks, room setup restore, the v0.9 merge, start-up refresh
   noise). Upstream changes that could buy VR frame time, with a test plan: `docs/upstream-v09-frame-time.md`. A/B
-  tests run with the owner in the headset (method, what the logs miss, results): `docs/vr-tests.md`.
+  tests run with the owner in the headset (method, what the logs miss, results): `docs/vr-tests.md`. How each game
+  patch was found, the game addresses learned on the way, and the dead ends: `docs/game-patches.md`.
 
 ## Upstream
 
