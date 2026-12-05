@@ -57,7 +57,12 @@ whether foveation off (`ps5-fg-vr-foveate` `0`) changes them.
 - c111j: running took the phone's switch with it (owner 2026-12-06: the pull-back and the hair offset stayed while
   running). The VR log: walking moves the game's view 81 <-> 79.8, sprinting up to 88 and back, and each drop of
   over a degree under the rest read as the phone. The phone's view is 70 (the patch's floor): now the phone is
-  under its rest and at most 72 (`VR_PHONE_FOV_MAX`). Untested.
+  under its rest and at most 72 (`VR_PHONE_FOV_MAX`).
+- c111k: phone mode dropped while the phone stayed up (owner: the pull-back "isn't consistent"). The VR log: the
+  rest reset to 0 with the phone out (`rest 0.0`) after a hitch over 0.5 s or a moment of the view word reading
+  third person, during heavy memory reads that also stalled the game (the flat "paused" window). The rest now
+  holds for a second after the phone was last out. A real phone flag in memory: a live diff of the game's globals
+  left 2313 candidate bytes; the static search is open.
 
 ## Rain in VR: leave out the falling streaks
 

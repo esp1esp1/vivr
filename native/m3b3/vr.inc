@@ -2594,12 +2594,16 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
      *   2 throughout - the phone's view takes the game's base 54, x1.296 by the First person FOV patch, not the
      *   player's wider setting). Aiming (L2; the view word reads 0 then), a seat, leaving first person or a gap in the
      *   calls (the pause menu, where the setting changes) starts it again, so the aim field of view, the aim zoom and
-     *   a scope stay the patch's */
+     *   a scope stay the patch's - but not within a second of the phone last out: a hitch over 0.5 s, or the view
+     *   word reading third person for a moment, with the phone up (console 2026-12-06, the game stalled by heavy
+     *   memory reads) left the rest at the phone's 70, phone mode and the pull-back off until it came out again */
     {
         static float s_fp_rest = 0.0f;
         static uint64_t s_fov_tsc = 0;
+        static uint64_t s_phone_tsc = 0; /* the last call with the phone out */
         const uint64_t now = tsc();
-        if (!s_fov_tsc || TSC_NS(s_fov_tsc, now) > 500000000ull)
+        const bool phone_hold = s_phone_tsc && TSC_NS(s_phone_tsc, now) < 1000000000ull;
+        if ((!s_fov_tsc || TSC_NS(s_fov_tsc, now) > 500000000ull) && !phone_hold)
             s_fp_rest = 0.0f;
         s_fov_tsc = now;
         float fv;
@@ -2608,7 +2612,8 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
         bool phone = false; /* the game's own at the phone's (VR_PHONE_FOV_MAX), under its rest: VR_6DOF_PHONE_FLAG */
         if (!g_vr_view_fp) /* aiming down the sights reads 0 there too: vr_record_begin's latched view */
         {
-            s_fp_rest = 0.0f;
+            if (!phone_hold)
+                s_fp_rest = 0.0f;
             want = g_vr_min_fov > 1.0f ? g_vr_min_fov : 0.0f;
         }
         else
@@ -2617,7 +2622,10 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
             const bool rest = vc && *(volatile int32_t *)(uintptr_t)(vc + 0x98u) == 2 && !vr_seated() &&
                               now >= __atomic_load_n(&g_vr_ads_until, __ATOMIC_RELAXED);
             if (!rest)
-                s_fp_rest = 0.0f;
+            {
+                if (!phone_hold)
+                    s_fp_rest = 0.0f;
+            }
             else if (fv > 1.0f && fv <= 130.0f)
             {
                 if (fv > s_fp_rest)
@@ -2626,6 +2634,8 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
                 want = s_fp_rest;
             }
         }
+        if (phone)
+            s_phone_tsc = now;
         if (phone != g_vr_phone_fov)
         {
             g_vr_phone_fov = phone;
