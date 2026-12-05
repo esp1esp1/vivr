@@ -1947,10 +1947,20 @@ static bool g_vr_idle_seed = false;
  * 0.1 m, and the comfort measure read 0 degrees/s unexplained: the camera's position alone). The camera is held at the
  * root plus the head's offset from it averaged over VR_FLY_CAM_TAU_MS, in the body's own axes (a turn carries it) */
 #define VR_FLY_CAM_TAU_MS 1000.0f
+/* c110h held "3194 cm" at 45-50 m/s (console 2026-12-04): another camera first in the frame, or the game's camera
+ * trailing the body [which, unknown]. Farther from the average than VR_FLY_CAM_CUT: another camera - that frame keeps
+ * the game's position and leaves the average, VR_FLY_CAM_REAL of them in a row are real (the hold starts over there).
+ * Farther than VR_FLY_CAM_HOLD: the average is dragged along, the camera never held farther from the game's */
+#define VR_FLY_CAM_HOLD 0.6f
+#define VR_FLY_CAM_CUT 5.0f
+#define VR_FLY_CAM_REAL 3u
 static float g_vr_fly_cam_loc[3]; /* that average, in the body's axes (right, forward, up), metres */
-static uint32_t g_vr_fly_cam_ms = 0;
+static uint32_t g_vr_fly_cam_ms = 0, g_vr_fly_cam_far = 0;
 static bool g_vr_fly_cam_seed = false;
-static volatile float g_vr_fly_cam_dev = 0.0f; /* the largest swing held back since menu.inc's last fly line (m) */
+/* since menu.inc's last fly line: the largest swing held back and the largest jump (m), the frames left alone and the
+ * restarts */
+static volatile float g_vr_fly_cam_dev = 0.0f, g_vr_fly_cam_jump = 0.0f;
+static volatile uint32_t g_vr_fly_cam_skips = 0, g_vr_fly_cam_restarts = 0;
 static bool vr_idle_offset(const float *f, float w[3])
 {
     const uint64_t ped = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_PLAYER_PED);
@@ -1974,27 +1984,42 @@ static bool vr_idle_offset(const float *f, float w[3])
             for (int r = 0; r < 3; r++)
                 loc[r] = (f[12] - m[12]) * m[4 * r] + (f[13] - m[13]) * m[4 * r + 1] + (f[14] - m[14]) * m[4 * r + 2];
             const uint32_t dms = now - g_vr_fly_cam_ms;
-            float dev = 0.0f;
+            g_vr_fly_cam_ms = now;
+            float e[3], dev = 0.0f;
+            for (int r = 0; r < 3; r++)
+                e[r] = loc[r] - g_vr_fly_cam_loc[r], dev += e[r] * e[r];
+            dev = sqrtf(dev);
+            bool hold = true;
             if (!g_vr_fly_cam_seed || dms > 1000u)
-                memcpy(g_vr_fly_cam_loc, loc, sizeof(loc));
+                memcpy(g_vr_fly_cam_loc, loc, sizeof(loc)), g_vr_fly_cam_far = 0, g_vr_fly_cam_seed = true;
+            else if (dev > VR_FLY_CAM_CUT)
+            {
+                if (dev > g_vr_fly_cam_jump)
+                    g_vr_fly_cam_jump = dev;
+                if (++g_vr_fly_cam_far >= VR_FLY_CAM_REAL)
+                {
+                    memcpy(g_vr_fly_cam_loc, loc, sizeof(loc));
+                    g_vr_fly_cam_far = 0;
+                    g_vr_fly_cam_restarts++;
+                }
+                else
+                    hold = false, g_vr_fly_cam_skips++;
+            }
             else
             {
-                const float k = fminf((float)dms / VR_FLY_CAM_TAU_MS, 1.0f);
+                g_vr_fly_cam_far = 0;
+                float k = fminf((float)dms / VR_FLY_CAM_TAU_MS, 1.0f);
+                if (dev > VR_FLY_CAM_HOLD)
+                    k = fmaxf(k, 1.0f - VR_FLY_CAM_HOLD / dev);
                 for (int r = 0; r < 3; r++)
-                {
-                    const float e = loc[r] - g_vr_fly_cam_loc[r];
-                    g_vr_fly_cam_loc[r] += e * k;
-                    dev += e * e;
-                }
+                    g_vr_fly_cam_loc[r] += e[r] * k;
+                if (dev > g_vr_fly_cam_dev)
+                    g_vr_fly_cam_dev = dev;
             }
-            dev = sqrtf(dev);
-            if (dev > g_vr_fly_cam_dev)
-                g_vr_fly_cam_dev = dev;
             for (int c = 0; c < 3; c++)
-                g_vr_idle_w[c] = m[12 + c] + g_vr_fly_cam_loc[0] * m[c] + g_vr_fly_cam_loc[1] * m[4 + c] +
-                                 g_vr_fly_cam_loc[2] * m[8 + c] - f[12 + c];
-            g_vr_fly_cam_ms = now;
-            g_vr_fly_cam_seed = true;
+                g_vr_idle_w[c] = hold ? m[12 + c] + g_vr_fly_cam_loc[0] * m[c] + g_vr_fly_cam_loc[1] * m[4 + c] +
+                                            g_vr_fly_cam_loc[2] * m[8 + c] - f[12 + c]
+                                      : 0.0f;
         }
         memcpy(w, g_vr_idle_w, sizeof(g_vr_idle_w));
         return w[0] != 0.0f || w[1] != 0.0f || w[2] != 0.0f;

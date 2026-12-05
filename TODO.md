@@ -173,8 +173,11 @@ On the console (c110b, 2026-12-04, the worker log's `fly:` lines and the owner i
   near the ground or water the skydive goes back to the falling animation, parachute or not): the root stays put (the
   height to 0.1 m) and comfort read 0 °/s unexplained turn - the first-person camera rides the head bone, which the
   animation swings. c110h holds the drawn camera while flying at the root plus the head's offset averaged over 1 s in
-  the body's axes (`vr.inc` `vr_idle_offset`, moved as 6DoF moves it); the fly line logs "head swing held N cm". Not
-  done: keeping the skydive near the ground, and the flailing limbs in view - third person (comfort) if they bother.
+  the body's axes (`vr.inc` `vr_idle_offset`, moved as 6DoF moves it); the fly line logs "head swing held N cm":
+  5-41 cm hovering and flying (console), but ~32 m at 45-50 m/s - another camera first in some frames, or the game's
+  camera trailing the body. c110i: over 5 m the frame is left alone (3 in a row restart the hold), over 0.6 m the
+  average is dragged along; the line logs the jumps. Not done: keeping the skydive near the ground, and the flailing
+  limbs in view - third person (comfort) if they bother.
 - Still to see: the speeds (`FLY_SPEED` 15 m/s, `FLY_CLIMB` 10, `FLY_FAST` ×3) in the headset. Leonida also sets a
   ragdoll config flag through `SET_PED_CONFIG_FLAG` whose id we do not have.
 
