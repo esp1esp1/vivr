@@ -235,9 +235,38 @@ Owner: the 10° pans were smoother than off; hitches still seen at 10°.
 - **Hitches left at 10°:** the game's own frame grows while the head pans, at every setting, by 50-200 overruns a
   20 s window at PSSR 52 %. Next lever to test: a lower PSSR scale (45 / 40 %) with the same guided pans.
 
+## 2026-12-04: c106b, PSSR 45 % (fresh launch), 10°, headroom OFF
+
+| Window (in order) | Warp | Our block | Game frames over | Seconds with any | Worst | Skipped |
+|---|---|---|---|---|---|---|
+| PSSR 45 % | 2.81 ms | 5.35 ms | 6 | 3 of 20 | 5.0 ms | 4 |
+| PSSR 45 % (meant 52 %) | 2.78 ms | 5.10 ms | 1 | 1 of 20 | 0.7 ms | 3 |
+| PSSR 45 % | 2.81 ms | 5.42 ms | 0 | 0 of 20 | 0 | 4 |
+
+Owner: no hitches in these pans, smoother than the last session at 52 %.
+
+- **Against launch 4 (PSSR 52 %, 10°, headroom OFF): 0-6 overruns a window against 130-140.** The count is noisy
+  (44-204 at 52 % in one launch), but 0-6 is far outside that spread. This is one launch, and the spot may have
+  differed. [inference]
+- **Planned as 45 / 52 / 45 / 52 within one launch; it did not happen.** The game had been restarted at 45 %, and a
+  live switch never goes above the launch scale: the VR log says `pssr live: 52 % is above this launch's 45 %
+  (its targets are that size): at the next launch`. So the second window ran at 45 % too, and the fourth was
+  never run.
+- **Not measured: the Pro's default when the flag is absent, TAA 1296p.** Every Pro player but the owner runs it.
+
+**How the session went wrong (for the next agent):**
+
+- **Writing `ps5-fg-vr-res` while the game runs switches PSSR live**, with the known garbage risk going down. Check
+  that the game is running first (`proc_list()`, or the last line of `ps5-fg-auto.txt`).
+- **Before measuring a window, check the log for `pssr live: N % running`.** A refused switch gets its own line.
+- **Take the count of `answers()` before writing a prompt.** A quick press otherwise lands before the wait loop
+  starts, and the loop waits forever for a second one.
+- **The owner's chat messages cancel the running eval cell.** Ask him not to type until the last headset question,
+  and keep a banner up while a script waits, so he isn't left without a prompt.
 
 Raw data on the owner's Mac: `~/opt/g6/headroom-before.json`, `headroom-after.json` (settings blocks, flags,
 profile lines), `hitch-test-vr.txt`, `hitch-test-worker.txt` (the logs at the marked test's end),
 `hitch-test3.json`, `hitch-test3-vr.txt` (the guided A/B, headroom OFF), `hitch-test4.json`, `hitch-test4-vr.txt`
 (headroom AUTO), `hitch-test5.json`, `hitch-test6.json` and their `-vr.txt` logs (c105, headroom AUTO),
-`hitch-test7.json`, `hitch-test7-vr.txt` (c105, headroom OFF).
+`hitch-test7.json`, `hitch-test7-vr.txt` (c105, headroom OFF), `hitch-test8.json`, `hitch-test8-vr.txt` (c106b,
+PSSR 45 %).
