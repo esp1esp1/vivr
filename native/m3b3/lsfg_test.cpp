@@ -283,8 +283,13 @@ static bool g_present_fresh = true;
 static volatile int64_t g_handle = -1;
 static int32_t g_rate_rc = 1, g_rate_restore_rc = 1; /* 1 = not called yet */
 /* the game's own flip rate, restored when the loop stops: 1 = its 30 fps lock at 60 Hz (the paced loop);
- * loop_label_multi.inc's measure_refresh sets 2 for a 40 fps base at 120 Hz */
+ * measure_refresh sets 2 for a 40 fps base at 120 Hz, 0 when the flip hook holds the game (g_stopped_period) */
 static int32_t g_game_flip_rate = 1;
+/* a stopped or paused loop on a screen whose flip rates cannot hold the game's frame (loop_label_inline.inc
+ * measure_refresh: a stock game's 30 fps at 120 Hz needs four vblanks, VideoOut's slowest rate is every third): the
+ * game's frame in tsc ticks, to which the flip hook still holds each flip on a handle flipping every vblank (rate 0);
+ * 0 = the game's own flip rate holds it. g_stopped_holds: the flips held so */
+static uint64_t g_stopped_period = 0, g_stopped_holds = 0;
 static int32_t g_reg_handle = -1; /* the game's VideoOut handle, from m2inj's struct (its RegisterBuffers2 call) */
 static uint64_t g_rate_calls = 0;
 static uint64_t g_last_flip_tsc = 0, g_limit_wait_ns = 0, g_limited = 0;
@@ -396,9 +401,9 @@ static void stop_loop(const char *why)
     g_fatal = true; /* stop_loop is the error path; the toggle's pause is fg_pause (loop_label.inc) */
     if (g_stopped)
         return;
-    g_stopped = true; /* the hook's limiter stops at once: the game paces itself again */
+    g_stopped = true; /* the hook's limiter stops at once: the game's own rate paces it (or g_stopped_period) */
     g_loop_end_tsc = tsc();
-    /* the game's own lock back on the handle (30 Hz at 60, 40 at 120: g_game_flip_rate) */
+    /* the game's own lock back on the handle (30 Hz at 60; at 120 Hz rate 0 and the hook's g_stopped_period) */
     if (g_handle >= 0)
         g_rate_restore_rc = sceVideoOutSetFlipRate((int32_t)g_handle, g_game_flip_rate);
     /* NOTE: no GOT restore. The RELRO lift worked once (install) but the second store

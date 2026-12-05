@@ -51,7 +51,18 @@ Measured 2026-12-04 (`docs/upstream-v09-frame-time.md`, "Console results"): abou
 - **Vehicles too fast with PSSR (owner, 2026-12-04): not reproduced.** The game's camera clock (`0xe799610`, ms)
   read every 4 s while driving: PSSR 50 % with the preset off 1.01x real time, with the preset on 0.998-1.029x
   (30 game frames a second both); the owner: physics normal both times. Watch for it again (which scale, which place);
-  if it comes back, the same clock read tells a fast game from a fast vehicle.
+  if it comes back, the same clock read tells a fast game from a fast vehicle. 2026-12-05 in VR, driving: 0.95-1.06x
+  (`~/opt/g6/scripts/clockwatch.py` logs it from a launch); the judder at a car-jack was the game's GPU time (our block
+  11.8 ms late, 4-11 Hmd2 catch-ups a second for 5 s).
+- **Game speed while the loop is paused or stopped at 120 Hz: c110p.** The owner, 2026-12-05: "very sped up" on the
+  flat screen at first load. A stock game's 30 fps needs four 120 Hz vblanks; VideoOut's slowest flip rate is every
+  third (40 fps), which `fg_pause` / `stop_loop` restored - a third fast (the game steps its world per frame) for every
+  pause ("worker too far behind" at loading screens, an in-game HDR format change for as long as it lasts) and after an
+  error stop. Now `measure_refresh` sets `g_stopped_period` there: rate 0 and the flip hook holds each forwarded flip to
+  the game's frame (`held_while_off` in the counters line). Before "frame loop armed" the game does not flip (the
+  loader runs `module_start` inside its first SetFlip). To see: the owner's flat-screen start with clockwatch.
+- **The module's region is full** (c110p: image `0x2000000` of `0x2000000`). The ragdoll trace's stubs took ~20 KB;
+  take the trace out once it has done its job, and move large static data to the heap before adding more.
 - **Heat haze after live switches: fixed in c97** (preset off, owner 2026-12-04). The game's heat-wave distortion,
   drawn over everything beyond ~30 m after some live PSSR switches until a restart: launched at 50 %: 50 -> 45 shimmer,
   -> 50 clear, 50 -> 40 -> 35 -> 50 shimmer; launched at 52 % (c95): -> 45, -> 40, -> 52 clear, then -> 45 shimmer

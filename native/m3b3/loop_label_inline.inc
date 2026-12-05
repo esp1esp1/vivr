@@ -17,7 +17,8 @@
  *  - presentation: our 4 registered buffers in rotation; before writing one, wait until VideoOut shows
  *    neither it nor a queued flip of it (the per-buffer guard: its last flip must be older than the one on
  *    screen). 3 flips per frame need that; the paced loop's two fixed pairs only fit 2.
- *  - pause/stop restore the game's own flip rate (the period's vblanks - 1: 1 = 30 at 60 Hz, 2 = 40 at 120 Hz). */
+ *  - pause/stop restore the game's own flip rate (the period's vblanks - 1: 1 = 30 at 60 Hz, 2 = 40 at 120 Hz); a
+ *    stock game's 30 fps at 120 Hz no rate holds: rate 0, and the flip hook holds each flip (g_stopped_period). */
 
 #include <sys/stat.h>
 
@@ -702,10 +703,15 @@ static void measure_refresh(int32_t handle)
     g_period_ticks = period_for(gens, g_vblank_ticks);
     g_gens = gens;
     g_gens_auto = gens;
-    /* the game's own rate for this period when we stop (interval = vblanks per real frame; VideoOut's rates go to 2) */
+    /* the game's own rate for this period when we stop (interval = vblanks per real frame; VideoOut's rates go to 2,
+     * every third vblank). A game frame that needs more - a stock game's 30 fps at 120 Hz, four vblanks - no rate
+     * holds: rate 2 gave it 40 fps, a third fast (it steps its world per frame), whenever the loop paused or stopped
+     * (owner 2026-12-05: "very sped up" on the flat screen before the headset's picture). Then the handle flips every
+     * vblank and the flip hook holds each of the game's flips to its frame (g_stopped_period) */
     {
         const uint64_t iv = g_vblank_ticks ? g_period_ticks / g_vblank_ticks : 2;
-        g_game_flip_rate = (int32_t)(iv > 3 ? 2 : iv ? iv - 1 : 0);
+        g_stopped_period = game_vblanks(g_vblank_ticks) > 3 ? g_tsc_hz / g_game_fps : 0;
+        g_game_flip_rate = g_stopped_period ? 0 : (int32_t)(iv > 3 ? 2 : iv ? iv - 1 : 0);
     }
     if (g_game_fps)
         flog(VIVR_DIR "ps5-worker.txt", "game frame rate: %u fps (step %08x) - %s\n", g_game_fps, g_game_step,
@@ -719,10 +725,10 @@ static void measure_refresh(int32_t handle)
              g_game_fps, hz, gens, g_game_fps);
     flog(VIVR_DIR "ps5-worker.txt",
          "refresh: handle %d wait rc 0x%08x vblank %.3f ms (%.2f Hz) -> %u generated per real frame, base %.2f fps, "
-         "limiter %llu ticks, restore flip rate %d\n",
+         "limiter %llu ticks, restore flip rate %d%s\n",
          (int)handle, (unsigned)rc, vb ? (double)vb * 1000.0 / (double)g_tsc_hz : 0.0, hz, gens,
          g_period_ticks ? (double)g_tsc_hz / (double)g_period_ticks : 0.0, (unsigned long long)g_period_ticks,
-         (int)g_game_flip_rate);
+         (int)g_game_flip_rate, g_stopped_period ? " (paused or stopped, the flip hook holds the game to its frame)" : "");
 }
 
 /* ---- the owner's toggle: the directory /data/vivr/ps5-fg-off means off (native/tools/fg_toggle.py) ---- */
@@ -892,7 +898,8 @@ static void label_counters_append(void)
          "2:%llu | gate %s waits %llu wait_ms %llu timeouts %llu rearms %llu | gens changes %llu\n"
          "pacing: tsc_hz %llu pending_now %lld pending_max %lld bp_waits %llu bp_wait_ms %llu guard_waits %llu "
          "guard_timeouts %llu flip_retries %llu vo_flips %llu\n"
-         "label loop: state %s arms %llu pauses %llu real_fallback_flips %llu | compute_barrier %u published %llu "
+         "label loop: state %s arms %llu pauses %llu held_while_off %llu real_fallback_flips %llu | compute_barrier %u "
+         "published %llu "
          "worker_done %llu real_flips %llu (last rc %d) real_only %llu label_wait_ms %llu label_timeouts %llu "
          "fallbacks %llu label_now %u\n",
          (unsigned)g_gens, (unsigned long long)(g_vblank_ticks * 1000000ull / (g_tsc_hz ? g_tsc_hz : 1)),
@@ -905,7 +912,8 @@ static void label_counters_append(void)
          (long long)g_pending_max, (unsigned long long)g_bp_waits, (unsigned long long)(g_bp_wait_ns / 1000000ull),
          (unsigned long long)g_guard_waits, (unsigned long long)g_guard_timeouts, (unsigned long long)g_flip_retries,
          (unsigned long long)g_vo_flips, g_fatal ? "STOPPED (error)" : g_stopped ? "off" : "ON",
-         (unsigned long long)g_arms, (unsigned long long)g_pauses, (unsigned long long)g_real_fallback_flips,
+         (unsigned long long)g_arms, (unsigned long long)g_pauses, (unsigned long long)g_stopped_holds,
+         (unsigned long long)g_real_fallback_flips,
          g_vkdevice ? ps5vk_debug_compute_barrier(g_vkdevice) : 9u, (unsigned long long)g_flip_seq,
          (unsigned long long)g_worker_done, (unsigned long long)g_real_flips, (int)g_last_real_rc,
          (unsigned long long)g_real_only, (unsigned long long)(g_label_wait_ns / 1000000ull),
@@ -1861,6 +1869,22 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
         stop_loop("burst complete");
 }
 
+/* the flip hook's wait until `due` (tsc): sleeps while more than 1.5 ms is left, then spins */
+static void limiter_wait(uint64_t due)
+{
+    for (;;)
+    {
+        const uint64_t t = tsc();
+        if (t >= due)
+            break;
+        const uint64_t left_ns = TSC_NS(t, due);
+        if (left_ns > 1500000ull)
+            usleep((unsigned)((left_ns - 1000000ull) / 1000ull));
+        else
+            __asm__ volatile("pause");
+    }
+}
+static uint64_t g_stopped_flip_tsc = 0; /* the last flip held while the loop was off (g_stopped_period) */
 typedef uint64_t (*fn6)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f)
 {
@@ -1889,17 +1913,7 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
 #endif
             if (now < due)
             {
-                for (;;)
-                {
-                    const uint64_t t = tsc();
-                    if (t >= due)
-                        break;
-                    const uint64_t left_ns = TSC_NS(t, due);
-                    if (left_ns > 1500000ull)
-                        usleep((unsigned)((left_ns - 1000000ull) / 1000ull));
-                    else
-                        __asm__ volatile("pause");
-                }
+                limiter_wait(due);
                 g_limit_wait_ns += TSC_NS(now, tsc());
                 g_limited++;
                 g_last_flip_tsc = due;
@@ -2017,6 +2031,19 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
             fg_pause("worker too far behind");
         else
             stop_loop("AGC refused the label");
+    }
+    if (g_loop_ready && g_stopped && g_stopped_period)
+    { /* paused or stopped where no flip rate holds the game's frame (measure_refresh): held here, on the same grid
+       * rule as the running limiter */
+        const uint64_t now = tsc(), due = g_stopped_flip_tsc + g_stopped_period;
+        if (g_stopped_flip_tsc && now < due)
+        {
+            limiter_wait(due);
+            g_stopped_flip_tsc = due;
+            g_stopped_holds++;
+        }
+        else
+            g_stopped_flip_tsc = g_stopped_flip_tsc && now - due < g_stopped_period / 2 ? due : now;
     }
     return ((fn6)g_orig_setflip)(a, b, c, d, e, f);
 }
