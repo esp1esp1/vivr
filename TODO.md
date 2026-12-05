@@ -124,7 +124,7 @@ through a wrapper (`make_xml.py` `fov_vr70`, 0x936bc00); while aiming in first p
 view to the Aim field of view, except under 15° (taken for a scope), which the headset shows flat and magnified
 (`vr.inc` `VR_SCOPE_FOV_DEG`, `ps5-fg-vr-scope-off`). If a scope over 15° turns up, move the threshold.
 
-## Fly like Superman (rebuilt 2026-12-04; flies on the console, landings being fixed)
+## Fly like Superman (rebuilt 2026-12-04; flies on the console, take-off and the fall state open)
 
 The Spawn vehicles page shows **Fly like Superman** again (`IT_FLY`, off at every start). It now flies as Leonida
 Menu v0.6 does: once a game frame the game's own `SET_ENTITY_VELOCITY` native (ELF VA `0x6B61490`) moves the player,
@@ -139,16 +139,22 @@ On the console (c110b, 2026-12-04, the worker log's `fly:` lines and the owner i
 
 - The tick runs: 140-150 velocity calls per 5 s at 30 fps (one window 317: the game's time stepped twice a frame, or
   the game ran faster there; harmless while hovering, the same velocity twice).
-- Hover holds: 42.1 m over four 5 s windows with nothing held (`FLY_HOVER_LIFT` 0.16 m/s, g·dt/2 at 30 fps).
-- L3 fast / normal works; climbs at 20 m/s (stick + R1).
+- L3 fast / normal works; in the air it climbs at 20 m/s (stick + R1).
+- **On the ground the game wins:** holding R1 "keeps pulling me down over and over again" (the windows at 42.1 m were
+  the owner standing on the ground there, 14-15 m/s asked and the height unchanged - not a hover). The game's walking
+  sets the velocity every physics step; ours goes in once a frame. Once a hop gets free, the game starts its **fall
+  state: the falling animation, the camera locked**. Leonida's "no fall state" was an inference from its binary.
 - **Touching down killed the player however slowly** with only the fall-protection flag (`0x419`): c110c adds
   `SET_ENTITY_INVINCIBLE` (`0x6B63A70`; the entity, a BOOL at `+0x10`, read from its handler) on the same schedule
-  (while flying, until the height holds 2 s after). [inference] The fly keeps the game's fall state going and the game
-  judges a landing by the fall's height, as GTA V does. To check: land while flying, and switch off a few metres up.
-
-Still to check: whether the game plays its falling animation or ragdolls while flying (Leonida also sets a ragdoll
-config flag through `SET_PED_CONFIG_FLAG` whose id we do not have; the natives table has no `SET_PED_CAN_RAGDOLL`),
-and the speeds (`FLY_SPEED` 15 m/s, `FLY_CLIMB` 10, `FLY_FAST` ×3) in the headset.
+  (while flying, until the height holds 2 s after). [inference] The fall state judges a landing by the fall's height,
+  as GTA V does.
+- c110d adds **NO CLIP** (the row's third value): `FREEZE_ENTITY_POSITION` (`0x6B721A0`; the entity, a BOOL at
+  `+0x10`) and the entity's transform method each frame on the script thread (the first fly's mover, vice-suite's).
+  To check: no fall state and a free camera while frozen [inference from GTA V no-clips]; whether the first-person
+  camera still turns with the body frozen; the hover in ON mode away from the ground (`FLY_HOVER_LIFT` 0.16 m/s).
+  Leonida's "set-coords" native `0x6B641E0` is not one: its handler takes two qwords and a bool.
+- Still to see: the speeds (`FLY_SPEED` 15 m/s, `FLY_CLIMB` 10, `FLY_FAST` ×3) in the headset. Leonida also sets a
+  ragdoll config flag through `SET_PED_CONFIG_FLAG` whose id we do not have.
 
 The native context, read from the handlers (2026-12-04): `+0x00` the arguments, `+0x08` the result, `+0x10` an int
 that must not be negative (else the handler writes a hash into the arguments). Arguments go in 8-byte slots: an
@@ -157,5 +163,6 @@ slot per float as in GTA V), an int or BOOL one. Every handler takes the game's 
 full reverse is on the owner's Mac: `~/opt/g6/notes/leonida-v0.6-superman.md` (not in this repo: it quotes their
 binary; its code sketch packs vectors wrongly).
 
-The first fly (holding the position by writing the matrix from the pad thread: the left stick locked after a second
-in the game's fall state; a native called from the pad thread crashed the game, c34) is gone.
+The first fly wrote the matrix from the pad thread, unfrozen: the left stick locked after a second in the game's fall
+state, and a native called from the pad thread crashed the game (c34). NO CLIP uses the same mover on the script
+thread, with the player frozen.

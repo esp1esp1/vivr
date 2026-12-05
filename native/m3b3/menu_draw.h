@@ -327,8 +327,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "4K times the share, upscaled by PSSR; 45% the default.\nNext launch, then live up to the launch's value."},
     {"☀", "Heat haze", 3, {"AUTO", "OFF", "ON", "OTHER"},
      "AUTO: on until a live PSSR switch, then off (a switch\ncan leave it wrong). OFF / ON apply at once."},
-    {"↻", "Fly like Superman", 2, {"OFF", "ON"},
-     "ON: left stick flies where you look, R1 up, L1 down,\nL3 fast; let go and you hover. Experimental."},
+    {"↻", "Fly like Superman", 3, {"OFF", "ON", "NO CLIP"},
+     "Left stick flies where you look, R1 up, L1 down, L3\nfast. NO CLIP: held still, through walls. Experimental."},
 };
 /* the help of the rows whose values differ most: one a value */
 static const char *const MD_MODE_HELP[6] = {

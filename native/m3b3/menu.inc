@@ -1349,6 +1349,12 @@ static_assert(FLY_VA_TICK_SLOT >= 0xe7c55d8ull && FLY_VA_TICK_SLOT + 8u <= 0xe7c
 #define FLY_VA_SET_PED_FLAG 0x6c3ee80ull /* SET_PED_CONFIG_FLAG's */
 #define FLY_VA_SET_INVINCIBLE 0x6b63a70ull /* SET_ENTITY_INVINCIBLE's: the entity, a BOOL at +0x10 (its handler) */
 #define FLY_FLAG_NO_FALL 0x419u
+#define FLY_VA_FREEZE 0x6b721a0ull /* FREEZE_ENTITY_POSITION's: the entity, a BOOL at +0x10 (its handler) */
+#define FLY_VA_LOCK 0x1050ull      /* (the lock object): the lock every native handler takes */
+#define FLY_VA_UNLOCK 0x1000ull
+#define FLY_VA_LOCK_OBJ 0xe6b6f10ull
+typedef void (*fly_lock_fn)(void *);
+typedef void (*fly_xform_fn)(uint8_t *, uint8_t *, int, int, int);
 #define FLY_SPEED 15.0f          /* metres a second, the stick fully over */
 #define FLY_CLIMB 10.0f          /* R1 / L1 */
 #define FLY_FAST 3.0f            /* L3 */
@@ -1369,17 +1375,48 @@ struct fly_nctx
 typedef void (*fly_native_fn)(fly_nctx *);
 static volatile bool g_fly_tick_seen = false; /* fly_tick has been called: the loader's script-tick stub is in */
 static volatile bool g_fly_on = false;     /* fly_step: flying (the tick puts g_fly_v in each game frame) */
+static volatile int g_fly_mode = 1;        /* fly_step: the row's value while flying - 1 ON, 2 NO CLIP */
 static volatile float g_fly_v[3];          /* fly_step: the velocity, world m/s */
 static volatile int g_fly_protect = 0;     /* fly_step: the fall-protection flag wanted (1) or not (0) */
 static int g_fly_flag_set = 0;             /* fly_tick: the flag as last set */
 static uint32_t g_fly_tick_ms = 0;         /* fly_tick: the game time it last worked at */
 static volatile uint32_t g_fly_frames = 0; /* fly_tick: game frames the velocity went in */
+static bool g_fly_frozen = false;          /* fly_tick: NO CLIP froze the player */
+static float g_fly_clip_pos[3];            /* fly_tick: NO CLIP's position, world metres */
+static uint64_t g_fly_clip_ped = 0;
+static uint32_t g_fly_clip_ms = 0;
 static void fly_native(uint64_t va, void *args, int32_t argc)
 {
     alignas(16) uint8_t ret[32] = {};
     fly_nctx c = {};
     c.args = args, c.ret = ret, c.argc = argc;
     ((fly_native_fn)(uintptr_t)(GAME_BASE + va))(&c);
+}
+static void fly_world_pos(uint64_t e, float *w)
+{
+    w[0] = (float)*(volatile int16_t *)(uintptr_t)(e + 0x7c) * 32.0f + *(volatile float *)(uintptr_t)(e + 0x70);
+    w[1] = (float)*(volatile int16_t *)(uintptr_t)(e + 0x7e) * 32.0f + *(volatile float *)(uintptr_t)(e + 0x74);
+    w[2] = *(volatile float *)(uintptr_t)(e + 0x78);
+}
+/* NO CLIP (owner 2026-12-04: holding R1 on the ground "keeps pulling me down over and over again and then puts me in
+ * the falling animation that locks my camera" - on the ground the game's walking sets the velocity every physics
+ * step, and once off it the game starts its fall state): the player frozen (FREEZE_ENTITY_POSITION) and placed each
+ * frame - the entity's transform method (vtable +0x178: entity, its 0x40-byte matrix with the new position, 1, 1, 0;
+ * voidgrain's vice-suite no-clip, the first fly's), under the natives' lock, on the script thread. Its rotation stays
+ * the game's. The position is split by the engine into a 32 m map cell (int16 at +0x7c / +0x7e) and the float within
+ * it (+0x70 / +0x74, z at +0x78). No collisions: through walls and the ground */
+static void fly_place(uint64_t ped, const float *pos)
+{
+    alignas(16) uint8_t m[0x40];
+    memcpy(m, (const void *)(uintptr_t)(ped + 0x40), sizeof(m));
+    float *const r = (float *)m;
+    const float cx = floorf(pos[0] * (1.0f / 32.0f)), cy = floorf(pos[1] * (1.0f / 32.0f));
+    r[12] = pos[0] - cx * 32.0f, r[13] = pos[1] - cy * 32.0f, r[14] = pos[2];
+    *(int16_t *)(m + 0x3c) = (int16_t)cx, *(int16_t *)(m + 0x3e) = (int16_t)cy;
+    void *const lk = (void *)(uintptr_t)(GAME_BASE + FLY_VA_LOCK_OBJ);
+    ((fly_lock_fn)(uintptr_t)(GAME_BASE + FLY_VA_LOCK))(lk);
+    (*(fly_xform_fn *)(*(uintptr_t *)(uintptr_t)ped + 0x178))((uint8_t *)(uintptr_t)ped, m, 1, 1, 0);
+    ((fly_lock_fn)(uintptr_t)(GAME_BASE + FLY_VA_UNLOCK))(lk);
 }
 /* the script tick: a script thread, right after the game's PLAYER_PED_ID ran (its result: the player's ped). The
  * scripts call it many times a frame; the work goes in once a game frame (paused: none). No logging here: fly_step
@@ -1390,12 +1427,14 @@ static void fly_tick(fly_nctx *ctx)
         g_fly_tick_seen = true;
     const bool on = g_fly_on;
     const int protect = g_fly_protect;
-    if (!on && protect == g_fly_flag_set)
+    const bool clip = on && g_fly_mode == 2;
+    if (!on && protect == g_fly_flag_set && !g_fly_frozen)
         return;
     const uint32_t ms = *(volatile uint32_t *)(uintptr_t)(GAME_BASE + FLY_VA_TIME_MS);
     if (__atomic_exchange_n(&g_fly_tick_ms, ms, __ATOMIC_ACQ_REL) == ms)
         return;
-    if (!ctx || !ctx->ret || !*(volatile uint64_t *)(uintptr_t)(GAME_BASE + FLY_VA_PLAYER))
+    const uint64_t pp = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + FLY_VA_PLAYER);
+    if (!ctx || !ctx->ret || !pp)
         return;
     alignas(16) uint8_t a[32] = {};
     memcpy(a, ctx->ret, 16); /* the player's ped */
@@ -1407,7 +1446,25 @@ static void fly_tick(fly_nctx *ctx)
         fly_native(FLY_VA_SET_INVINCIBLE, a, 2);
         g_fly_flag_set = protect;
     }
-    if (on)
+    if (clip != g_fly_frozen || (clip && pp != g_fly_clip_ped))
+    { /* NO CLIP on / off: frozen, or physics again (off in the air: it falls, protected) */
+        *(uint64_t *)(a + 16) = clip ? 1u : 0u, *(uint64_t *)(a + 24) = 0;
+        fly_native(FLY_VA_FREEZE, a, 2);
+        g_fly_frozen = clip;
+        if (clip)
+            fly_world_pos(pp, g_fly_clip_pos), g_fly_clip_ped = pp, g_fly_clip_ms = ms;
+    }
+    if (clip)
+    {
+        const uint32_t dms = ms - g_fly_clip_ms;
+        g_fly_clip_ms = ms;
+        const float dt = dms < 200u ? (float)dms * 0.001f : 0.0f; /* a pause or a load: no jump */
+        for (int i = 0; i < 3; i++)
+            g_fly_clip_pos[i] += g_fly_v[i] * dt;
+        fly_place(pp, g_fly_clip_pos);
+        g_fly_frames++;
+    }
+    else if (on)
     {
         float *const v = (float *)(a + 16);
         v[0] = g_fly_v[0], v[1] = g_fly_v[1], v[2] = g_fly_v[2], v[3] = 0.0f;
@@ -1428,33 +1485,34 @@ static bool fly_step(const uint8_t *d, uint64_t now)
     const uint64_t ped = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + FLY_VA_PLAYER);
     const uint32_t ms = *(volatile uint32_t *)(uintptr_t)(GAME_BASE + FLY_VA_TIME_MS);
     const bool seated = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + FLY_VA_VEHICLE) != 0;
-    const bool fly = g_ival[IT_FLY] == 1 && g_fly_tick_seen && ped && !seated;
+    const int mode = g_ival[IT_FLY];
+    const bool fly = mode != 0 && g_fly_tick_seen && ped && !seated;
     const float z = ped ? *(volatile float *)(uintptr_t)(ped + 0x78) : 0.0f;
     if (g_fly_tick_seen && !g_fly_seen_said)
     {
         g_fly_seen_said = true;
         flog(VIVR_DIR "ps5-worker.txt", "fly: the script tick runs (PLAYER_PED_ID chained)\n");
     }
-    if (g_ival[IT_FLY] == 1 && !g_fly_tick_seen && !g_fly_said)
+    if (mode != 0 && !g_fly_tick_seen && !g_fly_said)
     {
         g_fly_said = true;
         flog(VIVR_DIR "ps5-worker.txt",
              "fly: ON in the menu, but the script tick has not run (the loader's script-tick patch is not in) - no fly\n");
     }
-    if (fly && (!g_fly_was || ped != g_fly_ped))
+    if (fly && (!g_fly_was || ped != g_fly_ped || mode != g_fly_mode))
     {
         g_fly_cur[0] = g_fly_cur[1] = g_fly_cur[2] = 0.0f;
-        g_fly_fast = false, g_fly_t = 0, g_fly_ped = ped;
+        g_fly_fast = false, g_fly_t = 0, g_fly_ped = ped, g_fly_mode = mode;
         g_fly_log_ms = ms, g_fly_log_frames = g_fly_on_frames = g_fly_frames;
         g_fly_protect = 1;
-        flog(VIVR_DIR "ps5-worker.txt", "fly: on at height %.1f m\n", (double)z);
+        flog(VIVR_DIR "ps5-worker.txt", "fly: on (%s) at height %.1f m\n", mode == 2 ? "NO CLIP" : "ON", (double)z);
     }
     else if (!fly && g_fly_was)
     {
         g_fly_on = false;
         g_fly_off_ms = g_fly_still_ms = ms, g_fly_z = z;
         flog(VIVR_DIR "ps5-worker.txt", "fly: off (%s) at height %.1f m after %u game frames flown\n",
-             g_ival[IT_FLY] != 1 ? "the menu" : !ped ? "no player" : "seated in a vehicle", (double)z,
+             mode == 0 ? "the menu" : !ped ? "no player" : "seated in a vehicle", (double)z,
              g_fly_frames - g_fly_on_frames);
     }
     g_fly_was = fly;
@@ -1504,7 +1562,8 @@ static bool fly_step(const uint8_t *d, uint64_t now)
     const float e = fminf(dt * FLY_EASE, 1.0f);
     for (int i = 0; i < 3; i++)
         g_fly_cur[i] += (want[i] - g_fly_cur[i]) * e;
-    g_fly_v[0] = g_fly_cur[0], g_fly_v[1] = g_fly_cur[1], g_fly_v[2] = g_fly_cur[2] + FLY_HOVER_LIFT;
+    g_fly_v[0] = g_fly_cur[0], g_fly_v[1] = g_fly_cur[1];
+    g_fly_v[2] = g_fly_cur[2] + (mode == 1 ? FLY_HOVER_LIFT : 0.0f); /* NO CLIP: no gravity to hold up */
     g_fly_on = true;
     if (ms - g_fly_log_ms >= 5000u)
     { /* the tick at work: its frames, the speed, the height */
