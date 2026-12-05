@@ -52,8 +52,12 @@ whether foveation off (`ps5-fg-vr-foveate` `0`) changes them.
   phone stays in the hand as you lean (owner 2026-12-06: works). **Known, accepted for now:** NPCs' hair near you
   drifts off their heads while you lean with the phone out (the drawn-frame-only move, as on 2026-12-09). A fix
   needs the hair's camera consumer told apart from the phone's (the copies in `g_vr_aim_tg`, one at a time).
-- c111g: the view eases back 5 cm while the phone is out (`ps5-fg-vr-phone-back`; owner: "pull the head back a
-  couple inches"). Untested.
+- c111g: the view eases back 5 cm while the phone is out (`ps5-fg-vr-phone-back`, menu VR aim > Phone distance;
+  owner: "pull the head back a couple inches").
+- c111j: running took the phone's switch with it (owner 2026-12-06: the pull-back and the hair offset stayed while
+  running). The VR log: walking moves the game's view 81 <-> 79.8, sprinting up to 88 and back, and each drop of
+  over a degree under the rest read as the phone. The phone's view is 70 (the patch's floor): now the phone is
+  under its rest and at most 72 (`VR_PHONE_FOV_MAX`). Untested.
 
 ## Rain in VR: leave out the falling streaks
 

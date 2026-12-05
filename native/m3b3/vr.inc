@@ -1839,14 +1839,20 @@ static float g_vr_head_y = 0.0f; /* the headset's height in the tracker's space 
 /* THE PHONE (owner 2026-12-06: "the phone locks to my face position for translation, left-right and forward-back"):
  * GTA holds it up before the camera it publishes, and the publisher's move (vr_6dof_publish) is where the head's
  * offset reaches everything downstream - so the phone went with the head. While it is out (first person on foot, the
- * game's field of view under its rest: vr_cam_hook sets g_vr_phone_fov) the publisher leaves the game's camera where
- * the game put it and the camera function moves (1) the drawn frame alone or (2) the drawn frame and the copies.
+ * game's field of view down at the phone's, VR_PHONE_FOV_MAX: vr_cam_hook sets g_vr_phone_fov) the publisher
+ * leaves the game's camera where the game put it and the camera function moves (1) the drawn frame alone or (2) the
+ * drawn frame and the copies.
  * VR_6DOF_PHONE_FLAG picks, live; absent = 1 (console 2026-12-06: the phone stays in the hand; NPCs' hair near you
  * drifts off their heads as you lean meanwhile - accepted for now), 0 = as everywhere else, 3 / 4 = 1 / 2 all the
  * time (a test). The drawn view ends where it would have either way */
 #define VR_6DOF_PHONE_FLAG VIVR_DIR "ps5-fg-vr-6dof-phone"
 static volatile int g_vr_6dof_phone = 1;
 static volatile bool g_vr_phone_fov = false;
+/* the phone's field of view is the game's base 54 x 1.296 (the First person FOV patch) = 70, the patch's floor; on
+ * foot the game's own moves round its rest otherwise - walking 81 <-> 79.8, sprinting up to 88 and back (VR log
+ * 2026-12-06): a drop of over a degree under the rest took those for the phone, the hair off with the head's move
+ * and the view pulled back as you ran. The phone: under its rest by over a degree and at most this */
+#define VR_PHONE_FOV_MAX 72.0f
 /* cm the drawn view eases back along the view while the phone is out (vr_cam_offset), so the phone GTA holds close
  * before its camera sits farther from the eyes (owner 2026-12-06: "pull the head back a couple inches when phone
  * comes out"). Only with VR_6DOF_PHONE_FLAG 1 or 2: at the publisher the phone would go back with it. 0 = off. Live */
@@ -2599,7 +2605,7 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
         float fv;
         memcpy(&fv, frame + 0x50, sizeof(fv));
         float want = 0.0f;
-        bool phone = false; /* the game's own under its rest by over a degree: the phone (VR_6DOF_PHONE_FLAG) */
+        bool phone = false; /* the game's own at the phone's (VR_PHONE_FOV_MAX), under its rest: VR_6DOF_PHONE_FLAG */
         if (!g_vr_view_fp) /* aiming down the sights reads 0 there too: vr_record_begin's latched view */
         {
             s_fp_rest = 0.0f;
@@ -2616,7 +2622,7 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
             {
                 if (fv > s_fp_rest)
                     s_fp_rest = fv;
-                phone = s_fp_rest - fv > 1.0f;
+                phone = fv <= VR_PHONE_FOV_MAX && s_fp_rest - fv > 1.0f;
                 want = s_fp_rest;
             }
         }
