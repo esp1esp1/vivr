@@ -1613,6 +1613,9 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         /* one launch a file, the one before kept aside: appended across launches it reached 221 MB (2026-12-04) */
         (void)rename(VR_LOG, VR_LOG_PREV);
 #endif
+        /* the pacing trace (EV, at most 4000 lines a launch) likewise: appended across launches it reached 9.9 MB
+         * (2026-12-05) */
+        (void)rename(VIVR_DIR "ps5-fg-events.txt", VIVR_DIR "ps5-fg-events-prev.txt");
         startup_stamp("module start");
         ftrunc(VIVR_DIR "ps5-timing.txt");
         /* the loop's counters and the driver's hang files: empty unless THIS run writes them

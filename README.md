@@ -218,6 +218,7 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
 |---|---|
 | `/data/vivr/ps5-vr.txt` | the VR output: headset start, pose tracking, timings (this launch; the one before is `/data/vivr/ps5-vr-prev.txt`) |
 | `/data/vivr/ps5-worker.txt` | the frame generator |
+| `/data/vivr/ps5-fg-events.txt` | the frame pacing's anomalies (missed or late generated frames, pauses), at most 4000 lines; past the first seconds' loading nothing while all is well (this launch; the one before is `/data/vivr/ps5-fg-events-prev.txt`) |
 | `/data/vivr/ps5-fg-loader.txt` | the loader: game checks, memory, module load |
 | `/data/vivr/ps5-fg-auto.txt` | the auto launcher |
 | `/data/vivr/ps5-hotas.txt` | the flight stick: found / connected, its USB devices and name, the vehicle class on each change |
