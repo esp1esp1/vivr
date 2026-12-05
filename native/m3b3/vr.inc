@@ -1865,13 +1865,15 @@ static volatile bool g_vr_phone_fov = false;
  * away, then watched over four raises, the same address after a restart): 3 from the end of the raise (the view at
  * 70) to the start of the put-away, about a second before the view widens again; 2 while an app is open on it (owner:
  * opening one "triggers another slight zoom back in": phone mode, and with it the pull-back, ended there; read live:
- * 3 -> 0 for ~0.15 s -> 2, back to 3 out of the app); otherwise 0, or 1 for a few seconds after a put-away and now
- * and then sprinting. With the field of view: other first-person moments at the patch's floor are not the phone, and
- * phone mode ends as the phone starts down (VR_PHONE_STATE_GAP_NS after the byte leaves 2 / 3) */
+ * 3 -> 0 for ~0.15 s -> 2, back to 3 out of the app); an app's loading screen reads 0 for 0.97 - 1.17 s, then 1 a
+ * moment, then 2 (8 loads; owner: "app loading screen (distance zooms back in temporarily)"); otherwise 0, or 1 for a
+ * few seconds after a put-away and now and then sprinting. With the field of view: other first-person moments at the
+ * patch's floor are not the phone. Phone mode rides over 1.5 s of the byte off 2 / 3, so at a put-away it ends as the
+ * view widens (~1.1 s after the byte drops) */
 #define VR_VA_PHONE_STATE 0xaf0a4a8u
 #define VR_PHONE_STATE_UP 3u
 #define VR_PHONE_STATE_APP 2u
-#define VR_PHONE_STATE_GAP_NS 300000000ull /* rides over the 0 between the phone's screen and an app */
+#define VR_PHONE_STATE_GAP_NS 1500000000ull /* rides over an app's loading screen */
 static inline bool vr_phone_state_up(void)
 {
     const uint8_t s = *(volatile uint8_t *)(uintptr_t)(GAME_BASE + VR_VA_PHONE_STATE);

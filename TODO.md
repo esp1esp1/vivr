@@ -68,8 +68,10 @@ whether foveation off (`ps5-fg-vr-foveate` `0`) changes them.
   a put-away and once sprinting). Phone mode now needs it as well as the view at 70, and ends as the phone starts
   down. The static search found no phone flag in the code: the phone is its own camera taking over.
 - c111v: an app open on the phone reads 2 (owner: opening one "triggers another slight zoom back in": phone mode and
-  its pull-back ended; read live: 3 -> 0 for ~0.15 s -> 2, back to 3 out of it). Phone mode takes 2 or 3 and rides
-  over 0.3 s of 0. Untested: a call may use yet another value.
+  its pull-back ended; read live: 3 -> 0 for ~0.15 s -> 2, back to 3 out of it). Phone mode takes 2 or 3.
+  c111x: an app's loading screen reads 0 for up to 1.17 s (8 loads; owner: "app loading screen (distance zooms back
+  in temporarily)"): phone mode rides over 1.5 s of 0, so at a put-away it ends as the view widens. Untested: a call
+  may use yet another value.
 - c111u: the blackout as the phone comes out (owner: "a black swipe down from top left to bottom right in a couple
   frames, then fades in with a brief blur effect"): the AnimPostFX effect 0xb3bb5c45, kept from playing by the VR-set
   patch `blink-off`. Owner 2026-12-06: "the blink is gone and phone looks good". Findings and dead ends:
