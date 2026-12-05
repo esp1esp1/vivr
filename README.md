@@ -156,7 +156,7 @@ when frame generation loads.
 | `ps5-fg-vr-bike-raise` | cm the first-person camera is raised on a motorbike, scooter or bicycle, where GTA's sits low (`0` = off). Needs head tracking. The VR log's `vehicle:` line names each vehicle's class and model when you get in. Menu: VR settings > Bike eye height | 20 | yes |
 | `ps5-fg-vr-6dof` | present = GTA's camera also moves with your head (lean, crouch, step), from where it was at the last recentre (L1+R1+Triangle), as far as you move. Its text scales the movement, `0.1` .. `3` (empty = `1`, true size). Needs `ps5-fg-vr-head-aim` other than `0` (the camera moves where it is turned) | off | yes |
 | `ps5-fg-vr-6dof-phone` | while the phone is out (first person on foot; the game narrows its field of view then): `1` = the head's move goes to the drawn view alone instead of where the game publishes its camera, so the phone GTA holds before that camera stays in your hand as you lean; `2` = the drawn view and the camera's copies, in the camera function. `0` = as everywhere else (the phone follows your head); `3` / `4` = `1` / `2` all the time (tests). Known: with `1`, NPCs' hair near you drifts off their heads while you lean with the phone out. The VR log's `6dof:` lines show the switches | `1` | yes |
-| `ps5-fg-vr-phone-back` | cm the view eases back while the phone is out, so the phone sits farther from your eyes (with `ps5-fg-vr-6dof-phone` `1` or `2`). `0` .. `30`; `0` = off | `5` | yes |
+| `ps5-fg-vr-phone-back` | cm the view eases back while the phone is out, so the phone sits farther from your eyes (with `ps5-fg-vr-6dof-phone` `1` or `2`). `0` .. `30`; `0` = off. Menu: VR eyes & aim > Phone distance | `5` | yes |
 | `ps5-fg-vr-idle-hold` | standing still in first person, the camera's position is held (the game moves it with the character's idle animation, ~1.5 cm, which sways the world in the headset); walking, driving or a move farther than the radius lets it follow. The text is the radius in metres, `0` .. `0.1` (`0` = off) | `0.02` | yes |
 | `ps5-fg-noearlysnap` | turns off the early snapshot: the motion + depth copy that runs in the game's command stream right before PSSR (with PSSR at a reduced scale the game reuses that memory after PSSR, which shows as transparent squares in generated frames, e.g. with the dynamic minimap open or in a car). For tests only | absent | yes |
 | `ps5-fg-vr-tilt-off` | present = the 3D stays level when you tilt your head (by default the eyes' baseline follows the tilt) | off | yes |
@@ -196,8 +196,8 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   of you, with a green **VR** mark in its header. Its main page has the **VR picture** page (dark-area lift, HDR white,
   edge fade, eye resolution, HUD in view), the **VR 3D & head** page (3D strength, nearest depth, gaps, screen size,
   Wide 3rd person, Stick turns, head tracking, and **More head & ride**: head in generated frames, First-person start,
-  Run direction, Tilt stereo, the gaze ring and its height), the **VR eyes & aim** page (foveation, aim follows head:
-  AIM = mode 2, GUN = mode 6, aim zoom, aim field of view, the aiming eye, aim pull-back and scope view), **VR settings**
+  Run direction, Tilt stereo, foveation, the gaze ring and its height), the **VR eyes & aim** page (aim follows head:
+  AIM = mode 2, GUN = mode 6, aim zoom, aim field of view, the aiming eye, aim pull-back, phone distance and scope view), **VR settings**
   (what this launch was, First person, Prone, Bike eye height, Clear picture, Exposure, Heat haze) and **VR graphics**
   (Preset, Upscaler and Render resolution for VR, Pro settings, draw distance, Volumetrics, GPU headroom, Reset to
   defaults). They write the files above. Preset, Mode and Tuning are hidden in VR: their 40 -> 120 frame rate and

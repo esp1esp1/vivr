@@ -137,6 +137,7 @@ enum
     IT_DISC2,
     IT_DISC3,
     IT_DISCOK,    /* its accept row: /data/vivr/ps5-fg-disclaimer-ok */
+    IT_VRPHONE,   /* the view eased back while the phone is out: vr.inc VR_PHONE_BACK_FLAG */
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -277,8 +278,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "Generated frames follow the head's turn too:\nsmoother turns, more edge artifacts. At once."},
     {"⇥", "Bike eye height", 5, {"OFF", "+10 CM", "+20 CM", "+30 CM", "+40 CM", "OTHER"},
      "Your eyes raised on motorbikes, scooters and bicycles\n(first person sits low there). Applies at once."},
-    {"☰", "More head & ride", 0, {}, "Head in generated frames, first-person start, run\ndirection, tilt stereo, the gaze ring and its height."},
-    {"◉", "VR eyes & aim", 0, {}, "Eye-tracked sharpness, aiming with your head, aim zoom,\naim field of view, aiming eye, pull-back, scopes."},
+    {"☰", "More head & ride", 0, {}, "Head in generated frames, first-person start, run\ndirection, tilt stereo, foveation and eye tracking."},
+    {"◉", "VR eyes & aim", 0, {}, "Aiming with your head, aim zoom, aim field of view,\naiming eye, pull-back, phone distance, scopes."},
     {"◈", "Foveation", 5, {"OFF", "5°", "10°", "15°", "20°", "OTHER"},
      "Full sharpness this far around where you look (the\nmiddle if untracked); cheaper beyond. Applies at once."},
     {"◉", "Gaze ring", 2, {"OFF", "ON"}, "A green ring where the eye tracker says you look.\nApplies at once."},
@@ -365,6 +366,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "The authors are not responsible for anything that\nhappens to your console, saves or account.", true},
     {"✦", "I understand - continue", 0, {},
      "Cross: accept (not shown again). The README has the\nfull disclaimer. Circle: close for now."},
+    {"⇤", "Phone distance", 5, {"OFF", "5 CM", "10 CM", "15 CM", "20 CM", "OTHER"},
+     "With the phone out in first person, the view eases\nback: the phone sits further from you. At once."},
 };
 /* the help of the rows whose values differ most: one a value */
 static const char *const MD_MODE_HELP[6] = {
@@ -556,9 +559,9 @@ static void md_build_pages(const md_state &s)
     /* eight rows at most (MD_MAX_ITEMS): the rest of the head's on page 9 */
     static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRSIZE, IT_VRWIDE, IT_VRTURN, IT_VRHEAD, IT_VRMORE};
     /* Head dead zone stays OFF, on no page (its /data switch still works); Bike eye height is on VR settings */
-    static const int RIDE[] = {IT_VRRAW, IT_VRFP, IT_VRMOVE, IT_VRTILT, IT_VRGAZE, IT_VRGAZEDY};
-    static const int EYES[] = {IT_VRFOVEATE, IT_VRAIM,     IT_VRAIM3,    IT_VRZOOM,
-                               IT_VRAIMFOV,  IT_VRAIMEYE, IT_VRAIMBACK, IT_VRSCOPE};
+    static const int RIDE[] = {IT_VRRAW, IT_VRFP, IT_VRMOVE, IT_VRTILT, IT_VRFOVEATE, IT_VRGAZE, IT_VRGAZEDY};
+    static const int EYES[] = {IT_VRAIM,    IT_VRAIM3,    IT_VRZOOM,  IT_VRAIMFOV,
+                               IT_VRAIMEYE, IT_VRAIMBACK, IT_VRPHONE, IT_VRSCOPE};
     md_page_set(4, pic, npic, s);
     md_page_set(5, VR3D, (int)(sizeof(VR3D) / sizeof(VR3D[0])), s);
     md_page_set(6, EYES, (int)(sizeof(EYES) / sizeof(EYES[0])), s);
