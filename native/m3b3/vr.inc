@@ -245,6 +245,12 @@ static float g_vr_yw_sent = 0.0f; /* the yaw the look input sends this frame (st
 #define VR_COMFORT_FLAG VIVR_DIR "ps5-fg-vr-comfort-3p"
 #define VR_COMFORT_DEFAULT 150.0f
 static volatile float g_vr_comfort_thr = 0.0f; /* radians/s; 0 = off */
+/* getting out of a car: first person this long after Triangle in the seat, then third for the rest of the exit (owner
+ * 2026-12-06: "add a slight delay when getting out of cars, so i stay in first person a bit longer"). Seconds, 0 .. 4;
+ * on foot before then: the whole exit in first person. Live */
+#define VR_CAR_EXIT_DELAY_FLAG VIVR_DIR "ps5-fg-vr-car-exit-delay"
+#define VR_CAR_EXIT_DELAY_DEFAULT 1.0f
+static volatile float g_vr_car_exit_delay = VR_CAR_EXIT_DELAY_DEFAULT;
 static float g_vr_cf_yaw = 0.0f, g_vr_cf_pitch = 0.0f; /* game thread */
 static uint32_t g_vr_cf_time = 0;
 static bool g_vr_cf_have = false;
@@ -2383,7 +2389,7 @@ static void vr_cf_measure(const float *f)
     enum { CAR_NONE, CAR_ENTER, CAR_SEATED, CAR_LEAVING, CAR_OUT };
     static int s_car = CAR_NONE;
     static uint32_t s_car_ms = 0;
-    static bool s_car_pressed = false;
+    static bool s_car_pressed = false, s_exit_to3 = false;
     if (thr <= 0.0f)
         return;
     { /* the fly's ragdoll (vr_ped_ragdoll): third person once it has lasted VR_FLY_RAG3_MS while flying ("put me in
@@ -2512,20 +2518,27 @@ static void vr_cf_measure(const float *f)
             }
         }
         else if (s_car_pressed && button && s_car_ms >= 1500u)
-        { /* Triangle in the seat: getting out - third person for the exit */
-            if (*mode == 2)
-                press();
+        { /* Triangle in the seat: getting out - third person for the exit, after the delay (CAR_LEAVING) */
             s_car = CAR_LEAVING, s_car_ms = 0;
-            g_vr_cf_to3++;
+            s_exit_to3 = false;
         }
         return;
     case CAR_LEAVING:
-        if (!seated)
+        s_car_ms += step;
+        if (!s_exit_to3 && s_car_ms >= (uint32_t)(g_vr_car_exit_delay * 1000.0f))
         {
-            s_car = CAR_OUT, s_car_ms = 0;
+            s_exit_to3 = true;
+            if (*mode == 2)
+            {
+                press();
+                g_vr_cf_to3++;
+            }
+        }
+        if (!seated)
+        { /* out: third on foot a moment, as an exit - or, on foot before the delay was up, first person all along */
+            s_car = s_exit_to3 ? CAR_OUT : CAR_NONE, s_car_ms = 0, s_fp_ms = 0;
             return;
         }
-        s_car_ms += step;
         if (s_car_ms >= 5000u)
             s_car = CAR_SEATED, s_car_ms = 0, s_car_pressed = false; /* still seated: Triangle did something else */
         return;
@@ -5462,6 +5475,7 @@ static bool vr_poll_flag(void)
     g_vr_comfort_thr = sw_on(VR_COMFORT_FLAG)
                            ? vr_read_number(VR_COMFORT_FLAG, VR_COMFORT_DEFAULT, 30.0f, 2000.0f) * 0.017453293f
                            : 0.0f;
+    g_vr_car_exit_delay = vr_read_number(VR_CAR_EXIT_DELAY_FLAG, VR_CAR_EXIT_DELAY_DEFAULT, 0.0f, 4.0f);
     g_vr_6dof = sw_on(VR_6DOF_FLAG) ? vr_read_number(VR_6DOF_FLAG, 1.0f, 0.1f, 3.0f) : 0.0f;
     {
         const int m = (int)(vr_read_number(VR_6DOF_PHONE_FLAG, 1.0f, 0.0f, 4.0f) + 0.5f); /* absent: 1 */
