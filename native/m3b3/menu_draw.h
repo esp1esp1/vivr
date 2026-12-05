@@ -94,6 +94,7 @@ enum
     IT_VRMORE, /* -> the VR head & ride page (9) */
     IT_VREYES,    /* -> the VR eyes page (6) */
     IT_VRFOVEATE, /* VR eyes */
+    IT_VRFOVTYPE, /* the foveation's centre: the eyes, or the view's middle (vr.inc VR_FOVEATE_FIXED_FLAG) */
     IT_VRGAZE,
     IT_VRGAZEDY, /* the gaze's height correction: vr.inc VR_GAZE_DY_FLAG */
     IT_VRAIM,
@@ -284,9 +285,11 @@ static const md_item MD_IT[IT_COUNT] = {
     {"⇥", "Bike eye height", 5, {"OFF", "+10 CM", "+20 CM", "+30 CM", "+40 CM", "OTHER"},
      "Your eyes raised on motorbikes, scooters and bicycles\n(first person sits low there). Applies at once."},
     {"☰", "More head & ride", 0, {}, "Head in generated frames, first-person start, run\ndirection and tilt stereo."},
-    {"◉", "VR eyes", 0, {}, "Foveation (sharp where you look), the eye tracker's\ngaze ring and its height."},
+    {"◉", "VR eyes", 0, {}, "Foveation and its type (eye tracked or the middle),\nthe eye tracker's gaze ring and its height."},
     {"◈", "Foveation", 5, {"OFF", "5°", "10°", "15°", "20°", "OTHER"},
      "Full sharpness this far around where you look (the\nmiddle if untracked); cheaper beyond. Applies at once."},
+    {"◎", "Foveation type", 2, {"EYE TRACKED", "STATIONARY"},
+     "EYE TRACKED: sharp where you look. STATIONARY: the\nmiddle only, the headset's eye tracking off. At once."},
     {"◉", "Gaze ring", 2, {"OFF", "ON"}, "A green ring where the eye tracker says you look.\nApplies at once."},
     {"↕", "Gaze height", 7, {"-3°", "-2°", "-1°", "0°", "+1°", "+2°", "+3°", "OTHER"},
      "Moves where the eye tracker says you look (the ring,\nthe sharp area) up or down. Applies at once."},
@@ -567,12 +570,20 @@ static void md_build_pages(const md_state &s)
     static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRSIZE, IT_VRWIDE, IT_VRTURN, IT_VRHEAD, IT_VRMORE};
     /* Head dead zone stays OFF, on no page (its /data switch still works); Bike eye height is on VR settings */
     static const int RIDE[] = {IT_VRRAW, IT_VRFP, IT_VRMOVE, IT_VRTILT};
-    static const int EYES[] = {IT_VRFOVEATE, IT_VRGAZE, IT_VRGAZEDY};
+    /* STATIONARY foveation: no eye tracking, so no gaze rows */
+    int eyes[4], neyes = 0;
+    eyes[neyes++] = IT_VRFOVEATE;
+    eyes[neyes++] = IT_VRFOVTYPE;
+    if (s.v[IT_VRFOVTYPE] != 1)
+    {
+        eyes[neyes++] = IT_VRGAZE;
+        eyes[neyes++] = IT_VRGAZEDY;
+    }
     static const int AIM[] = {IT_VRAIM,    IT_VRAIM3,    IT_VRZOOM,  IT_VRAIMFOV,
                               IT_VRAIMEYE, IT_VRAIMBACK, IT_VRPHONE, IT_VRSCOPE};
     md_page_set(4, pic, npic, s);
     md_page_set(5, VR3D, (int)(sizeof(VR3D) / sizeof(VR3D[0])), s);
-    md_page_set(6, EYES, (int)(sizeof(EYES) / sizeof(EYES[0])), s);
+    md_page_set(6, eyes, neyes, s);
     md_page_set(MD_AIM_PAGE, AIM, (int)(sizeof(AIM) / sizeof(AIM[0])), s);
     md_page_set(7, gfx, ng, s);
     static const int SPAWN[] = {IT_FLY, IT_SPAWNHELI, IT_SPAWNPLANE, IT_SPAWNCAR, IT_SPAWNBIKE};

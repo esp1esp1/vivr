@@ -148,7 +148,8 @@ when frame generation loads.
 | `ps5-fg-vr-gaze` | present = eye tracking on: a green ring where you look and a `gaze:` line a second in the VR log | off | yes |
 | `ps5-fg-vr-gaze-dx`, `ps5-fg-vr-gaze-dy` | degrees added to where the eye tracker says you look (right +, up +), -15 .. 15. Menu (up and down): More head & ride > Gaze height | 0 | yes |
 | `ps5-fg-vr-haze` | the game's heat haze: absent = AUTO (on until the first live PSSR switch, then off until the next launch), `1` = off, `2` = on. Menu: VR settings > Heat haze | AUTO | yes |
-| `ps5-fg-vr-foveate` | degrees around where you look that the eye images are drawn at full quality (a further 4° blends); outside them they are drawn cheaper (bilinear, unsharpened, one warp per 2x2 pixels). Turns eye tracking on; with no eyes tracked the circle stays in the middle of the view, so it needs no calibration to save GPU time. Off costs ~1.3 ms a frame and can make head turns hitch. `0` = off. The menu offers 5, 10, 15, 20 | 10 | yes |
+| `ps5-fg-vr-foveate` | degrees around where you look that the eye images are drawn at full quality (a further 4° blends); outside them they are drawn cheaper (bilinear, unsharpened, one warp per 2x2 pixels). Turns eye tracking on (not with `ps5-fg-vr-foveate-fixed`); with no eyes tracked the circle stays in the middle of the view, so it needs no calibration to save GPU time. Off costs ~1.3 ms a frame and can make head turns hitch. `0` = off. The menu offers 5, 10, 15, 20 | 10 | yes |
+| `ps5-fg-vr-foveate-fixed` | present = the full-quality circle stays in the middle of the view and the headset's eye tracking is off (the gaze ring too). Menu: VR eyes > Foveation type STATIONARY (EYE TRACKED = absent) | absent | yes |
 | `ps5-fg-vr-foveate-show` | present = the cheaper periphery is tinted red, to check that the sharp circle follows your eyes | off | yes |
 | `ps5-fg-vr-aim-zoom` | aiming down the sights in first person: absent or `0` = no zoom: the view stays as it was drawn just before L2, so neither the picture nor the window changes; `1` = the game's view narrows to the Aim field of view while the window keeps its size, the picture zoomed in it (81° / 60° = x1.35), and through the ~1 s the view takes to widen again after. The game's own aim zoom (about 21°) is not used; scopes stay the game's. Menu: VR aim > Aim zoom | `0` | yes |
 | `ps5-fg-vr-move-head` | with aim mode 6 (GUN): present = on foot you run where you look; absent = you run where your body faces (the left stick is turned back by the head's yaw) | off | yes |
@@ -201,7 +202,7 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   of you, with a green **VR** mark in its header. Its main page has the **VR picture** page (dark-area lift, HDR white,
   edge fade, eye resolution, HUD in view, UI in front), the **VR 3D & head** page (3D strength, nearest depth, gaps, screen size,
   Wide 3rd person, Stick turns, head tracking, and **More head & ride**: head in generated frames, First-person start,
-  Run direction, Tilt stereo), the **VR eyes** page (foveation, the gaze ring and its height), the **VR aim** page
+  Run direction, Tilt stereo), the **VR eyes** page (foveation, its type: eye tracked or stationary, the gaze ring and its height), the **VR aim** page
   (aim follows head: AIM = mode 2, GUN = mode 6, aim zoom, aim field of view, the aiming eye, aim pull-back, phone
   distance and scope view), **VR settings**
   (what this launch was, First person, Prone, Bike eye height, Clear picture, Exposure, Heat haze) and **VR graphics**

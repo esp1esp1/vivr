@@ -150,6 +150,9 @@ static volatile bool g_vr_aim_ok = false; /* aiming down the sights in first per
  * 52 %), and panning ran the game's frame into our block 39 times in 21 s against once at 5° (docs/vr-tests.md). 10°,
  * not the owner's 5°: an uncalibrated tracker's circle can miss the gaze (VR-DESIGN.md, foveation 20° vs 5°) */
 #define VR_FOVEATE_DEFAULT 10.0f
+/* exists: the foveation stays in the middle of the view and the headset's eye tracking is off (Hmd2's gaze stream
+ * stopped, the gaze ring with it; menu VR eyes > Foveation type STATIONARY; owner 2026-12-06). Live */
+#define VR_FOVEATE_FIXED_FLAG VIVR_DIR "ps5-fg-vr-foveate-fixed"
 /* exists: the periphery past the foveation's circle is tinted red (vrstereo.comp flags bit 7), to see that it follows
  * the eyes. Live */
 #define VR_FOVEATE_SHOW_FLAG VIVR_DIR "ps5-fg-vr-foveate-show"
@@ -4783,6 +4786,7 @@ static void vr_panel_hide(void)
 static bool g_vr_gaze_on = false;
 static volatile float g_vr_gaze_dx = 0.0f, g_vr_gaze_dy = 0.0f; /* radians */
 static volatile uint32_t g_vr_foveate_deg = 0;
+static volatile bool g_vr_foveate_fixed = false; /* VR_FOVEATE_FIXED_FLAG */
 static void vr_gaze_poll(void)
 {
     static uint32_t s_lost = 0, s_fovea = 0;
@@ -4802,15 +4806,18 @@ static void vr_gaze_poll(void)
         ps5vk_flush_cpu_cache(&g_vr_panel[7], 4u);
     };
     const uint32_t fov_deg = g_vr_foveate_deg;
-    if (!g_vr_gaze_on && !fov_deg)
-    {
-        set_fovea(0u);
+    const bool fixed = g_vr_foveate_fixed;
+    if (fixed || (!g_vr_gaze_on && !fov_deg))
+    { /* no tracking: the foveation (if on) in the middle of the view */
+        set_fovea(fixed && fov_deg ? (fov_deg > 255u ? 255u : fov_deg) << 24 | 2048u | 2048u << 12 : 0u);
+        s_fovea = 0, s_lost = 0;
         if (s_started)
         {
             const int rc = g_vr.gaze_stop();
             s_started = false;
             set_ring(0u);
-            flog(VR_LOG, "gaze: off (InternalGazeStop -> 0x%08x)\n", (unsigned)rc);
+            flog(VR_LOG, "gaze: off%s (InternalGazeStop -> 0x%08x)\n", fixed ? " - foveation stationary" : "",
+                 (unsigned)rc);
         }
         return;
     }
@@ -5456,6 +5463,7 @@ static bool vr_poll_flag(void)
     g_vr_gaze_dx = vr_read_number(VR_GAZE_DX_FLAG, 0.0f, -15.0f, 15.0f) * 0.017453293f;
     g_vr_gaze_dy = vr_read_number(VR_GAZE_DY_FLAG, 0.0f, -15.0f, 15.0f) * 0.017453293f;
     g_vr_foveate_deg = (uint32_t)(vr_read_number(VR_FOVEATE_FLAG, VR_FOVEATE_DEFAULT, 0.0f, 90.0f) + 0.5f);
+    g_vr_foveate_fixed = sw_on(VR_FOVEATE_FIXED_FLAG);
     g_vr_fovea_show = sw_on(VR_FOVEATE_SHOW_FLAG);
     g_vr_tilt = !sw_on(VR_TILT_OFF_FLAG);
     g_vr_fp_start = !sw_on(VR_FP_START_OFF_FLAG);
