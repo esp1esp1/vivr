@@ -195,6 +195,11 @@ On the console (c110b, 2026-12-04, the worker log's `fly:` lines and the owner i
   `CLEAR_PED_TASKS_IMMEDIATELY` (`0x6D2E960`) every 500 ms while ragdolled: still 150 in 150; removed (c110n). The
   live RELRO (vtables, relocated at load) is dumped to `~/opt/g6/notes/relro-v01.002.001.bin` so the virtual calls
   can be followed statically.
+- **Ragdoll trace (c110o, a diagnostic):** with `ps5-fg-trace-ragdoll` the first fly ON points every slot of the
+  player's ped vtable (`0xA15C0B0`, 126 slots), the ragdoll body's (`0xA3B4F20`, 197) and the animated body's
+  (`0xA3B4AC0`, 137) through stubs (menu.inc `tr_*`); calls on the player's objects record their chains (return
+  address + two frame-pointer callers, first game ms, ragdoll then) into `/data/vivr/ps5-trace.txt`. Chains first
+  seen at a "trace: ragdoll starts" time are the activation path; static disassembly from there finds the gate.
 - Still to see: the speeds (`FLY_SPEED` 15 m/s, `FLY_CLIMB` 10, `FLY_FAST` ×3) in the headset. Leonida also sets a
   ragdoll config flag through `SET_PED_CONFIG_FLAG` whose id we do not have.
 

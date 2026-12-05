@@ -1528,6 +1528,239 @@ static void fly_tick(fly_nctx *ctx)
         g_fly_frames++;
     }
 }
+#if G6_VR
+/* RAGDOLL TRACE (a diagnostic, the switch TR_FLAG; the owner's pick 2026-12-04): which game code puts the flying player
+ * in its ragdoll (vr.inc vr_ped_ragdoll). That decision runs in virtual methods only (TODO.md, the fly's ragdoll), so
+ * every slot of three vtables - live RELRO, relocated at load - is pointed through a stub here: the player's ped
+ * class, its ragdoll body and its animated body (126, 197 and 137 slots; the animated body is destroyed when the
+ * ragdoll starts). A stub jumps straight on for any other object; for the traced ones (g_tr_self) it records the call
+ * chain - the return address and two more through the callers' frame pointers - with the game time it was first seen
+ * and whether the ragdoll was on then: chains first seen as the ragdoll begins are its path. tr_step logs the ragdoll's
+ * starts and ends and writes the table to TR_FILE at the first TR_DUMPS ends and at fly off */
+#define TR_FLAG VIVR_DIR "ps5-fg-trace-ragdoll"
+#define TR_FILE VIVR_DIR "ps5-trace.txt"
+#define TR_N 8192u /* chains kept, on the heap (the module's region has ~48 KiB left) */
+#define TR_STUBS 460
+#define TR_TEXT_END 0x8f70000ull /* the eboot's code ends below (its first PT_LOAD: 0 - 0x8f692dc) */
+#define TR_DUMPS 3u
+extern "C" int sceKernelMprotect(const void *addr, size_t len, int prot) __attribute__((weak));
+struct tr_vt
+{
+    uint64_t va;
+    uint32_t n, first;
+    const char *name;
+};
+static const tr_vt k_tr_vt[3] = {
+    {0xa15c0b0ull, 126, 0, "ped"}, {0xa3b4f20ull, 197, 126, "ragdoll"}, {0xa3b4ac0ull, 137, 323, "animated"}};
+struct tr_chain
+{
+    uint64_t r[3];
+    uint32_t k, n, first_ms, rag;
+};
+static volatile uint64_t g_tr_self[3] __asm__("g_tr_self") __attribute__((used)); /* the objects traced */
+static uint64_t g_tr_orig[TR_STUBS] __asm__("g_tr_orig") __attribute__((used));   /* each slot's own method */
+extern "C" const uint8_t tr_stubs[] __asm__("tr_stubs") __attribute__((visibility("hidden")));
+static tr_chain *g_tr = nullptr;
+static volatile uint32_t g_tr_lock = 0, g_tr_count = 0, g_tr_drops = 0;
+/* stub k (32 bytes apart): another object - on to the slot's method; a traced one - tr_common with k pushed, which
+ * keeps every argument register (xmm0-7 too), calls tr_hit, puts the method's address in k's place and returns into
+ * it: the method starts with the stack as the caller left it */
+__asm__(".text\n"
+        ".macro TR_STUB_BLOCK count, t\n"
+        ".rept \\count\n"
+        ".p2align 5\n"
+        "cmpq g_tr_self+8*\\t(%rip), %rdi\n"
+        "je 1f\n"
+        "jmpq *g_tr_orig+8*tr_k(%rip)\n"
+        "1: pushq $tr_k\n"
+        "jmp tr_common\n"
+        ".set tr_k, tr_k + 1\n"
+        ".endr\n"
+        ".endm\n"
+        ".p2align 5\n"
+        "tr_stubs:\n"
+        ".set tr_k, 0\n"
+        "TR_STUB_BLOCK 126, 0\n"
+        "TR_STUB_BLOCK 197, 1\n"
+        "TR_STUB_BLOCK 137, 2\n"
+        "tr_common:\n"
+        "pushq %rax\n pushq %rcx\n pushq %rdx\n pushq %rsi\n pushq %rdi\n pushq %r8\n pushq %r9\n pushq %r10\n"
+        "pushq %r11\n"
+        "subq $136, %rsp\n"
+        "movdqu %xmm0, 0(%rsp)\n movdqu %xmm1, 16(%rsp)\n movdqu %xmm2, 32(%rsp)\n movdqu %xmm3, 48(%rsp)\n"
+        "movdqu %xmm4, 64(%rsp)\n movdqu %xmm5, 80(%rsp)\n movdqu %xmm6, 96(%rsp)\n movdqu %xmm7, 112(%rsp)\n"
+        "movl 208(%rsp), %edi\n" /* k */
+        "movq 168(%rsp), %rsi\n" /* the object (the caller's rdi) */
+        "movq 216(%rsp), %rdx\n" /* the return address */
+        "movq %rbp, %rcx\n"      /* the caller's frame */
+        "call tr_hit\n"
+        "movq %rax, 208(%rsp)\n"
+        "movdqu 0(%rsp), %xmm0\n movdqu 16(%rsp), %xmm1\n movdqu 32(%rsp), %xmm2\n movdqu 48(%rsp), %xmm3\n"
+        "movdqu 64(%rsp), %xmm4\n movdqu 80(%rsp), %xmm5\n movdqu 96(%rsp), %xmm6\n movdqu 112(%rsp), %xmm7\n"
+        "addq $136, %rsp\n"
+        "popq %r11\n popq %r10\n popq %r9\n popq %r8\n popq %rdi\n popq %rsi\n popq %rdx\n popq %rcx\n popq %rax\n"
+        "ret\n");
+static uint64_t tr_hit(uint32_t k, uint64_t self, uint64_t ret, uint64_t fp) __asm__("tr_hit") __attribute__((used));
+static uint64_t tr_hit(uint32_t k, uint64_t self, uint64_t ret, uint64_t fp)
+{
+    const uint64_t orig = g_tr_orig[k];
+    tr_chain *const tab = g_tr;
+    if (!tab || !self)
+        return orig;
+    if (__atomic_exchange_n(&g_tr_lock, 1u, __ATOMIC_ACQUIRE))
+    { /* another thread records: this call goes uncounted */
+        __atomic_fetch_add(&g_tr_drops, 1u, __ATOMIC_RELAXED);
+        return orig;
+    }
+    uint64_t r1 = 0, r2 = 0; /* the callers' frames, when rbp is one: above this frame, in the same stack */
+    const uint64_t sp = (uint64_t)(uintptr_t)__builtin_frame_address(0);
+    if (fp > sp && fp - sp < 0x10000u && !(fp & 7u))
+    {
+        r1 = *(const uint64_t *)(uintptr_t)(fp + 8);
+        const uint64_t up = *(const uint64_t *)(uintptr_t)fp;
+        if (up > fp && up - fp < 0x10000u && !(up & 7u))
+            r2 = *(const uint64_t *)(uintptr_t)(up + 8);
+    }
+    uint32_t h = (uint32_t)((((ret ^ (r1 * 0x9e3779b97f4a7c15ull)) * 0xc2b2ae3d27d4eb4full) ^ k) >> 51) & (TR_N - 1u);
+    for (uint32_t i = 0; i < 64u; i++, h = (h + 1u) & (TR_N - 1u))
+    {
+        tr_chain *const c = &tab[h];
+        if (!c->n)
+        {
+            c->r[0] = ret, c->r[1] = r1, c->r[2] = r2, c->k = k;
+            c->first_ms = *(volatile uint32_t *)(uintptr_t)(GAME_BASE + FLY_VA_TIME_MS);
+            c->rag = vr_ped_ragdoll() ? 1u : 0u;
+            __atomic_store_n(&c->n, 1u, __ATOMIC_RELEASE);
+            g_tr_count++;
+            break;
+        }
+        if (c->k == k && c->r[0] == ret && c->r[1] == r1)
+        {
+            c->n++;
+            break;
+        }
+    }
+    __atomic_store_n(&g_tr_lock, 0u, __ATOMIC_RELEASE);
+    return orig;
+}
+/* the stubs in: nullptr, or why not */
+static const char *tr_install(int *err)
+{
+    *err = 0;
+    if (!sceKernelMprotect || !sceKernelQueryMemoryProtection)
+        return "no sceKernelMprotect / sceKernelQueryMemoryProtection";
+    for (const tr_vt &v : k_tr_vt)
+        for (uint32_t s = 0; s < v.n; s++)
+        {
+            const uint64_t q = *(const volatile uint64_t *)(uintptr_t)(GAME_BASE + v.va + 8u * s);
+            if (q < GAME_BASE || q >= GAME_BASE + TR_TEXT_END)
+                return "a vtable is not this game version's";
+        }
+    g_tr = (tr_chain *)calloc(TR_N, sizeof(tr_chain));
+    if (!g_tr)
+        return "no memory for the table";
+    for (const tr_vt &v : k_tr_vt)
+    {
+        uint64_t *const vt = (uint64_t *)(uintptr_t)(GAME_BASE + v.va);
+        const uint64_t lo = (uint64_t)(uintptr_t)vt & ~0x3fffull, hi = ((uint64_t)(uintptr_t)(vt + v.n) + 0x3fffu) & ~0x3fffull;
+        void *s0 = nullptr, *s1 = nullptr;
+        uint32_t prot = 0;
+        if ((*err = sceKernelQueryMemoryProtection(vt, &s0, &s1, &prot)) != 0)
+            return "the vtable's protection unknown";
+        if ((*err = sceKernelMprotect((const void *)(uintptr_t)lo, hi - lo, (int)(prot | 2u))) != 0)
+            return "the vtable not writable (sceKernelMprotect)";
+        for (uint32_t s = 0; s < v.n; s++)
+        {
+            g_tr_orig[v.first + s] = vt[s];
+            __atomic_store_n(&vt[s], (uint64_t)(uintptr_t)(tr_stubs + 32u * (v.first + s)), __ATOMIC_RELEASE);
+        }
+        *err = sceKernelMprotect((const void *)(uintptr_t)lo, hi - lo, (int)prot);
+    }
+    return nullptr;
+}
+static bool g_tr_tried = false, g_tr_rag = false;
+static uint32_t g_tr_dumps = 0, g_tr_marks = 0;
+static uint32_t g_tr_mark[32]; /* the ragdoll's starts (bit 31 clear) and ends (set), game ms */
+static void tr_dump(const char *why)
+{
+    if (!g_tr)
+        return;
+    const uint32_t n = __atomic_load_n(&g_tr_count, __ATOMIC_ACQUIRE);
+    const size_t cap = (size_t)n * 128u + 4096u;
+    char *const buf = (char *)malloc(cap);
+    if (!buf)
+        return;
+    size_t o = (size_t)snprintf(buf, cap, "ragdoll trace (%s), game %u ms: %u chains, %u calls not counted\nragdoll:",
+                                why, *(volatile uint32_t *)(uintptr_t)(GAME_BASE + FLY_VA_TIME_MS), n,
+                                __atomic_load_n(&g_tr_drops, __ATOMIC_RELAXED));
+    for (uint32_t i = 0; i < g_tr_marks && i < 32u && o < cap; i++)
+        o += (size_t)snprintf(buf + o, cap - o, " %s %u", (g_tr_mark[i] >> 31) ? "end" : "start",
+                              g_tr_mark[i] & 0x7fffffffu);
+    if (o < cap)
+        o += (size_t)snprintf(buf + o, cap - o, "\nvtable slot calls first_ms rag ret caller caller2 (image VA, else "
+                                                "absolute)\n");
+    for (uint32_t i = 0; i < TR_N && o + 160u < cap; i++)
+    {
+        const tr_chain &c = g_tr[i];
+        if (!__atomic_load_n(&c.n, __ATOMIC_ACQUIRE))
+            continue;
+        const uint32_t t = c.k >= k_tr_vt[2].first ? 2u : c.k >= k_tr_vt[1].first ? 1u : 0u;
+        uint64_t r[3];
+        for (int j = 0; j < 3; j++)
+            r[j] = c.r[j] >= GAME_BASE && c.r[j] < GAME_BASE + TR_TEXT_END ? c.r[j] - GAME_BASE : c.r[j];
+        o += (size_t)snprintf(buf + o, cap - o, "%s %u %u %u %u %#llx %#llx %#llx\n", k_tr_vt[t].name,
+                              c.k - k_tr_vt[t].first, c.n, c.first_ms, c.rag, (unsigned long long)r[0],
+                              (unsigned long long)r[1], (unsigned long long)r[2]);
+    }
+    const int rc = sw_write_file(TR_FILE, buf);
+    free(buf);
+    flog(VIVR_DIR "ps5-worker.txt", "trace: %u chains written to ps5-trace.txt (%s)%s\n", n, why, rc ? " - FAILED" : "");
+}
+/* each pad read: the stubs in at the first fly ON with TR_FLAG there, then the objects traced kept current */
+static void tr_step(uint64_t ped, uint32_t ms, float z, bool fly)
+{
+    if (!g_tr_tried)
+    {
+        if (!fly)
+            return;
+        g_tr_tried = true;
+        if (!sw_on(TR_FLAG))
+            return;
+        int err = 0;
+        const char *const why = tr_install(&err);
+        if (why)
+            flog(VIVR_DIR "ps5-worker.txt", "trace: NOT on - %s (%#x)\n", why, (unsigned)err);
+        else
+            flog(VIVR_DIR "ps5-worker.txt", "trace: on - %u vtable slots through stubs (ped, ragdoll body, animated "
+                                            "body)%s\n", (unsigned)TR_STUBS, err ? " (a protection not restored)" : "");
+    }
+    if (!g_tr)
+        return;
+    uint64_t self[3] = {};
+    if (ped >= 0x100000000ull && ped < 0x80000000000ull)
+    {
+        const uint64_t body = *(volatile uint64_t *)(uintptr_t)(ped + 0x38),
+                       comp = *(volatile uint64_t *)(uintptr_t)(ped + 0xd8);
+        self[0] = ped;
+        if (comp >= 0x100000000ull && comp < 0x80000000000ull)
+            self[1] = *(volatile uint64_t *)(uintptr_t)(comp + 0xb0);
+        self[2] = body != self[1] ? body : g_tr_self[2]; /* ragdolled: the animated body it had */
+    }
+    for (int i = 0; i < 3; i++)
+        g_tr_self[i] = self[i];
+    const bool rag = vr_ped_ragdoll();
+    if (rag != g_tr_rag)
+    {
+        g_tr_rag = rag;
+        if (g_tr_marks < 32u)
+            g_tr_mark[g_tr_marks++] = (ms & 0x7fffffffu) | (rag ? 0u : 0x80000000u);
+        flog(VIVR_DIR "ps5-worker.txt", "trace: ragdoll %s at game %u ms, height %.1f m, %u chains\n",
+             rag ? "starts" : "ends", ms, (double)z, __atomic_load_n(&g_tr_count, __ATOMIC_ACQUIRE));
+        if (!rag && g_tr_dumps < TR_DUMPS)
+            g_tr_dumps++, tr_dump("a ragdoll's end");
+    }
+}
+#endif
 static bool g_fly_was = false, g_fly_fast = false, g_fly_l3 = false, g_fly_said = false, g_fly_seen_said = false;
 static float g_fly_cur[3]; /* the eased velocity */
 static float g_fly_z = 0.0f;
@@ -1544,6 +1777,9 @@ static bool fly_step(const uint8_t *d, uint64_t now)
     const int mode = g_ival[IT_FLY];
     const bool fly = mode != 0 && g_fly_tick_seen && ped && !seated;
     const float z = ped ? *(volatile float *)(uintptr_t)(ped + 0x78) : 0.0f;
+#if G6_VR
+    tr_step(ped, ms, z, fly);
+#endif
     if (g_fly_tick_seen && !g_fly_seen_said)
     {
         g_fly_seen_said = true;
@@ -1570,6 +1806,9 @@ static bool fly_step(const uint8_t *d, uint64_t now)
         flog(VIVR_DIR "ps5-worker.txt", "fly: off (%s) at height %.1f m after %u game frames flown\n",
              mode == 0 ? "the menu" : !ped ? "no player" : "seated in a vehicle", (double)z,
              g_fly_frames - g_fly_on_frames);
+#if G6_VR
+        tr_dump("fly off");
+#endif
     }
     g_fly_was = fly;
 #if G6_VR
