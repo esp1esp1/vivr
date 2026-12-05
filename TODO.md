@@ -68,9 +68,13 @@ whether foveation off (`ps5-fg-vr-foveate` `0`) changes them.
   a put-away and once sprinting). Phone mode now needs it as well as the view at 70, and ends as the phone starts
   down. The static search found no phone flag in the code: the phone is its own camera taking over. Untested: a
   call or the phone's apps may move the byte off 3 with the phone still up.
-- c111l: the blackout as the phone comes out (owner: "the screen blacks out for a second") is the game's fade over
-  its camera switch to the phone ("phonecamera" / "phoneselfie" switch events at 0x4fbe6e1 / 0x4fbe6f4): the VR set's
-  `phone-blink-off` zeroes both, so no switch is announced. Untested on the console.
+- c111l: the blackout as the phone comes out (owner: "the screen blacks out for a second"). Tried: a VR-set patch
+  zeroing the "phonecamera" / "phoneselfie" switch events at 0x4fbe6e1 / 0x4fbe6f4 - no effect. Read live: that
+  block is the view-mode controller's "cameramodechange", sent only when the on-foot view word changes, never in
+  first person; removed in c111q. Not the camManager's switch fade either: its behaviour word (runtime 0xe0d9134)
+  stays 0 and nothing in runtime 0xe0d0000..0xe0e8000 moves during a raise and comes back (3 raises, ~10 Hz).
+  Not our window (no paused / menu switch in the VR log). Open: an animated post-effect or a timecycle modifier
+  the phone camera starts [INFERENCE].
 
 ## Rain in VR: leave out the falling streaks
 

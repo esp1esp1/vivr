@@ -221,12 +221,6 @@
       <Line Type="bytes" Address="0x03cec232" Value="c5f857c090" />
     </PatchList>
   </Metadata>
-  <Metadata Title="the game" Name="No phone blackout" Note="Taking the phone out no longer blacks the screen out for a second (the game's fade over its switch to the phone's camera). On by itself at a VR launch." Author="nayr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
-    <PatchList>
-      <Line Type="bytes" Address="0x04fbe6e1" Value="ba00000000" />
-      <Line Type="bytes" Address="0x04fbe6f4" Value="be00000000" />
-    </PatchList>
-  </Metadata>
   <Metadata Title="the game" Name="Low volumetrics" Note="Volumetric fog, clouds and light shafts at their lowest quality: GPU headroom. On by itself at a VR launch." Author="nayr (HSgod's low_volumetric)" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x043741b9" Value="31c090909090" />
