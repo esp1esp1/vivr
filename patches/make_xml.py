@@ -251,6 +251,11 @@ bvh_low = [(0x0437444f, "8b83bc0c0000", "31c090909090")]
 shadows_1280 = [(0x04374417, "8b83640c0000", "b80100000090")]
 # reflection map 128 instead of 256. HSgod's low_reflections (GPL-3.0).
 reflections_half = [(0x04373f11, "83bb880c000000", "39c09090909090")]
+# the phone's blackout, candidate (owner 2026-12-06: "the screen blacks out for a second when the phone pulls out"):
+# the first-person camera plays the animated post-effect "CamPushInNeutral" (joaat 0x15b714f1) on a switch - Stop(h, 2)
+# at 0x6b5debc, then Play(h, 2, 0, 0) here (AnimPostFX play 0x16fc140), when bit 0x20 of the camera's [+0x348] is set.
+# The play call skipped (the stop stays). Untested: a test patch, off unless switched on. nayr.
+push_in_off = [(0x06b5ded7, "e864e2b9fa", "9090909090")]
 variants = [
   ("60 FPS", "Criminal's original. Requires 120 HZ screen and 120 HZ forced on in settings menu of PS Patch System.", "Criminal", fps),
   ("Full refresh (60 Hz: 60 cap, 120 Hz: uncapped)", "Untested. Flip rate 0 instead of 1: caps at the screen refresh. 60 Hz screen = 60 without forcing 120 Hz; 120 HZ forced = no cap below 120, use with VRR (Apply to Unsupported Games). Enable only one the game patch.", "Criminal + flip-rate edit", fps + flip(0)),
@@ -289,6 +294,7 @@ variants = [
   ("Low BVH", "The ray-tracing geometry at its lowest quality: less ray-tracing work. On by itself at a VR launch.", "nayr (HSgod's low_bvh)", bvh_low),
   ("Shadow maps 1280", "Sun shadow maps 1280 instead of 2048 / 4096: GPU headroom. On by itself at a VR launch.", "HSgod", shadows_1280),
   ("Reflections half size", "Reflection map 128 instead of 256: GPU headroom. On by itself at a VR launch.", "HSgod", reflections_half),
+  ("No first-person push-in (test)", "Test for the blackout as the phone comes out: the first-person camera no longer plays its push-in screen effect on a camera switch. Off unless switched on.", "nayr", push_in_off),
   ("PSSR 35 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1344x756 and upscales to 4K. Applied by the VR resolution PSSR 35 % (with PSSR kept for that launch). Enable only one PSSR scale.", "NBT, Criminal, HSgod, ZiZc3, EizoVoid, leomars32012-cyber", pssr_35),
   ("PSSR 40 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1536x864 and upscales to 4K. Applied by the VR resolution PSSR 40 %. Enable only one PSSR scale.", "nayr (upstream #164's PSSR 35 %)", pssr_scale(0.40)),
   ("PSSR 45 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1728x972 and upscales to 4K. Applied by the VR resolution PSSR 45 %. Enable only one PSSR scale.", "nayr (upstream #164's PSSR 35 %)", pssr_scale(0.45)),
@@ -333,7 +339,7 @@ if len(sys.argv) > 3:
            "No vignette": "vignette-off", "No dark edges": "darkedges-off", "No depth of field": "dof-off",
            "Fast exposure": "exposure-fast", "No stealth exposure": "stealth-expo-off", "Prone": "prone", "No motion blur (full)": "noblur-full",
            "Low volumetrics": "vol-low", "No RT shadows": "rtshadows-off", "Low BVH": "bvh-low",
-           "Shadow maps 1280": "shadows-1280", "Reflections half": "reflections-half",
+           "Shadow maps 1280": "shadows-1280", "Reflections half": "reflections-half", "No first-person push-in": "pushin-off",
            "PSSR 35 %": "pssr-35", "PSSR 40 %": "pssr-40", "PSSR 45 %": "pssr-45", "PSSR 52 %": "pssr-52",
            "PS5 preset with PSSR": "ps5-preset", "Heat haze switch": "haze-live", "Script tick": "script-tick"}
     def pid_of(name):
