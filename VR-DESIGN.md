@@ -172,8 +172,13 @@ Every generated frame becomes a stereo pair at no extra design cost.
   disparity and tear.
 - PR #27's dynamic HUD boxes already find the minimap, compass and prompts. Inside a box, disparity is zero
   (screen depth).
-- For text over the world, try a fixed small disparity first (it reads as floating in front). Switch the eyes to
-  the HUD-less pre-upscale colour (2560×1440, pre-tonemap) only if needed. That would mean a tonemap of our own.
+- Text over the world, as built (c111y / c111z, menu VR picture > UI in front): where the game's UI layer covers
+  the picture, or lies within 16 4K px of it, the mark pass gives the texel the largest disparity along the
+  baseline that could reach it within the cap - the nearest surface that could slide over the text. The prompt
+  moves as one piece in front of the edges and of the holes filled beside them. Covering only the strokes was not
+  enough: the gaps between letters stayed at the background's depth, and their holes' mirror / blur fill hid the
+  text (owner 2026-12-06). The crosshair at the very middle keeps its target's depth. A fixed small disparity was
+  not tried: a prompt over a near object would sit behind it.
 
 **Eye resolution:** 2 × 1280×1440 to start (the render width split, so no upscale in x). Raise it once the cost
 is known.
