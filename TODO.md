@@ -63,6 +63,14 @@ whether foveation off (`ps5-fg-vr-foveate` `0`) changes them.
   third person, during heavy memory reads that also stalled the game (the flat "paused" window). The rest now
   holds for a second after the phone was last out. A real phone flag in memory: a live diff of the game's globals
   left 2313 candidate bytes; the static search is open.
+- c111l: the phone's own state byte (`vr.inc` `VR_VA_PHONE_STATE`, runtime 0xb30a4a8): 3 while the phone is up,
+  found by that diff and a light watch over four raises (the same address after a restart; 1 for a few seconds after
+  a put-away and once sprinting). Phone mode now needs it as well as the view at 70, and ends as the phone starts
+  down. The static search found no phone flag in the code: the phone is its own camera taking over. Untested: a
+  call or the phone's apps may move the byte off 3 with the phone still up.
+- c111l: the blackout as the phone comes out (owner: "the screen blacks out for a second") is the game's fade over
+  its camera switch to the phone ("phonecamera" / "phoneselfie" switch events at 0x4fbe6e1 / 0x4fbe6f4): the VR set's
+  `phone-blink-off` zeroes both, so no switch is announced. Untested on the console.
 
 ## Rain in VR: leave out the falling streaks
 

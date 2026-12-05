@@ -200,8 +200,8 @@ static void gp_list_presets(void) {
  * line of it) is left to that entry: the player's choice, written after us. A PS5 Pro leaves the GPU headroom ones out
  * by default (gp_vr_pro_out). */
 static const char *const GP_VR_SET[] = {"fp-toggle",   "fp-fov-vr",     "vignette-off",  "darkedges-off", "dof-off",
-                                        "noblur-full", "exposure-fast", "stealth-expo-off", "prone",     "vol-low",
-                                        "rtshadows-off", "bvh-low",     "shadows-1280",  "reflections-half"};
+                                        "noblur-full", "phone-blink-off", "exposure-fast", "stealth-expo-off", "prone",
+                                        "vol-low",     "rtshadows-off", "bvh-low",       "shadows-1280",  "reflections-half"};
 static int gp_in_vr_set(const char *id) {
     for (size_t k = 0; k < sizeof(GP_VR_SET) / sizeof(GP_VR_SET[0]); k++)
         if (strcmp(GP_VR_SET[k], id) == 0)

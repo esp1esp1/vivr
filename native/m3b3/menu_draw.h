@@ -328,7 +328,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"◈", "First person", 2, {"AUTO", "OFF"},
      "The first person toggle and its VR field of view.\nApplies at the next VR launch."},
     {"✦", "Clear picture", 2, {"AUTO", "OFF"},
-     "No vignette, dark edges, depth of field or motion\nblur. Applies at the next VR launch."},
+     "No vignette, dark edges, depth of field, motion blur\nor phone blackout. At the next VR launch."},
     {"☀", "Exposure", 2, {"AUTO", "OFF"},
      "Eyes adapt in 0.2 s, not 1.5 s; crouching leaves the\nexposure alone. Applies at the next VR launch."},
     {"⇥", "Prone", 2, {"AUTO", "OFF"},

@@ -251,6 +251,14 @@ bvh_low = [(0x0437444f, "8b83bc0c0000", "31c090909090")]
 shadows_1280 = [(0x04374417, "8b83640c0000", "b80100000090")]
 # reflection map 128 instead of 256. HSgod's low_reflections (GPL-3.0).
 reflections_half = [(0x04373f11, "83bb880c000000", "39c09090909090")]
+# no blackout when the phone comes out: the view-mode controller (0x4fbd320) announces a camera switch when the phone's
+# camera takes over - the switch events "phonecamera" (joaat 0xf1f1044c) and "phoneselfie" (0xbb035e8a), picked by the
+# camera's bits 11 / 12 at 0x4fbe6e1 / 0x4fbe6f4 - and a listener fades the screen to black over the cut (~1 s, owner
+# 2026-12-06: "the screen blacks out for a second when the phone pulls out", first person or not). Both events as 0:
+# no switch is announced (the test after them skips it, as on frames with none), the phone's camera still takes over.
+# Other switches (first / third person, cinematic) and the scripts' fades are separate. nayr.
+phone_blink_off = [(0x04fbe6e1, "ba4c04f1f1", "ba00000000"),
+                   (0x04fbe6f4, "be8a5e03bb", "be00000000")]
 variants = [
   ("60 FPS", "Criminal's original. Requires 120 HZ screen and 120 HZ forced on in settings menu of PS Patch System.", "Criminal", fps),
   ("Full refresh (60 Hz: 60 cap, 120 Hz: uncapped)", "Untested. Flip rate 0 instead of 1: caps at the screen refresh. 60 Hz screen = 60 without forcing 120 Hz; 120 HZ forced = no cap below 120, use with VRR (Apply to Unsupported Games). Enable only one the game patch.", "Criminal + flip-rate edit", fps + flip(0)),
@@ -284,6 +292,7 @@ variants = [
   ("No stealth exposure", "Crouching no longer changes the exposure (the stealth look: darker by day, brighter at night). On by itself at a VR launch.", "nayr", stealth_expo_off),
   ("Prone (double-tap Circle)", "Stand still and double-tap Circle to lie down (from standing or crouched); double-tap again to get up. On by itself at a VR launch.", "nayr", prone),
   ("No motion blur (full)", "Removes motion blur completely (the setting and Motion blur off only lower it). On by itself at a VR launch.", "ZiZc3", motion_blur_full_off),
+  ("No phone blackout", "Taking the phone out no longer blacks the screen out for a second (the game's fade over its switch to the phone's camera). On by itself at a VR launch.", "nayr", phone_blink_off),
   ("Low volumetrics", "Volumetric fog, clouds and light shafts at their lowest quality: GPU headroom. On by itself at a VR launch.", "nayr (HSgod's low_volumetric)", volumetrics_low),
   ("No RT shadows", "No ray-traced shadows from cars, people and lamps, the fast soft-shadow filter: GPU headroom. On by itself at a VR launch.", "nayr (HSgod's low_shadows)", rt_shadows_off),
   ("Low BVH", "The ray-tracing geometry at its lowest quality: less ray-tracing work. On by itself at a VR launch.", "nayr (HSgod's low_bvh)", bvh_low),
@@ -332,6 +341,7 @@ if len(sys.argv) > 3:
            "Render 1296": "res-1296", "Render 1116": "res-1116", "Render 1080": "res-1080", "Render 720": "res-720",
            "No vignette": "vignette-off", "No dark edges": "darkedges-off", "No depth of field": "dof-off",
            "Fast exposure": "exposure-fast", "No stealth exposure": "stealth-expo-off", "Prone": "prone", "No motion blur (full)": "noblur-full",
+           "No phone blackout": "phone-blink-off",
            "Low volumetrics": "vol-low", "No RT shadows": "rtshadows-off", "Low BVH": "bvh-low",
            "Shadow maps 1280": "shadows-1280", "Reflections half": "reflections-half",
            "PSSR 35 %": "pssr-35", "PSSR 40 %": "pssr-40", "PSSR 45 %": "pssr-45", "PSSR 52 %": "pssr-52",

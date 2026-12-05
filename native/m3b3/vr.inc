@@ -1853,6 +1853,13 @@ static volatile bool g_vr_phone_fov = false;
  * 2026-12-06): a drop of over a degree under the rest took those for the phone, the hair off with the head's move
  * and the view pulled back as you ran. The phone: under its rest by over a degree and at most this */
 #define VR_PHONE_FOV_MAX 72.0f
+/* GTA's phone state, a byte (01.002.001, read live 2026-12-06: a diff of the game's globals with the phone up and
+ * away, then watched over four raises, the same address after a restart): 3 from the end of the raise (the view at
+ * 70) to the start of the put-away, about a second before the view widens again; otherwise 0, or 1 for a few seconds
+ * after a put-away and now and then sprinting. With the field of view: other first-person moments at the patch's
+ * floor are not the phone, and phone mode ends as the phone starts down */
+#define VR_VA_PHONE_STATE 0xaf0a4a8u
+#define VR_PHONE_STATE_UP 3u
 /* cm the drawn view eases back along the view while the phone is out (vr_cam_offset), so the phone GTA holds close
  * before its camera sits farther from the eyes (owner 2026-12-06: "pull the head back a couple inches when phone
  * comes out"). Only with VR_6DOF_PHONE_FLAG 1 or 2: at the publisher the phone would go back with it. 0 = off. Live */
@@ -2630,7 +2637,8 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
             {
                 if (fv > s_fp_rest)
                     s_fp_rest = fv;
-                phone = fv <= VR_PHONE_FOV_MAX && s_fp_rest - fv > 1.0f;
+                phone = fv <= VR_PHONE_FOV_MAX && s_fp_rest - fv > 1.0f &&
+                        *(volatile uint8_t *)(uintptr_t)(GAME_BASE + VR_VA_PHONE_STATE) == VR_PHONE_STATE_UP;
                 want = s_fp_rest;
             }
         }
