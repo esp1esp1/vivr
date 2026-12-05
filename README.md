@@ -119,7 +119,6 @@ when frame generation loads.
 | `ps5-fg-vr-edge-guide` | `1` = depth outlines follow the picture's own colour edges instead of the render's pixel grid. Costs about 0.6 ms of GPU time a frame for little: "slightly better" at 1296p, no better at PSSR 35 % | off | yes |
 | `ps5-fg-uidesc.txt` | the game's UI layer's image descriptor, 8 hex words. Built in for a PS5 Pro with the launcher's PSSR off or a VR resolution PSSR 35 / 40 / 45 / 52 % (one a scale, live switches included); anywhere else find it with `ps5-fg-dcbdump` (below). The file overrides the built-in one at the launch | built in | at HUD in view ON |
 | `ps5-fg-dcbdump` | create it in game: a one-shot dump of one frame's GPU commands to `/data/vivr/ps5-dcb.bin` / `.txt` (one hitch). `python3 native/tools/dcb_probe_decode.py ps5-dcb.bin ps5-dcb.txt` names the pass that draws into the display buffer from a 3840x2160 fmt 56 layer: that layer is the UI's | absent | yes |
-| `ps5-fg-trace-ragdoll` | a diagnostic for the fly's ragdoll: read at the launch's first fly ON. It points three of the game's vtables (the player's ped, its ragdoll body, its animated body) through stubs that record the game code calling them for the player, and writes the call chains to `/data/vivr/ps5-trace.txt` at the first three ragdoll ends and at fly off | absent | first fly ON |
 | `ps5-fg-vr-menu-scale` | the window's size while a pause menu, the map, the L1 loadout or the radio shows, 0.3 .. 1 (`1` = no change) | 0.6 | yes |
 | `ps5-fg-vr-gaze` | present = eye tracking on: a green ring where you look and a `gaze:` line a second in the VR log | off | yes |
 | `ps5-fg-vr-gaze-dx`, `ps5-fg-vr-gaze-dy` | degrees added to where the eye tracker says you look (right +, up +), -15 .. 15. Menu (up and down): More head & ride > Gaze height | 0 | yes |
@@ -190,7 +189,8 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   air the game plays its falling animation (camera locked), or **its skydive pose when you carry a parachute**.
   **NO CLIP** freezes you and moves you itself: no physics, through walls and the ground. You
   cannot be hurt while flying and until you have landed after switching it off (the game's invincibility and fall
-  protection). It needs the `script-tick` game patch, on at every launch (`/data/vivr/ps5-fg-patch-script-tick-off`
+  protection), and the game's high-fall ragdoll (the flailing) is kept out over the same time; being hit, shot or run
+  over still ragdolls you. It needs the `script-tick` game patch, on at every launch (`/data/vivr/ps5-fg-patch-script-tick-off`
   turns it off). Experimental: `fly:` lines in `/data/vivr/ps5-worker.txt`.
 - **Answers:** L1 + R1 + ✕ = yes, L1 + R1 + ◯ = no. This answers questions shown in the headset; the answers go to
   `/data/vivr/ps5-fg-vr-answers.txt`. Both combinations are hidden from the game.

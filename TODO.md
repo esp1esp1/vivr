@@ -212,11 +212,20 @@ On the console (c110b, 2026-12-04, the worker log's `fly:` lines and the owner i
   `CLEAR_PED_TASKS_IMMEDIATELY` (`0x6D2E960`) every 500 ms while ragdolled: still 150 in 150; removed (c110n). The
   live RELRO (vtables, relocated at load) is dumped to `~/opt/g6/notes/relro-v01.002.001.bin` so the virtual calls
   can be followed statically.
-- **Ragdoll trace (c110o, a diagnostic):** with `ps5-fg-trace-ragdoll` the first fly ON points every slot of the
-  player's ped vtable (`0xA15C0B0`, 126 slots), the ragdoll body's (`0xA3B4F20`, 197) and the animated body's
-  (`0xA3B4AC0`, 137) through stubs (menu.inc `tr_*`); calls on the player's objects record their chains (return
-  address + two frame-pointer callers, first game ms, ragdoll then) into `/data/vivr/ps5-trace.txt`. Chains first
-  seen at a "trace: ragdoll starts" time are the activation path; static disassembly from there finds the gate.
+- **Ragdoll trace (c110o, a diagnostic; removed in c110s):** the first fly ON pointed every slot of the player's ped
+  vtable (`0xA15C0B0`, 126 slots), the ragdoll body's (`0xA3B4F20`, 197) and the animated body's (`0xA3B4AC0`, 137)
+  through stubs recording the call chains on the player's objects. One flight (2026-12-05, 4 ragdolls at 8.6, 25.7,
+  18.1, 17.7 m; one held 55 s at 18-21 m while lifted) gave 1357 chains (`~/opt/g6/notes/ps5-trace-1.txt`, `-2.txt`).
+  The chains that ran exactly once per ragdoll (2 calls after two, 4 after four, all first seen in the frame before
+  the flag flipped) all go `0x466ea20` -> `0x40927c0` -> `0x167d670`: the fall event's response (slot 12 of its vtable
+  `0xA3A50C8`, void, returns at once itself when `[rdi+0x90]` is null) calls the generic ragdoll activator (5 callers,
+  one a cause each; void, its exit loads `rax` from the stack guard), which calls the engine's generic message
+  dispatch with the ragdoll message `.bss 0xe790d90`. The only test on the path is the ragdoll body's state byte
+  `+0x14e == 2` (ready); the fall's height / speed test is upstream in task code the trace did not reach
+  (`local://ragdoll-gate-3.md`, the agent's write-up). c110s points that slot through `fly_fall_stub` (menu.inc): it
+  returns while `g_fly_no_fall` (flying, or the landing protected) and goes on to the game's method otherwise; the
+  5 s `fly:` line counts the falls kept. To check on the console: no flailing while flying high, a fall from a fly
+  switched off high up lands without a ragdoll, a hit or a shot still ragdolls.
 - Still to see: the speeds (`FLY_SPEED` 15 m/s, `FLY_CLIMB` 10, `FLY_FAST` ×3) in the headset. Leonida also sets a
   ragdoll config flag through `SET_PED_CONFIG_FLAG` whose id we do not have.
 
