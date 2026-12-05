@@ -307,3 +307,27 @@ stays; and `shadows-1280` forces the sun map tier to 1 where the Pro preset has 
 pairs) at one spot and one time of day.
 
 **Not measured:** the 45 % launch without headroom at the club (the default now); the phone call's UI stutter there.
+
+## 2026-12-05: c110v on the console (the first launch with the presets and the audit)
+
+**Loader log:** a VR launch with PSSR 45 % and the Pro rows at their default printed `game patches: VR launch: Pro
+settings - graphics tier base (the PS5 preset), ray-traced sun shadows off, BVH quality base (2)`; the PS5 preset (22
+sites) and PSSR 45 % applied, none of the four new Pro patches. GPU headroom was in (its `-on` flags were set again).
+
+**Audit:**
+- **Gaze line:** none in the VR log.
+- **Running line:** every 10 s.
+- **Queued writes:** the `window:` lines (43) reached the VR log, written by the housekeeping thread.
+- **Pacing trace:** the events file had only the first ~3 s of loading misses; nothing past them.
+- **Switches poll:** the worker logged `a switches poll takes 3085 us on average (40 polls)`, every 500 ms after a
+  finished frame, with no pacing anomaly in the trace.
+- **Driver logs (c110x):** `/data/ps5-isa.txt`, `ps5-isa-all.txt` and `ps5-devmem.txt` were not written. But
+  `/data/ps5-lsfg-dbg.txt` was: its new lines were the shader compiler's step markers (`import-spirv-begin` …
+  `aco-end`, six a shader), from `libpsbc_driver` `psbc_compile`, whose `open` c110u had not renamed.
+- **Events file growth (c110y):** the file was 9.9 MB, appended across launches; it now keeps one launch (and
+  `ps5-fg-events-prev.txt` the one before).
+
+**Fly (the c110r game, before the update; fixed in c110w):** fly off at 3902 m. The fall protection ended "a minute
+after, at height 302.9 m", still falling. That build had no ragdoll block, but c110s's ragdoll block ends with the
+same protection. From c110w the minute cap waits until the height has stopped dropping for a second (five minutes at
+most).
