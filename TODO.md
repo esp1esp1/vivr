@@ -63,7 +63,9 @@ Measured 2026-12-04 (`docs/upstream-v09-frame-time.md`, "Console results"): abou
   1.6-2.6x from the world until the module armed; off (owner's OK, `apply_120hz_videoout="0"`): 1.0x until the
   module's own 120 Hz switch, then 1.3-1.9x for ~8 s until its limiter armed (the game does flip during
   `module_start`). c110q: a VR launch leaves the TV at its own refresh (menu.inc `menu_hz_bringup`; the headset paces
-  itself, `vr_low_tv`); the loader warns when the PS Patch System forces 120 Hz with no frame-rate patch. c110p: a
+  itself, `vr_low_tv`) - but the menu's switch poll still put 120 Hz in at +4.6 s (1.6-1.8x for 10 s), so c110r keeps
+  it out of the menu path too (`g_hz_vr_launch`); the loader warns when the PS Patch System forces 120 Hz with no
+  frame-rate patch.
   paused or stopped loop at 120 Hz holds the game to its frame (`g_stopped_period`, `held_while_off`).
 - **The module's region is full** (c110p: image `0x2000000` of `0x2000000`). The ragdoll trace's stubs took ~20 KB;
   take the trace out once it has done its job, and move large static data to the heap before adding more.

@@ -1166,7 +1166,8 @@ extern "C" int32_t sceVideoOutConfigureOutput(int32_t handle, uint64_t mode, con
 #define MENU_OUT_120HZ 15u
 static int32_t g_hz_handle = -1;
 static uint64_t g_hz_remeasure_t = 0;
-static int g_hz_applied = 0; /* the menu value it was last applied for */
+static int g_hz_applied = 0;      /* the menu value it was last applied for */
+static bool g_hz_vr_launch = false; /* a VR launch: the TV keeps its own refresh until the next one (menu_hz_bringup) */
 static void measure_refresh(int32_t handle); /* loop_label_inline.inc */
 /* query, and configure when asked; true when the output was configured */
 static bool menu_hz_apply(int32_t handle, bool configure, const char *when)
@@ -1203,7 +1204,8 @@ static void menu_hz_bringup(int32_t handle)
     bool want = flag_on("patch-120hz");
 #if G6_VR
     struct stat vr_st;
-    if (want && stat(VR_FLAG, &vr_st) == 0 && vr_hmd_present())
+    g_hz_vr_launch = stat(VR_FLAG, &vr_st) == 0 && vr_hmd_present();
+    if (want && g_hz_vr_launch)
     {
         want = false;
         flog(VIVR_DIR "ps5-worker.txt", "120 Hz output (bring-up): a VR launch - the TV keeps its own refresh (at 120 Hz "
@@ -2866,11 +2868,16 @@ static void menu_poll(void)
              (unsigned long long)g_menu_masked, (unsigned long long)g_mrenders, (unsigned long long)g_mblends, pads);
     }
     /* 120 Hz output switched on from the menu: the call at once, the refresh measured again 2 s later (the generated
-     * frames per real one follow it). Back to AUTO: the output stays as it is until the next launch. */
+     * frames per real one follow it). Back to AUTO: the output stays as it is until the next launch. A VR launch
+     * switches nothing (menu_hz_bringup): c110q's first launch had the menu put 120 Hz in at +4.6 s, 4 s before the
+     * flip hook's limiter, and the game ran 1.6-1.8x for 10 s */
     if (g_hz_handle >= 0 && (int)menu_hz_wanted() != g_hz_applied)
     {
         g_hz_applied = menu_hz_wanted() ? 1 : 0;
-        if (g_hz_applied && menu_hz_apply(g_hz_handle, true, "menu"))
+        if (g_hz_applied && g_hz_vr_launch)
+            flog(VIVR_DIR "ps5-worker.txt",
+                 "120 Hz output (menu): not switched - a VR launch keeps the TV's own refresh until the next launch\n");
+        else if (g_hz_applied && menu_hz_apply(g_hz_handle, true, "menu"))
             g_hz_remeasure_t = tsc() + NS_TO_TSC(2000000000ull);
         else if (!g_hz_applied)
             flog(VIVR_DIR "ps5-worker.txt", "120 Hz output: AUTO - the output stays as it is until the next launch\n");
