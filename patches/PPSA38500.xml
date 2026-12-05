@@ -273,4 +273,10 @@
       <Line Type="bytes" Address="0x0936bdc0" Value="803de5a1850500750ac5fa104f64e922db33fd31c0c3" />
     </PatchList>
   </Metadata>
+  <Metadata Title="the game" Name="Script tick (Fly like Superman)" Note="Lets the mod run its per-frame code on the game's script threads (through the PLAYER_PED_ID native), which the in-game menu's Fly like Superman needs. On its own it changes nothing. Applied by itself at every launch." Author="nayr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0707c1d0" Value="e92bfc2e0290" />
+      <Line Type="bytes" Address="0x0936be00" Value="534889fbe813000000488b0590a185054885c074054889dfffd05bc3554889e54157e9af03d1fd" />
+    </PatchList>
+  </Metadata>
 </Patch>
