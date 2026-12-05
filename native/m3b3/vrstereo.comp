@@ -54,8 +54,9 @@ layout(push_constant) uniform PC
                   // periphery tinted red (a check that it follows the eyes); bits 8-15: the eye images' gamma - 1,
                   // hundredths (0 = as the game shows it); bits 16-23: lens matching, hundredths (0 = rectilinear);
                   // bits 24-31: the window's edges fade to black over this many tenths of a degree
-    uint phase;   // bits 0-1: 0 mark where each depth texel lands, 1 the eye pair, 2 clear the marks; bits 16-31: the
-                  // pair's tag, which its marks carry
+    uint phase;   // bits 0-1: 0 mark where each depth texel lands, 1 the eye pair, 2 clear the marks; bit 4: the window's
+                  // turned edges; bit 5: edge-guided depth; bit 6 (phase 0): UI over the world in front (ui_disparity);
+                  // bits 16-31: the pair's tag, which its marks carry
     float tw;     // the window's half-width tangent (16:9)
     float out_l, in_l, out_r, in_r, top, bottom; // the headset's tangents per eye: temple, nose, up, down
     float rot[9]; // the head's frame to the window's, rows (x right, y up, -z ahead)
@@ -403,6 +404,39 @@ vec2 baseline()
     const float a = float(int(pc.stab) >> 16) * (3.14159265 / 32768.0);
     return vec2(cos(a), -sin(a));
 }
+// UI OVER THE WORLD (pc.phase bit 6, phase 0: vr.inc, while the UI layer is mapped and the game runs;
+// /data/vivr/ps5-fg-vr-ui-depth-off leaves it out). The game draws its prompts, markers and subtitles into the UI layer
+// with no depth, so each of their pixels took the depth of whatever was under it, and a nearer edge beside them, moved
+// by its larger disparity, slid over the text in one eye (owner 2026-12-06: "In game contextual UI renders too close to
+// object so edges cover text"). A texel the UI covers takes the largest disparity of the texels along the baseline whose
+// move could reach it (within the cap either side): the text shows in front of every surface that could cover it. Left
+// as they are: the crosshair at the very middle (aiming at a far target beside a near edge stays on the target) and the
+// HUD's side strips while they are drawn again inside the view.
+float ui_disparity(ivec2 r, float d)
+{
+    const vec2 s = vec2(pc.sx, pc.sy), f = (vec2(r) + 0.5) * s; // the texel's centre, 4K px
+    if (all(lessThan(abs(f - 0.5 * vec2(float(SRC_W), float(SRC_H))), vec2(48.0))))
+        return d;
+    if ((pc.stab & 2u) != 0u && hud_pull() != 0.0 && (f.x < HUD_STRIP_L || f.x >= float(SRC_W) - HUD_STRIP_R))
+        return d;
+    // covered: two bilinear reads a quarter of the texel either side of its centre (a glyph's stroke is ~3-6 4K px)
+    const vec2 inv = 1.0 / vec2(float(SRC_W), float(SRC_H)), o = 0.25 * s;
+    if (max(textureLod(ui, (f - o) * inv, 0.0).a, textureLod(ui, (f + o) * inv, 0.0).a) <= 0.1)
+        return d;
+    const float e2s = float(SRC_W) / float(ew()), reach = max(eye_share(0), eye_share(1));
+    const vec2 bl = baseline() * e2s; // 4K px per eye px along the baseline
+    float best = d;
+    for (int j = 1; j <= 6; ++j)
+    {
+        const float m = pc.cap * float(j) / 6.0; // eye px either side
+        const float da = texel_disparity(texel_at(f + m * bl)), db = texel_disparity(texel_at(f - m * bl));
+        if (reach * da >= m)
+            best = max(best, da);
+        if (reach * db >= m)
+            best = max(best, db);
+    }
+    return best;
+}
 // phase 0: the depth texel (r.x, r.y) covers 4K pixels [x0, x0 + sx) x [y0, y0 + sy): window eye px [x0 / 2, ...) and
 // rows [y0, ...); each eye sees it moved by -s / 2 times its disparity along the baseline: away from the nose
 void splat()
@@ -410,7 +444,9 @@ void splat()
     const ivec2 r = ivec2(gl_GlobalInvocationID.xy);
     if (r.x >= int(pc.rw) || r.y >= int(pc.rh))
         return;
-    const float d = texel_disparity(r);
+    float d = texel_disparity(r);
+    if ((pc.phase & 64u) != 0u)
+        d = ui_disparity(r, d);
     imageStore(dmap, r, vec4(d));
     if (d <= 0.0)
         return; // no depth (the sky)

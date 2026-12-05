@@ -163,6 +163,10 @@ static volatile bool g_vr_aim_ok = false; /* aiming down the sights in first per
  * 0.57 ms a block at 1296p (3.58 vs 3.01 ms warp, the club) and 0.69 at PSSR 35 % (3.75 vs 3.06, the beach club), for
  * "slightly better" at 1296p and no better at PSSR 35 %, still jaggy there (owner, 2026-12-04). Live */
 #define VR_EDGE_GUIDE_FLAG VIVR_DIR "ps5-fg-vr-edge-guide"
+/* UI over the world in front (vrstereo.comp ui_disparity, pc.phase bit 6 of the mark pass; owner 2026-12-06: "In game
+ * contextual UI renders too close to object so edges cover text"): present = the UI takes the depth of whatever is
+ * under it, as before. Needs the UI layer mapped (ps5-fg-uidesc.txt or a built-in descriptor). Live */
+#define VR_UI_DEPTH_OFF_FLAG VIVR_DIR "ps5-fg-vr-ui-depth-off"
 /* how far in the HUD is drawn (vrstereo.comp hud_at): the strips' outer edges at this share of the nose-side tangent,
  * 0.3 .. 0.95; absent = 0.55 (menu NEAR; owner 2026-12-10 asked for it nearer than the first 0.85, now EDGE). Live */
 #define VR_HUD_PULL_FLAG VIVR_DIR "ps5-fg-vr-hud-pull"
@@ -470,6 +474,7 @@ static volatile bool g_vr_tilt = true;                 /* not VR_TILT_OFF_FLAG: 
 static volatile bool g_vr_fp_start = true;              /* not VR_FP_START_OFF_FLAG: vr_fp_tick presses into first person */
 static volatile bool g_vr_hud = true;                   /* not VR_HUD_OFF_FLAG: the HUD's sides drawn again in view */
 static volatile bool g_vr_edge_guide = false;           /* VR_EDGE_GUIDE_FLAG: vrstereo.comp pc.phase bit 5 */
+static volatile bool g_vr_ui_depth = true;              /* not VR_UI_DEPTH_OFF_FLAG: vrstereo.comp pc.phase bit 6 */
 static volatile uint32_t g_vr_hud_pull = 55;            /* VR_HUD_PULL_FLAG in hundredths (pc.stab bits 8-15) */
 static volatile uint64_t g_vr_fp_press_until = 0;       /* tsc: until then the pad hook adds R3 + D-pad right */
 static uint64_t g_vr_frames = 0, g_vr_ok = 0, g_vr_begin_fails = 0, g_vr_queue_full = 0, g_vr_submit_fails = 0;
@@ -3442,7 +3447,9 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
     const uint32_t tag = vr_land_tag(frame), eye_gx = (2u * g_vr_eye_w) / 8u, eye_gy = g_vr_eye_h / 8u;
     if (frame < VR_LAND_CLEAR_RUN)
         vr_pair_phase(cmd, pc, 2u | (tag << 16), eye_gx, eye_gy, BLK_CLEAR);
-    vr_pair_phase(cmd, pc, 0u | (tag << 16), (pc.rw + 7u) / 8u, (pc.rh + 7u) / 8u, BLK_MARK);
+    /* the mark pass: UI over the world in front while the UI layer is mapped (vrstereo.comp ui_disparity) */
+    const uint32_t ui_front = g_vr_ui_depth && g_vr_ui_mapped && !g_vr_paused ? 64u : 0u;
+    vr_pair_phase(cmd, pc, 0u | ui_front | (tag << 16), (pc.rw + 7u) / 8u, (pc.rh + 7u) / 8u, BLK_MARK);
     vr_pair_phase(cmd, pc, 1u | turned | guide | (tag << 16), eye_gx, eye_gy, BLK_PAIR); /* the eye images; the bands are black already */
     /* the periphery's 2x2 blocks, a thread each, when the say header's fovea word is on (vrstereo.comp main). Always
      * dispatched: the word and g_vr_foveate_deg change apart, and without it phase 1 would leave those blocks unwritten.
@@ -5403,6 +5410,7 @@ static bool vr_poll_flag(void)
     g_vr_fp_start = !sw_on(VR_FP_START_OFF_FLAG);
     g_vr_hud = !sw_on(VR_HUD_OFF_FLAG);
     g_vr_edge_guide = vr_read_number(VR_EDGE_GUIDE_FLAG, 0.0f, 0.0f, 1.0f) >= 0.5f;
+    g_vr_ui_depth = !sw_on(VR_UI_DEPTH_OFF_FLAG);
     vr_pssr_live_poll();
     vr_haze_poll();
     vr_ui_poll(g_vr_hud);
