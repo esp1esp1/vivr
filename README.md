@@ -179,8 +179,9 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   `spawn:` line to `/data/vivr/ps5-worker.txt`. Use it in free roam (a vehicle made during a mission may break it). A
   spawned vehicle can hang in the air until something touches it.
 - **Fly like Superman** (Spawn vehicles page, off at every start): the left stick flies where you look (look up to
-  climb), R1 rises, L1 sinks, a click of L3 switches fast (3×) on and off; let go and you hover. While flying the game
-  does not see the left stick, L1, R1 or L3. Not in a vehicle. **ON** moves you through the game's physics: it
+  climb), the right stick turns you, R1 rises, L1 sinks, a click of L3 switches fast (3×) on and off; let go and you
+  hover. While flying the game does not see the left stick, the right stick's left / right, L1, R1 or L3. Not in a
+  vehicle. **ON** moves you through the game's physics: it
   collides, lifts you clear of the ground when you climb from standing, and holds your height when you let go; in the
   air the game plays its falling animation (camera locked), or **its skydive pose when you carry a parachute**.
   **NO CLIP** freezes you and moves you itself: no physics, through walls and the ground. You

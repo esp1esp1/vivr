@@ -1358,7 +1358,10 @@ typedef void (*fly_xform_fn)(uint8_t *, uint8_t *, int, int, int);
 #define FLY_SPEED 15.0f          /* metres a second, the stick fully over */
 #define FLY_CLIMB 10.0f          /* R1 / L1 */
 #define FLY_FAST 3.0f            /* L3 */
-#define FLY_DEAD 0.18f           /* the left stick's dead zone */
+#define FLY_DEAD 0.18f           /* the sticks' dead zone */
+#define FLY_TURN_DEG 120.0f      /* degrees a second, the right stick fully over */
+#define FLY_VA_SET_HEADING 0x6b5fa60ull /* SET_ENTITY_HEADING's: the entity, the heading (degrees, float) at +0x10 */
+static volatile float g_fly_turn = 0.0f; /* fly_step: the right stick's turn, degrees a second (+ = left) */
 #define FLY_EASE 6.0f            /* per second: the velocity eases to the controls' (~0.17 s), no jolt */
 #define FLY_HOVER_LIFT 0.16f     /* m/s up: gravity's pull over a 30 fps frame (g dt / 2), so a hover holds */
 #define FLY_LANDED_MS 2000u      /* the fall protection ends once the height has held this long after flying */
@@ -1411,14 +1414,26 @@ static void fly_world_pos(uint64_t e, float *w)
  * the falling animation that locks my camera" - on the ground the game's walking sets the velocity every physics
  * step, and once off it the game starts its fall state): the player frozen (FREEZE_ENTITY_POSITION) and placed each
  * frame - the entity's transform method (vtable +0x178: entity, its 0x40-byte matrix with the new position, 1, 1, 0;
- * voidgrain's vice-suite no-clip, the first fly's), under the natives' lock, on the script thread. Its rotation stays
- * the game's. The position is split by the engine into a 32 m map cell (int16 at +0x7c / +0x7e) and the float within
- * it (+0x70 / +0x74, z at +0x78). No collisions: through walls and the ground */
-static void fly_place(uint64_t ped, const float *pos)
+ * voidgrain's vice-suite no-clip, the first fly's), under the natives' lock, on the script thread. The rows (right,
+ * forward, up) turned by yaw (radians, counter-clockwise from above: + = left) about the world's z - frozen, the body
+ * does not turn with the right stick ("i cant turn my body though", owner 2026-12-04). The position is split by the
+ * engine into a 32 m map cell (int16 at +0x7c / +0x7e) and the float within it (+0x70 / +0x74, z at +0x78). No
+ * collisions: through walls and the ground */
+static void fly_place(uint64_t ped, const float *pos, float yaw)
 {
     alignas(16) uint8_t m[0x40];
     memcpy(m, (const void *)(uintptr_t)(ped + 0x40), sizeof(m));
     float *const r = (float *)m;
+    if (yaw != 0.0f)
+    {
+        const float c = cosf(yaw), s = sinf(yaw);
+        for (int k = 0; k < 3; k++)
+        {
+            float *const row = r + 4 * k;
+            const float x = row[0], y = row[1];
+            row[0] = x * c - y * s, row[1] = x * s + y * c;
+        }
+    }
     const float cx = floorf(pos[0] * (1.0f / 32.0f)), cy = floorf(pos[1] * (1.0f / 32.0f));
     r[12] = pos[0] - cx * 32.0f, r[13] = pos[1] - cy * 32.0f, r[14] = pos[2];
     *(int16_t *)(m + 0x3c) = (int16_t)cx, *(int16_t *)(m + 0x3e) = (int16_t)cy;
@@ -1472,7 +1487,7 @@ static void fly_tick(fly_nctx *ctx)
         const float dt = dms < 200u ? (float)dms * 0.001f : 0.0f; /* a pause or a load: no jump */
         for (int i = 0; i < 3; i++)
             g_fly_clip_pos[i] += g_fly_v[i] * dt;
-        fly_place(pp, g_fly_clip_pos);
+        fly_place(pp, g_fly_clip_pos, g_fly_turn * dt * (3.14159265f / 180.0f));
         g_fly_frames++;
     }
     else if (on)
@@ -1489,7 +1504,7 @@ static void fly_tick(fly_nctx *ctx)
         if (dt > 0.0f && vz > 1.0f && pos[2] - g_fly_last_z < 0.25f * vz * dt)
         {
             pos[2] += vz * dt;
-            fly_place(pp, pos);
+            fly_place(pp, pos, 0.0f);
             g_fly_lifts++;
         }
         if (g_fly_hold)
@@ -1502,6 +1517,17 @@ static void fly_tick(fly_nctx *ctx)
         else
             g_fly_holding = false;
         g_fly_last_z = pos[2], g_fly_last_ms = ms, g_fly_last_ped = pp;
+        const float turn = g_fly_turn;
+        if (turn != 0.0f && dt > 0.0f)
+        { /* the right stick: the game's fall state does not turn the body */
+            const float fx = *(volatile float *)(uintptr_t)(pp + 0x50), fy = *(volatile float *)(uintptr_t)(pp + 0x54);
+            float hd = atan2f(-fx, fy) * (180.0f / 3.14159265f) + turn * dt; /* the forward row: (-sin h, cos h) */
+            hd = hd < 0.0f ? hd + 360.0f : hd >= 360.0f ? hd - 360.0f : hd;
+            alignas(16) uint8_t b[32] = {};
+            memcpy(b, a, 16);
+            *(float *)(b + 16) = hd;
+            fly_native(FLY_VA_SET_HEADING, b, 2);
+        }
         float *const v = (float *)(a + 16);
         v[0] = g_fly_v[0], v[1] = g_fly_v[1], v[2] = vz, v[3] = 0.0f;
         fly_native(FLY_VA_SET_VELOCITY, a, 4);
@@ -1581,7 +1607,7 @@ static bool fly_step(const uint8_t *d, uint64_t now)
         flog(VIVR_DIR "ps5-worker.txt", "fly: %s\n", g_fly_fast ? "fast" : "normal speed");
     }
     g_fly_l3 = l3;
-    float sx = 0.0f, sy = 0.0f, up = 0.0f;
+    float sx = 0.0f, sy = 0.0f, up = 0.0f, tx = 0.0f;
     if (!g_menu_open)
     { /* stick x right, y down, 0x80 centred */
         sx = ((float)d[4] - 128.0f) * (1.0f / 127.0f), sy = (128.0f - (float)d[5]) * (1.0f / 127.0f);
@@ -1589,7 +1615,10 @@ static bool fly_step(const uint8_t *d, uint64_t now)
         const float k = m > FLY_DEAD ? fminf((m - FLY_DEAD) / (1.0f - FLY_DEAD), 1.0f) / m : 0.0f;
         sx *= k, sy *= k;
         up = ((btn & MB_R1) ? 1.0f : 0.0f) - ((btn & MB_L1) ? 1.0f : 0.0f);
+        tx = ((float)d[6] - 128.0f) * (1.0f / 127.0f);
+        tx = fabsf(tx) > FLY_DEAD ? copysignf(fminf((fabsf(tx) - FLY_DEAD) / (1.0f - FLY_DEAD), 1.0f), tx) : 0.0f;
     }
+    g_fly_turn = -tx * FLY_TURN_DEG; /* right = clockwise from above */
     const float *const f = (const float *)(uintptr_t)(GAME_BASE + FLY_VA_CAMERA + 0x10);
     const float h = sqrtf(f[0] * f[0] + f[1] * f[1]);
     const float rx = h > 1e-3f ? f[1] / h : 0.0f, ry = h > 1e-3f ? -f[0] / h : 0.0f; /* level, to the right (z up) */
@@ -1949,6 +1978,7 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
     { /* the fly's controls (fly_step): not the game's */
         *(uint32_t *)d &= ~(MB_L1 | MB_R1 | MB_L3);
         d[4] = d[5] = 0x80; /* the left stick centred */
+        d[6] = 0x80;        /* the right stick's turn: fly_tick turns the body */
     }
 #if G6_VR
     else if (g_vr_look_on && !g_vr_move_head && *(volatile float *)(uintptr_t)(GAME_BASE + 0xd8269d0ull) < 0.25f)
