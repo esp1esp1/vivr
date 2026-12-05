@@ -493,13 +493,13 @@ static VkDescriptorSet g_vr_st_real[3] = {};   /* [frame count % 3] */
  * PR #138's command-buffer probe (dcbprobe.inc, console 2026-12-10: the one draw blending a 3840x2160 layer onto the
  * display buffer samples 0xfbdfda0000) - used only when the launcher put pssr-off in the game (it lists it in
  * VR_GAME_PATCHES_FILE; PR #138 found 0xfbdd080000 on a base PS5 and 0xfbdbf80000 on a Pro with PSSR kept, both of
- * them other memory here: "colored square pixels"). With the VR resolution PSSR 35 % (pssr-35 in that file: PSSR
- * kept, TileHeap 4700 MiB) the same probe found 0xfbe75a0000 (console 2026-12-04: pass 732 draws it, 733 blends it;
- * the words differ in the address and the last one); the PSSR-off address there drew other memory after the radio
- * wheel ("a ton of colored pixels where the UI blocks go"). /data/ps5-fg-uidesc.txt (8 hex words, as PR #138 reads
- * it) overrides both, and is the only way on other setups. The GPU must never read unmapped memory: the layer's range
- * is queried every poll, and the HUD is drawn only while all of it is mapped. (2026-12-10: the display alpha as the
- * mark instead, upstream's rule for base consoles, passed the whole strips on this Pro.) */
+ * them other memory here: "colored square pixels"). With a VR resolution PSSR 35 / 40 / 45 / 52 % (pssr-NN in that
+ * file: PSSR kept, TileHeap 4700 MiB) the game makes the layer at one address a scale, whatever the launch's scale and
+ * the switches before (VR_UI_PSSR); the PSSR-off address there drew other memory after the radio wheel ("a ton of
+ * colored pixels where the UI blocks go"). /data/ps5-fg-uidesc.txt (8 hex words, as PR #138 reads it) overrides them
+ * at the launch, and is the only way on other setups. The GPU must never read unmapped memory: the layer's range is
+ * queried every poll, and the HUD is drawn only while all of it is mapped. (2026-12-10: the display alpha as the mark
+ * instead, upstream's rule for base consoles, passed the whole strips on this Pro.) */
 extern "C" int64_t sceKernelGetDirectMemorySize(void); /* libkernel: tells a Pro from a base PS5 */
 extern "C" int sceKernelQueryMemoryProtection(void *addr, void **start, void **end, uint32_t *prot) __attribute__((weak));
 #define VR_UIDESC_FILE "/data/ps5-fg-uidesc.txt"
@@ -516,8 +516,26 @@ static volatile bool g_vr_pssr_switched = false; /* this launch's PSSR scale was
  * float one step above 31/60 so 3840 times it is 1984, not 1983 */
 static bool vr_pssr_rung(int p) { return p == 35 || p == 40 || p == 45 || p == 52; }
 static float vr_pssr_scale(int p) { return p == 52 ? 0.51666671f : (float)p * 0.01f; }
-static const uint32_t VR_UI_WORDS_PSSR35[8] = {0xfbe75a00u, 0xc3800000u, 0x021bc3bfu, 0x91b00facu,
-                                               0x00000000u, 0x00700000u, 0x006b0000u, 0x00fbe958u};
+/* the UI layer at each PSSR rung (dcbprobe, console 2026-12-04: the display-buffer draw sampling a 3840x2160 RGBA8
+ * layer; 35 % the same at a fresh 35 % launch and live from 52 %, 45 % and 52 % the same in two and three sessions,
+ * HUD in view clean at all four). Only the address and the last word (its metadata, 0x1fe0000 past it) differ */
+static const struct
+{
+    int pct;
+    uint32_t w[8];
+} VR_UI_PSSR[] = {
+    {35, {0xfbe75a00u, 0xc3800000u, 0x021bc3bfu, 0x91b00facu, 0x00000000u, 0x00700000u, 0x006b0000u, 0x00fbe958u}},
+    {40, {0xfbe61f00u, 0xc3800000u, 0x021bc3bfu, 0x91b00facu, 0x00000000u, 0x00700000u, 0x006b0000u, 0x00fbe81du}},
+    {45, {0xfbe46500u, 0xc3800000u, 0x021bc3bfu, 0x91b00facu, 0x00000000u, 0x00700000u, 0x006b0000u, 0x00fbe663u}},
+    {52, {0xfbe21800u, 0xc3800000u, 0x021bc3bfu, 0x91b00facu, 0x00000000u, 0x00700000u, 0x006b0000u, 0x00fbe416u}},
+};
+static const uint32_t *vr_ui_pssr_words(int pct)
+{
+    for (const auto &e : VR_UI_PSSR)
+        if (e.pct == pct)
+            return e.w;
+    return nullptr;
+}
 static uint64_t vr_ui_base(void) { return ((uint64_t)(g_vr_ui_words[1] & 0xffu) << 32 | g_vr_ui_words[0]) << 8; }
 /* is [base, base + 3840 x 2160 x 4) mapped? Mappings that each start where the last ended, up to 16 (PR #138 e324503:
  * on a Pro the layer spans several); a gap or a failed query is "no" */
@@ -554,6 +572,7 @@ static bool vr_ui_read_file(uint32_t w[8])
  * at unmapped memory. Only a descriptor whose whole range is mapped is handed over. */
 static uint32_t g_vr_ui_next[8];
 static volatile bool g_vr_ui_next_ready = false;
+static char g_vr_ui_next_from[40]; /* where they came from, for the log */
 static uint64_t vr_ui_base_of(const uint32_t w[8]) { return ((uint64_t)(w[1] & 0xffu) << 32 | w[0]) << 8; }
 /* the worker, before it records an eye pass: install a new descriptor, if one is waiting */
 static void vr_ui_take(void)
@@ -564,27 +583,35 @@ static void vr_ui_take(void)
     ps5vk_ps5_set_raw_view(g_vr_ui_view, g_vr_ui_words);
     g_vr_ui_known = true;
     __atomic_store_n(&g_vr_ui_next_ready, false, __ATOMIC_RELEASE);
-    flog(VR_LOG, "hud: the UI layer's view now %#llx (from " VR_UIDESC_FILE ")\n", (unsigned long long)vr_ui_base());
+    flog(VR_LOG, "hud: the UI layer's view now %#llx (from %s)\n", (unsigned long long)vr_ui_base(), g_vr_ui_next_from);
+}
+/* new words for the worker (vr_ui_take), if their whole layer is mapped; said when say (and always once mapped).
+ * true = handed over */
+static bool vr_ui_offer(const uint32_t w[8], const char *from, bool say)
+{
+    if (!g_vr_ui_view || __atomic_load_n(&g_vr_ui_next_ready, __ATOMIC_ACQUIRE))
+        return false;
+    const bool m = vr_ui_range_mapped(vr_ui_base_of(w));
+    if (say || m)
+        flog(VR_LOG, "hud: %s names %#llx: %s\n", from, (unsigned long long)vr_ui_base_of(w),
+             m ? "mapped, installing it" : "NOT mapped, kept the one before");
+    if (!m)
+        return false;
+    memcpy(g_vr_ui_next, w, sizeof(g_vr_ui_next));
+    snprintf(g_vr_ui_next_from, sizeof(g_vr_ui_next_from), "%s", from);
+    __atomic_store_n(&g_vr_ui_next_ready, true, __ATOMIC_RELEASE);
+    return true;
 }
 /* the poll: each time HUD in view is switched on, the file again (a new descriptor without a restart); then the
  * mapping now, said when it changes. No HUD while a new descriptor waits for the worker. */
 static void vr_ui_poll(bool hud)
 {
     static bool s_hud = false;
-    if (hud && !s_hud && g_vr_ui_view && !__atomic_load_n(&g_vr_ui_next_ready, __ATOMIC_ACQUIRE))
+    if (hud && !s_hud)
     {
         uint32_t w[8];
         if (vr_ui_read_file(w) && memcmp(w, g_vr_ui_words, sizeof(w)) != 0)
-        {
-            const bool m = vr_ui_range_mapped(vr_ui_base_of(w));
-            flog(VR_LOG, "hud: " VR_UIDESC_FILE " names %#llx: %s\n", (unsigned long long)vr_ui_base_of(w),
-                 m ? "mapped, installing it" : "NOT mapped, kept the one before");
-            if (m)
-            {
-                memcpy(g_vr_ui_next, w, sizeof(w));
-                __atomic_store_n(&g_vr_ui_next_ready, true, __ATOMIC_RELEASE);
-            }
-        }
+            vr_ui_offer(w, VR_UIDESC_FILE, true);
     }
     s_hud = hud;
     const bool waiting = __atomic_load_n(&g_vr_ui_next_ready, __ATOMIC_ACQUIRE);
@@ -594,10 +621,12 @@ static void vr_ui_poll(bool hud)
     {
         s_said = m;
         flog(VR_LOG, "hud: the UI layer at %#llx is %s\n", (unsigned long long)vr_ui_base(),
-             m                ? "mapped: the HUD is drawn in view"
-             : !g_vr_ui_view  ? "not set up: no HUD in view"
-             : !g_vr_ui_known ? "not known for this setup (no pssr-off, no " VR_UIDESC_FILE "): no HUD in view"
-                              : "NOT mapped: no HUD in view");
+             m                     ? "mapped: the HUD is drawn in view"
+             : !g_vr_ui_view       ? "not set up: no HUD in view"
+             : g_vr_pssr_switched && !g_vr_ui_known
+                 ? "the scale's before a live PSSR switch: no HUD in view until the new scale's is in"
+             : !g_vr_ui_known      ? "not known for this setup (no pssr-off or PSSR rung, no " VR_UIDESC_FILE "): no HUD in view"
+                                   : "NOT mapped: no HUD in view");
     }
     g_vr_ui_mapped = m;
 }
@@ -1175,11 +1204,11 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         const bool from_file = vr_ui_read_file(w);
         if (from_file)
             memcpy(g_vr_ui_words, w, sizeof(w));
-        /* a built-in one only where it was found, on a PS5 Pro: the launcher's pssr-off in the game, or its pssr-35
-         * (PSSR kept; the same 8 words with the PS5 preset on and off: probes 2026-12-04, pass 610 blends it onto the
-         * display buffer with the preset off). The launcher puts pssr-off in on a base PS5 too (it changes nothing
-         * there), and there the layer is other memory (PR #138: 0xfbdd080000) - so the console too, by the game's
-         * direct memory (12438 MiB base, 13654 MiB Pro; the line native/one/patches.inc and menu.inc draw) */
+        /* a built-in one only where it was found, on a PS5 Pro: the launcher's pssr-off in the game, or a PSSR rung
+         * (VR_UI_PSSR: PSSR kept; the same words with the PS5 preset on and off). The launcher puts pssr-off in on a
+         * base PS5 too (it changes nothing there), and there the layer is other memory (PR #138: 0xfbdd080000) - so the
+         * console too, by the game's direct memory (12438 MiB base, 13654 MiB Pro; the line native/one/patches.inc and
+         * menu.inc draw) */
         char gp[1024] = {};
         if (FILE *const pf = fopen(VR_GAME_PATCHES_FILE, "r"))
         {
@@ -1188,11 +1217,6 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         }
         const int64_t dms = sceKernelGetDirectMemorySize();
         const bool pro = dms >= (INT64_C(13056) << 20);
-        const bool pssr35 = pro && strstr(gp, "\npssr-35\n") != nullptr;
-        if (!from_file && pssr35)
-            memcpy(g_vr_ui_words, VR_UI_WORDS_PSSR35, sizeof(g_vr_ui_words));
-        g_vr_ui_known = from_file || pssr35 || (pro && strstr(gp, "\npssr-off\n") != nullptr);
-        g_vr_fp_patch = strstr(gp, "\nfp-toggle\n") != nullptr;
         g_vr_pssr_launch = 0;
         static const int RUNGS[] = {35, 40, 45, 52};
         for (int pct : RUNGS)
@@ -1202,13 +1226,20 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
             if (pro && strstr(gp, id) != nullptr)
                 g_vr_pssr_launch = pct;
         }
+        const uint32_t *const pssr_w = vr_ui_pssr_words(g_vr_pssr_launch);
+        if (!from_file && pssr_w)
+            memcpy(g_vr_ui_words, pssr_w, sizeof(g_vr_ui_words));
+        g_vr_ui_known = from_file || pssr_w || (pro && strstr(gp, "\npssr-off\n") != nullptr);
+        g_vr_fp_patch = strstr(gp, "\nfp-toggle\n") != nullptr;
         g_vr_haze_live = strstr(gp, "\nhaze-live\n") != nullptr;
         g_vr_ui_view = mv_dummy_view(device, allocator, VK_FORMAT_R8G8B8A8_UNORM);
         if (g_vr_ui_view)
             ps5vk_ps5_set_raw_view(g_vr_ui_view, g_vr_ui_words);
+        char src[40];
+        snprintf(src, sizeof(src), "built in: a Pro, PSSR %d %%", g_vr_pssr_launch);
         flog(VR_LOG, "hud: the UI layer's view (%#llx, %s) -> %s\n", (unsigned long long)vr_ui_base(),
-             from_file  ? "from " VR_UIDESC_FILE
-             : pssr35   ? "built in: a Pro, PSSR 35 %"
+             from_file       ? "from " VR_UIDESC_FILE
+             : pssr_w        ? src
              : g_vr_ui_known ? "built in: a Pro, pssr-off is in"
                              : "built in, not this setup's",
              g_vr_ui_view ? "ok" : "FAILED: no HUD in view");
@@ -4715,8 +4746,8 @@ static bool vr_hmd_present(void)
  * (upstream's upscale_live.inc rule). Here: /data/ps5-fg-vr-res changed to a PSSR value at most the launch's (the
  * boot-time targets are the launch's size) writes WANT and sets the game's reset request byte, as its own setter
  * 0x852f9a0 does, only with the renderer up, no reset pending or running and PSSR the active upscaler (kind 5);
- * again every 3 s while APPLIED differs, 8 times at most. The UI layer can move on a reset (upstream #183), so HUD in
- * view goes off after the first switch. */
+ * again every 3 s while APPLIED differs, 8 times at most. The UI layer moves with the scale (upstream #183): HUD in
+ * view is off from the request until the new scale runs, then on with that scale's layer (VR_UI_PSSR). */
 #define VR_VA_PSSR_WANT 0xe7c5fb0u
 #define VR_VA_PSSR_APPLIED 0xe7c5fb4u
 static_assert(VR_VA_PSSR_WANT >= 0xe7c55d8u && VR_VA_PSSR_APPLIED + 4u <= VR_VA_FOV_AIM,
@@ -4731,7 +4762,7 @@ static_assert(VR_VA_HAZE_OFF >= 0xe7c55d8u && VR_VA_HAZE_OFF + 4u <= VR_VA_PSSR_
 #define VR_UPSCALER_KIND (GAME_BASE + 0xb3d2158ull) /* the active upscaler's kind: 5 PSSR, 6 the fallback */
 static void vr_pssr_live_poll(void)
 {
-    static int s_want = 0, s_refused = 0, s_tries = 0;
+    static int s_want = 0, s_refused = 0, s_tries = 0, s_ui = 0, s_ui_said = 0;
     static uint64_t s_next = 0;
     if (!g_vr_pssr_launch)
         return;
@@ -4755,8 +4786,9 @@ static void vr_pssr_live_poll(void)
         s_next = 0;
         *(volatile float *)(uintptr_t)(GAME_BASE + VR_VA_PSSR_WANT) = vr_pssr_scale(p);
         if (g_vr_ui_known)
-            flog(VR_LOG, "pssr live: HUD in view off (the UI layer can move on the game's reset)\n");
+            flog(VR_LOG, "pssr live: HUD in view off until the switch is done (the UI layer moves with the scale)\n");
         g_vr_ui_known = false;
+        s_ui = s_ui_said = 0;
         g_vr_pssr_switched = true; /* AUTO turns the heat haze off from here on (vr_haze_poll) */
         flog(VR_LOG, "pssr live: %d %% wanted (%dx%d; launched at %d %%)\n", p, (int)(3840.0f * vr_pssr_scale(p) + 0.5f),
              (int)(2160.0f * vr_pssr_scale(p) + 0.5f), g_vr_pssr_launch);
@@ -4770,6 +4802,16 @@ static void vr_pssr_live_poll(void)
         if (s_tries)
             flog(VR_LOG, "pssr live: %d %% running (after %d reset request%s)\n", s_want, s_tries, s_tries > 1 ? "s" : "");
         s_tries = 0;
+        /* HUD in view again: this scale's UI layer, once all of it is mapped (asked each poll, said once) */
+        if (!g_vr_ui_known && s_ui != s_want)
+        {
+            char from[32];
+            snprintf(from, sizeof(from), "the PSSR %d %% table", s_want);
+            const uint32_t *const w = vr_ui_pssr_words(s_want);
+            if (w && vr_ui_offer(w, from, s_ui_said != s_want))
+                s_ui = s_want;
+            s_ui_said = s_want;
+        }
         return;
     }
     const uint64_t now = tsc();

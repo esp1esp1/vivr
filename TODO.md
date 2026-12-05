@@ -62,9 +62,11 @@ Measured 2026-12-04 (`docs/upstream-v09-frame-time.md`, "Console results"): abou
   The fix is upstream's early snapshot (#164): the motion + depth copy runs in the game's stream right before PSSR.
   Owner A/B in the headset, minimap open: squares gone with it, back with `/data/ps5-fg-noearlysnap`, gone again;
   driving clean.
-- **Flat lights [INFERENCE].** Resolution-dependent effects at 756p: PSSR 40/45/50 % are built in (c86) and switch
-  live (c87); the owner: 50 % "looks better" than 35 %. Their UI layers are not probed: the probe's command-chain walk
-  stops after 6 links at 50 % (`dcbprobe.inc`), so HUD in view stays off there.
+- **Flat lights [INFERENCE].** Resolution-dependent effects at 756p: PSSR 40/45/52 % are built in (c86, 52 % in c95)
+  and switch live (c87); the owner: 50 % "looks better" than 35 %. **HUD in view at every PSSR value: done in c98**:
+  dcbprobe captures (2026-12-04) put the UI layer at one address a scale whatever the launch's scale or the switches
+  before (35 % `0xfbe75a0000` fresh and live, 40 % `0xfbe61f0000`, 45 % `0xfbe4650000` in two sessions, 52 %
+  `0xfbe2180000` in three; HUD clean at all four): `vr.inc VR_UI_PSSR`, reinstalled once a live switch has taken.
 - Cheap extras: the 1260p VR rung, the shader-compiler arena `f4c1f5f`.
 
 ## Base PS5 VR default: 1116p (c94) - untested on a base PS5
