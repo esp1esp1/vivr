@@ -197,8 +197,8 @@ static void gp_list_presets(void) {
  * (/data/ps5-fg-patch-<id>) still puts it in at every launch. One the PS Patch System has an entry switched on over (any
  * line of it) is left to that entry: the player's choice, written after us. */
 static const char *const GP_VR_SET[] = {"fp-toggle",        "fp-fov-vr",     "vignette-off",  "darkedges-off", "dof-off",
-                                        "noblur-full",      "exposure-fast", "stealth-expo-off", "prone",     "vol-low",
-                                        "rtshadows-off",    "bvh-low",       "shadows-1280",  "reflections-half"};
+                                        "heathaze-off",     "noblur-full",   "exposure-fast", "stealth-expo-off", "prone",
+                                        "vol-low",          "rtshadows-off", "bvh-low",       "shadows-1280",  "reflections-half"};
 static int gp_in_vr_set(const char *id) {
     for (size_t k = 0; k < sizeof(GP_VR_SET) / sizeof(GP_VR_SET[0]); k++)
         if (strcmp(GP_VR_SET[k], id) == 0)
@@ -267,8 +267,9 @@ static int gp_psp_over(int i, char *name, size_t cap) {
  * has no passthrough for it: blocks in the generated frames). The player's own Render resolution
  * (/data/ps5-fg-patch-res-*) is a flat launch's. Its patch id into id ("" = none); 1: PSSR kept */
 #define GP_VR_RES_FLAG "/data/ps5-fg-vr-res"
-/* the PSSR rungs. The top one is 31/60 of 4K, not 50 % (exactly 1920x1080): live switches in a game launched at 1080p
- * left the game's heat haze drawn over much of the picture until a restart (console 2026-12-04, preset off) */
+/* the PSSR rungs. The top one is 31/60 of 4K (1984x1116), not 50 % (exactly 1920x1080), as the base PS5's 1116p. It was
+ * chosen against the heat haze after live switches, which turned out not to depend on the scale (No heat haze, in the
+ * VR set, is that fix) */
 static int gp_vr_pssr_scale(int p) { return p == 35 || p == 40 || p == 45 || p == 52; }
 static int gp_pssr_w(int p) { return p == 52 ? 1984 : 3840 * p / 100; }
 static int gp_pssr_h(int p) { return p == 52 ? 1116 : 2160 * p / 100; }

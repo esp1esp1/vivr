@@ -156,6 +156,12 @@ dark_edges_off = [(0x068b7466, "c5f81005fe2b2e07", "c5f81005e2767c03"),
                   (0x068b7559, "c5f8c605822b2e074c", "c5f8c6057ef67d034c")]
 # depth of field off: its quality byte 2 -> 0. ZiZc3.
 dof_off = [(0x044252bb, "02", "00")]
+# heat haze off: the game's test for an active heat-haze layer (0x62a98f0: four layers in the frame's timecycle data,
+# any with a strength), called by the post effects (0x3837eff) and the upscaler (0x642ab86), returns 0 at once, so both
+# take the game's own no-haze path (a 1x1 texture for the haze, as on cold days and at night). Live PSSR switches left
+# the haze drawn over everything beyond ~30 m until a restart, after about half the switches at any launch scale
+# (console 2026-12-04, preset off); with this, 0 of 6. nayr.
+heat_haze_off = [(0x066a98f0, "c5fa10", "31c0c3")]
 # eye adaptation in ~0.2 s instead of ~1.5 s: the timecycle's adaptation step multiplier loaded as 5.0 (0.65). nayr.
 exposure_fast = [(0x068b546e, "c5fa1005ca4d2e07", "c5fa1005ea4d5f03")]
 # crouching (stealth) leaves exposure alone: the post-FX modifier pass applies the timecycle modifier SPOTMETER_stealth
@@ -212,6 +218,7 @@ variants = [
   ("No vignette", "Removes the dark corners when driving fast or aiming. On by itself at a VR launch.", "ZiZc3", vignette_off),
   ("No dark edges", "Removes the dark shading at the top, bottom and sides of the screen (not the vignette: use both). On by itself at a VR launch.", "OverkillLabs3", dark_edges_off),
   ("No depth of field", "Turns off the depth of field blur, so the background stays sharp. On by itself at a VR launch.", "ZiZc3", dof_off),
+  ("No heat haze", "Turns off the game's heat-wave distortion (the shimmer over distant things on hot days). On by itself at a VR launch.", "nayr", heat_haze_off),
   ("Fast exposure adaptation", "Eyes adjust to bright and dark scenes in about 0.2 s instead of about 1.5 s. On by itself at a VR launch.", "nayr", exposure_fast),
   ("No stealth exposure", "Crouching no longer changes the exposure (the stealth look: darker by day, brighter at night). On by itself at a VR launch.", "nayr", stealth_expo_off),
   ("Prone (double-tap Circle)", "Stand still and double-tap Circle to lie down (from standing or crouched); double-tap again to get up. On by itself at a VR launch.", "nayr", prone),
@@ -224,7 +231,7 @@ variants = [
   ("PSSR 35 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1344x756 and upscales to 4K. Applied by the VR resolution PSSR 35 % (with PSSR kept for that launch). Enable only one PSSR scale.", "NBT, Criminal, HSgod, ZiZc3, EizoVoid, leomars32012-cyber", pssr_35),
   ("PSSR 40 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1536x864 and upscales to 4K. Applied by the VR resolution PSSR 40 %. Enable only one PSSR scale.", "nayr (upstream #164's PSSR 35 %)", pssr_scale(0.40)),
   ("PSSR 45 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1728x972 and upscales to 4K. Applied by the VR resolution PSSR 45 %. Enable only one PSSR scale.", "nayr (upstream #164's PSSR 35 %)", pssr_scale(0.45)),
-  ("PSSR 52 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1984x1116 (31/60 of 4K) and upscales to 4K. Applied by the VR resolution PSSR 52 %. Not exactly 1080p: live switches in a game launched at 1920x1080 left the heat haze drawn over much of the picture. Enable only one PSSR scale.", "nayr (upstream #164's PSSR 35 %)", pssr_scale(0.51666671)),
+  ("PSSR 52 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1984x1116 (31/60 of 4K) and upscales to 4K. Applied by the VR resolution PSSR 52 %. Not exactly 1080p, as the base PS5's 1116p. Enable only one PSSR scale.", "nayr (upstream #164's PSSR 35 %)", pssr_scale(0.51666671)),
   ("PS5 preset with PSSR", "PS5 Pro with PSSR kept: the base PS5's graphics preset (not the Pro's ray-traced tiers), PSSR stays. Applied with the VR resolutions PSSR 35 / 40 / 45 / 52 %.", "Criminal, Raul (VI-Patch)", ps5_preset),
 ]
 ok = True
@@ -258,7 +265,7 @@ if len(sys.argv) > 3:
            "First person (": "fp-toggle", "First person FOV": "fp-fov-vr",
            "Render 1368": "res-1368", "Render 1344": "res-1344",
            "Render 1296": "res-1296", "Render 1116": "res-1116", "Render 1080": "res-1080", "Render 720": "res-720",
-           "No vignette": "vignette-off", "No dark edges": "darkedges-off", "No depth of field": "dof-off",
+           "No vignette": "vignette-off", "No dark edges": "darkedges-off", "No depth of field": "dof-off", "No heat haze": "heathaze-off",
            "Fast exposure": "exposure-fast", "No stealth exposure": "stealth-expo-off", "Prone": "prone", "No motion blur (full)": "noblur-full",
            "Low volumetrics": "vol-low", "No RT shadows": "rtshadows-off", "Low BVH": "bvh-low",
            "Shadow maps 1280": "shadows-1280", "Reflections half": "reflections-half",

@@ -167,6 +167,11 @@
       <Line Type="bytes" Address="0x044252bb" Value="00" />
     </PatchList>
   </Metadata>
+  <Metadata Title="the game" Name="No heat haze" Note="Turns off the game's heat-wave distortion (the shimmer over distant things on hot days). On by itself at a VR launch." Author="nayr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x066a98f0" Value="31c0c3" />
+    </PatchList>
+  </Metadata>
   <Metadata Title="the game" Name="Fast exposure adaptation" Note="Eyes adjust to bright and dark scenes in about 0.2 s instead of about 1.5 s. On by itself at a VR launch." Author="nayr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x068b546e" Value="c5fa1005ea4d5f03" />
@@ -235,7 +240,7 @@
       <Line Type="bytes" Address="0x0936bd00" Value="803d3a2045050074108b05a1a2850585c0740689059ba285058b0595a2850585c07505b86666e63ec5f96ec0e9d6ae37fd" />
     </PatchList>
   </Metadata>
-  <Metadata Title="the game" Name="PSSR 52 % (PSSR kept)" Note="PS5 Pro with PSSR kept: PSSR renders 1984x1116 (31/60 of 4K) and upscales to 4K. Applied by the VR resolution PSSR 52 %. Not exactly 1080p: live switches in a game launched at 1920x1080 left the heat haze drawn over much of the picture. Enable only one PSSR scale." Author="nayr (upstream #164's PSSR 35 %)" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+  <Metadata Title="the game" Name="PSSR 52 % (PSSR kept)" Note="PS5 Pro with PSSR kept: PSSR renders 1984x1116 (31/60 of 4K) and upscales to 4K. Applied by the VR resolution PSSR 52 %. Not exactly 1080p, as the base PS5's 1116p. Enable only one PSSR scale." Author="nayr (upstream #164's PSSR 35 %)" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x066e6bc5" Value="e93651c802909090909090" />
       <Line Type="bytes" Address="0x0936bd00" Value="803d3a2045050074108b05a1a2850585c0740689059ba285058b0595a2850585c07505b84544043fc5f96ec0e9d6ae37fd" />
