@@ -254,8 +254,8 @@ Owner: no hitches in these pans, smoother than the last session at 52 %.
   never run.
 - **Owner's call the same day: PSSR 45 % and GPU headroom OFF are a PS5 Pro's VR defaults from c107**, without a
   guided run at TAA 1296p (the old default). His launches ran with `ps5-fg-patch-ps5-preset-off` (the game's Pro
-  preset); a Pro's default puts the PS5 preset in, which is lighter ("Pro mode whole: the game's frame 15-17 ms late",
-  `docs/upstream-v09-frame-time.md`).
+  preset), and from c108 a Pro's default keeps that preset too: the lighter PS5 preset goes in only with
+  `ps5-fg-patch-ps5-preset`.
 
 **How the session went wrong (for the next agent):**
 

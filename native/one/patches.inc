@@ -276,7 +276,7 @@ static int gp_psp_over(int i, char *name, size_t cap) {
 }
 /* the render resolution of a VR launch: /data/vivr/ps5-fg-vr-res (the headset menu's Graphics page) - 1440 = the game's
  * own, 1368 / 1344 / 1296 / 1116 / 1080 / 720, or 35 / 40 / 45 / 52 = PSSR kept at that scale (a Pro: 3840x2160 times it
- * rendered and upscaled by PSSR to 4K, pssr-NN + ps5-preset; 52 is 31/60, 1984x1116); absent = PSSR 45 % on a Pro
+ * rendered and upscaled by PSSR to 4K, pssr-NN, Pro preset; 52 is 31/60, 1984x1116); absent = PSSR 45 % on a Pro
  * (GP_VR_PSSR_DEFAULT), 1116p on a base PS5 (~60% of a Pro's GPU, and the eye images; not 1080p: at exactly 1920x1080
  * the game puts its HUD target on the motion vectors' memory while the HUD is up - upstream b873742, base PS5: 23-25 %
  * garbage, 1116p 0 % - and the VR generator has no passthrough for it: blocks in the generated frames), 1296p on a
@@ -422,12 +422,13 @@ int one_patch_game(int pid) {
         if (vr && strncmp(id, "res-", 4) == 0)
             want[i] = strcmp(id, vr_res) == 0;
         /* PSSR's scales and the PS5 preset: PSSR's own patches, written only with PSSR live. At a VR launch the VR
-         * resolution PSSR NN % puts its scale and the preset in (the preset unless /data/vivr/ps5-fg-patch-ps5-preset-off);
-         * flat, their switches */
+         * resolution PSSR NN % puts its scale in, and the PS5 preset only with its own switch
+         * (/data/vivr/ps5-fg-patch-ps5-preset): a Pro's VR default keeps the game's Pro preset (owner 2026-12-04, who
+         * plays that way; the hitch-free PSSR 45 % run had it); flat, their switches */
         const int pssr_scale_id = strncmp(id, "pssr-", 5) == 0 && id[5] >= '0' && id[5] <= '9';
         if (pssr_scale_id || strcmp(id, "ps5-preset") == 0) {
             if (vr)
-                want[i] = vr_pssr && (pssr_scale_id ? strcmp(id, vr_res) == 0 : !gp_on("ps5-preset-off"));
+                want[i] = vr_pssr && (pssr_scale_id ? strcmp(id, vr_res) == 0 : gp_on(id));
             if (want[i] && !pssr_live) {
                 if (!said)
                     out("game patches: \"%s\" needs PSSR live, and it is not at this launch - not applied\n",
