@@ -1,14 +1,15 @@
-/* sensors.inc - the stats overlay's readings (the module draws them: m3b3/menu.inc, /data/ps5-fg-stats on), sampled
+/* sensors.inc - the stats overlay's readings (the module draws them: m3b3/menu.inc, /data/vivr/ps5-fg-stats on), sampled
  * from a payload process and written to SENSORS_PATH once a second. The game process may not make these calls
  * (2026-11-30, 13.00: temperatures, clock and power 0x80020002, CPU use 0x8002004e, the fan duty not exported there).
  * Included by the auto-launcher (native/auto/ps5fg_auto.c, a thread) and by the one payload (ps5fg.c, after the module
  * is loaded, when no auto-launcher runs). The calls and their use follow PrefBar (X1NONs/PrefBar, GPL-3.0); CPU use =
  * 100 % minus each core's idle-thread (SceIdleCpu0..7) share. */
 #include <sys/stat.h>
+#include "../vivr_dir.h"
 
-#define STATS_FLAG "/data/ps5-fg-stats"
-#define SENSORS_PATH "/data/ps5-fg-sensors.txt"
-#define SENSORS_AUTO_LOCK "/data/ps5-fg-auto.pid" /* the auto-launcher's lock: it samples when it runs */
+#define STATS_FLAG VIVR_DIR "ps5-fg-stats"
+#define SENSORS_PATH VIVR_DIR "ps5-fg-sensors.txt"
+#define SENSORS_AUTO_LOCK VIVR_DIR "ps5-fg-auto.pid" /* the auto-launcher's lock: it samples when it runs */
 
 typedef struct {
     int64_t sec, nsec;

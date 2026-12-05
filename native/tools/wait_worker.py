@@ -1,6 +1,6 @@
-"""Wait until /data/ps5-worker.txt (the module's log) is from THIS run and contains a line matching --until, then print
-it. A fresh run is recognised by the file's modification time in the FTP LIST being later than --since (or newer than
-when this started), so a previous run's log does not count (watch_bringup.py's stale-marker trap, item 43).
+"""Wait until /data/vivr/ps5-worker.txt (the module's log) is from THIS run and contains a line matching --until, then
+print it. A fresh run is recognised by the file's modification time in the FTP LIST being later than --since (or newer
+than when this started), so a previous run's log does not count (watch_bringup.py's stale-marker trap, item 43).
 usage: python -I wait_worker.py --until "inline: frame 7" [--max 300] [--host <console-ip>]
 """
 import argparse
@@ -11,6 +11,8 @@ import time
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # localcfg is next to this script (-I leaves it off sys.path)
 import localcfg  # noqa: E402 - console address and local paths: env vars or native/tools/local.json (not in git)
+
+VIVR = "/data/vivr/"
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--until", required=True, help="regex; stop when a line matches")
@@ -28,7 +30,7 @@ while time.time() - t0 < a.max:
         f.login()
         f.set_pasv(True)
         buf = io.BytesIO()
-        f.retrbinary("RETR /data/ps5-worker.txt", buf.write)
+        f.retrbinary("RETR " + VIVR + "ps5-worker.txt", buf.write)
         f.quit()
         text = buf.getvalue().decode("utf-8", "replace")
         if first_size is None:

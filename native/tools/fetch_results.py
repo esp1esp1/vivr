@@ -1,5 +1,5 @@
-"""Fetch one run's result files from the Pro's /data over FTP (passive mode) into native/m3b3/runs/
-as <label>-<name>, and print the short text ones.
+"""Fetch one run's result files from the Pro's /data/vivr over FTP (passive mode) into native/m3b3/runs/
+as <label>-<name>, and print the short text ones. The prebuilt driver's files (DRIVER_NAMES) come from /data.
 usage: python -I fetch_results.py <label> [--host <console-ip>]
 e.g.   python -I native/tools/fetch_results.py replica-20261127-2230
 """
@@ -11,6 +11,9 @@ import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # localcfg is next to this script (-I leaves it off sys.path)
 import localcfg  # noqa: E402 - console address and local paths: env vars or native/tools/local.json (not in git)
 
+VIVR = "/data/vivr/"
+DRIVER = "/data/"  # prebuilt driver, stays in /data root
+
 label = sys.argv[1]
 host = sys.argv[sys.argv.index("--host") + 1] if "--host" in sys.argv else localcfg.require_host()
 runs = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "m3b3", "runs")
@@ -21,6 +24,7 @@ NAMES = ["ps5-lsfg-run.txt", "ps5-lsfg-agc.txt", "ps5-lsfg-err.txt", "ps5-probe.
          "ps5-hang.txt", "ps5-hang.bin", "ps5-isa.txt", "ps5-isa-all.txt"]
 SHOW = {"ps5-lsfg-run.txt", "ps5-lsfg-agc.txt", "ps5-replica.txt", "ps5-chain.txt", "ps5-worker.txt",
         "ps5-timing.txt"}
+DRIVER_NAMES = {"ps5-lsfg-agc.txt", "ps5-hang.txt", "ps5-hang.bin", "ps5-isa.txt", "ps5-isa-all.txt"}
 
 f = ftplib.FTP()
 f.connect(host, 2121, timeout=20)
@@ -29,7 +33,7 @@ f.set_pasv(True)
 for name in NAMES:
     buf = io.BytesIO()
     try:
-        f.retrbinary("RETR /data/" + name, buf.write)
+        f.retrbinary("RETR " + (DRIVER if name in DRIVER_NAMES else VIVR) + name, buf.write)
     except ftplib.all_errors as e:
         print(f"{name}: not fetched ({e})")
         continue

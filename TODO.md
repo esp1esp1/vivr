@@ -15,7 +15,7 @@ To do:
 
 ## PS VR2 room setup restore
 
-The loader copies the room setup (`/system_data/priv/vrtracker2/nobackup`: map, boundary) to `/data/ps5-fg-vr-room/`
+The loader copies the room setup (`/system_data/priv/vrtracker2/nobackup`: map, boundary) to `/data/vivr/ps5-fg-vr-room/`
 at each start when it changed. Nothing writes it back. A restore writes a system folder: build it only when the owner
 asks, run it only on their word (it may not take if the system discards the files on purpose).
 
@@ -24,7 +24,7 @@ asks, run it only on their word (it may not take if the system discards the file
 Upstream main (v0.8..origin/main, "V0.9 TEST") overlaps our work: live render size (#157) vs our size-aware generator
 choice below 1440p (`mvfg.inc` `mvfg_record`); refresh checks (#166) vs our re-measure (`measure_refresh`); its own
 Render resolution row (Upscaling page) vs ours (`ps5-fg-patch-res-*`, VR resolution); presets AUTO / QUALITY /
-PERFORMANCE (HYBRID gone, LSFG out of the presets); logs moving to `/data/ps5-framegen-logs/`. Candidates for VR frame
+PERFORMANCE (HYBRID gone, LSFG out of the presets); upstream moves its logs to a `ps5-framegen-logs/` folder (the merge keeps ours under `/data/vivr/`, not in `/data`'s root). Candidates for VR frame
 time (PSSR at 35 %, its early snapshot, the compile arena): see `docs/upstream-v09-frame-time.md`.
 
 ## Head-turn hitches with foveation off
@@ -61,15 +61,15 @@ Measured 2026-12-04 (`docs/upstream-v09-frame-time.md`, "Console results"): abou
   too; off 2.5 s and on again: still shimmer. So, the owner's call: the haze stays on until the first live switch,
   then off until the next launch, and a VR menu row turns it OFF / ON live for anyone it goes wrong for (c97
   `haze-live`, in at every VR launch: a stub at `0x8f6bdc0` reads the byte `0xe7c5fac` that `vr_haze_poll` sets from
-  the VR patches page's Heat haze row, `/data/ps5-fg-vr-haze`). Not found: why a reset sometimes leaves the haze wrong
+  the VR patches page's Heat haze row, `/data/vivr/ps5-fg-vr-haze`). Not found: why a reset sometimes leaves the haze wrong
   [INFERENCE: its 480x270 ping-pong targets (`0xbf0d930 + 0x350`) feed the next frame and are re-created on a reset].
   Not the cause: the haze targets' size, the render-size target's cached size (`0xbefffe8 + 0x68`).
 - **Transparent squares in generated frames: fixed in c93** (PSSR 35 %, preset off). With the dynamic minimap open,
   and in cars, the game reuses the motion image's memory after PSSR: at the frame's end it held garbage over the whole
-  render (`/data/ps5-mv-capture`: ~10k non-finite and ~35k |mv| > 4000 px texels; minimap closed: none), so only
+  render (`/data/vivr/ps5-mv-capture`: ~10k non-finite and ~35k |mv| > 4000 px texels; minimap closed: none), so only
   generated frames showed blocks; the real ones and the TV were clean. Not HUD in view, the RT patches, or foveation.
   The fix is upstream's early snapshot (#164): the motion + depth copy runs in the game's stream right before PSSR.
-  Owner A/B in the headset, minimap open: squares gone with it, back with `/data/ps5-fg-noearlysnap`, gone again;
+  Owner A/B in the headset, minimap open: squares gone with it, back with `/data/vivr/ps5-fg-noearlysnap`, gone again;
   driving clean.
 - **Flat lights [INFERENCE].** Resolution-dependent effects at 756p: PSSR 40/45/52 % are built in (c86, 52 % in c95)
   and switch live (c87); the owner: 50 % "looks better" than 35 %. **HUD in view at every PSSR value: done in c98**:

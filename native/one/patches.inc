@@ -1,12 +1,12 @@
 /* patches.inc (included by ps5fg.c) - the game patches of patches/PPSA38500.xml, applied by this payload at launch, so
- * the PS Patch System is not needed for them. Each one is switched on by /data/ps5-fg-patch-<id> (the in-game menu's
+ * the PS Patch System is not needed for them. Each one is switched on by /data/vivr/ps5-fg-patch-<id> (the in-game menu's
  * "Game patches" page writes them; they apply at the next launch):
  *   fps-unlock | fps-40 | fps-full (one of the three), noblur, pssr-off, fpscounter, gpumem (base PS5), lod-75 | lod-50
  *   (one of the two), res-1368 | res-1344 | res-1296 | res-1116 | res-1080 | res-720 (one at a time; none = the game's 1440p - a
  *   flat launch's, a VR launch has its own: gp_vr_res), rt-sun (a PS5 Pro, without pro-mode); the VR set (GP_VR_SET:
  *   first person, the clear-picture, prone and GPU headroom patches) on by themselves at a VR launch only, unless
- *   /data/ps5-fg-patch-<id>-off; closefix is on unless
- *   /data/ps5-fg-patch-closefix-off (v0.7: no menu row).
+ *   /data/vivr/ps5-fg-patch-<id>-off; closefix is on unless
+ *   /data/vivr/ps5-fg-patch-closefix-off (v0.7: no menu row).
  * Then the players' own XML patches (user_patches.inc), in the same stop.
  * m2inj calls one_patch_game (M2INJ_PATCH) once for a new game process, before anything else - before the game check,
  * which then sees "PSSR off" as the 13.00 backport has it (as native/patch/pssroff.elf does).
@@ -17,6 +17,7 @@
 #include <strings.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include "../vivr_dir.h"
 
 #include "game_patches.h"
 
@@ -39,11 +40,11 @@ static int gp_model(int64_t *mib) {
     return dms < GP_DMS_PLAUSIBLE ? GP_MODEL_UNKNOWN : dms < GP_DMS_BASE_MAX ? GP_MODEL_BASE : GP_MODEL_PRO;
 }
 
-/* PSSR ON (/data/ps5-fg-keep-pssr - experimental, no menu item in v0.5: not yet confirmed on a copy that keeps PSSR;
+/* PSSR ON (/data/vivr/ps5-fg-keep-pssr - experimental, no menu item in v0.5: not yet confirmed on a copy that keeps PSSR;
  * the owner's 13.00 backport took it out, see below): the game keeps its PSSR upscaler and frame generation reads
  * the motion vectors from PSSR's apply instead of the fallback's (#73 / #36: the same inputs, 1440p colour, depth and
  * vectors). Three things follow at launch:
- *  - no automatic "PSSR off" (a switched-on /data/ps5-fg-patch-pssr-off is overruled too, and said so);
+ *  - no automatic "PSSR off" (a switched-on /data/vivr/ps5-fg-patch-pssr-off is overruled too, and said so);
  *  - a copy whose PSSR check is already off (the PS Patch System's "PSSR off") gets the check's first 3 bytes back -
  *    only when its other 13 bytes are the original stub's and the import slot it jumps through is filled (a system
  *    library, or the stub's own lazy-binding path). The owner's 13.00 backport goes further: its import slot is fixed
@@ -60,7 +61,7 @@ static const uint8_t GP_PSSR_ORIG[16] = {0xff, 0x25, 0x0a, 0x33, 0x48, 0x01, 0x6
 static const uint8_t GP_PSSR_OFF[3] = {0x31, 0xc0, 0xc3};                               /* xor eax,eax; ret */
 static int gp_keep_pssr(void) {
     struct stat st;
-    return stat("/data/ps5-fg-keep-pssr", &st) == 0;
+    return stat(VIVR_DIR "ps5-fg-keep-pssr", &st) == 0;
 }
 /* read-only, before anything is written: can PSSR be live at this launch? (say: log the finding) */
 enum { GP_PSSR_UNREADABLE = -2, GP_PSSR_NO = -1, GP_PSSR_LIVE = 0, GP_PSSR_RESTORE = 1 };
@@ -115,7 +116,7 @@ static void gp_pssr_restore(pid_t pid, uintptr_t base) {
 
 static int gp_on(const char *id) {
     char p[64];
-    snprintf(p, sizeof(p), "/data/ps5-fg-patch-%s", id);
+    snprintf(p, sizeof(p), VIVR_DIR "ps5-fg-patch-%s", id);
     struct stat st;
     return stat(p, &st) == 0;
 }
@@ -137,7 +138,7 @@ static int gp_written_ranges(uint32_t *va, uint32_t *len, int cap) {
 /* the built-in patches in the game at this launch, an id a line, for the module (m3b3/vr.inc vr_fp_tick: the "First
  * person" toggle is there). The module cannot check the code itself: a game's code pages are execute-only, and its
  * read of the toggle's hook bytes crashed the game the moment it ran (console 2026-12-10) */
-#define GP_STATE_FILE "/data/ps5-fg-game-patches.txt"
+#define GP_STATE_FILE VIVR_DIR "ps5-fg-game-patches.txt"
 static void gp_write_state(void) {
     FILE *f = fopen(GP_STATE_FILE, "w");
     if (!f) {
@@ -152,9 +153,9 @@ static void gp_write_state(void) {
 }
 
 /* the players' presets for the in-game menu (m3b3/menu.inc): the module cannot list a folder, so the .txt files of
- * /data/ps5-fg-presets/ (the first 10 by name) go to /data/ps5-fg-preset-list.txt here, a name a line, at launch */
-#define GP_PRESET_DIR "/data/ps5-fg-presets"
-#define GP_PRESET_LIST "/data/ps5-fg-preset-list.txt"
+ * /data/vivr/ps5-fg-presets/ (the first 10 by name) go to /data/vivr/ps5-fg-preset-list.txt here, a name a line, at launch */
+#define GP_PRESET_DIR VIVR_DIR "ps5-fg-presets"
+#define GP_PRESET_LIST VIVR_DIR "ps5-fg-preset-list.txt"
 #define GP_PRESET_MAX 10
 static int gp_name_cmp(const void *a, const void *b) {
     return strcmp((const char *)a, (const char *)b);
@@ -192,9 +193,9 @@ static void gp_list_presets(void) {
 #include "user_patches.inc" /* the players' own XML patches */
 
 /* THE VR SET (owner 2026-12-11: VR-recommended patches that never clobber anyone's own choices, and a game started
- * without the headset that plays as it always did). At a VR launch (gp_vr_launch: /data/ps5-fg-vr there AND the PS VR2
- * connected) each is on by itself, unless /data/ps5-fg-patch-<id>-off (the menu's VR patches page); its own switch
- * (/data/ps5-fg-patch-<id>) still puts it in at every launch. One the PS Patch System has an entry switched on over (any
+ * without the headset that plays as it always did). At a VR launch (gp_vr_launch: /data/vivr/ps5-fg-vr there AND the PS VR2
+ * connected) each is on by itself, unless /data/vivr/ps5-fg-patch-<id>-off (the menu's VR patches page); its own switch
+ * (/data/vivr/ps5-fg-patch-<id>) still puts it in at every launch. One the PS Patch System has an entry switched on over (any
  * line of it) is left to that entry: the player's choice, written after us. */
 static const char *const GP_VR_SET[] = {"fp-toggle",   "fp-fov-vr",     "vignette-off",  "darkedges-off", "dof-off",
                                         "noblur-full", "exposure-fast", "stealth-expo-off", "prone",     "vol-low",
@@ -226,21 +227,21 @@ static int gp_psvr2(char *where, size_t cap) {
         }
     return 0;
 }
-/* this launch's kind, decided once a game process: 1 = VR (/data/ps5-fg-vr there and the PS VR2 connected), 0 = flat.
+/* this launch's kind, decided once a game process: 1 = VR (/data/vivr/ps5-fg-vr there and the PS VR2 connected), 0 = flat.
  * Logged, and written for the menu (its VR patches page says which, and why) */
-#define GP_VR_LAUNCH_FILE "/data/ps5-fg-vr-launch.txt"
+#define GP_VR_LAUNCH_FILE VIVR_DIR "ps5-fg-vr-launch.txt"
 static int gp_vr_launch(int pid) {
     static int for_pid = -1, kind = 0;
     if (pid == for_pid)
         return kind;
     for_pid = pid;
     struct stat st;
-    const int flag = stat("/data/ps5-fg-vr", &st) == 0;
+    const int flag = stat(VIVR_DIR "ps5-fg-vr", &st) == 0;
     char where[24] = "";
     kind = flag && gp_psvr2(where, sizeof(where));
     const char *why = kind   ? "the PS VR2 is connected and VR is on"
                       : flag ? "VR is on, but no PS VR2 is connected"
-                             : "VR is off (no /data/ps5-fg-vr)";
+                             : "VR is off (no " VIVR_DIR "ps5-fg-vr)";
     out("launch: %s - %s%s%s%s: %s\n", kind ? "VR" : "flat", why, kind ? " (" : "", kind ? where : "",
         kind ? ")" : "", kind ? "the VR patches go in by themselves" : "no VR patches");
     FILE *f = fopen(GP_VR_LAUNCH_FILE, "w");
@@ -259,14 +260,14 @@ static int gp_psp_over(int i, char *name, size_t cap) {
     }
     return 0;
 }
-/* the render resolution of a VR launch: /data/ps5-fg-vr-res (the VR patches page) - 1440 = the game's own, 1368 /
+/* the render resolution of a VR launch: /data/vivr/ps5-fg-vr-res (the VR patches page) - 1440 = the game's own, 1368 /
  * 1344 / 1296 / 1116 / 1080 / 720, or 35 / 40 / 45 / 52 = PSSR kept at that scale (a Pro: 3840x2160 times it rendered and
  * upscaled by PSSR to 4K, pssr-NN + ps5-preset; 52 is 31/60, 1984x1116); absent = 1296p on a Pro, 1116p on a base PS5
  * (~60% of a Pro's GPU, and the eye images; not 1080p: at exactly 1920x1080 the game puts its HUD target on the motion
  * vectors' memory while the HUD is up - upstream b873742, base PS5: 23-25 % garbage, 1116p 0 % - and the VR generator
  * has no passthrough for it: blocks in the generated frames). The player's own Render resolution
- * (/data/ps5-fg-patch-res-*) is a flat launch's. Its patch id into id ("" = none); 1: PSSR kept */
-#define GP_VR_RES_FLAG "/data/ps5-fg-vr-res"
+ * (/data/vivr/ps5-fg-patch-res-*) is a flat launch's. Its patch id into id ("" = none); 1: PSSR kept */
+#define GP_VR_RES_FLAG VIVR_DIR "ps5-fg-vr-res"
 /* the PSSR rungs. The top one is 31/60 of 4K (1984x1116), not 50 % (exactly 1920x1080), as the base PS5's 1116p. It was
  * chosen against the heat haze after live switches, which turned out not to depend on the scale (haze-live is that
  * fix) */
@@ -335,15 +336,15 @@ int one_patch_game(int pid) {
         if (!said && vr_pssr)
             out("PSSR: the VR resolution PSSR %s %% - keeping PSSR\n", vr_res + 5);
         else if (!said)
-            out("PSSR: /data/ps5-fg-keep-pssr is there - keeping PSSR (experimental)\n");
+            out("PSSR: " VIVR_DIR "ps5-fg-keep-pssr is there - keeping PSSR (experimental)\n");
         pssr = gp_pssr_plan((pid_t)pid, base, !said);
         if (pssr == GP_PSSR_UNREADABLE)
             return 0; /* the game's code is not readable yet */
     }
     const int pssr_live = pssr == GP_PSSR_LIVE || pssr == GP_PSSR_RESTORE;
-    /* PRO MODE (/data/ps5-fg-patch-pro-mode, experimental): the stub stays the game's, so it answers "a Pro" to all
+    /* PRO MODE (/data/vivr/ps5-fg-patch-pro-mode, experimental): the stub stays the game's, so it answers "a Pro" to all
      * of its callers (quality tier, memory, ...); "pro-mode" takes PSSR alone out (make_xml.py pro_mode), and frame
-     * generation still gets the fallback upscaler. A Pro only; /data/ps5-fg-keep-pssr wins over it. */
+     * generation still gets the fallback upscaler. A Pro only; /data/vivr/ps5-fg-keep-pssr wins over it. */
     const int pro = gp_on("pro-mode") && model == GP_MODEL_PRO && !keep;
     for (int i = 0; i < GP_COUNT; i++) {
         const char *id = GP_PATCHES[i].id;
@@ -361,22 +362,22 @@ int one_patch_game(int pid) {
                 out("game patches: PSSR will be live on this Pro: \"%s\" switched on automatically - PSSR's memory and "
                     "frame generation's do not both fit otherwise\n", GP_PATCHES[i].name);
         }
-        /* the close game fix: on unless /data/ps5-fg-patch-closefix-off (no menu row since v0.7 - it only fixes
+        /* the close game fix: on unless /data/vivr/ps5-fg-patch-closefix-off (no menu row since v0.7 - it only fixes
          * the hang / CE-108255-1 when the game is closed from the PS menu after loading a save) */
         if (strcmp(id, "closefix") == 0 && !want[i] && !gp_on("closefix-off")) {
             want[i] = 1;
             if (!said)
-                out("game patches: \"%s\" on by default (/data/ps5-fg-patch-closefix-off turns it off)\n",
+                out("game patches: \"%s\" on by default (" VIVR_DIR "ps5-fg-patch-closefix-off turns it off)\n",
                     GP_PATCHES[i].name);
         }
-        /* PSSR off, always (unless /data/ps5-fg-keep-pssr): frame generation reads its motion vectors from the
+        /* PSSR off, always (unless /data/vivr/ps5-fg-keep-pssr): frame generation reads its motion vectors from the
          * non-PSSR upscaler by default, and with PSSR live a Pro has ~1 GiB less free after the game's GPU block (a
          * tester's 13.00 Pro with the stock code: 24 MiB left, our module's memory failed, black screen). A copy that
          * already has it (a backport, the PS Patch System) is left as it is. With pro mode, "pro-mode" does it. */
         if (strcmp(id, "pro-mode") == 0 && want[i] && !pro) {
             if (!said)
                 out("game patches: \"%s\" is switched on, but %s - not applied\n", GP_PATCHES[i].name,
-                    keep ? "/data/ps5-fg-keep-pssr is there" : "this is not a PS5 Pro");
+                    keep ? VIVR_DIR "ps5-fg-keep-pssr is there" : "this is not a PS5 Pro");
             want[i] = 0;
         }
         /* one draw distance at a time (the same site): 75% wins */
@@ -386,21 +387,21 @@ int one_patch_game(int pid) {
                     GP_PATCHES[i].name);
             want[i] = 0;
         }
-        /* a base PS5 renders at 1080p unless a resolution is chosen: /data/ps5-fg-patch-res-1296 / -720, or -1440 for
+        /* a base PS5 renders at 1080p unless a resolution is chosen: /data/vivr/ps5-fg-patch-res-1296 / -720, or -1440 for
          * the game's own 1440p (the menu writes it there). Its GPU has ~60% of a Pro's for the game and, in VR, the
          * eye images (owner 2026-12-10) */
         if (strcmp(id, "res-1080") == 0 && !want[i] && !vr && model == GP_MODEL_BASE && !gp_on("res-1296") &&
             !gp_on("res-720") && !gp_on("res-1440")) {
             want[i] = 1;
             if (!said)
-                out("game patches: base PS5: \"%s\" switched on automatically (/data/ps5-fg-patch-res-1440 keeps the "
+                out("game patches: base PS5: \"%s\" switched on automatically (" VIVR_DIR "ps5-fg-patch-res-1440 keeps the "
                     "game's 1440p)\n", GP_PATCHES[i].name);
         }
         /* a VR launch: the VR render resolution (gp_vr_res) instead of the player's own, which a flat launch keeps */
         if (vr && strncmp(id, "res-", 4) == 0)
             want[i] = strcmp(id, vr_res) == 0;
         /* PSSR's scales and the PS5 preset: PSSR's own patches, written only with PSSR live. At a VR launch the VR
-         * resolution PSSR NN % puts its scale and the preset in (the preset unless /data/ps5-fg-patch-ps5-preset-off);
+         * resolution PSSR NN % puts its scale and the preset in (the preset unless /data/vivr/ps5-fg-patch-ps5-preset-off);
          * flat, their switches */
         const int pssr_scale_id = strncmp(id, "pssr-", 5) == 0 && id[5] >= '0' && id[5] <= '9';
         if (pssr_scale_id || strcmp(id, "ps5-preset") == 0) {
@@ -465,19 +466,19 @@ int one_patch_game(int pid) {
         if (strcmp(id, "pssr-off") == 0) {
             if (keep) {
                 if (want[i] && !said)
-                    out("game patches: \"%s\" is switched on, but /data/ps5-fg-keep-pssr is there - not applied\n",
+                    out("game patches: \"%s\" is switched on, but " VIVR_DIR "ps5-fg-keep-pssr is there - not applied\n",
                         GP_PATCHES[i].name);
                 want[i] = 0;
             } else if (pro) {
                 if (!said)
-                    out("game patches: pro mode (/data/ps5-fg-patch-pro-mode): the Pro check stays the game's, \"%s\" "
+                    out("game patches: pro mode (" VIVR_DIR "ps5-fg-patch-pro-mode): the Pro check stays the game's, \"%s\" "
                         "is not applied - PSSR alone is taken out\n", GP_PATCHES[i].name);
                 want[i] = 0;
             } else if (!want[i]) {
                 want[i] = 1;
                 if (!said)
                     out("game patches: \"%s\" switched on automatically (frame generation uses the non-PSSR upscaler; "
-                        "/data/ps5-fg-keep-pssr turns this off, experimental)\n", GP_PATCHES[i].name);
+                        VIVR_DIR "ps5-fg-keep-pssr turns this off, experimental)\n", GP_PATCHES[i].name);
             }
         }
         n += want[i];
@@ -506,7 +507,7 @@ int one_patch_game(int pid) {
         out("game patches: this console's direct memory %lld MiB -> %s\n", (long long)dms_mib,
             model == GP_MODEL_BASE ? "base PS5" : model == GP_MODEL_PRO ? "PS5 Pro" : "not known (nothing automatic)");
         if (keep && model == GP_MODEL_BASE)
-            out("PSSR: /data/ps5-fg-keep-pssr is there, but a base PS5 has no PSSR - nothing changes\n");
+            out("PSSR: " VIVR_DIR "ps5-fg-keep-pssr is there, but a base PS5 has no PSSR - nothing changes\n");
     }
     said = 1;
     const int restore = pssr == GP_PSSR_RESTORE;

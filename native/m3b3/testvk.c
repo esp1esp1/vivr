@@ -10,6 +10,7 @@
 #include <vulkan/vulkan.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include "../vivr_dir.h" /* VIVR_DIR: everything we keep lives under /data/vivr/ */
 
 /* the driver (libps5vk.ps5.a) defines the ICD entry point directly */
 extern PFN_vkVoidFunction vk_icdGetInstanceProcAddr(VkInstance instance, const char *pName);
@@ -21,7 +22,7 @@ static PFN_vkCreateDevice pfnCreateDevice;
 
 static int write_marker(const char *s)
 {
-    int fd = open("/data/ps5-vk-ok.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
+    int fd = open(VIVR_DIR "ps5-vk-ok.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
     if (fd < 0)
         return -1;
     const char *p = s;

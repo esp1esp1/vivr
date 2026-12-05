@@ -9,27 +9,28 @@
  *    a wrong site. The code cave must still be empty even under ONE_DIAG (a non-empty cave = a module already
  *    resident). Two code changes are then made, with the game stopped, only after every check passed (each also
  *    accepted as already made):
- *    - PSSR off (unless /data/ps5-fg-keep-pssr): the PSSR availability stub returns 0 (the 13.00 backport's change)
+ *    - PSSR off (unless /data/vivr/ps5-fg-keep-pssr): the PSSR availability stub returns 0 (the 13.00 backport's change)
  *      and the game's cached answer of it is cleared (on 13.60 the game has already asked by now), so the game uses
  *      the fallback upscaler (mode 6) whose motion vectors and depth the frame generation reads, not PSSR (mode 5);
  *    - TileHeap shrink: every movabs immediate of its size drops by TILEHEAP_SHRINK, so the game leaves room at
  *      the top of direct memory for the frame generation's buffers, module and GPU pool (reg_shared.h).
  *  tester_dll_ok (ONE_TESTER builds, which carry no Lossless.dll): the player's own Lossless.dll must be in
- *    /data/ps5-lsfg and be the version this was built and tested with. */
+ *    /data/vivr/ps5-lsfg and be the version this was built and tested with. */
 #include "fingerprint.h"
 #include <sys/stat.h>
+#include "../vivr_dir.h"
 #if ONE_DIAG
 #include "fingerprint_bytes.h" /* raw game bytes, git-ignored (eboot_fingerprint.py); diagnostic build only */
 #endif
 #define PRO_SHRINK_DEFAULT_MIB 256 /* pro mode: the TileHeap this much below TILEHEAP_ORIG - TILEHEAP_SHRINK */
-/* PSSR kept: as far below (/data/ps5-fg-pssr-shrink in MiB, 0 = none). With PSSR live the game sizes its blocks
+/* PSSR kept: as far below (/data/vivr/ps5-fg-pssr-shrink in MiB, 0 = none). With PSSR live the game sizes its blocks
  * outside the TileHeap for a Pro, ~957 MiB more than with PSSR off (memory maps, console 2026-12-04), which left 118
  * MiB at VR start - no eye images, no headset. The TileHeap's own use stayed ~3.2 GiB at 1296p and PSSR 35 % alike
  * (the game's counter 0xe55d3a0), so 4700 - 640 leaves ~880 MiB above it and VR ~760 MiB (eye scale 1.35 + Hmd2) */
 #define PSSR_SHRINK_DEFAULT_MIB 640
 #define PRO_SHRINK_MAX_MIB 1024
 
-/* PSSR kept at this launch: /data/ps5-fg-keep-pssr, or a VR launch at the VR resolution PSSR 35 %. Set by
+/* PSSR kept at this launch: /data/vivr/ps5-fg-keep-pssr, or a VR launch at the VR resolution PSSR 35 %. Set by
  * one_patch_game (patches.inc), which m2inj runs before this check */
 static int g_gp_keep_pssr = 0;
 
@@ -119,7 +120,7 @@ int one_verify_game(int pid, uintptr_t base, int native) {
     /* 13.60 with the game's own eboot (native: m2inj picked FW_1360_NATIVE from the eboot's SDK version) turns PSSR off
      * and shrinks the TileHeap below, so those sites must hold values we know, even in a diagnostic build. The game's
      * own PSSR stub is accepted only there: on every other profile PSSR stays the launch-time patches' business
-     * (patches.inc: PSSR off, or /data/ps5-fg-keep-pssr with GPU memory -1 GiB) and nothing below runs. */
+     * (patches.inc: PSSR off, or /data/vivr/ps5-fg-keep-pssr with GPU memory -1 GiB) and nothing below runs. */
     if (native && !(pssr_read && (pssr == FP_PSSR_OFF_HEAD || pssr == FP_PSSR_ORIG_HEAD) && flag_ok && th_ok)) {
         out("game check: 13.60 with the game's own eboot, but the PSSR stub, its cached answer or the TileHeap size is "
             "not as expected -> refusing\n");
@@ -139,7 +140,7 @@ int one_verify_game(int pid, uintptr_t base, int native) {
 #endif
     if (!native)
         return 1;
-    /* main's PSSR ON (/data/ps5-fg-keep-pssr, patches.inc): PSSR stays live and #73's hooks read PSSR's apply, so the
+    /* main's PSSR ON (/data/vivr/ps5-fg-keep-pssr, patches.inc): PSSR stays live and #73's hooks read PSSR's apply, so the
      * stub and its cached answer are left alone; the TileHeap shrink below makes room for PSSR's ~1 GiB too (it goes
      * further than the "GPU memory -1 GiB" patch main switches on for it, which the check above accepts as a start).
      * After idarius's c795080 (#26 review). */
@@ -150,7 +151,7 @@ int one_verify_game(int pid, uintptr_t base, int native) {
      * (else PSSR would be live under frame generation): the PSSR resolver's "or byte [rbx],0x10" is a nop */
     static const uint8_t PRO_NOP[3] = {0x0f, 0x1f, 0x00};
     uint8_t pro_now[3] = {0};
-    const int pro = !kept && pssr == FP_PSSR_ORIG_HEAD && stat("/data/ps5-fg-patch-pro-mode", &ks) == 0 &&
+    const int pro = !kept && pssr == FP_PSSR_ORIG_HEAD && stat(VIVR_DIR "ps5-fg-patch-pro-mode", &ks) == 0 &&
                     !g_gp_keep_pssr &&
                     rd((pid_t)pid, base + 0x62e5f1au, pro_now, sizeof(pro_now)) == 0 &&
                     memcmp(pro_now, PRO_NOP, sizeof(PRO_NOP)) == 0;
@@ -158,11 +159,11 @@ int one_verify_game(int pid, uintptr_t base, int native) {
      * 1210, and the headset's 96 MiB reprojection buffer failed), so the TileHeap gives more back: the number in the
      * pro-mode file in MiB, PRO_SHRINK_DEFAULT_MIB without one (the TileHeap's peak use measured in the base mode's
      * world: 4.2 GiB; 4700 - 256 stays above it). PSSR kept: the same, PSSR_SHRINK_DEFAULT_MIB or
-     * /data/ps5-fg-pssr-shrink's number (0 = none) */
+     * /data/vivr/ps5-fg-pssr-shrink's number (0 = none) */
     uint64_t th_target = th_small;
     if (pro || kept) {
         long extra = pro ? PRO_SHRINK_DEFAULT_MIB : PSSR_SHRINK_DEFAULT_MIB;
-        FILE *pf = fopen(pro ? "/data/ps5-fg-patch-pro-mode" : "/data/ps5-fg-pssr-shrink", "r");
+        FILE *pf = fopen(pro ? VIVR_DIR "ps5-fg-patch-pro-mode" : VIVR_DIR "ps5-fg-pssr-shrink", "r");
         char pt[16] = {0};
         if (pf) {
             if (fgets(pt, sizeof(pt), pf) && pt[0] >= '0' && pt[0] <= '9') {
@@ -214,13 +215,13 @@ int one_verify_game(int pid, uintptr_t base, int native) {
 }
 
 #if ONE_TESTER
-#define DLL_PATH "/data/ps5-lsfg/Lossless.dll"
+#define DLL_PATH VIVR_DIR "ps5-lsfg/Lossless.dll"
 #define DLL_SIZE 7521280ull
 #define DLL_FNV 0xf472bfac9b8e3813ull /* Lossless Scaling 3.2.2.0's Lossless.dll */
 static int tester_dll_ok(void) {
     const int fd = open(DLL_PATH, O_RDONLY);
     if (fd < 0) {
-        out("No Lossless.dll in /data/ps5-lsfg (your own, Lossless Scaling 3.2.2.0, from its Steam folder, copied over "
+        out("No Lossless.dll in " VIVR_DIR "ps5-lsfg (your own, Lossless Scaling 3.2.2.0, from its Steam folder, copied over "
             "FTP). ");
         return 0;
     }

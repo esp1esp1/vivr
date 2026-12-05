@@ -1,5 +1,5 @@
 /* dcbprobe.inc - a one-shot dump of what the game submits to the GPU for one frame, for the UI-free capture (phase 0,
- * 2026-12-01, AI-assisted). Off unless /data/ps5-fg-dcbdump appears; it is removed when the dump is armed, so one switch
+ * 2026-12-01, AI-assisted). Off unless /data/vivr/ps5-fg-dcbdump appears; it is removed when the dump is armed, so one switch
  * = one dump (re-armable; the files are overwritten).
  *
  * Question: does the game draw its UI (Scaleform) straight into the display buffer after the scene (a UI-free copy
@@ -18,14 +18,14 @@
  *    DCBP_DEPTH deep - a command buffer that runs out of space chains to its next segment), each only after
  *    sceKernelQueryMemoryProtection says the range is mapped and CPU-readable, each size-capped; the flip's own buffer
  *    (kind 4) ends the capture;
- *  - the worker writes /data/ps5-dcb.bin (the hang dump's sections: u32 kind, u32 index, u64 address, u64 bytes, then
- *    the bytes) and /data/ps5-dcb.txt; native/tools/dcb_probe_decode.py decodes them on a PC.
+ *  - the worker writes /data/vivr/ps5-dcb.bin (the hang dump's sections: u32 kind, u32 index, u64 address, u64 bytes, then
+ *    the bytes) and /data/vivr/ps5-dcb.txt; native/tools/dcb_probe_decode.py decodes them on a PC.
  * One visible hitch while capturing (copies on the render thread) and at the file write on the worker. */
 
 extern "C" int sceKernelQueryMemoryProtection(void *addr, void **start, void **end, uint32_t *prot)
     __attribute__((weak));
 
-#define DCBP_FLAG "/data/ps5-fg-dcbdump"
+#define DCBP_FLAG VIVR_DIR "ps5-fg-dcbdump"
 #define DCBP_CAP_MAX (24u << 20)       /* the whole dump (bytes; 12 / 8 MiB if that much is not available) */
 #define DCBP_SUBMIT_MAX (8u << 20)     /* one submitted buffer */
 #define DCBP_TABLE_MAX (16u << 10)     /* one register table */
@@ -455,7 +455,7 @@ static void dcbp_log_agc_slots(void)
             n += (size_t)k;
     }
     line[n < sizeof(line) ? n : sizeof(line) - 1] = 0;
-    flog("/data/ps5-worker.txt", "dcbprobe: AGC import slots resolved: %d of 84:%s\n", resolved, line);
+    flog(VIVR_DIR "ps5-worker.txt", "dcbprobe: AGC import slots resolved: %d of 84:%s\n", resolved, line);
 }
 
 /* mvview's apply hook, on the render thread: where its command buffer stands around the upscaler; capture starts at
@@ -752,12 +752,12 @@ static void dcbp_poll(void)
         sw_set(DCBP_FLAG, false);
         if (!sceKernelQueryMemoryProtection)
         {
-            flog("/data/ps5-worker.txt", "dcbprobe: not available (sceKernelQueryMemoryProtection missing) - no dump\n");
+            flog(VIVR_DIR "ps5-worker.txt", "dcbprobe: not available (sceKernelQueryMemoryProtection missing) - no dump\n");
             return;
         }
         if (g_dcbp_restore_pending)
         {
-            flog("/data/ps5-worker.txt", "dcbprobe: the last dump's callback is not restored yet - try again in a moment\n");
+            flog(VIVR_DIR "ps5-worker.txt", "dcbprobe: the last dump's callback is not restored yet - try again in a moment\n");
             return;
         }
         dcbp_log_agc_slots();
@@ -771,7 +771,7 @@ static void dcbp_poll(void)
         }
         if (!g_dcbp_buf)
         {
-            flog("/data/ps5-worker.txt", "dcbprobe: no memory for a dump buffer (24, 12, 8 MiB all refused)\n");
+            flog(VIVR_DIR "ps5-worker.txt", "dcbprobe: no memory for a dump buffer (24, 12, 8 MiB all refused)\n");
             return;
         }
         g_dcbp_len = 0;
@@ -796,20 +796,20 @@ static void dcbp_poll(void)
         g_dcbp_restore_result = 0;
         g_dcbp_txt_len = 0;
         __atomic_store_n(&g_dcbp_state, 1, __ATOMIC_RELEASE);
-        flog("/data/ps5-worker.txt", "dcbprobe: armed - the render thread's command buffer is captured from the next "
+        flog(VIVR_DIR "ps5-worker.txt", "dcbprobe: armed - the render thread's command buffer is captured from the next "
              "upscaler call (SubmitDcb hook %s)\n", g_orig_submitdcb ? "installed" : "not installed");
     }
     else if (g_dcbp_restore_result)
     {
-        flog("/data/ps5-worker.txt", "dcbprobe: the render buffer's callback %s\n",
+        flog(VIVR_DIR "ps5-worker.txt", "dcbprobe: the render buffer's callback %s\n",
              g_dcbp_restore_result == 1 ? "is restored" : "had changed meanwhile - left alone (not ours any more)");
         g_dcbp_restore_result = 0;
     }
     if (g_dcbp_state == 3)
     {
-        dcbp_write("/data/ps5-dcb.bin", g_dcbp_buf, g_dcbp_len);
-        dcbp_write("/data/ps5-dcb.txt", g_dcbp_txt, g_dcbp_txt_len);
-        flog("/data/ps5-worker.txt", "dcbprobe: wrote /data/ps5-dcb.bin (%zu bytes) and /data/ps5-dcb.txt:\n%s",
+        dcbp_write(VIVR_DIR "ps5-dcb.bin", g_dcbp_buf, g_dcbp_len);
+        dcbp_write(VIVR_DIR "ps5-dcb.txt", g_dcbp_txt, g_dcbp_txt_len);
+        flog(VIVR_DIR "ps5-worker.txt", "dcbprobe: wrote " VIVR_DIR "ps5-dcb.bin (%zu bytes) and " VIVR_DIR "ps5-dcb.txt:\n%s",
              g_dcbp_len, g_dcbp_txt);
         free(g_dcbp_buf);
         g_dcbp_buf = nullptr;

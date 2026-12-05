@@ -59,7 +59,7 @@ if [ "$G6_MULTIGEN" = 1 ] && { [ "$G6_RING3" = 1 ] || [ "$G6_INLINE" = 1 ]; }; t
   python3 "$M3/patch_lsfg_ring3.py"
 fi
 # 2b7. G6_MVVIEW=1 (with G6_INLINE=1): the motion-vector view (mvview.inc, HANDOFF item 45) - hooks the game's upscaler
-#      apply for its texture descriptors and, on /data/ps5-mv-capture, saves its motion/depth/luma read through them.
+#      apply for its texture descriptors and, on /data/vivr/ps5-mv-capture, saves its motion/depth/luma read through them.
 #      Needs the driver with ps5vk_ps5_set_raw_view (patch_driver_ps5rawview.py).
 G6_MVVIEW=${G6_MVVIEW:-0}
 # 2b8. G6_MVFG=1: motion-vector frame generation (mvfg.inc, mvfg.comp -> mvfg_spv.h, HANDOFF item 51); it uses
@@ -78,7 +78,7 @@ if [ "$G6_MVFG" = 1 ]; then
   python3 "$M3/patch_lsfg_framesonly.py"
 fi
 # 2b9. G6_VR (default on with G6_MVFG=1, which needs the inline 40->120 loop): the PSVR2 output (vr.inc + its eye-pair
-#      pass vrstereo.comp, VR-DESIGN.md), idle until /data/ps5-fg-vr exists
+#      pass vrstereo.comp, VR-DESIGN.md), idle until /data/vivr/ps5-fg-vr exists
 if [ "$G6_MVFG" = 1 ]; then G6_VR=${G6_VR:-1}; else G6_VR=0; fi
 # 2c. A/B (G6_FRAMES_DEVICE_LOCAL=1): the frame images go back to device-local, as PS5SX2 has them
 if [ "${G6_FRAMES_DEVICE_LOCAL:-0}" = 1 ]; then
@@ -96,6 +96,7 @@ rm -rf /tmp/vkloader
 cp -r "$M3/vkloader" /tmp/vkloader
 
 # 4. the module bring-up + allocator override + emutls replacement + version script
+cp "$NATIVE/vivr_dir.h" /tmp/vivr_dir.h   # VIVR_DIR / VIVR_DIR_NAME (native/vivr_dir.h): our files live under /data/vivr/
 cp "$M3/lsfg_test.cpp" /tmp/lsfg_test.cpp
 cp "$M3/heap.cpp" /tmp/heap.cpp
 cp "$M3/emutls_simple.cpp" /tmp/emutls_simple.cpp
@@ -118,7 +119,7 @@ if [ "$G6_FSR3" = 1 ] && [ "$G6_MVFG" != 1 ]; then
   exit 1
 fi
 echo "#define G6_FSR3 $G6_FSR3" >> /tmp/g6_build_config.h
-# G6_PROF=1 (dev builds only, off by default): /data/ps5-fg-prof-<name> leaves parts of the block out, to measure them
+# G6_PROF=1 (dev builds only, off by default): /data/vivr/ps5-fg-prof-<name> leaves parts of the block out, to measure them
 echo "#define G6_PROF ${G6_PROF:-0}" >> /tmp/g6_build_config.h
 cp "$M3/mvfg.inc" /tmp/mvfg.inc           # motion-vector frame generation (included only with G6_MVFG=1)
 if [ "$G6_FSR3" = 1 ]; then
@@ -187,7 +188,7 @@ cp "$M3/padhook.inc" /tmp/padhook.inc     # remote camera control for unattended
 cp "$M3/mvfg_spv.h" /tmp/mvfg_spv.h       # its passes (gen_mvfg_spv_h.sh from mvfg.comp)
 cp "$M3/mvfg_classic_spv.h" /tmp/mvfg_classic_spv.h # the VR generator's passes (the same script, mvfg_classic.comp)
 cp "$M3/mvview.inc" /tmp/mvview.inc       # the motion-vector view (included only with G6_MVVIEW=1)
-cp "$M3/dcbprobe.inc" /tmp/dcbprobe.inc   # one-shot frame command-buffer dump (/data/ps5-fg-dcbdump; upstream PR #138)
+cp "$M3/dcbprobe.inc" /tmp/dcbprobe.inc   # one-shot frame command-buffer dump (/data/vivr/ps5-fg-dcbdump; upstream PR #138)
 cp "$M3/mvcalib.inc" /tmp/mvcalib.inc     # its phase-1 calibration capture (included by mvview.inc)
 cp "$M3/mvview_spv.h" /tmp/mvview_spv.h   # its shader (gen_mvview_spv_h.sh from mvview.comp)
 rm -f /tmp/do_frame_zc.inc

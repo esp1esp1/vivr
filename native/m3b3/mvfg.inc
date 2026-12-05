@@ -2,7 +2,7 @@
  * HANDOFF item 51). Included by loop_label_inline.inc after mvview.inc (it uses mvview's upscaler hook, its
  * descriptor snapshot mv_snapshot and its two dummy views for the game's motion and depth).
  *
- * This generator is the default (since v0.5); /data/ps5-fg-lsfg (live, or the menu's Generator row) switches the chain
+ * This generator is the default (since v0.5); /data/vivr/ps5-fg-lsfg (live, or the menu's Generator row) switches the chain
  * to LSFG, removing it switches back (LSFG's history restarts when it comes on). Everything else stays: the inline block, the frame ring, the output images the present thread
  * shows, the pacing. Per block j (recorded at frame j's publish, run at frame j+1's flip - item 50's command-buffer
  * ring keeps its tables and push constants alive until then):
@@ -80,23 +80,23 @@ struct fg_head
 };
 static fg_head g_fg_head = {};
 /* the fixed HUD rectangles (minimap, compass) shown from the nearer real frame while the shader sees that overlay up;
- * /data/ps5-fg-nohudmask turns it off */
+ * /data/vivr/ps5-fg-nohudmask turns it off */
 static volatile bool g_fg_hud_mask = true;
 /* The HUD boxes only while the minimap / compass is seen on screen (#27's check): the default again since the owner's
- * test of main with #92 (2026-11-30, Pro 13.00 SDR: DETECT judged best). /data/ps5-fg-hudalways (live) keeps them always
+ * test of main with #92 (2026-11-30, Pro 13.00 SDR: DETECT judged best). /data/vivr/ps5-fg-hudalways (live) keeps them always
  * on with the minimap's full rectangle (the earlier default: one test saw #27's check miss the minimap in a moving
- * scene). The old opt-in /data/ps5-fg-huddetect now means the default. */
+ * scene). The old opt-in /data/vivr/ps5-fg-huddetect now means the default. */
 static volatile bool g_fg_hud_always = false;
 /* the extra HUD rectangles (mvfg.comp, hud_mask bit 2): status bars, money, vehicle-name popup. On unless
- * /data/ps5-fg-nohudextra exists (live, for A/B). */
+ * /data/vivr/ps5-fg-nohudextra exists (live, for A/B). */
 static volatile bool g_fg_hud_extra = true;
-/* the early snapshot (below, es_*): on unless /data/ps5-fg-noearlysnap exists (live) */
+/* the early snapshot (below, es_*): on unless /data/vivr/ps5-fg-noearlysnap exists (live) */
 static volatile bool g_es_on = true;
 /* the LSFG Guard (2026-12-02, mvfg.comp pass 8): with LSFG generating, the player is taken from the real frame inside
- * her outline (the game's depth and motion). On by default in SDR; /data/ps5-fg-noguard turns it off (live, for A/B) */
+ * her outline (the game's depth and motion). On by default in SDR; /data/vivr/ps5-fg-noguard turns it off (live, for A/B) */
 static volatile bool g_fg_guard_on = true;
 static uint64_t g_fg_guard_blocks = 0;
-/* the hybrid (2026-12-02, mvfg.comp pass 9): with Generator FSR3 and /data/ps5-fg-hybrid (live), LSFG generates first
+/* the hybrid (2026-12-02, mvfg.comp pass 9): with Generator FSR3 and /data/vivr/ps5-fg-hybrid (live), LSFG generates first
  * and its UI pixels are kept over FSR3's frame. g_hybrid_noadv: FSR3 takes the frame count LSFG's Record used instead
  * of advancing it again (fsr3_record). SDR only. */
 static volatile bool g_hybrid_on = false;
@@ -104,11 +104,11 @@ static bool g_hybrid_noadv = false;
 static uint64_t g_hybrid_blocks = 0;
 /* HDR output: the game's display buffers are 2:10:10:10 words instead of four bytes, and the resolve pass unpacks
  * them itself (mvfg.comp px(); the images stay R8G8B8A8 - the same 32 bits). Found from the game's own buffer
- * (mvfg_detect_hdr); /data/ps5-fg-hdr and /data/ps5-fg-sdr force it either way. LSFG's passes do not know the
- * layout - lsfg_hdr.inc reads and writes them as 2_10_10_10 for it (below; opt-in: /data/ps5-fg-lsfg-hdr). */
+ * (mvfg_detect_hdr); /data/vivr/ps5-fg-hdr and /data/vivr/ps5-fg-sdr force it either way. LSFG's passes do not know the
+ * layout - lsfg_hdr.inc reads and writes them as 2_10_10_10 for it (below; opt-in: /data/vivr/ps5-fg-lsfg-hdr). */
 static volatile bool g_fg_hdr = false;
 static int g_fg_hdr_votes = 0;
-/* LSFG with 10-bit buffers (OPT-IN: /data/ps5-fg-lsfg-hdr, live, turns it on): its frame and output views are read
+/* LSFG with 10-bit buffers (OPT-IN: /data/vivr/ps5-fg-lsfg-hdr, live, turns it on): its frame and output views are read
  * and written as 2_10_10_10 (lsfg_hdr.inc), so HDR no longer selects mvfg by itself - the mvfg flag decides, as in
  * SDR. Off (the default), or when that path cannot work here (lsfg_hdr_unavailable), HDR selects mvfg. Tested only
  * on a base PS5 at 13.60 with the unmodified game, 30 -> 60; 40 -> 120 (all 5 raw-view slots) and the Pro are not. */
@@ -144,14 +144,14 @@ static int mvfg_detect_hdr(void)
 /* menus (HANDOFF item 53): the game does not call its upscaler there, so the motion stays the last world frame's.
  * FG_STALE_RUN blocks in a row without a new apply call -> the snapshot is tagged STALE and the generated frames are the
  * nearer real frame. Two, not one: a single block without a call may be timing (the call landing a block late).
- * /data/ps5-fg-nostale turns it off. */
+ * /data/vivr/ps5-fg-nostale turns it off. */
 #define FG_STALE_RUN 2u
 static volatile bool g_fg_stale_on = true;
 static uint64_t g_fg_calls_seen = 0, g_fg_stale_blocks = 0, g_fg_call_hist[4] = {};
 static uint32_t g_fg_zero_run = 0;
 /* camera cuts (HANDOFF item 55): a real frame for which the game reset its upscaler's history (mvview's g_mv_cuts) is
  * tagged CUT; the frames generated between it and the frame before are the nearer real frame (the motion across a cut
- * is meaningless). /data/ps5-fg-nocut turns it off. */
+ * is meaningless). /data/vivr/ps5-fg-nocut turns it off. */
 static volatile bool g_fg_cut_on = true;
 static uint64_t g_fg_cuts_seen = 0, g_fg_cut_blocks = 0;
 
@@ -159,7 +159,7 @@ static bool g_fg_ready = false;
 static volatile bool g_fg_on = false;
 static volatile bool g_fg_vr_wants = false; /* the VR flag is up (vr.inc's thread): the headset needs this generator */
 static volatile bool g_fg_test_noresolve = false;
-/* dev builds only (G6_PROF=1 in front of build-m3b3c.sh): /data/ps5-fg-prof-<name> leaves one part of the block out,
+/* dev builds only (G6_PROF=1 in front of build-m3b3c.sh): /data/vivr/ps5-fg-prof-<name> leaves one part of the block out,
  * live, so its GPU time shows in the counters (real fps, marker wait). The picture is wrong while one is on. */
 #ifndef G6_PROF
 #define G6_PROF 0
@@ -195,7 +195,7 @@ static VkPipelineLayout g_fg_playout[FG_PASSES] = {};
 static VkDescriptorSetLayout g_fg_dsl[FG_PASSES] = {};
 #if G6_VR
 /* the VR generator (mvfg_classic.comp): its pipelines on the same set layouts, recorded while VR is wanted unless
- * /data/ps5-fg-vr-gen92 (live) asks for upstream's; this block's round ran it (vr.inc: its HUD tag's layout) */
+ * /data/vivr/ps5-fg-vr-gen92 (live) asks for upstream's; this block's round ran it (vr.inc: its HUD tag's layout) */
 static VkPipeline g_fgc_pipe[FG_PASSES] = {};
 static VkPipelineLayout g_fgc_playout[FG_PASSES] = {};
 static bool g_fgc_ok = false;
@@ -221,8 +221,8 @@ static inline VkDescriptorSet fg_resolve_set(uint32_t r, uint32_t g, uint32_t t)
 static VkImageView g_fg_dil = VK_NULL_HANDLE;
 static VkImageView g_fg_stab[2] = {}, g_fg_stab_z = VK_NULL_HANDLE; /* the history (by block, in turn); the eye pairs' depth */
 static bool g_fg_stab_on = false;      /* this block: the VR path's eye pairs read it (loop_label_inline) */
-static float g_fg_stab_new = 0.25f;    /* this frame's share (the VR path's /data/ps5-fg-vr-steady) */
-static uint32_t g_fg_stab_hold = 0;    /* frames a thin line's depth is held (/data/ps5-fg-vr-hold), 0 .. 8 */
+static float g_fg_stab_new = 0.25f;    /* this frame's share (the VR path's /data/vivr/ps5-fg-vr-steady) */
+static uint32_t g_fg_stab_hold = 0;    /* frames a thin line's depth is held (/data/vivr/ps5-fg-vr-hold), 0 .. 8 */
 static uint64_t g_fg_stab_seq = ~0ull; /* the last block that wrote one; its image */
 static uint32_t g_fg_stab_cur = 0;
 static uint64_t g_fg_stab_blocks = 0, g_fg_stab_fresh = 0; /* steadied; of them, with no history */
@@ -391,11 +391,11 @@ struct fg_writer
     void commit(VkDevice device) { vkUpdateDescriptorSets(device, n, w, 0, nullptr); }
 };
 
-extern "C" void lsfg_heap_dump(const char *title); /* heap.cpp: the chunks and blocks into /data/ps5-heap.txt */
+extern "C" void lsfg_heap_dump(const char *title); /* heap.cpp: the chunks and blocks into /data/vivr/ps5-heap.txt */
 extern "C" void lsfg_heap_scope(int delta);        /* heap.cpp: +1 / -1 around building pipelines (its arena) */
 static void mvfg_init(VkDevice device, VmaAllocator allocator)
 {
-    const char *const L = "/data/ps5-worker.txt";
+    const char *const L = VIVR_DIR "ps5-worker.txt";
     if (!g_mv_ready || !g_backend)
     {
         flog(L, "mvfg: needs mvview's hook (ready %d) and the backend\n", (int)g_mv_ready);
@@ -569,7 +569,7 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
                 sets = sets && g_fg_set_resolve[r][g][target];
             }
     g_fg_ready = sets;
-    flog(L, "mvfg: descriptor sets -> %s; %s (the default generator; /data/ps5-fg-lsfg or the menu picks LSFG)\n",
+    flog(L, "mvfg: descriptor sets -> %s; %s (the default generator; " VIVR_DIR "ps5-fg-lsfg or the menu picks LSFG)\n",
          sets ? "ok" : "FAILED",
          sets ? "READY" : "not available");
 }
@@ -621,10 +621,10 @@ static void mvfg_log_reg(const char *why)
     const volatile struct reg_shared *r = (const volatile struct reg_shared *)REG_STRUCT_ADDR;
     if (r->magic != REG_MAGIC)
     {
-        flog("/data/ps5-worker.txt", "reg: %s (no reghook struct)\n", why);
+        flog(VIVR_DIR "ps5-worker.txt", "reg: %s (no reghook struct)\n", why);
         return;
     }
-    flog("/data/ps5-worker.txt",
+    flog(VIVR_DIR "ps5-worker.txt",
          "reg: %s | game calls %llu, combined %llu (last rc %lld), expanded %llu, total %llu | last handle %#llx set %llu "
          "start %llu count %llu attr %#llx | game buffers (latest registration) %#llx %#llx | attr1 %016llx %016llx "
          "%016llx %016llx %016llx %016llx %016llx %016llx\n",
@@ -660,7 +660,7 @@ static void mvfg_check_reg_format(void)
         (g_fg_reg_change_tsc == 0 || TSC_NS(g_fg_reg_change_tsc, now) > 2000000000ull))
     {
         g_fg_reg_fmt = g_fg_hdr ? 1 : 0;
-        flog("/data/ps5-worker.txt", "live: our display buffers are registered as %s\n",
+        flog(VIVR_DIR "ps5-worker.txt", "live: our display buffers are registered as %s\n",
              g_fg_reg_fmt ? "10-bit (HDR)" : "8-bit (SDR)");
     }
     const bool block = g_fg_reg_fmt >= 0 && (g_fg_hdr ? 1 : 0) != g_fg_reg_fmt;
@@ -668,7 +668,7 @@ static void mvfg_check_reg_format(void)
         return;
     g_fg_fmt_block = block;
     g_fg_fmt_blocks += block ? 1u : 0u;
-    flog("/data/ps5-worker.txt", "live: %s\n",
+    flog(VIVR_DIR "ps5-worker.txt", "live: %s\n",
          block ? "the game's display buffers changed format (HDR switched in-game?) but ours are still registered "
                  "with the old one: frame generation PAUSED, the game's own frames are shown"
                : "the game's display buffers match ours again: frame generation can re-arm");
@@ -686,80 +686,80 @@ static void mvfg_poll(void)
         for (int i = 0; i < FG_PROF_N; i++)
         {
             char path[64];
-            snprintf(path, sizeof(path), "/data/ps5-fg-prof-%s", FG_PROF_NAMES[i]);
+            snprintf(path, sizeof(path), VIVR_DIR "ps5-fg-prof-%s", FG_PROF_NAMES[i]);
             if (sw_on(path))
                 p |= 1u << i;
         }
         if (p != g_fg_prof)
         {
             g_fg_prof = p;
-            flog("/data/ps5-worker.txt", "live: PROFILING switches %#x (parts of the block left out; the picture is wrong)\n",
+            flog(VIVR_DIR "ps5-worker.txt", "live: PROFILING switches %#x (parts of the block left out; the picture is wrong)\n",
                  (unsigned)p);
         }
     }
 #endif
-    const bool mask = !sw_on("/data/ps5-fg-nohudmask");
+    const bool mask = !sw_on(VIVR_DIR "ps5-fg-nohudmask");
     if (mask != g_fg_hud_mask)
     {
         g_fg_hud_mask = mask;
-        flog("/data/ps5-worker.txt", "live: mvfg HUD rectangles (minimap, compass) %s\n",
+        flog(VIVR_DIR "ps5-worker.txt", "live: mvfg HUD rectangles (minimap, compass) %s\n",
              mask ? "shown from the nearer real frame while up" : "interpolated like the rest");
     }
 #if G6_VR
-    const bool gen92 = sw_on("/data/ps5-fg-vr-gen92");
+    const bool gen92 = sw_on(VIVR_DIR "ps5-fg-vr-gen92");
     if (gen92 != g_fg_vr_gen92)
     {
         g_fg_vr_gen92 = gen92;
-        flog("/data/ps5-worker.txt", "live: VR generator %s\n",
-             gen92 ? "upstream's (/data/ps5-fg-vr-gen92)" : "the VR one (mvfg_classic.comp)");
+        flog(VIVR_DIR "ps5-worker.txt", "live: VR generator %s\n",
+             gen92 ? "upstream's (" VIVR_DIR "ps5-fg-vr-gen92)" : "the VR one (mvfg_classic.comp)");
     }
 #endif
-    const bool always = sw_on("/data/ps5-fg-hudalways");
+    const bool always = sw_on(VIVR_DIR "ps5-fg-hudalways");
     static bool hud_logged = false;
     if (always != g_fg_hud_always || !hud_logged)
     {
         g_fg_hud_always = always;
         hud_logged = true;
-        flog("/data/ps5-worker.txt", "live: mvfg HUD boxes %s\n",
-             always ? "always on, the minimap's full rectangle (/data/ps5-fg-hudalways)"
+        flog(VIVR_DIR "ps5-worker.txt", "live: mvfg HUD boxes %s\n",
+             always ? "always on, the minimap's full rectangle (" VIVR_DIR "ps5-fg-hudalways)"
                     : "only while the minimap / compass is seen on screen (the default)");
     }
     {
-        const bool extra = !sw_on("/data/ps5-fg-nohudextra");
+        const bool extra = !sw_on(VIVR_DIR "ps5-fg-nohudextra");
         static bool logged = false;
         if (extra != g_fg_hud_extra || !logged)
         {
             g_fg_hud_extra = extra;
             logged = true;
-            flog("/data/ps5-worker.txt", "live: mvfg money / status bars / vehicle popup [pr-1160-quality r1] %s\n",
+            flog(VIVR_DIR "ps5-worker.txt", "live: mvfg money / status bars / vehicle popup [pr-1160-quality r1] %s\n",
                  extra ? "each held by its own pixels while it is seen on screen"
                        : "interpolated like the rest");
         }
     }
     {
-        const bool es = !sw_on("/data/ps5-fg-noearlysnap");
+        const bool es = !sw_on(VIVR_DIR "ps5-fg-noearlysnap");
         static bool logged = false;
         if (es != g_es_on || !logged)
         {
             g_es_on = es;
             logged = true;
-            flog("/data/ps5-worker.txt", "live: early snapshot %s\n",
-                 es ? "on (motion + depth copied right before PSSR)" : "OFF (/data/ps5-fg-noearlysnap)");
+            flog(VIVR_DIR "ps5-worker.txt", "live: early snapshot %s\n",
+                 es ? "on (motion + depth copied right before PSSR)" : "OFF (" VIVR_DIR "ps5-fg-noearlysnap)");
         }
     }
     {
-        const bool guard = !sw_on("/data/ps5-fg-noguard");
+        const bool guard = !sw_on(VIVR_DIR "ps5-fg-noguard");
         static bool logged = false;
         if (guard != g_fg_guard_on || !logged)
         {
             g_fg_guard_on = guard;
             logged = true;
-            flog("/data/ps5-worker.txt", "live: Guard %s\n",
-                 guard ? "on (LSFG and MOTION: the player from the real frame inside her outline; SDR)" : "off (/data/ps5-fg-noguard)");
+            flog(VIVR_DIR "ps5-worker.txt", "live: Guard %s\n",
+                 guard ? "on (LSFG and MOTION: the player from the real frame inside her outline; SDR)" : "off (" VIVR_DIR "ps5-fg-noguard)");
         }
     }
     {
-        const bool hybrid = sw_on("/data/ps5-fg-hybrid");
+        const bool hybrid = sw_on(VIVR_DIR "ps5-fg-hybrid");
         static bool logged = false;
         if (hybrid != g_hybrid_on || !logged)
         {
@@ -767,7 +767,7 @@ static void mvfg_poll(void)
                 g_backend->Reset(); /* LSFG's history is stale after the frames it did not see */
             g_hybrid_on = hybrid;
             logged = true;
-            flog("/data/ps5-worker.txt", "live: hybrid %s\n",
+            flog(VIVR_DIR "ps5-worker.txt", "live: hybrid %s\n",
                  hybrid ? "ON (with Generator FSR3: LSFG generates too, its UI pixels kept over FSR3's frame; SDR)"
                         : "off");
         }
@@ -775,11 +775,11 @@ static void mvfg_poll(void)
     {
         bool hdr = g_fg_hdr;
         const char *how = "found from the game's buffer";
-        const bool forced_hdr = sw_on("/data/ps5-fg-hdr");
+        const bool forced_hdr = sw_on(VIVR_DIR "ps5-fg-hdr");
         if (forced_hdr)
-            hdr = true, how = "forced by /data/ps5-fg-hdr", g_fg_hdr_voted = true;
-        else if (sw_on("/data/ps5-fg-sdr"))
-            hdr = false, how = "forced by /data/ps5-fg-sdr", g_fg_hdr_voted = true;
+            hdr = true, how = "forced by " VIVR_DIR "ps5-fg-hdr", g_fg_hdr_voted = true;
+        else if (sw_on(VIVR_DIR "ps5-fg-sdr"))
+            hdr = false, how = "forced by " VIVR_DIR "ps5-fg-sdr", g_fg_hdr_voted = true;
         else
         {
             /* three polls in a row must agree before it changes (a black or a white screen says nothing). Until the
@@ -796,45 +796,45 @@ static void mvfg_poll(void)
         if (hdr != g_fg_hdr)
         {
             g_fg_hdr = hdr;
-            flog("/data/ps5-worker.txt", "live: mvfg display buffers are %s (%s)\n",
+            flog(VIVR_DIR "ps5-worker.txt", "live: mvfg display buffers are %s (%s)\n",
                  hdr ? "10-bit (HDR output): unpacked in the resolve pass" : "8-bit (SDR output)", how);
         }
     }
     mvfg_check_reg_format();
-    const bool stale_on = !sw_on("/data/ps5-fg-nostale");
+    const bool stale_on = !sw_on(VIVR_DIR "ps5-fg-nostale");
     if (stale_on != g_fg_stale_on)
     {
         g_fg_stale_on = stale_on;
-        flog("/data/ps5-worker.txt", "live: mvfg without new motion (menus) %s\n",
+        flog(VIVR_DIR "ps5-worker.txt", "live: mvfg without new motion (menus) %s\n",
              stale_on ? "shows the nearer real frame" : "warps with the old motion");
     }
-    const bool cut_on = !sw_on("/data/ps5-fg-nocut");
+    const bool cut_on = !sw_on(VIVR_DIR "ps5-fg-nocut");
     if (cut_on != g_fg_cut_on)
     {
         g_fg_cut_on = cut_on;
-        flog("/data/ps5-worker.txt", "live: mvfg camera cuts %s\n",
+        flog(VIVR_DIR "ps5-worker.txt", "live: mvfg camera cuts %s\n",
              cut_on ? "show the nearer real frame" : "are interpolated like the rest");
     }
     /* 10-bit (HDR) display buffers: the input images hold packed 2:10:10:10 words, so the resolve unpacks them and
      * packs its output back the same way (mvfg.comp bytes(); nothing converts our buffers on present). LSFG's chain
-     * blends the packed words as four bytes, so HDR selects mvfg by itself - unless the opt-in /data/ps5-fg-lsfg-hdr
+     * blends the packed words as four bytes, so HDR selects mvfg by itself - unless the opt-in /data/vivr/ps5-fg-lsfg-hdr
      * (lsfg_hdr.inc: LSFG's views read/written as 2_10_10_10) is set and that path works here.
      * Until the detector has voted, our display buffers get the real frame copied through instead of a guess. */
     /* the generator: MOTION by default (2026-11-30: testers without the old opt-in flag were all on LSFG in SDR);
-     * /data/ps5-fg-lsfg picks LSFG (the menu's Generator row writes it). The old /data/ps5-fg-mvfg flag only ever meant
+     * /data/vivr/ps5-fg-lsfg picks LSFG (the menu's Generator row writes it). The old /data/vivr/ps5-fg-mvfg flag only ever meant
      * MOTION, which is now the default anyway. */
-    const bool mvfg_flag = !sw_on("/data/ps5-fg-lsfg");
+    const bool mvfg_flag = !sw_on(VIVR_DIR "ps5-fg-lsfg");
 #if G6_FSR3
     /* MOTION is off only while FSR3 actually runs: selected but not built (yet), or failed to build, MOTION stays on -
      * falling through to LSFG instead brought back its green frames in HDR (fsr3.inc polls first, fsr3_active) */
     const bool fsr3_on = fsr3_active();
 #endif
-    const bool lsfg_hdr = sw_on("/data/ps5-fg-lsfg-hdr"); /* opt-in */
+    const bool lsfg_hdr = sw_on(VIVR_DIR "ps5-fg-lsfg-hdr"); /* opt-in */
     if (lsfg_hdr != g_fg_lsfg_hdr)
     {
         g_fg_lsfg_hdr = lsfg_hdr;
-        flog("/data/ps5-worker.txt", "live: LSFG with 10-bit buffers %s\n",
-             lsfg_hdr ? "on (/data/ps5-fg-lsfg-hdr: its views read/written as 2_10_10_10, lsfg_hdr.inc)"
+        flog(VIVR_DIR "ps5-worker.txt", "live: LSFG with 10-bit buffers %s\n",
+             lsfg_hdr ? "on (" VIVR_DIR "ps5-fg-lsfg-hdr: its views read/written as 2_10_10_10, lsfg_hdr.inc)"
                       : "off (HDR selects mvfg by itself)");
     }
     /* the headset needs this generator's depth (LSFG's flat frames went to it as the TV buffers: the world repeated
@@ -845,7 +845,7 @@ static void mvfg_poll(void)
     {
         static bool said = false;
         if (!said)
-            flog("/data/ps5-worker.txt", "live: LSFG asked for, but this start loaded none of its passes (no Lossless.dll, "
+            flog(VIVR_DIR "ps5-worker.txt", "live: LSFG asked for, but this start loaded none of its passes (no Lossless.dll, "
                                          "or VR on at start) - motion-vector generation stays\n");
         said = true;
     }
@@ -857,21 +857,21 @@ static void mvfg_poll(void)
     const bool want = g_fg_ready && (mvfg_flag || no_lsfg || g_fg_vr_wants ||
                                      (g_fg_hdr && (!g_fg_lsfg_hdr || lsfg_hdr_unavailable())));
 #endif
-    /* diagnostic (final-1160 build 10): /data/ps5-fg-test-copy forces copy mode live - the generated frames become
+    /* diagnostic (final-1160 build 10): /data/vivr/ps5-fg-test-copy forces copy mode live - the generated frames become
      * copies of the real one and passes 1-5 and 7 are skipped, so the game's frame time with and without it is what
      * the generation costs on the GPU */
     {
-        const bool test_copy = sw_on("/data/ps5-fg-test-copy");
+        const bool test_copy = sw_on(VIVR_DIR "ps5-fg-test-copy");
         static bool was = false;
         if (test_copy != was)
         {
             was = test_copy;
-            flog("/data/ps5-worker.txt", "live: test copy mode %s\n", test_copy ? "ON (no generation)" : "off");
+            flog(VIVR_DIR "ps5-worker.txt", "live: test copy mode %s\n", test_copy ? "ON (no generation)" : "off");
         }
         g_fg_copy = !g_fg_hdr_voted || test_copy;
-        /* diagnostic (build 13): /data/ps5-fg-test-noresolve - everything runs but the two 4K resolves only copy the
+        /* diagnostic (build 13): /data/vivr/ps5-fg-test-noresolve - everything runs but the two 4K resolves only copy the
          * real frame: against the normal run that is the resolves' GPU cost, against test-copy the other passes' */
-        g_fg_test_noresolve = sw_on("/data/ps5-fg-test-noresolve");
+        g_fg_test_noresolve = sw_on(VIVR_DIR "ps5-fg-test-noresolve");
     }
     if (want == g_fg_on)
         return;
@@ -881,12 +881,12 @@ static void mvfg_poll(void)
     if (!want && g_backend)
         g_backend->Reset(); /* LSFG's history is stale after frames it did not see */
 #if G6_FSR3
-    flog("/data/ps5-worker.txt", "live: %s\n",
+    flog(VIVR_DIR "ps5-worker.txt", "live: %s\n",
          want      ? "MOTION-VECTOR frame generation (mvfg)"
          : fsr3_on ? "mvfg off (FSR3 on)"
                      : "LSFG frame generation (mvfg off; LSFG restarts its history)");
 #else
-    flog("/data/ps5-worker.txt", "live: %s\n",
+    flog(VIVR_DIR "ps5-worker.txt", "live: %s\n",
          want ? "MOTION-VECTOR frame generation (mvfg)" : "LSFG frame generation (mvfg off; LSFG restarts its history)");
 #endif
 }
@@ -902,7 +902,7 @@ static void fg_dispatch(VkCommandBuffer cmd, int pass, VkDescriptorSet set, cons
 
 /* the Guard (mvfg.comp pass 8) on this block's generated frames, after the generator wrote them - LSFG's
  * (lsfg_guard_record) or MOTION's resolves (mvfg_record): the player from the real frame inside her outline. r = the
- * frame count % 3 the frames belong to; pc carries seq and the times. SDR only; /data/ps5-fg-noguard turns it off. */
+ * frame count % 3 the frames belong to; pc carries seq and the times. SDR only; /data/vivr/ps5-fg-noguard turns it off. */
 static void guard_dispatch(VkCommandBuffer cmd, fg_push pc, uint32_t r, uint32_t gens, uint32_t target, const char *who)
 {
     if (!g_fg_guard_on || g_fg_hdr || gens < 1 || gens > 2)
@@ -933,7 +933,7 @@ static void guard_dispatch(VkCommandBuffer cmd, fg_push pc, uint32_t r, uint32_t
         fg_dispatch(cmd, 8, fg_resolve_set(r, g, tgt), pc, FG_OW, FG_OH); /* her pixels from the frame the resolve read */
     }
     if (++g_fg_guard_blocks == 1)
-        flog("/data/ps5-worker.txt", "Guard: first block recorded (%s, frame %u, ring %u, %u generated)\n", who, pc.seq,
+        flog(VIVR_DIR "ps5-worker.txt", "Guard: first block recorded (%s, frame %u, ring %u, %u generated)\n", who, pc.seq,
              r, gens);
 }
 
@@ -1109,7 +1109,7 @@ static uint64_t es_write_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, ui
 /* the worker thread, once: both GOT slots must already point into a system library (PSSR has run) */
 static void es_install(void)
 {
-    const char *const L = "/data/ps5-worker.txt";
+    const char *const L = VIVR_DIR "ps5-worker.txt";
     const uint64_t a = *(volatile uint64_t *)(uintptr_t)ES_GOT_SIZE, b = *(volatile uint64_t *)(uintptr_t)ES_GOT_WRITE;
     const uint64_t active = *(volatile uint64_t *)(uintptr_t)MV_ACTIVE_ADDR;
     const bool pssr = mv_plausible(active) && *(volatile uint64_t *)(uintptr_t)active == MV_VT_PSSR;
@@ -1214,7 +1214,7 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         if (s_last && s_logs < 24)
         {
             s_logs++;
-            flog("/data/ps5-worker.txt",
+            flog(VIVR_DIR "ps5-worker.txt",
                  "clock: block %llu flip-to-flip %.2f ms | in+0x30 %08x %08x %08x %08x = %g %g %g %g\n",
                  (unsigned long long)seq, flip_ms, (unsigned)in[6], (unsigned)(in[6] >> 32), (unsigned)in[7],
                  (unsigned)(in[7] >> 32), (double)f[0], (double)f[1], (double)f[2], (double)f[3]);
@@ -1237,7 +1237,7 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     pc.t1 = t1;
     /* bit 1 = the display buffers are 10-bit (HDR): the input images hold packed 2:10:10:10 words;
      * bit 2 = the money, the status bars and the vehicle popup, each held while it is seen on screen (mvfg.comp);
-     * bit 4 = the minimap and compass boxes always on (/data/ps5-fg-hudalways; off by default): their check is skipped */
+     * bit 4 = the minimap and compass boxes always on (/data/vivr/ps5-fg-hudalways; off by default): their check is skipped */
     pc.hud_mask = (g_fg_hud_mask ? 1u : 0u) | (g_fg_hdr ? 2u : 0u) | (g_fg_hud_extra ? 4u : 0u) | (g_fg_hud_always ? 16u : 0u);
     { /* the camera this block's frames were drawn from, for vr.inc's eye pairs: the near plane in metres (upscaler
        * input +0x40; its lowest 3 bits carry VR step 3's frame tag, vr.inc vr_cam_hook) and the vertical field of view */
@@ -1272,7 +1272,7 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
 #if G6_VR
     /* the live render size from the motion's descriptor (DRS-aware, as it ran). The VR generator (mvfg_classic.comp,
      * the same passes on the same sets with its own push constants) runs at it; upstream's (mvfg.comp) is built for
-     * FG_RW x FG_RH. So the VR one runs in VR (unless /data/ps5-fg-vr-gen92) and on the TV whenever the game renders
+     * FG_RW x FG_RH. So the VR one runs in VR (unless /data/vivr/ps5-fg-vr-gen92) and on the TV whenever the game renders
      * below that - our Render resolution row (1296p, 1080p, 720p), which upstream does not have: upstream's at 1296p
      * read motion and depth at the wrong size, outlines round the player and rectangles at the edges (console
      * 2026-12-04, the first flat launches that ran upstream's generator) */
@@ -1288,7 +1288,7 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         static int s_said = -1;
         const int now = classic ? (g_fg_vr_wants ? 1 : 2) : 0;
         if (now != s_said)
-            flog("/data/ps5-worker.txt", "live: mvfg generator %s (render %ux%u)\n",
+            flog(VIVR_DIR "ps5-worker.txt", "live: mvfg generator %s (render %ux%u)\n",
                  now == 1   ? "the VR one (mvfg_classic.comp)"
                  : now == 2 ? "the VR one (mvfg_classic.comp): the game renders below 2560x1440"
                             : "upstream's (mvfg.comp)",
@@ -1419,7 +1419,7 @@ static void hybrid_pass(VkCommandBuffer cmd, uint64_t seq, uint32_t r, uint32_t 
         fg_dispatch(cmd, 9, g_fg_set_resolve[r][g][target & 1u], pc, FG_OW, FG_OH);
     }
     if (restore && ++g_hybrid_blocks == 1)
-        flog("/data/ps5-worker.txt", "hybrid: first block (frame %llu, ring %u, %u generated)\n", (unsigned long long)seq,
+        flog(VIVR_DIR "ps5-worker.txt", "hybrid: first block (frame %llu, ring %u, %u generated)\n", (unsigned long long)seq,
              r, gens);
 }
 

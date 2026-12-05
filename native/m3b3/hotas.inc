@@ -9,11 +9,11 @@
  * centre, sprung), the hat as the D-pad bits, the trigger as R1.
  * GTA VI's aircraft (local://hotas-scout.md): left stick pitch / roll, R2 / L2 throttle / brake (helicopter: climb /
  * descend), yaw on holding Square / Circle, R1 shoots.
- * /data/ps5-fg-hotas-off: no flight stick. /data/ps5-fg-hotas: its data logged (changes only) to /data/ps5-hotas.txt
+ * /data/vivr/ps5-fg-hotas-off: no flight stick. /data/vivr/ps5-fg-hotas: its data logged (changes only) to /data/vivr/ps5-hotas.txt
  * while the file is there. Structures: shadPS4 pad.h, sharpemu PadExports.cs ---- */
-#define HOTAS_OFF_FLAG "/data/ps5-fg-hotas-off"
-#define HOTAS_LOG_FLAG "/data/ps5-fg-hotas"
-#define HOTAS_LOG "/data/ps5-hotas.txt"
+#define HOTAS_OFF_FLAG VIVR_DIR "ps5-fg-hotas-off"
+#define HOTAS_LOG_FLAG VIVR_DIR "ps5-fg-hotas"
+#define HOTAS_LOG VIVR_DIR "ps5-hotas.txt"
 #define HOTAS_READ_US 4000u
 #define HOTAS_VA_VEHICLE 0xdcebce0ull /* the local player's vehicle (Kuroosh's vice-mod-menu-ps5 LocalPlayerVeh) */
 /* the vehicle classes (their vtable, + GAME_BASE; the VR log's vehicle: lines, console 2026-12-11) */

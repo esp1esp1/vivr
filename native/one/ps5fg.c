@@ -11,7 +11,7 @@
  *      calls it only while it draws the world (not in menus or loading, HANDOFF item 53). ~16 calls/s for 5 s in a row
  *      = in the world. Then the slot is put back (mvview checks it holds the original) - the stub stays, unused;
  *   5. m3b3c_main (part_m3b3c.c = m3b3c.c unchanged): load the module into the same pid.
- * Progress: stdout/klog ("ps5-fg:") and /data/ps5-fg-loader.txt.
+ * Progress: stdout/klog ("ps5-fg:") and /data/vivr/ps5-fg-loader.txt.
  */
 #include <errno.h>
 #include <dirent.h>
@@ -36,6 +36,9 @@
 #include "alloc_shared.h"
 #include "proc_write.h"
 
+#include "../vivr_dir.h"
+#include "../vivr_migrate.inc"
+
 int m2inj_main(void);
 extern int m2inj_wait_launch_s; /* m2inj.c: seconds to wait for the launch, < 0 = no limit */
 int m3b3c_main(void);
@@ -58,14 +61,14 @@ int m3b3c_main(void);
 #define VA_COUNT 0xe7c5fe8u
 _Static_assert(0xe7c5500u + 0xd8u <= VA_COUNT && VR_VA_AIM_OK + 8u <= VA_COUNT && VA_COUNT + 8u <= VR_VA_CAM_SLOT,
                "the world-wait counter is not between the aim hook's marker and the VR camera slot");
-#define LOG_PATH "/data/ps5-fg-loader.txt"
-#define LOG_PREV "/data/ps5-fg-loader-prev.txt" /* the last report, kept when a new one starts (a crash before the module
+#define LOG_PATH VIVR_DIR "ps5-fg-loader.txt"
+#define LOG_PREV VIVR_DIR "ps5-fg-loader-prev.txt" /* the last report, kept when a new one starts (a crash before the module
                                                    * loaded leaves its code-area lines there) */
 /* the auto-launcher (native/auto) writes AUTOARM_FLAG right before it sends this payload with the game closed: then the
  * launch is awaited with no time limit. ARMED_LOCK holds the pid of the payload that is waiting, so a second one (a
  * manual send while the launcher has one armed) refuses instead of hooking the same launch twice. */
-#define AUTOARM_FLAG "/data/ps5-fg-autoarm"
-#define ARMED_LOCK "/data/ps5-fg-armed.pid"
+#define AUTOARM_FLAG VIVR_DIR "ps5-fg-autoarm"
+#define ARMED_LOCK VIVR_DIR "ps5-fg-armed.pid"
 #ifndef ONE_60
 #define ONE_60 0 /* build.sh VARIANT=60: the 30->60 Lossless Scaling module (m3b3c.elf 9ee710a7) */
 #endif
@@ -527,15 +530,15 @@ static void sensors_finish(void) {
 #endif
 
 /* The PSVR2 gate's request and answer (av_gate_service below; vr.inc vr_av_gate) */
-#define AV_REQ "/data/ps5-fg-vr-av"
-#define AV_ACK "/data/ps5-fg-vr-av-ok"
+#define AV_REQ VIVR_DIR "ps5-fg-vr-av"
+#define AV_ACK VIVR_DIR "ps5-fg-vr-av-ok"
 #if !ONE_CONTROL
 /* VR: libSceHmd2 starts only for a PS VR2 app - attribute3 bit 0x400 in the game's app info, else sceHmd2Initialize
  * returns 0x8a72001f. The bit comes from the system's app database at launch (VR-DESIGN.md: the appinfo.db edit, which
  * a database refresh undoes - gone by 2026-12-06). Setting it in the running game's record does not work: the sysctl
- * returns 0 and the record stays as it was (console 2026-12-06). So while /data/ps5-fg-vr exists the loader only reads
+ * returns 0 and the record stays as it was (console 2026-12-06). So while /data/vivr/ps5-fg-vr exists the loader only reads
  * the record (sysctl {CTL_KERN, KERN_PROC, 0x23, pid}, attribute3 at +0x4c of 0x58 bytes) and says what Hmd2 will do. */
-#define VR_ON_FLAG "/data/ps5-fg-vr"
+#define VR_ON_FLAG VIVR_DIR "ps5-fg-vr"
 static void check_vr_app(pid_t pid) {
     const int fd = open(VR_ON_FLAG, O_RDONLY);
     if (fd < 0)
@@ -682,12 +685,12 @@ static void install_cam_hook(pid_t pid, uintptr_t base) {
     const uint64_t aim_magic = VR_AIM_OK_MAGIC;
     if (aim_in && wr(pid, base + VR_VA_AIM_OK, &aim_magic, 8) == 0)
         out("head tracking: aim hook in (site %#x -> stub %#lx, slot %#x; the module arms it unless "
-            "/data/ps5-fg-vr-head-aim says 0)\n", VR_VA_AIM_SITE, (unsigned long)(aim - base), VR_VA_AIM_SLOT);
+            "/data/vivr/ps5-fg-vr-head-aim says 0)\n", VR_VA_AIM_SITE, (unsigned long)(aim - base), VR_VA_AIM_SLOT);
     else if (aim_ok)
         out("head tracking: could not write the aim site or its marker: aim stays the game's\n");
     const uint64_t look_magic = VR_LOOK_OK_MAGIC;
     if (look_in && wr(pid, base + VR_VA_LOOK_OK, &look_magic, 8) == 0)
-        out("head tracking: look hook in (site %#x -> stub %#lx, slot %#x; armed while /data/ps5-fg-vr-head-aim "
+        out("head tracking: look hook in (site %#x -> stub %#lx, slot %#x; armed while /data/vivr/ps5-fg-vr-head-aim "
             "says 6)\n", VR_VA_LOOK_SITE, (unsigned long)(look - base), VR_VA_LOOK_SLOT);
     else if (look_ok)
         out("head tracking: could not write the look site or its marker: the look hook stays out\n");
@@ -697,7 +700,7 @@ static void install_cam_hook(pid_t pid, uintptr_t base) {
         return;
     }
     out("head tracking: camera hook in (site %#x -> stub %#lx, slot %#x; the module arms it while "
-        "/data/ps5-fg-vr-head exists)\n", VR_VA_CAM_SITE, (unsigned long)(stub - base), VR_VA_CAM_SLOT);
+        "/data/vivr/ps5-fg-vr-head exists)\n", VR_VA_CAM_SITE, (unsigned long)(stub - base), VR_VA_CAM_SLOT);
 }
 
 /* The PSVR2 gate (VR-DESIGN.md §6 step 1, "Gate B"): SceSysAvControl.elf (image at VA 0x400000) decides which
@@ -849,7 +852,7 @@ static void av_gate_service(int game_running) {
  * emptied their folder (its time 3 minutes before the new files' at the next room setup). Copied only; nothing is
  * written back (a restore would be a separate step). A set the tracker writes during the copy is not kept */
 #define VR_ROOM_SRC "/system_data/priv/vrtracker2/nobackup"
-#define VR_ROOM_DST "/data/ps5-fg-vr-room"
+#define VR_ROOM_DST VIVR_DIR "ps5-fg-vr-room"
 static void vr_room_backup(void) {
     static const char *const F[] = {"SceMapDb.bin", "SceBoundaryDb.bin", "SceBoundaryMeta.bin"};
     enum { N = sizeof(F) / sizeof(F[0]) };
@@ -904,7 +907,7 @@ static void vr_room_backup(void) {
  * only while it reads "1": Hmd2 in a game marked as a PS VR2 title with no headset brings up the system's "you need
  * PlayStation VR2" screen (console 2026-12-04, a launch with the headset unplugged). Written at the launch and every
  * 2 s while the game runs, so plugging it in mid-game still starts VR */
-#define VR_HMD_FILE "/data/ps5-fg-vr-hmd"
+#define VR_HMD_FILE VIVR_DIR "ps5-fg-vr-hmd"
 static void vr_hmd_note(void) {
     static int last = -1;
     static uint64_t next_ms = 0;
@@ -946,7 +949,7 @@ static int switch_is_normal(const char *sw) {
     return 0;
 }
 static void report_switches(void) {
-    DIR *d = opendir("/data");
+    DIR *d = opendir(VIVR_DIR_NAME);
     if (!d)
         return;
     char list[512];
@@ -965,11 +968,12 @@ static void report_switches(void) {
     }
     closedir(d);
     if (n)
-        out("NOTE: diagnostic switches are set in /data (ps5-fg-*):%s - remove them with setup_console.py --flags clear "
+        out("NOTE: diagnostic switches are set in " VIVR_DIR_NAME " (ps5-fg-*):%s - remove them with setup_console.py --flags clear "
             "<name> unless you mean to test them\n", list);
 }
 
 int main(void) {
+    vivr_migrate(out); /* move an older install's root files into VIVR_DIR before any read or write (vivr_migrate.inc) */
     proc_set_name(ONE_PROC_NAME); /* listed (and endable) in a payload manager; how a newer send finds this one */
     signal(SIGPIPE, SIG_IGN); /* a dropped 9021 client must not kill us mid-run */
     (void)rename(LOG_PATH, LOG_PREV); /* the last report kept aside, this one starts fresh */
@@ -1024,7 +1028,7 @@ int main(void) {
             snprintf(msg, sizeof(msg), "Frame generation: the firmware version could not be read.\nNothing was changed.");
         } else {
             out("This build refuses untested firmware (%#x has no row in fw_profiles.h). Nothing was written into the "
-                "game. To help add it, run fwprobe.elf twice and post both /data/ps5-fwprobe-*.txt files (README, \"To "
+                "game. To help add it, run fwprobe.elf twice and post both " VIVR_DIR "ps5-fwprobe-*.txt files (README, \"To "
                 "add one\").\nps5-fg: done\n", fw);
             snprintf(msg, sizeof(msg), "Frame generation: firmware %x.%02x is not supported by this build.\nNothing was "
                      "changed.", (fw >> 24) & 0xff, (fw >> 16) & 0xff);

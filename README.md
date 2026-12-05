@@ -36,52 +36,56 @@ the build, and a symptom-by-symptom debugging guide.
 - The game at version 01.002.001, with its own eboot. This needs ps5-mvfg's native 13.60 recipe
   ([Swordpdf/ps5-mvfg#26](https://github.com/Swordpdf/ps5-mvfg/pull/26)), which this repository carries.
 - A PS VR2, connected and set up.
-- Optional: your own `Lossless.dll` from Lossless Scaling 3.2.2.0 (7,521,280 bytes) in `/data/ps5-lsfg/`, only for
+- Optional: your own `Lossless.dll` from Lossless Scaling 3.2.2.0 (7,521,280 bytes) in `/data/vivr/ps5-lsfg/`, only for
   the menu's LSFG generator on the TV. VR and the default motion-vector generator need none, and when the game starts
   in VR (headset connected) LSFG is not loaded at all (a faster start). It is never included here, the same as
   upstream's tester builds.
 
 ## Install
 
+Since this version everything this mod keeps on the console lives in `/data/vivr/`. The first time the auto launcher
+runs it moves an older install's `/data/ps5-fg-*` files and logs into that folder; nothing else in `/data` is touched.
+To uninstall, delete `/data/vivr/`.
+
 1. **Mark the game as a PS VR2 app (once).** With the game closed, send `vr-enable.elf` to your ELF loader. It sets
    the "PS VR2 supported" bit in the system's app database (`/system_data/priv/mms/appinfo.db`, attribute3 `0x400`)
-   through a SQLite transaction. It backs the database up first, to `/data/ps5-vi-vr/`.
-   - A notification says whether the change worked, and the log is `/data/ps5-vi-vr/vr-enable.txt`.
+   through a SQLite transaction. It backs the database up first, to `/data/vivr/ps5-vi-vr/`.
+   - A notification says whether the change worked, and the log is `/data/vivr/ps5-vi-vr/vr-enable.txt`.
    - Without this bit the headset library refuses the game (`sceHmd2Initialize` returns `0x8a72001f`). A system
      database refresh can undo the bit; it was lost once after a kstuff reinstall. If the VR log says *the game is NOT
      a PS VR2 app*, send `vr-enable.elf` again.
-2. **Optional: copy `Lossless.dll`** to `/data/ps5-lsfg/Lossless.dll` over FTP, for LSFG on the TV. The VR patches,
+2. **Optional: copy `Lossless.dll`** to `/data/vivr/ps5-lsfg/Lossless.dll` over FTP, for LSFG on the TV. The VR patches,
    the VR render resolution included, need no XML: the payload applies them itself at a VR launch (see
-   [VR patches](#vr-patches)). Your own XML patches go in `/data/ps5-fg-patches/` and are switched on in the menu's
+   [VR patches](#vr-patches)). Your own XML patches go in `/data/vivr/ps5-fg-patches/` and are switched on in the menu's
    Game patches > Your XML patches. That page also lists the PS Patch System's own file: entries switched on there
    show **ON - PS PATCH** (read-only, live each time the menu opens; change them in the PS Patch System, which writes
    them), the rest can be switched on here.
-3. **Switch VR on.** Create the file `/data/ps5-fg-vr` containing `auto`. For head tracking, also create
-   `/data/ps5-fg-vr-head` containing `1`. Or, in the game, open the menu (L1 + R1 + touchpad) and set Game patches >
+3. **Switch VR on.** Create the file `/data/vivr/ps5-fg-vr` containing `auto`. For head tracking, also create
+   `/data/vivr/ps5-fg-vr-head` containing `1`. Or, in the game, open the menu (L1 + R1 + touchpad) and set Game patches >
    VR headset ON, then VR 3D & head > Head turns camera ON: the menu writes both files.
 4. **Send `ps5-vi-vr-auto.elf`** once per console boot (or put it in your payload manager's autoload). It stays
-   resident and arms every game launch. Its log is `/data/ps5-fg-auto.txt`.
+   resident and arms every game launch. Its log is `/data/vivr/ps5-fg-auto.txt`.
 5. **Start the game** with the headset on. Frame generation loads when you reach the game world, and the headset
    switches to the game.
 
 ## VR patches
 
-At a **VR launch** (the game started with `/data/ps5-fg-vr` there and the PS VR2 connected over USB), the payload
+At a **VR launch** (the game started with `/data/vivr/ps5-fg-vr` there and the PS VR2 connected over USB), the payload
 applies a set of game patches recommended for the headset. Start the game without the headset and none of them go in:
 the game plays as usual. Your own selections are left alone: a patch you switched on yourself stays on at every launch,
 and a VR patch with an entry switched on in the PS Patch System at the same place is left to that entry. The payload's
-log (`/data/ps5-fg-loader.txt`) has a `launch:` line saying VR or flat and why, and lists the VR patches it applied.
+log (`/data/vivr/ps5-fg-loader.txt`) has a `launch:` line saying VR or flat and why, and lists the VR patches it applied.
 
 In the headset, the menu's **Graphics** page (Upscaler, Render resolution, heat haze, GPU headroom, Clear picture,
 Exposure) and **VR settings** page (what this launch was, First person, Prone) set each group to AUTO (on at a VR
 launch) or OFF, from the next launch; without the headset, Game patches > VR settings has the render rows, First person
-and Prone. OFF writes `/data/ps5-fg-patch-<id>-off` for each patch of the group; `/data/ps5-fg-patch-<id>` switches
+and Prone. OFF writes `/data/vivr/ps5-fg-patch-<id>-off` for each patch of the group; `/data/vivr/ps5-fg-patch-<id>` switches
 one on at every launch.
 
 | Row | Patches (ids) | Author |
 |---|---|---|
-| Upscaler + Render resolution | **Upscaler** (PS5 Pro; a change applies at the next launch): TAA (the game's own) or PSSR; the **Render resolution** row below it lists that upscaler's sizes. TAA: AUTO (1296p on a PS5 Pro, 1116p on a base PS5: at exactly 1080p the game puts its HUD target on the motion vectors' memory while the HUD is up, which shows as blocks in the generated frames), 1440P (the game's own), 1368P, 1344P, 1296P, 1116P, 1080P, 720P; at the next launch. PSSR: 35% / 40% / 45% / 52% (experimental, PS5 Pro: PSSR kept, 3840x2160 times the scale rendered (35 %: 1344x756, 52 %: 1984x1116, 31/60 - not exactly 1080p, as the base PS5's 1116p) and upscaled by PSSR to 4K, with the PS5 preset. In a PSSR launch the row switches **live** (through the game's own renderer reset, a short hitch), never above the scale the game was launched with (the row's help says which apply now): launch at 52 % to try them all. From the first live switch on, the game's heat haze is off until the next launch (Heat haze row). At the beach club 35 % cost 5.5 ms GPU wait a block, 50 % (the former top rung, 1080p) 7.1 ms (1296p in the club: 8.1). 35 %: sharper than 1296p but flatter light effects and jaggy 3D edges. HUD in view at every PSSR value, live switches included (the game's UI layer has one address a scale; off for the switch's ~2 s). **Known issue: a live switch can leave garbage in the picture**, on the TV too: for a moment (rainbow specks on shiny surfaces, a blue smog), or until the next switch (red/green blocks on car chrome and trim after 52 % → 40 %). Switch back to the value you launched at, or restart at the value you want: fresh launches are clean. Known issue: vehicles may run too fast with PSSR (under investigation). PSSR makes the game take ~1 GiB more memory, so the game's GPU heap is shrunk a further 640 MiB for the headset: `ps5-fg-pssr-shrink`): both rows are `/data/ps5-fg-vr-res` (`1440`, `1368`, ..., `35`, `40`, `45`, `52`; a saved `50` is read as `52`; absent = AUTO, TAA). At a VR launch it replaces your Graphics > Render resolution, which stays the one of a flat launch | ZiZc3 / HSgod's resolution patch; 1116p: upstream `b873742`; PSSR 35 %: upstream #164 (bsk193; NBT, Criminal, HSgod, ZiZc3, EizoVoid, leomars32012-cyber), PS5 preset Criminal, Raul (VI-Patch); live switching after upstream #157 (ljk1291) |
-| Heat haze | the game's heat-wave distortion, **live**: AUTO = on until the first live PSSR switch, then off until the next launch (a switch can leave it drawn over everything beyond ~30 m until a restart); OFF; ON (for anyone it goes wrong for). `/data/ps5-fg-vr-haze` (absent = AUTO, `1` = OFF, `2` = ON); the patch that lets it switch (`haze-live`) is in at every VR launch | nayr |
+| Upscaler + Render resolution | **Upscaler** (PS5 Pro; a change applies at the next launch): TAA (the game's own) or PSSR; the **Render resolution** row below it lists that upscaler's sizes. TAA: AUTO (1296p on a PS5 Pro, 1116p on a base PS5: at exactly 1080p the game puts its HUD target on the motion vectors' memory while the HUD is up, which shows as blocks in the generated frames), 1440P (the game's own), 1368P, 1344P, 1296P, 1116P, 1080P, 720P; at the next launch. PSSR: 35% / 40% / 45% / 52% (experimental, PS5 Pro: PSSR kept, 3840x2160 times the scale rendered (35 %: 1344x756, 52 %: 1984x1116, 31/60 - not exactly 1080p, as the base PS5's 1116p) and upscaled by PSSR to 4K, with the PS5 preset. In a PSSR launch the row switches **live** (through the game's own renderer reset, a short hitch), never above the scale the game was launched with (the row's help says which apply now): launch at 52 % to try them all. From the first live switch on, the game's heat haze is off until the next launch (Heat haze row). At the beach club 35 % cost 5.5 ms GPU wait a block, 50 % (the former top rung, 1080p) 7.1 ms (1296p in the club: 8.1). 35 %: sharper than 1296p but flatter light effects and jaggy 3D edges. HUD in view at every PSSR value, live switches included (the game's UI layer has one address a scale; off for the switch's ~2 s). **Known issue: a live switch can leave garbage in the picture**, on the TV too: for a moment (rainbow specks on shiny surfaces, a blue smog), or until the next switch (red/green blocks on car chrome and trim after 52 % → 40 %). Switch back to the value you launched at, or restart at the value you want: fresh launches are clean. Known issue: vehicles may run too fast with PSSR (under investigation). PSSR makes the game take ~1 GiB more memory, so the game's GPU heap is shrunk a further 640 MiB for the headset: `ps5-fg-pssr-shrink`): both rows are `/data/vivr/ps5-fg-vr-res` (`1440`, `1368`, ..., `35`, `40`, `45`, `52`; a saved `50` is read as `52`; absent = AUTO, TAA). At a VR launch it replaces your Graphics > Render resolution, which stays the one of a flat launch | ZiZc3 / HSgod's resolution patch; 1116p: upstream `b873742`; PSSR 35 %: upstream #164 (bsk193; NBT, Criminal, HSgod, ZiZc3, EizoVoid, leomars32012-cyber), PS5 preset Criminal, Raul (VI-Patch); live switching after upstream #157 (ljk1291) |
+| Heat haze | the game's heat-wave distortion, **live**: AUTO = on until the first live PSSR switch, then off until the next launch (a switch can leave it drawn over everything beyond ~30 m until a restart); OFF; ON (for anyone it goes wrong for). `/data/vivr/ps5-fg-vr-haze` (absent = AUTO, `1` = OFF, `2` = ON); the patch that lets it switch (`haze-live`) is in at every VR launch | nayr |
 | First person | First person toggle, R3 + D-pad right (`fp-toggle`); First person FOV, VR 70 (`fp-fov-vr`) | ZiZc3 |
 | Clear picture | no vignette (`vignette-off`), no dark edges (`darkedges-off`), no depth of field (`dof-off`), no motion blur at all (`noblur-full`) | ZiZc3; dark edges OverkillLabs3 |
 | Exposure | bright and dark scenes adjust in ~0.2 s instead of ~1.5 s (`exposure-fast`); crouching no longer applies the game's stealth exposure (`SPOTMETER_stealth`: darker by day, brighter at night) (`stealth-expo-off`) | nayr |
@@ -89,14 +93,14 @@ one on at every launch.
 | GPU headroom | low volumetrics (`vol-low`), no ray-traced shadows (`rtshadows-off`), low BVH (`bvh-low`), shadow maps 1280 (`shadows-1280`), half-size reflections (`reflections-half`) | from HSgod's ps5-fpsunlocker-gta6 |
 
 Without the headset plugged in, the game launches flat: frame generation and the menu's pages are the TV's, as with VR
-off, and VR leaves the headset libraries alone until the loader sees a PS VR2 on USB (`/data/ps5-fg-vr-hmd`), so the
+off, and VR leaves the headset libraries alone until the loader sees a PS VR2 on USB (`/data/vivr/ps5-fg-vr-hmd`), so the
 system's "you need PlayStation VR2" screen stays away. Plugging the headset in after the game started still starts VR,
 but the VR patches (and the VR render resolution) only go in at launch. Turn the PS Patch System's resolution entries
 off: they write the same place after us and win.
 
 ## Settings
 
-Each setting is a file in `/data` containing one value. "Live" means it takes effect while you play; the rest are read
+Each setting is a file in `/data/vivr/` containing one value. "Live" means it takes effect while you play; the rest are read
 when frame generation loads.
 
 | File | Value | Default | Live |
@@ -110,7 +114,7 @@ when frame generation loads.
 | `ps5-fg-vr-hud-pull` | how far in the HUD is drawn: the outer edges at this share of the view to the nose side, `0.3` .. `0.95` (menu NEAR `0.55`, MID `0.7`, EDGE `0.85`) | 0.55 | yes |
 | `ps5-fg-vr-edge-guide` | `1` = depth outlines follow the picture's own colour edges instead of the render's pixel grid. Costs about 0.6 ms of GPU time a frame for little: "slightly better" at 1296p, no better at PSSR 35 % | off | yes |
 | `ps5-fg-uidesc.txt` | the game's UI layer's image descriptor, 8 hex words. Built in for a PS5 Pro with the launcher's PSSR off or a VR resolution PSSR 35 / 40 / 45 / 52 % (one a scale, live switches included); anywhere else find it with `ps5-fg-dcbdump` (below). The file overrides the built-in one at the launch | built in | at HUD in view ON |
-| `ps5-fg-dcbdump` | create it in game: a one-shot dump of one frame's GPU commands to `/data/ps5-dcb.bin` / `.txt` (one hitch). `python3 native/tools/dcb_probe_decode.py ps5-dcb.bin ps5-dcb.txt` names the pass that draws into the display buffer from a 3840x2160 fmt 56 layer: that layer is the UI's | absent | yes |
+| `ps5-fg-dcbdump` | create it in game: a one-shot dump of one frame's GPU commands to `/data/vivr/ps5-dcb.bin` / `.txt` (one hitch). `python3 native/tools/dcb_probe_decode.py ps5-dcb.bin ps5-dcb.txt` names the pass that draws into the display buffer from a 3840x2160 fmt 56 layer: that layer is the UI's | absent | yes |
 | `ps5-fg-vr-menu-scale` | the window's size while a pause menu, the map, the L1 loadout or the radio shows, 0.3 .. 1 (`1` = no change) | 0.6 | yes |
 | `ps5-fg-vr-gaze` | present = eye tracking on: a green ring where you look and a `gaze:` line a second in the VR log | off | yes |
 | `ps5-fg-vr-gaze-dx`, `ps5-fg-vr-gaze-dy` | degrees added to where the eye tracker says you look (right +, up +), -15 .. 15. Menu (up and down): More head & ride > Gaze height | 0 | yes |
@@ -171,10 +175,10 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   flat too.
 - **Spawn vehicles** (main page): helicopters, planes, cars and motorcycles (a row each), made next to you by the
   game's own cheat spawner. Left / right picks one, Cross makes it; the one made before stays. Each spawn writes a
-  `spawn:` line to `/data/ps5-worker.txt`. Use it in free roam (a vehicle made during a mission may break it). A
+  `spawn:` line to `/data/vivr/ps5-worker.txt`. Use it in free roam (a vehicle made during a mission may break it). A
   spawned vehicle can hang in the air until something touches it. (Fly like Superman is hidden for now: `TODO.md`.)
 - **Answers:** L1 + R1 + ✕ = yes, L1 + R1 + ◯ = no. This answers questions shown in the headset; the answers go to
-  `/data/ps5-fg-vr-answers.txt`. Both combinations are hidden from the game.
+  `/data/vivr/ps5-fg-vr-answers.txt`. Both combinations are hidden from the game.
 - **Recenter:** L1 + R1 + △, or holding Options for 0.6 s, makes the way you face now straight ahead (head tracking),
   with a short "View recentred" note in the headset. Hidden from the game too. With VR on, the game sees Options only
   when you let go before 0.6 s (a tap still pauses, a fraction of a second later).
@@ -185,19 +189,19 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   the middle hovers), the rocker to the left = a plane's brake (L2), the trigger = shoot (R1), the hat = looking around
   (right stick); its other buttons are passed on. The DualSense keeps working alongside. Everywhere else the flight
   stick does nothing. While one is connected the menu shows **HOTAS DETECTED** at the top right, with its USB product
-  name under it (e.g. "T.Flight Hotas"). `/data/ps5-fg-hotas-off` switches it off; `/data/ps5-fg-hotas` logs its data
-  to `/data/ps5-hotas.txt` while the file is there.
+  name under it (e.g. "T.Flight Hotas"). `/data/vivr/ps5-fg-hotas-off` switches it off; `/data/vivr/ps5-fg-hotas` logs its data
+  to `/data/vivr/ps5-hotas.txt` while the file is there.
 
 ## Logs
 
 | File | Contents |
 |---|---|
-| `/data/ps5-vr.txt` | the VR output: headset start, pose tracking, timings (this launch; the one before is `/data/ps5-vr-prev.txt`) |
-| `/data/ps5-worker.txt` | the frame generator |
-| `/data/ps5-fg-loader.txt` | the loader: game checks, memory, module load |
-| `/data/ps5-fg-auto.txt` | the auto launcher |
-| `/data/ps5-hotas.txt` | the flight stick: found / connected, its USB devices and name, the vehicle class on each change |
-| `/data/ps5-fg-vr-room/` | not a log: a copy of the PS VR2 room setup (`/system_data/priv/vrtracker2/nobackup`: the tracker's map and boundary), refreshed by the loader at each start when it changed. Nothing writes it back yet |
+| `/data/vivr/ps5-vr.txt` | the VR output: headset start, pose tracking, timings (this launch; the one before is `/data/vivr/ps5-vr-prev.txt`) |
+| `/data/vivr/ps5-worker.txt` | the frame generator |
+| `/data/vivr/ps5-fg-loader.txt` | the loader: game checks, memory, module load |
+| `/data/vivr/ps5-fg-auto.txt` | the auto launcher |
+| `/data/vivr/ps5-hotas.txt` | the flight stick: found / connected, its USB devices and name, the vehicle class on each change |
+| `/data/vivr/ps5-fg-vr-room/` | not a log: a copy of the PS VR2 room setup (`/system_data/priv/vrtracker2/nobackup`: the tracker's map and boundary), refreshed by the loader at each start when it changed. Nothing writes it back yet |
 
 ## Known issues
 
@@ -228,9 +232,10 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
 
 ## Uninstall
 
-- **VR off:** delete `/data/ps5-fg-vr`. Frame generation on the TV keeps working.
-- **Clear the PS VR2 bit:** create `/data/ps5-vi-vr/vr-disable`, then send `vr-enable.elf` again. To roll back
-  completely, restore the backup it made in `/data/ps5-vi-vr/`.
+- **VR off:** delete `/data/vivr/ps5-fg-vr`. Frame generation on the TV keeps working.
+- **Clear the PS VR2 bit:** create `/data/vivr/ps5-vi-vr/vr-disable`, then send `vr-enable.elf` again. To roll back
+  completely, restore the backup it made in `/data/vivr/ps5-vi-vr/`.
+- **Remove everything:** delete `/data/vivr/`.
 
 ## Building
 

@@ -4,11 +4,11 @@
  * The system reads that attribute from /system_data/priv/mms/appinfo.db when the game launches, so the database is the
  * place to set it (setting it in the running game's kernel record does not stick: VR-DESIGN.md). This payload does it
  * through SQLite itself - a transaction under the database's own locks, indexes and change counter kept - after a
- * consistent backup into /data/ps5-vi-vr. Run it once with the game closed; again if the log ever says
+ * consistent backup into /data/vivr/ps5-vi-vr. Run it once with the game closed; again if the log ever says
  * "the game is NOT a PS VR2 app" (a system database refresh can undo it).
  *
- * /data/ps5-vi-vr/vr-disable present: clears the bit instead (uninstall).
- * Result: /data/ps5-vi-vr/vr-enable.txt and a notification. */
+ * /data/vivr/ps5-vi-vr/vr-disable present: clears the bit instead (uninstall).
+ * Result: /data/vivr/ps5-vi-vr/vr-enable.txt and a notification. */
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -17,9 +17,10 @@
 #include <time.h>
 
 #include "sqlite3.h"
+#include "../vivr_dir.h"
 
 #define DB_PATH "/system_data/priv/mms/appinfo.db"
-#define OUT_DIR "/data/ps5-vi-vr"
+#define OUT_DIR VIVR_DIR "ps5-vi-vr"
 #define LOG_PATH OUT_DIR "/vr-enable.txt"
 #define DISABLE_PATH OUT_DIR "/vr-disable"
 #define TITLE_ID "PPSA38500"
@@ -102,7 +103,7 @@ static int run(void) {
     if (sqlite3_open_v2(DB_PATH, &db, SQLITE_OPEN_READWRITE, NULL) != SQLITE_OK) {
         say("could not open the database: %s\n", db ? sqlite3_errmsg(db) : "out of memory");
         sqlite3_close(db);
-        toast("VR enable: could not open the system app database (see /data/ps5-vi-vr/vr-enable.txt)");
+        toast("VR enable: could not open the system app database (see " VIVR_DIR "ps5-vi-vr/vr-enable.txt)");
         return 1;
     }
     sqlite3_busy_timeout(db, 10000); /* the system's own writers hold the lock briefly */
@@ -169,6 +170,7 @@ static int run(void) {
 }
 
 int main(void) {
+    mkdir(VIVR_DIR_NAME, 0777); /* the folder this build keeps its files in (native/vivr_dir.h) */
     mkdir(OUT_DIR, 0777);
     g_log = fopen(LOG_PATH, "a");
     const int rc = run();

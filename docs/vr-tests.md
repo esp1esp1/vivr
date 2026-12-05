@@ -8,20 +8,20 @@ an hour ahead of the owner's Mac).
 
 - **One change at a time, same spot.** Ask the owner to stand still at a named spot (or do one named motion) and
   keep foveation, render resolution and headroom as noted. Write down what the launch applied: the loader's
-  `game patches: VR launch: ...` and `... applied: ...` lines, and the `/data/ps5-fg-*` flags (list the directory:
+  `game patches: VR launch: ...` and `... applied: ...` lines, and the `/data/vivr/ps5-fg-*` flags (list the directory:
   many flags are 0-byte files, and the PS5Upload read API returns an error for those).
 - **A/B of a live setting: the agent toggles, a short banner cues the motion (preferred).** Write the flag
-  (foveation: `/data/ps5-fg-vr-foveate`), then show `/data/ps5-fg-vr-say` for about 2 s ("PAN NOW (foveation 5
+  (foveation: `/data/vivr/ps5-fg-vr-foveate`), then show `/data/vivr/ps5-fg-vr-say` for about 2 s ("PAN NOW (foveation 5
   deg)"), wait 20 s, show "STOP" for 2 s, and repeat with the other value. Each banner writes a `say: ...` line into
-  `/data/ps5-vr.txt`: those lines bound the windows. Drop each window's first `timing:` line, because the banner
+  `/data/vivr/ps5-vr.txt`: those lines bound the windows. Drop each window's first `timing:` line, because the banner
   costs headset rendering while it shows; keep banners short and never up during a window. At the end, ask which
   window was smoother (YES = first, NO = second). This needs nothing from the owner but the motion, and replaced
   hand-marked runs after one went wrong.
 - **Marking moments by hand: L1 + R1 + ✕, no banner.** Each press appends `<console epoch> YES` to
-  `/data/ps5-fg-vr-answers.txt` and writes `answer: YES` into `/data/ps5-vr.txt` between the once-a-second lines, so
+  `/data/vivr/ps5-fg-vr-answers.txt` and writes `answer: YES` into `/data/vivr/ps5-vr.txt` between the once-a-second lines, so
   a press lands within a second of the log. It works with no question showing. The press itself shows "YES - sent"
   for 2.5 s. Agree the count first (for example: one press to start, one per hitch for the first three, one to end).
-- **Which launch:** since c105 `/data/ps5-vr.txt` holds one launch and `/data/ps5-vr-prev.txt` the one before.
+- **Which launch:** since c105 `/data/vivr/ps5-vr.txt` holds one launch and `/data/vivr/ps5-vr-prev.txt` the one before.
   Before that it was never cleared (221 MB on 2026-12-04); each VR start writes one `init 0x... fov 0x...` line, so
   split an old log by those lines. The last 40 MB of that history is on the owner's Mac
   (`~/opt/g6/ps5-vr-history-last40MB-20261204.txt`).
@@ -94,7 +94,7 @@ and over". The build was c102, PSSR 52 %, headroom OFF (the launch above).
 The delivery counters stayed clean. The frame-to-pose match is not in question either: each block finds its frame's
 head pose by a tag in that frame's near plane (`vr_cam_lookup`). Late flip takes were in every second.
 
-**Late takes against our GPU time, per launch** (the last 40 MB of `/data/ps5-vr.txt`; "late" = the second's latest
+**Late takes against our GPU time, per launch** (the last 40 MB of `/data/vivr/ps5-vr.txt`; "late" = the second's latest
 take > 5 ms after its earliest):
 
 | Launch | Foveation | Warp | Our block | Seconds with a late take |

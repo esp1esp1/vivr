@@ -9,6 +9,7 @@
 #include <chrono>
 #include <stdlib.h>
 
+#include "../vivr_dir.h" /* VIVR_DIR: everything we keep lives under /data/vivr/ */
 #include "menu_draw.h"
 
 #define FW 3840u
@@ -29,7 +30,7 @@ static void xml_samples(bool empty)
     };
     if (empty)
         row("◈", "No XML patches found", 0, NONE,
-            "Put .xml files in /data/ps5-fg-patches/ (or use the PS\nPatch System's file), then launch the game again.",
+            "Put .xml files in " VIVR_DIR "ps5-fg-patches/ (or use the PS\nPatch System's file), then launch the game again.",
             true);
     else
     {
@@ -66,11 +67,11 @@ static void page_samples(const int *v, bool hdr)
         "The sharpest picture (FSR3 on a Pro, MOTION on a base):\nSets 40→120 · FSR3 · sharp MED · color SUBTLE · blur OFF",
         "The cleanest HUD and menus: LSFG’s, over FSR3’s picture:\nSets 40→120 · HYBRID · sharp LOW · blur OFF",
         "The lightest on the GPU: LSFG at half flow, no sharpening:\nSets 40→120 · LSFG · sharp OFF · flow 50% · blur OFF",
-        "Yours, from /data/ps5-fg-presets/night-drive.txt:\nSets FSR3 · sharp MED · color CINEMA",
+        "Yours, from " VIVR_DIR "ps5-fg-presets/night-drive.txt:\nSets FSR3 · sharp MED · color CINEMA",
         "Your own mix. Left / right picks a preset (presets\nleave the overlay, skip intro and XML patches alone)."};
     const int p = v[IT_PRESET] >= 0 && v[IT_PRESET] <= 5 ? v[IT_PRESET] : 5;
     s.preset_help = HELP[p];
-    s.save_help = "Saves these settings as a .txt file in /data/ps5-fg-\npresets/: it joins the Preset row. Share it with others.";
+    s.save_help = "Saves these settings as a .txt file in " VIVR_DIR "ps5-fg-\npresets/: it joins the Preset row. Share it with others.";
     md_build_pages(s);
 }
 

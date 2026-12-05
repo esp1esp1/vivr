@@ -43,7 +43,7 @@
 #define G6_VR 1 /* the same: the preview shows the VR rows */
 #endif
 
-/* ---- the items: each one maps to /data/ps5-fg-* switches (menu.inc). Three pages of them - the main page, Tuning and
+/* ---- the items: each one maps to /data/vivr/ps5-fg-* switches (menu.inc). Three pages of them - the main page, Tuning and
  * Game patches, each showing only the rows that apply now (md_build_pages) - and a fourth with the players' own XML
  * patches (built at run time, menu.inc). Circle goes back a page, or closes the menu on the main page. ---- */
 enum
@@ -112,7 +112,7 @@ enum
     IT_SPAWNCAR,  /* the same (SPAWN_CAR) */
     IT_SPAWNBIKE, /* the same (SPAWN_BIKE) */
     IT_VRPATCHES, /* -> the VR patches page (10): the payload's VR set (native/one/patches.inc GP_VR_SET) */
-    IT_VRPSTATUS, /* VR patches: this launch VR or flat (g_md_vrp_status, from /data/ps5-fg-vr-launch.txt) */
+    IT_VRPSTATUS, /* VR patches: this launch VR or flat (g_md_vrp_status, from /data/vivr/ps5-fg-vr-launch.txt) */
     IT_VRPFP,     /* AUTO / OFF: patch-<id>-off of its group (menu.inc VRP_GROUPS) */
     IT_VRPCLEAR,
     IT_VRPEXPO,
@@ -120,10 +120,10 @@ enum
     IT_VRPHEAD,
     IT_VRPUPS,  /* the VR upscaler, TAA / PSSR (a PS5 Pro): which of the next two rows the page shows (menu.inc
                  * mvr_upscaler_picked) */
-    IT_VRPRES,  /* the VR render resolution with TAA: /data/ps5-fg-vr-res (menu.inc MVR_NUM; native/one/patches.inc
+    IT_VRPRES,  /* the VR render resolution with TAA: /data/vivr/ps5-fg-vr-res (menu.inc MVR_NUM; native/one/patches.inc
                  * gp_vr_res) */
     IT_VRPPSSR, /* the same switch with PSSR: 35 / 40 / 45 / 52 % */
-    IT_VRPHAZE, /* the heat haze, live: /data/ps5-fg-vr-haze (menu.inc MVR_NUM; vr.inc vr_haze_poll) */
+    IT_VRPHAZE, /* the heat haze, live: /data/vivr/ps5-fg-vr-haze (menu.inc MVR_NUM; vr.inc vr_haze_poll) */
     IT_FLY,      /* fly like Superman (menu.inc fly_step): memory only, off at every start; on no page (TODO.md) */
     IT_COUNT
 };
@@ -223,7 +223,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"☀", "PS5 Pro look", 2, {"OFF", "ON"},
      "Ray-traced sun shadows: sharper and accurate, more\nGPU time in busy places. Applies at the next launch."},
     {"◈", "Your XML patches", 0, {},
-     "Your own patches in the PS Patch System's XML format,\nfrom /data/ps5-fg-patches/ or its xml_prospero folder."},
+     "Your own patches in the PS Patch System's XML format,\nfrom " VIVR_DIR "ps5-fg-patches/ or its xml_prospero folder."},
     {"◉", "VR headset", 2, {"OFF", "ON"},
      "GTA VI in the PS VR2 headset, this menu too.\nCross turns it on or off (left / right do not)."},
     {"◈", "VR picture", 0, {}, "Dark areas, HDR white, the edge fade, the eye\nresolution and the HUD in view."},
@@ -436,7 +436,7 @@ static void md_build_pages(const md_state &s)
         tuning[n++] = IT_LSFGHDR;
     tuning[n++] = IT_SAVE;
     const bool vr = G6_VR && s.v[IT_VR] != 0 && !s.no_headset;
-    /* the VR render resolution row of the Upscaler's list (both are /data/ps5-fg-vr-res: menu.inc MVR_NUM) */
+    /* the VR render resolution row of the Upscaler's list (both are /data/vivr/ps5-fg-vr-res: menu.inc MVR_NUM) */
     const int vr_res = s.pro && s.v[IT_VRPUPS] == 1 ? IT_VRPPSSR : IT_VRPRES;
     int patches[MD_MAX_ITEMS] = {IT_OVERLAY, IT_BLUR, IT_SKIPINTRO}, np = 3;
     int gfx[MD_MAX_ITEMS], ng = 0;

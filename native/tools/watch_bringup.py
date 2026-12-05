@@ -1,7 +1,8 @@
 """Watch an in-game LSFG bring-up over FTP until it finishes, errors or stalls, then save + print the results.
 
-Stops when /data/ps5-lsfg-ok.txt appears (success), /data/ps5-lsfg-err.txt changes (failure), the
-driver/compiler trace /data/ps5-lsfg-dbg.txt stops growing for --stall seconds, or --max seconds pass.
+Stops when /data/vivr/ps5-lsfg-ok.txt appears (success), /data/vivr/ps5-lsfg-err.txt changes (failure), the
+driver/compiler trace /data/ps5-lsfg-dbg.txt (the prebuilt driver's, so still in /data root) stops growing for
+--stall seconds, or --max seconds pass.
 Read-only on the console. Saves the files into native/m3b3/runs/<label>-<name>.
 usage: python -I watch_bringup.py <label> [--stall 90] [--max 600] [--host <console-ip>]
 """
@@ -14,13 +15,17 @@ import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # localcfg is next to this script (-I leaves it off sys.path)
 import localcfg  # noqa: E402 - console address and local paths: env vars or native/tools/local.json (not in git)
 
+VIVR = "/data/vivr/"
+DRIVER = "/data/"  # prebuilt driver, stays in /data root
+DRIVER_NAMES = {"ps5-lsfg-dbg.txt", "ps5-devmem.txt"}
+
 ap = argparse.ArgumentParser()
 ap.add_argument("label")
 ap.add_argument("--stall", type=float, default=90.0)
 ap.add_argument("--max", type=float, default=600.0)
 ap.add_argument("--host", default=None, help="the console's address (default: PS5_HOST or native/tools/local.json)")
 ap.add_argument("--until", choices=("marker", "armed"), default="marker",
-                help="armed: after the marker, keep going until the frame loop writes /data/ps5-lsfg-run.txt")
+                help=f"armed: after the marker, keep going until the frame loop writes {VIVR}ps5-lsfg-run.txt")
 a = ap.parse_args()
 a.host = localcfg.require_host(a.host)
 runs = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "m3b3", "runs")
@@ -76,14 +81,14 @@ def get(f, path):
 
 
 f = connect()
-err0 = mdtm(f, "/data/ps5-lsfg-err.txt")
+err0 = mdtm(f, VIVR + "ps5-lsfg-err.txt")
 t0 = time.time()
 last_size, last_change, why = None, t0, "max time"
 while time.time() - t0 < a.max:
     try:
-        ok = size(f, "/data/ps5-lsfg-ok.txt")
-        dbg = size(f, "/data/ps5-lsfg-dbg.txt")
-        err = mdtm(f, "/data/ps5-lsfg-err.txt")
+        ok = size(f, VIVR + "ps5-lsfg-ok.txt")
+        dbg = size(f, DRIVER + "ps5-lsfg-dbg.txt")
+        err = mdtm(f, VIVR + "ps5-lsfg-err.txt")
     except (ftplib.all_errors, OSError):
         f = connect()
         continue
@@ -95,7 +100,7 @@ while time.time() - t0 < a.max:
         why = "marker written (success)"
         break
     if ok is not None and a.until == "armed":
-        if size(f, "/data/ps5-lsfg-run.txt"):
+        if size(f, VIVR + "ps5-lsfg-run.txt"):
             why = "frame loop counters written (armed)"
             break
         last_change = now  # after the marker the warm-up writes no trace: only --max ends the wait
@@ -111,7 +116,7 @@ print(f"STOP: {why} after {time.time() - t0:.0f} s")
 os.makedirs(runs, exist_ok=True)
 for name in ("ps5-lsfg-ok.txt", "ps5-lsfg-err.txt", "ps5-lsfg-step.txt", "ps5-devmem.txt", "ps5-worker.txt",
              "ps5-chain.txt", "ps5-lsfg-run.txt", "ps5-timing.txt", "ps5-lsfg-dbg.txt"):
-    data = get(f, "/data/" + name)
+    data = get(f, (DRIVER if name in DRIVER_NAMES else VIVR) + name)
     if data is None:
         print(f"===== {name}: (absent)")
         continue

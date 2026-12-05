@@ -8,7 +8,7 @@ Two files, pick one per session:
 | `ps5-fg-tester.elf` | **40 → 120.** Its own frame generation from the game's motion vectors and depth (like FSR 3 / DLSS frame generation). Made for the **PS5 Pro**. | the 40 fps patch loaded, 120 Hz output |
 | `ps5-fg-60-tester.elf` | **30 → 60** with Lossless Scaling's frame generation. | the game's normal 30 fps (no 40 fps patch) |
 
-It changes the running game's memory only. Nothing on the console is modified except its own files in `/data`
+It changes the running game's memory only. Nothing on the console is modified except its own files in `/data/vivr/`
 (the DLL copy, a few settings folders and its logs, all named `ps5-*`).
 
 ## What you need
@@ -34,7 +34,7 @@ It changes the running game's memory only. Nothing on the console is modified ex
 python tools/setup_console.py <console-ip> "<path to your Lossless.dll>"
 ```
 
-This checks the DLL version, copies it to `/data/ps5-lsfg/`, and sets the 40 → 120 build's settings.
+This checks the DLL version, copies it to `/data/vivr/ps5-lsfg/`, and sets the 40 → 120 build's settings.
 
 ## Each time you play
 
@@ -89,7 +89,7 @@ and whether the game was steady.
 ```
 python tools/setup_console.py <console-ip> --flags list
 python tools/setup_console.py <console-ip> --flags clear mvfg      (40 → 120 build: use Lossless Scaling instead)
-python tools/setup_console.py <console-ip> --uninstall             (removes everything it put in /data)
+python tools/setup_console.py <console-ip> --uninstall             (removes /data/vivr/ and legacy /data/ps5-* leftovers)
 ```
 
 ## Notes

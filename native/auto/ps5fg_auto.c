@@ -10,7 +10,7 @@
  *      payload sees the flag and waits for the launch with no time limit (m2inj), hooks it, and loads the module once
  *      the game is in the world;
  *   3. while the game runs: when the payload reports the module loaded, GUARD is created; when the module's run log
- *      (/data/ps5-lsfg-run.txt, rewritten by both the 120 and the 30 -> 60 module) shows HEALTHY_GEN generated
+ *      (/data/vivr/ps5-lsfg-run.txt, rewritten by both the 120 and the 30 -> 60 module) shows HEALTHY_GEN generated
  *      frames, GUARD is removed again;
  *   4. when the game closes, the next cycle starts.
  * One launcher at a time (AUTO_LOCK); one armed payload at a time (the payload's own lock, ps5fg.c ARMED_LOCK). */
@@ -35,17 +35,27 @@
 #include <ps5/kernel.h>
 #include <ps5/klog.h>
 
+#include "../vivr_dir.h"
+#include "../vivr_migrate.inc"
+
 #define TITLE_ID "PPSA38500"
 #define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
-#define LOG_PATH "/data/ps5-fg-auto.txt"
-#define AUTO_LOCK "/data/ps5-fg-auto.pid"
-#define AUTOARM_FLAG "/data/ps5-fg-autoarm"   /* read and removed by the payload (ps5fg.c) */
-#define LOADER_LOG "/data/ps5-fg-loader.txt"  /* the payload's report */
-#define LOADER_PREV "/data/ps5-fg-loader-prev.txt" /* the last session's report, kept when the launcher arms again */
-#define RUN_LOG "/data/ps5-lsfg-run.txt"      /* the module's counters: "flips=N gen=N ..." on the first line */
-#define GUARD "/data/ps5-fg-guard"            /* frame generation loaded, not yet seen running properly */
-#define AUTO_STOP "/data/ps5-fg-auto-stop"     /* a newer launcher asks this one to exit */
-#define ARMED_LOCK "/data/ps5-fg-armed.pid"   /* the payload that waits for the launch (ps5fg.c) */
+#define LOG_PATH VIVR_DIR "ps5-fg-auto.txt"
+#define AUTO_LOCK VIVR_DIR "ps5-fg-auto.pid"
+#define AUTOARM_FLAG VIVR_DIR "ps5-fg-autoarm"   /* read and removed by the payload (ps5fg.c) */
+#define LOADER_LOG VIVR_DIR "ps5-fg-loader.txt"  /* the payload's report */
+#define LOADER_PREV VIVR_DIR "ps5-fg-loader-prev.txt" /* the last session's report, kept when the launcher arms again */
+#define RUN_LOG VIVR_DIR "ps5-lsfg-run.txt"      /* the module's counters: "flips=N gen=N ..." on the first line */
+#define GUARD VIVR_DIR "ps5-fg-guard"            /* frame generation loaded, not yet seen running properly */
+#define AUTO_STOP VIVR_DIR "ps5-fg-auto-stop"     /* a newer launcher asks this one to exit */
+#define ARMED_LOCK VIVR_DIR "ps5-fg-armed.pid"   /* the payload that waits for the launch (ps5fg.c) */
+/* an older build kept these in /data's root. This launcher still finds, stops and cleans up such an install: vivr_migrate
+ * moves the files into the folder, but an older launcher that is still running keeps touching the root paths, so the
+ * handover (take_auto_lock) checks both places and ends it by name as well. */
+#define AUTO_LOCK_OLD "/data/ps5-fg-auto.pid"
+#define AUTO_STOP_OLD "/data/ps5-fg-auto-stop"
+#define ARMED_LOCK_OLD "/data/ps5-fg-armed.pid"
+#define AUTOARM_FLAG_OLD "/data/ps5-fg-autoarm"
 #define HEALTHY_GEN 300                       /* generated frames that count as "running properly" (5-10 s) */
 
 /* the payload, embedded at build time (build.sh copies it to a path without spaces) */
@@ -216,17 +226,25 @@ static pid_t pid_in(const char *path) {
     char b[16] = {0};
     return read_text(path, b, sizeof(b)) ? (pid_t)atoi(b) : 0;
 }
+/* the live owner from the folder lock, or an older build's root lock if the folder one is gone */
+static pid_t lock_owner2(const char *path, const char *old, int *verified) {
+    const pid_t p = lock_owner(path, verified);
+    return p > 0 ? p : lock_owner(old, verified);
+}
 /* one launcher at a time: a newer one replaces the running one (asks it to exit; one that does not is ended after
- * 6 s - only when its lock's start time proves the pid is still that launcher) */
+ * 6 s - only when its lock's start time proves the pid is still that launcher). An older build kept its files in
+ * /data's root; vivr_migrate moved them into the folder, but a still-running old launcher keeps using the root paths,
+ * so the stop is sent to both places and, failing a verified kill, by process name. */
 static void take_auto_lock(void) {
     int verified = 0;
-    pid_t p = lock_owner(AUTO_LOCK, &verified);
+    pid_t p = lock_owner2(AUTO_LOCK, AUTO_LOCK_OLD, &verified);
     if (p == getpid())
         p = 0;
     /* the lock names this launcher first: the old one exits when it sees AUTO_STOP and a lock that is not its own */
     lock_write(AUTO_LOCK);
     if (p > 0) {
         touch(AUTO_STOP);
+        touch(AUTO_STOP_OLD); /* an older build checks /data's root */
         for (int i = 0; i < 12 && alive(p); i++)
             usleep(500000);
         if (alive(p)) {
@@ -245,26 +263,31 @@ static void take_auto_lock(void) {
     }
     {
         /* a payload an older launcher armed carries the old build: with the game closed it is only waiting - end it,
-         * so this launcher arms its own (with the game running it may be loading: leave it). By a verified lock, or
-         * by name. */
+         * so this launcher arms its own (with the game running it may be loading: leave it). By a verified lock (folder
+         * or root), or by name. */
         int armed_verified = 0;
-        const pid_t armed = lock_owner(ARMED_LOCK, &armed_verified);
+        const pid_t armed = lock_owner2(ARMED_LOCK, ARMED_LOCK_OLD, &armed_verified);
         if (armed > 0 && armed_verified && find_game() <= 0) {
             (void)kill(armed, SIGKILL);
             usleep(300000);
             (void)unlink(ARMED_LOCK);
+            (void)unlink(ARMED_LOCK_OLD);
             (void)unlink(AUTOARM_FLAG);
+            (void)unlink(AUTOARM_FLAG_OLD);
             logf_("stopped the payload the old launcher had armed (pid %d)\n", (int)armed);
         }
         /* an armed payload found by name, with the game closed: it carries an older build */
         if (find_game() <= 0 && kill_named(ONE_PROC_NAME) > 0) {
             usleep(300000);
             (void)unlink(ARMED_LOCK);
+            (void)unlink(ARMED_LOCK_OLD);
             (void)unlink(AUTOARM_FLAG);
+            (void)unlink(AUTOARM_FLAG_OLD);
             logf_("stopped an armed payload found by name\n");
         }
     }
     (void)unlink(AUTO_STOP);
+    (void)unlink(AUTO_STOP_OLD);
 }
 /* a newer launcher took over: exit (checked in every wait) */
 static void check_stop(void) {
@@ -299,7 +322,17 @@ static void *sensors_thread(void *arg) {
     return NULL;
 }
 
+/* vivr_migrate's report, held until LOG_PATH has been reset and written as the log's second line */
+static char g_migrate_note[320];
+static void migrate_note(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(g_migrate_note, sizeof(g_migrate_note), fmt, ap);
+    va_end(ap);
+}
+
 int main(void) {
+    vivr_migrate(migrate_note); /* move an older install's root files into VIVR_DIR (vivr_migrate.inc) */
     proc_set_name(AUTO_PROC_NAME); /* listed (and endable) in a payload manager; how a newer launcher finds this one */
     signal(SIGPIPE, SIG_IGN); /* the sender of this payload may disconnect at any time */
     raise_rights();
@@ -311,6 +344,8 @@ int main(void) {
             pthread_detach(th);
     }
     logf_("resident (payload %zu bytes embedded)\n", (size_t)(g_payload_end - g_payload));
+    if (g_migrate_note[0])
+        logf_("%s", g_migrate_note);
     printf("ps5-fg-auto: resident. Launch the game whenever you like; frame generation comes on by itself.\n"
            "Log: %s\n", LOG_PATH);
     fflush(stdout);
@@ -369,7 +404,7 @@ int main(void) {
             if (!reported && file_has(LOADER_LOG, "ps5-fg: done")) {
                 reported = 1;
                 logf_("cycle %u: the payload stopped before the launch - see %s\n", cycle, LOADER_LOG);
-                notify("Frame generation could not arm.\nSee /data/ps5-fg-loader.txt.");
+                notify("Frame generation could not arm.\nSee " VIVR_DIR "ps5-fg-loader.txt.");
             }
             nap(1);
         }
@@ -384,7 +419,7 @@ int main(void) {
             if (loaded && !healthy) {
                 /* generation switched off in the menu (gens0): no generated frames is expected, so judge the session
                  * by real frames - the module still counts them, and a bring-up crash still leaves the guard */
-                const int gen_off = exists("/data/ps5-fg-gens0");
+                const int gen_off = exists(VIVR_DIR "ps5-fg-gens0");
                 const long n = gen_off ? run_flips() : run_generated();
                 if (n >= HEALTHY_GEN) {
                     healthy = 1;

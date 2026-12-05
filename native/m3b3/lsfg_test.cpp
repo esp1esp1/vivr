@@ -1,12 +1,13 @@
 /* lsfg_test.cpp - M3c step 1: stand up the full LSFG backend inside the game (device + VMA + Lossless.dll shaders +
  * Backend::Create). Uses the VKLoader function pointers (the driver's vk* are dynamic via vk_icdGetInstanceProcAddr).
- * Writes /data/ps5-lsfg-ok.txt on success. frame_format R8G8B8A8 (the game's buffers are 32bpp, see M2a); 3840x2160.
+ * Writes /data/vivr/ps5-lsfg-ok.txt on success. frame_format R8G8B8A8 (the game's buffers are 32bpp, see M2a); 3840x2160.
  */
 #include "GS/Renderers/Vulkan/VKLoader.h"
 #include "lsfg_backend.h"
 #include "lossless_dll.h"
 
 #include "alloc_shared.h"
+#include "vivr_dir.h" /* VIVR_DIR / VIVR_DIR_NAME: everything we keep lives under /data/vivr/ */
 
 /* 13.00: the driver's entry point to take a pre-mapped device-memory pool (patch_driver_pool.py). */
 extern "C" void ps5vk_ps5_set_pool(void *base, uint64_t bytes);
@@ -14,19 +15,20 @@ extern "C" void ps5vk_ps5_set_pool(void *base, uint64_t bytes);
 #include "dispatch_spv.h"
 
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <pthread.h>
 #include <signal.h>
 #include <unistd.h>
 #include <ucontext.h>
 
-#define LSFG_FOLDER "/data/ps5-lsfg"
+#define LSFG_FOLDER VIVR_DIR "ps5-lsfg"
 #define LSFG_W 3840u
 #define LSFG_H 2160u
 #define LSFG_FORMAT VK_FORMAT_R8G8B8A8_UNORM
 
 static int write_marker(const char *s)
 {
-    int fd = open("/data/ps5-lsfg-ok.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
+    int fd = open(VIVR_DIR "ps5-lsfg-ok.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
     if (fd < 0)
         return -1;
     const char *p = s;
@@ -36,10 +38,10 @@ static int write_marker(const char *s)
     return 0;
 }
 
-/* write a single-digit step to /data/ps5-lsfg-step.txt so a crash is localised */
+/* write a single-digit step to /data/vivr/ps5-lsfg-step.txt so a crash is localised */
 static void mark(int n)
 {
-    int fd = open("/data/ps5-lsfg-step.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
+    int fd = open(VIVR_DIR "ps5-lsfg-step.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
     if (fd >= 0)
     {
         char b = (char)('0' + (n % 10));
@@ -51,7 +53,7 @@ static void mark(int n)
 /* two-digit step marker, callable from the LSFG sources (e.g. lsfg_backend.cpp) */
 extern "C" void lsfg_mark(int n)
 {
-    int fd = open("/data/ps5-lsfg-step.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
+    int fd = open(VIVR_DIR "ps5-lsfg-step.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
     if (fd >= 0)
     {
         char b[2] = {(char)('0' + (n / 10) % 10), (char)('0' + (n % 10))};
@@ -76,10 +78,10 @@ static void hex64(char *out, uint64_t v)
         *out++ = digits[(v >> (i * 4)) & 0xf];
 }
 
-/* append up to 8 values as one line to /data/ps5-lsfg-heap.txt (fd-level) */
+/* append up to 8 values as one line to /data/vivr/ps5-lsfg-heap.txt (fd-level) */
 static void heap_dump(const uint64_t *vals, int n)
 {
-    int fd = open("/data/ps5-lsfg-heap.txt", O_WRONLY | O_CREAT | O_APPEND, 0777);
+    int fd = open(VIVR_DIR "ps5-lsfg-heap.txt", O_WRONLY | O_CREAT | O_APPEND, 0777);
     if (fd >= 0)
     {
         char buf[8 * 17];
@@ -99,7 +101,7 @@ static void heap_dump(const uint64_t *vals, int n)
  * (also validates the SDK's ucontext/siginfo layout against what the kernel writes) */
 static void crash_handler(int sig, siginfo_t *si, void *ctx)
 {
-    int fd = open("/data/ps5-lsfg-crash.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
+    int fd = open(VIVR_DIR "ps5-lsfg-crash.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
     if (fd >= 0)
     {
         ucontext_t *uc = (ucontext_t *)ctx;
@@ -150,7 +152,7 @@ static void crash_handler(int sig, siginfo_t *si, void *ctx)
     /* raw layout-independent dump: the kernel's siginfo + ucontext bytes, plus the
      * live call chain on the faulting thread's stack ABOVE the signal frame (caller
      * frames sit at higher addresses; module-code pointers there symbolise offline) */
-    int fr = open("/data/ps5-lsfg-crash-raw.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
+    int fr = open(VIVR_DIR "ps5-lsfg-crash-raw.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
     if (fr >= 0)
     {
         char line[17];
@@ -249,7 +251,7 @@ static volatile bool g_stopped = false;
 /* an error stop (device lost, AGC refused, a flip failed): the toggle never re-arms after one */
 static volatile bool g_fatal = false;
 /* 0 = no limit: frame generation runs until the game exits or the owner toggles it off
- * (native/tools/fg_toggle.py: the directory /data/ps5-fg-off). 1800 was the 60 s burst. */
+ * (native/tools/fg_toggle.py: the directory /data/vivr/ps5-fg-off). 1800 was the 60 s burst. */
 static uint64_t g_burst_left = 0;
 
 /* ---- the worker hand-off (run 223119: the chain completes from a module thread and hangs
@@ -379,7 +381,7 @@ static void write_counters(const char *why)
                      elapsed_s > 0.0 ? (double)g_submit_ok / elapsed_s : 0.0, (unsigned long long)g_limited,
                      (unsigned long long)(g_limit_wait_ns / 1000000ull), (int)g_rate_rc,
                      (unsigned long long)g_rate_calls, (int)g_rate_restore_rc, why);
-    int fd = open("/data/ps5-lsfg-run.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
+    int fd = open(VIVR_DIR "ps5-lsfg-run.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
     if (fd >= 0)
     {
         if (n > 0)
@@ -443,7 +445,7 @@ static bool submit_wait(VkCommandBuffer cmd, const char *what)
 /* LSFG's optical-flow scale (the motion passes' resolution; the generated frame is always 4K). 40->120 runs
  * those passes twice per frame, and at full 4K flow the game + LSFG did not fit 25 ms of GPU (run
  * fg120-run1: game 26.9 fps): the 120 build defaults to 0.5 (a quarter of the flow work). On the console,
- * /data/ps5-fg-flow100 or -flow75 (a file or a directory) overrides it - read once, at bring-up, so a
+ * /data/vivr/ps5-fg-flow100 or -flow75 (a file or a directory) overrides it - read once, at bring-up, so a
  * change needs a relaunch. The 30->60 build keeps 1.0, the proven setting. */
 #ifndef G6_FLOW_SCALE
 #if G6_MULTIGEN
@@ -456,11 +458,11 @@ static float flow_scale_wanted(void)
 {
     /* every build reads the flags (a base PS5's GPU does not fit the 30->60 chain at 1.0 next to the game) */
     struct stat st;
-    if (stat("/data/ps5-fg-flow100", &st) == 0)
+    if (stat(VIVR_DIR "ps5-fg-flow100", &st) == 0)
         return 1.0f;
-    if (stat("/data/ps5-fg-flow75", &st) == 0)
+    if (stat(VIVR_DIR "ps5-fg-flow75", &st) == 0)
         return 0.75f;
-    if (stat("/data/ps5-fg-flow50", &st) == 0)
+    if (stat(VIVR_DIR "ps5-fg-flow50", &st) == 0)
         return 0.5f;
     return G6_FLOW_SCALE;
 }
@@ -468,13 +470,13 @@ static float flow_scale_wanted(void)
 /* the minimal compute probe (ps5vk's probes/c0/dispatch.spv): one trivial pipeline through
  * the full in-process path. If its dispatch completes, compute works in the game's AGC
  * context and the LSFG hang is in the shaders' resources; if it hangs too, compute
- * dispatch itself is contextually blocked. Result -> /data/ps5-probe.txt.
+ * dispatch itself is contextually blocked. Result -> /data/vivr/ps5-probe.txt.
  * Returns true only when the shader's word was read back. */
 static bool run_compute_probe(VkDevice device, VmaAllocator allocator, uint32_t qf)
 {
     char msg[160];
     int n;
-    int fd = open("/data/ps5-probe.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
+    int fd = open(VIVR_DIR "ps5-probe.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
     if (fd < 0)
         return false;
     n = snprintf(msg, sizeof(msg), "probe start\n");
@@ -717,7 +719,7 @@ static void startup_stamp(const char *what)
         g_startup_t0 = now;
     const long long ms = (long long)(now.tv_sec - g_startup_t0.tv_sec) * 1000 +
                          (now.tv_nsec - g_startup_t0.tv_nsec) / 1000000;
-    flog("/data/ps5-worker.txt", "startup: %s at +%lld ms\n", what, ms);
+    flog(VIVR_DIR "ps5-worker.txt", "startup: %s at +%lld ms\n", what, ms);
 }
 
 static void ftrunc(const char *path)
@@ -734,10 +736,10 @@ static void ftrunc(const char *path)
  * image sampler, set 1 = storage image, a buffer->image upload, one dispatch of 1x4x1 groups
  * (64x1x1 threads), an image->buffer readback, and all 256 texels checked against the
  * shader's .bgra swizzle. Completes -> image descriptors work in the game's context; fails ->
- * the image path is what the game rejects. Every step -> /data/ps5-probe-img.txt */
+ * the image path is what the game rejects. Every step -> /data/vivr/ps5-probe-img.txt */
 #include "dispatch_img_spv.h"
 
-#define IMG_LOG "/data/ps5-probe-img.txt"
+#define IMG_LOG VIVR_DIR "ps5-probe-img.txt"
 enum { IMG_OK = 0, IMG_MISMATCH = 1, IMG_FAILED = 2 };
 #define IMG_STEP(name, expr)                                                                       \
     do                                                                                             \
@@ -1031,10 +1033,10 @@ static int run_image_probe(VkPhysicalDevice pd, VkDevice device, uint32_t qf)
  * own in-window direct memory, its address words relocated, submitted with
  * sceAgcDriverSubmitDcb (no ps5vk involved) - first exactly, then with the LSFG shapes
  * (the golden ISA has every thread store the same word, so any shape is harmless).
- * Stops at the first one that does not complete. -> /data/ps5-golden.txt */
+ * Stops at the first one that does not complete. -> /data/vivr/ps5-golden.txt */
 #include "golden_c0.h"
 
-#define GOLD_LOG "/data/ps5-golden.txt"
+#define GOLD_LOG VIVR_DIR "ps5-golden.txt"
 extern "C" int32_t sceAgcDriverSubmitDcb(void *description);
 extern "C" int32_t sceAgcSuspendPoint(void);
 extern "C" int64_t sceKernelGetDirectMemorySize(void);
@@ -1198,10 +1200,10 @@ static int golden_phase(void)
  * one of those ingredients to a compiled shader of the same shape (replica/*.comp), dispatched
  * 60x34x1 like the real pass, with images allocated through VMA as LSFG's are. Stops at the
  * first that does not complete; the split driver's hang dump then shows its packets + table.
- * -> /data/ps5-replica.txt */
+ * -> /data/vivr/ps5-replica.txt */
 #include "replica_spv.h"
 
-#define REP_LOG "/data/ps5-replica.txt"
+#define REP_LOG VIVR_DIR "ps5-replica.txt"
 enum { REP_OK = 0, REP_SETUP = 1, REP_HUNG = 2 };
 
 struct replica_cfg
@@ -1544,6 +1546,8 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
 {
     (void)argp;
 
+    mkdir(VIVR_DIR_NAME, 0777); /* the folder for everything we keep, before the first log write */
+
     /* The threadblob calls the entry as `entry(s)` (one arg), so the shared struct
      * arrives in rdi = argc, not in rsi = argp. Read it from argc. */
     const struct alloc_shared *sh = (const struct alloc_shared *)(uintptr_t)argc;
@@ -1576,30 +1580,30 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
     /* diagnostic: dump what the module reads from the shared struct; also reset the
      * driver's fd-level [dbg] marker file (the driver appends to it) for this run */
     {
-        int fdd = open("/data/ps5-lsfg-dbg.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
-        if (fdd >= 0)
-            close(fdd);
+        /* the driver-owned files (contract: prebuilt driver/prebuilt/libps5vk.ps5.a) stay in /data's root
+         * and are unlinked, never truncated - ftrunc would leave an empty file there each launch. */
+        unlink("/data/ps5-lsfg-dbg.txt");
         /* this launch's probe results start empty, so a stale file never reads as a result */
-        ftrunc("/data/ps5-probe.txt");
+        ftrunc(VIVR_DIR "ps5-probe.txt");
         ftrunc(IMG_LOG);
         ftrunc(GOLD_LOG);
         ftrunc(REP_LOG);
-        ftrunc("/data/ps5-isa-all.txt"); /* the driver appends every pipeline's ISA (patch_driver_isaall.py) */
-        ftrunc("/data/ps5-chain.txt");
-        ftrunc("/data/ps5-worker.txt");
+        unlink("/data/ps5-isa-all.txt"); /* driver-owned (prebuilt), stays in root; the driver appends every pipeline's ISA (patch_driver_isaall.py) */
+        ftrunc(VIVR_DIR "ps5-chain.txt");
+        ftrunc(VIVR_DIR "ps5-worker.txt");
 #if G6_VR
         /* one launch a file, the one before kept aside: appended across launches it reached 221 MB (2026-12-04) */
         (void)rename(VR_LOG, VR_LOG_PREV);
 #endif
         startup_stamp("module start");
-        ftrunc("/data/ps5-timing.txt");
+        ftrunc(VIVR_DIR "ps5-timing.txt");
         /* the loop's counters and the driver's hang files: empty unless THIS run writes them
          * (run 222708 read stale ones from the run before) */
-        ftrunc("/data/ps5-lsfg-run.txt");
-        ftrunc("/data/ps5-lsfg-agc.txt");
-        ftrunc("/data/ps5-hang.txt");
-        ftrunc("/data/ps5-hang.bin");
-        int fd = open("/data/ps5-lsfg-heap.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
+        ftrunc(VIVR_DIR "ps5-lsfg-run.txt");
+        unlink("/data/ps5-lsfg-agc.txt"); /* driver-owned (prebuilt): unlink, don't truncate */
+        unlink("/data/ps5-hang.txt");
+        unlink("/data/ps5-hang.bin");
+        int fd = open(VIVR_DIR "ps5-lsfg-heap.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
         if (fd >= 0)
         {
             char buf[128];
@@ -1700,7 +1704,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
     /* capture the game's stdout/stderr so the driver's own compile diagnostics (its printf/
      * fflush lines in ps5vk_compile_worker, Mesa/ACO messages, vtn_fail) land in a readable file */
     {
-        int fd = open("/data/ps5-lsfg-stdout.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
+        int fd = open(VIVR_DIR "ps5-lsfg-stdout.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
         int rc1 = -99, rc2 = -99;
         if (fd >= 0)
         {
@@ -1713,7 +1717,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         {
             const char live[] = "redirect live\n";
             (void)!write(2, live, sizeof(live) - 1);
-            int fh = open("/data/ps5-lsfg-heap.txt", O_WRONLY | O_CREAT | O_APPEND, 0777);
+            int fh = open(VIVR_DIR "ps5-lsfg-heap.txt", O_WRONLY | O_CREAT | O_APPEND, 0777);
             if (fh >= 0)
             {
                 char buf[64];
@@ -1837,7 +1841,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
     const bool lsfg_wanted = true;
 #endif
     if (!lsfg_wanted)
-        flog("/data/ps5-worker.txt", "lsfg: not loaded (VR on at start, headset connected: motion-vector generation "
+        flog(VIVR_DIR "ps5-worker.txt", "lsfg: not loaded (VR on at start, headset connected: motion-vector generation "
                                      "only)\n");
     else
     {
@@ -1848,7 +1852,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         if (lsfg::LoadShaderModules(path, modules, &dll_size) != lsfg::LosslessStatus::Ok || dll_size != 7521280ull)
         {
             modules.clear();
-            flog("/data/ps5-worker.txt", "lsfg: no usable Lossless.dll in " LSFG_FOLDER " (%llu bytes) - motion-vector "
+            flog(VIVR_DIR "ps5-worker.txt", "lsfg: no usable Lossless.dll in " LSFG_FOLDER " (%llu bytes) - motion-vector "
                                          "generation only (the menu's LSFG generator is unavailable)\n",
                  (unsigned long long)dll_size);
         }
@@ -1916,7 +1920,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
                                                           &mem[k]);
                 ok = ok && rc[k] == 0;
             }
-            flog("/data/ps5-worker.txt", "zero-copy memories: rc %d %d %d %d at %llx %llx %llx %llx -> %s\n", rc[0],
+            flog(VIVR_DIR "ps5-worker.txt", "zero-copy memories: rc %d %d %d %d at %llx %llx %llx %llx -> %s\n", rc[0],
                  rc[1], rc[2], rc[3], (unsigned long long)reg->buf_virt[0], (unsigned long long)reg->buf_virt[1],
                  (unsigned long long)reg->buf_virt[2], (unsigned long long)reg->buf_virt[3],
                  ok ? "binding LSFG's frames + outputs" : "copying path");
@@ -1930,19 +1934,19 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
             }
         }
         else
-            flog("/data/ps5-worker.txt", "zero-copy: no reghook buffers (magic %llx expanded %llu) -> copying path\n",
+            flog(VIVR_DIR "ps5-worker.txt", "zero-copy: no reghook buffers (magic %llx expanded %llu) -> copying path\n",
                  (unsigned long long)reg->magic, (unsigned long long)reg->expanded);
     }
 #endif
 
     std::string error;
     const float g_flow = flow_scale_wanted();
-    flog("/data/ps5-worker.txt", "lsfg: optical flow scale %.2f (%s)\n", (double)g_flow,
-         g_flow == G6_FLOW_SCALE ? "build default" : "a /data/ps5-fg-flow* override");
+    flog(VIVR_DIR "ps5-worker.txt", "lsfg: optical flow scale %.2f (%s)\n", (double)g_flow,
+         g_flow == G6_FLOW_SCALE ? "build default" : "a " VIVR_DIR "ps5-fg-flow* override");
 #if defined(G6_LSFG_QUALITY) && G6_LSFG_QUALITY
-    flog("/data/ps5-worker.txt", "lsfg: LSFG 3.1 QUALITY shader set (DLL ids 304-328, patch_lsfg_quality.py)\n");
+    flog(VIVR_DIR "ps5-worker.txt", "lsfg: LSFG 3.1 QUALITY shader set (DLL ids 304-328, patch_lsfg_quality.py)\n");
 #else
-    flog("/data/ps5-worker.txt", "lsfg: LSFG 3.1 performance shader set\n");
+    flog(VIVR_DIR "ps5-worker.txt", "lsfg: LSFG 3.1 performance shader set\n");
 #endif
     /* global, never freed: the module and its frame loop live for the process */
     g_backend = new lsfg::Backend();
@@ -1956,7 +1960,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
     if (!created && zc_wanted)
     {
         /* the zero-copy binding refused: the copying path, with LSFG's own images */
-        flog("/data/ps5-worker.txt", "zero-copy Backend::Create failed (%s) -> retrying with LSFG's own images\n",
+        flog(VIVR_DIR "ps5-worker.txt", "zero-copy Backend::Create failed (%s) -> retrying with LSFG's own images\n",
              error.c_str());
         lsfg::g_bind_frames[0] = lsfg::g_bind_frames[1] = VK_NULL_HANDLE;
         lsfg::g_bind_outputs[0] = lsfg::g_bind_outputs[1] = VK_NULL_HANDLE;
@@ -1968,7 +1972,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
 #endif
     if (!created)
     {
-        int fde = open("/data/ps5-lsfg-err.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
+        int fde = open(VIVR_DIR "ps5-lsfg-err.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
         if (fde >= 0)
         {
             (void)!write(fde, error.c_str(), error.size());
@@ -1980,7 +1984,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
 #if G6_ZEROCOPY
     /* zero-copy only if both outputs and both (unmapped, bound) frame images took */
     g_zero_copy = zc_wanted && g_backend->TwoTargets() && g_backend->FrameMapped() == nullptr;
-    flog("/data/ps5-worker.txt", "frame step: %s (two targets %d, frame mapped %p)\n",
+    flog(VIVR_DIR "ps5-worker.txt", "frame step: %s (two targets %d, frame mapped %p)\n",
          g_zero_copy ? "ZERO-COPY" : "copying", g_backend->TwoTargets() ? 1 : 0, g_backend->FrameMapped());
 #endif
     mark(7);
@@ -1997,7 +2001,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
      * done and the marker is written. Stop here - do NOT run the probes / chain test or arm the frame
      * loop, so nothing touches presentation. Validates the loader + driver + LSFG stack on 13.00 with
      * add0's picture. The module thread then idles (heartbeat); the game keeps running. */
-    flog("/data/ps5-worker.txt",
+    flog(VIVR_DIR "ps5-worker.txt",
          "G6_BRINGUP_ONLY: in-process load + LSFG up, 76 pipelines compiled, frame loop NOT armed\n");
     return 0;
 #endif
@@ -2008,25 +2012,25 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
      * marker. Here the loop's first two frames run from this thread instead: count 0 (the
      * chain's prepare: a clear) and count 1 (the shared passes, mipmaps first - the step that
      * hangs in the hook). If they complete, the loop then continues at count 2 inside the hook,
-     * so one launch shows both. -> /data/ps5-chain.txt
+     * so one launch shows both. -> /data/vivr/ps5-chain.txt
      * Off in the worker build: the worker runs the whole chain from a module thread anyway. ---- */
     /* label build: ON for 3 frames (counts 0-2) - the warm-up, including the ~5 s first generation, has to happen
      * here: once the hook replaces the game's flips, the game waits on every frame the worker has not flipped yet.
-     * Only when LSFG is the generator at start (/data/ps5-fg-lsfg): motion-vector generation, the default and VR's,
+     * Only when LSFG is the generator at start (/data/vivr/ps5-fg-lsfg): motion-vector generation, the default and VR's,
      * never records LSFG's chain, and the warm-up was 6.4 s of a 21 s start (console 2026-12-08, startup_stamp).
      * LSFG picked later in the session warms up then, a one-time stall */
 #if G6_MVFG
     struct stat lsfg_st;
-    const bool k_run_chain_test = g_backend->LsfgReady() && stat("/data/ps5-fg-lsfg", &lsfg_st) == 0;
+    const bool k_run_chain_test = g_backend->LsfgReady() && stat(VIVR_DIR "ps5-fg-lsfg", &lsfg_st) == 0;
     if (!k_run_chain_test)
-        flog("/data/ps5-worker.txt", "lsfg: warm-up skipped (motion-vector generation at start; LSFG warms up when "
+        flog(VIVR_DIR "ps5-worker.txt", "lsfg: warm-up skipped (motion-vector generation at start; LSFG warms up when "
                                      "picked)\n");
 #else
     static const bool k_run_chain_test = true; /* LSFG is the only generator */
 #endif
     if (k_run_chain_test)
     {
-        const char *const CHAIN_LOG = "/data/ps5-chain.txt";
+        const char *const CHAIN_LOG = VIVR_DIR "ps5-chain.txt";
         VkCommandPool cpool = VK_NULL_HANDLE;
         VkCommandBuffer tcmd = VK_NULL_HANDLE;
         VkQueue tqueue = VK_NULL_HANDLE;
@@ -2093,7 +2097,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
                 break;
             if (attempt == 2)
             {
-                int fde = open("/data/ps5-lsfg-err.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
+                int fde = open(VIVR_DIR "ps5-lsfg-err.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
                 if (fde >= 0)
                 {
                     const uint64_t d[8] = {reg->magic, reg->expanded, reg->buf_virt[0], reg->buf_virt[1],
@@ -2157,7 +2161,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         VkMemoryRequirements oreq = {};
         vkGetImageMemoryRequirements(device, g_backend->OutputImage(), &oreq);
         output_tiled = oreq.alignment >= 0x200000;
-        flog("/data/ps5-worker.txt", "output image: %llu bytes, alignment %llu -> %s\n",
+        flog(VIVR_DIR "ps5-worker.txt", "output image: %llu bytes, alignment %llu -> %s\n",
              (unsigned long long)oreq.size, (unsigned long long)oreq.alignment,
              output_tiled ? "tiled: copied out directly" : "linear: tiled through the present image");
         if (output_tiled)
@@ -2165,7 +2169,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
     }
     if (!output_tiled)
     {
-        const char *const WORKER_LOG = "/data/ps5-worker.txt";
+        const char *const WORKER_LOG = VIVR_DIR "ps5-worker.txt";
         VkImageCreateInfo ii = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         ii.imageType = VK_IMAGE_TYPE_2D;
         ii.format = LSFG_FORMAT;
@@ -2210,7 +2214,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         void *addr = nullptr;
         const int32_t arc = sceKernelAllocateDirectMemory(0, sceKernelGetDirectMemorySize(), 0x4000, 0x4000, 12, &phys);
         const int32_t mrc = arc == 0 ? sceKernelMapDirectMemory(&addr, 0x4000, 0x33, 0, phys, 0x4000) : -1;
-        flog("/data/ps5-worker.txt", "frame label: alloc 0x%08x map 0x%08x at %p\n", (unsigned)arc, (unsigned)mrc,
+        flog(VIVR_DIR "ps5-worker.txt", "frame label: alloc 0x%08x map 0x%08x at %p\n", (unsigned)arc, (unsigned)mrc,
              addr);
         if (arc != 0 || mrc != 0 || !addr)
             return 19;
@@ -2222,7 +2226,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         if (hz > 100000000ull)
             g_tsc_hz = hz;
         g_period_ticks = (uint64_t)((double)FRAME_PERIOD_NS * (double)g_tsc_hz / 1e9);
-        flog("/data/ps5-worker.txt", "tsc %llu Hz (kernel %llu): limiter period %llu ticks\n",
+        flog(VIVR_DIR "ps5-worker.txt", "tsc %llu Hz (kernel %llu): limiter period %llu ticks\n",
              (unsigned long long)g_tsc_hz, (unsigned long long)hz, (unsigned long long)g_period_ticks);
         startup_stamp("output images, frame label");
 #if G6_MULTIGEN
@@ -2235,7 +2239,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         if (g_reg_handle >= 0)
             measure_refresh(g_reg_handle);
         else
-            flog("/data/ps5-worker.txt", "refresh: no game handle in m2inj's struct -> 1 generated per real, 30 fps\n");
+            flog(VIVR_DIR "ps5-worker.txt", "refresh: no game handle in m2inj's struct -> 1 generated per real, 30 fps\n");
 #endif
         startup_stamp("refresh measured");
     }
@@ -2247,7 +2251,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
      * the module's own image, i.e. in the region hook2 pre-allocates (32 MiB; the image needs ~28 MiB
      * with it). The heap's chunk stats go into the log line to show why its chunks fail. */
     {
-        const char *const WORKER_LOG = "/data/ps5-worker.txt";
+        const char *const WORKER_LOG = VIVR_DIR "ps5-worker.txt";
         const size_t stack_bytes = sizeof(g_worker_stack);
         void *stk = g_worker_stack;
         int h_tries = -1, h_chunks = -1, h_records = -1;
@@ -2282,21 +2286,21 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
 #endif
         startup_stamp("worker and motion-vector view up");
 #if G6_MVFG
-        /* motion-vector frame generation (mvfg.inc), the default unless /data/ps5-fg-lsfg. Its pipelines are built on
+        /* motion-vector frame generation (mvfg.inc), the default unless /data/vivr/ps5-fg-lsfg. Its pipelines are built on
          * the frame worker's 8 MiB stack, not on this thread's (worker_run, loop_label_inline.inc) */
         {
             struct mvfg_boot { VkDevice device; VmaAllocator allocator; } boot = {device, allocator};
             lsfg_heap_scope(1); /* the compiler's small blocks from our own arena, not the game's heap (heap.cpp) */
             if (!worker_run([](void *p) { mvfg_init(((mvfg_boot *)p)->device, ((mvfg_boot *)p)->allocator); }, &boot, 3000))
             {
-                flog("/data/ps5-worker.txt", "mvfg: the frame worker did not take the start-up job - built on the start-up thread\n");
+                flog(VIVR_DIR "ps5-worker.txt", "mvfg: the frame worker did not take the start-up job - built on the start-up thread\n");
                 mvfg_init(device, allocator);
             }
             lsfg_heap_scope(-1);
             size_t a_size = 0, a_used = 0, a_live = 0, a_peak = 0;
             unsigned long long a_allocs = 0, a_full = 0;
             lsfg_heap_arena_stats(&a_size, &a_used, &a_live, &a_peak, &a_allocs, &a_full);
-            flog("/data/ps5-worker.txt",
+            flog(VIVR_DIR "ps5-worker.txt",
                  "heap: arena for the shader compiler %zu MiB: MOTION's pipelines took %llu blocks, %zu KiB at the most, "
                  "%zu KiB still held, %llu requests it had no room for\n",
                  a_size >> 20, a_allocs, a_peak >> 10, a_live >> 10, a_full);
@@ -2309,12 +2313,12 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
             size_t a_size = 0, a_used = 0, a_live = 0, a_peak = 0;
             unsigned long long a_allocs = 0, a_full = 0;
             lsfg_heap_arena_stats(&a_size, &a_used, &a_live, &a_peak, &a_allocs, &a_full);
-            flog("/data/ps5-worker.txt",
+            flog(VIVR_DIR "ps5-worker.txt",
                  "heap: arena after the eye pass's pipeline: %llu blocks in all, %zu KiB at the most, %zu KiB still "
                  "held, %llu requests it had no room for\n",
                  a_allocs, a_peak >> 10, a_live >> 10, a_full);
         }
-        vr_start(); /* the PSVR2 output (vr.inc), idle until /data/ps5-fg-vr */
+        vr_start(); /* the PSVR2 output (vr.inc), idle until /data/vivr/ps5-fg-vr */
 #endif
         startup_stamp("VR set up (eye buffers, output thread)");
 #ifdef G6_HAS_MENU
@@ -2341,7 +2345,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         g_orig_setflip = orig;
         if (!write_setflip_got((uint64_t)(uintptr_t)&flip_hook))
             return 17; /* mprotect refused the RELRO lift */
-        flog("/data/ps5-worker.txt", "dcbprobe: SubmitDcb hook %s (slot %#llx held %#llx, our import %#llx)\n",
+        flog(VIVR_DIR "ps5-worker.txt", "dcbprobe: SubmitDcb hook %s (slot %#llx held %#llx, our import %#llx)\n",
              g_orig_submitdcb ? "installed" : "NOT installed (the slot does not match our import)",
              (unsigned long long)SUBMITDCB_GOT_ADDR, (unsigned long long)g_submitdcb_slot_value,
              (unsigned long long)(uintptr_t)&sceAgcDriverSubmitDcb);

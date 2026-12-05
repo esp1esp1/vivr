@@ -3,6 +3,7 @@
  * mv_pub). This reads them and follows each pointer from OUTSIDE the game - an mdbg read of a bad address just fails,
  * where the game itself would fault - and logs the image descriptors it finds, among them the three images item 44
  * did not name (+0x10, +0x18, +0x20). Read-only; it writes nothing into the game. */
+#include "../vivr_dir.h"
 #define VA_PUB 0xe7c5500u
 #define PUB_MAGIC 0x3142555056554d47ull /* "GMUVPUB1", as mvview.inc */
 struct pub_view {
@@ -45,7 +46,7 @@ static void report_inputs(pid_t pid, uintptr_t base) {
     }
     if (!ok) {
         out("upscaler inputs: nothing published after %d s - frame generation has not started yet. It can still start "
-            "later; if it never does, please send /data/ps5-worker.txt\n", waited);
+            "later; if it never does, please send " VIVR_DIR "ps5-worker.txt\n", waited);
         return;
     }
     out("upscaler inputs after %d s, at call %lu (camera cuts so far %lu), upscaler %#lx:\n", waited,

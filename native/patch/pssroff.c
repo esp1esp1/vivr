@@ -12,7 +12,7 @@
  *
  * Safety: it writes only these 3 bytes, only when all 16 bytes of the stub are exactly 01.002.001's original (any
  * other build or an already patched stub is left alone), with the game stopped for the write and read back after.
- * Log: /data/ps5-pssroff.txt. One instance: a second send says "already running" and exits.
+ * Log: /data/vivr/ps5-pssroff.txt. One instance: a second send says "already running" and exits.
  */
 #include <netinet/in.h>
 #include <signal.h>
@@ -33,10 +33,12 @@
 #include <ps5/klog.h>
 #include <ps5/mdbg.h>
 
+#include "../vivr_dir.h"
+
 #define TITLE_ID "PPSA38500"
 #define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
 #define VA_PSSR_STUB 0x8f67550u
-#define LOG_PATH "/data/ps5-pssroff.txt"
+#define LOG_PATH VIVR_DIR "ps5-pssroff.txt"
 #define LOCK_PORT 47992 /* VI-Patch uses 47991 */
 #define POLL_MS 5       /* the frame generation payload checks this stub ~250 ms after the game appears */
 static const uint8_t ORIG[16] = {0xff, 0x25, 0x0a, 0x33, 0x48, 0x01, 0x68, 0x06, 0x01, 0x00, 0x00, 0xe9, 0x80, 0xef, 0xff, 0xff};
@@ -144,7 +146,7 @@ static int wr(pid_t pid, uintptr_t addr, const void *src, size_t n) {
     return -1;
 }
 
-#define GPUMEM_FLAG "/data/ps5-pssroff-gpumem"
+#define GPUMEM_FLAG VIVR_DIR "ps5-pssroff-gpumem"
 
 static const uint32_t VA_GPUMEM[10] = {
     0x00c7a3e1u, 0x00c7a627u, 0x0148f3b7u, 0x064a230eu, 0x067a2cf2u,
@@ -228,6 +230,7 @@ static int patch_once(pid_t pid, uintptr_t base) {
 
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
+    (void)mkdir(VIVR_DIR_NAME, 0777); /* the folder this build keeps its files in (native/vivr_dir.h) */
     struct sockaddr_in sa;
     const int lock = socket(AF_INET, SOCK_DGRAM, 0);
     memset(&sa, 0, sizeof(sa));
@@ -274,7 +277,7 @@ int main(void) {
             notify("PSSR off: already in place");
         } else {
             out("pid %d: NOT patched (%s)\n", (int)pid, r < 0 ? "not 01.002.001, or the write failed" : "not reachable");
-            notify("PSSR off: NOT applied - see /data/ps5-pssroff.txt");
+            notify("PSSR off: NOT applied - see " VIVR_DIR "ps5-pssroff.txt");
         }
         done = pid;
     }
