@@ -188,10 +188,11 @@ On the console (c110b, 2026-12-04, the worker log's `fly:` lines and the owner i
   lasts 250 ms switches to third person (with comfort on), first person again 1 s after it ends; the fly line logs
   the ragdoll frames. Blocking it: the switch to the ragdoll body runs through vtables (relocated at load, zero in the
   file), so its check cannot be followed statically. The ped config flags live in a per-ped component (resolver
-  `0x788D0(*(u32*)(ped+0x9C))`: value bits at `+0x9C`, forced bits at `+0x10`). c110l sets Leonida's "No ragdoll"
-  group less its god mode's - `0x45`, `0xD6`, `0xDE` - while the fly protects (on with it, back as they were after)
-  and logs them; `0x45` (no plain read in the code) is the likeliest fall flag [INFERENCE]. To see: the ragdoll frames
-  near the ground with them on; then which one alone does it.
+  `0x788D0(*(u32*)(ped+0x9C))`: value bits at `+0x9C`, forced bits at `+0x10`). c110l set Leonida's "No ragdoll"
+  group less its god mode's - `0x45`, `0xD6`, `0xDE` - while the fly protected: they read 1 after, and it still
+  ragdolled 150 frames in 150 hovering at 5-8 m ("flailing", owner) - not the gate; removed. c110m: while flying, a
+  ragdoll gets `CLEAR_PED_TASKS_IMMEDIATELY` (`0x6D2E960`) at most every 500 ms - GTA V's way back to the animated body
+  [to see]; the fly line logs the clears.
 - Still to see: the speeds (`FLY_SPEED` 15 m/s, `FLY_CLIMB` 10, `FLY_FAST` ×3) in the headset. Leonida also sets a
   ragdoll config flag through `SET_PED_CONFIG_FLAG` whose id we do not have.
 
