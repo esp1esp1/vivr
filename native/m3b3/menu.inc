@@ -815,6 +815,8 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRBIKE, VR_BIKE_RAISE_FLAG, VR_BIKE_RAISE_DEFAULT, 5, {0.0f, 10.0f, 20.0f, 30.0f, 40.0f}},
     {IT_VRAIMBACK, VR_AIM_BACK_FLAG, VR_AIM_BACK_DEFAULT, 5, {0.0f, 10.0f, 15.0f, 20.0f, 25.0f}},
     {IT_VRPHONE, VR_PHONE_BACK_FLAG, VR_PHONE_BACK_DEFAULT, 5, {0.0f, 5.0f, 10.0f, 15.0f, 20.0f}},
+    /* Aim zoom: absent = ON (vr.inc VR_AIM_ZOOM_FLAG), OFF writes "0" */
+    {IT_VRZOOM, VR_AIM_ZOOM_FLAG, 1.0f, 2, {0.0f, 1.0f}},
     {IT_VRAIMFOV, VR_AIM_FOV_FLAG, VR_AIM_FOV_DEFAULT, 5, {30.0f, 40.0f, 50.0f, 60.0f, 70.0f}},
     {IT_VRGAZEDY, VR_GAZE_DY_FLAG, 0.0f, 7, {-3.0f, -2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f}},
     /* the VR render resolution (the Graphics page): two rows on one switch, the Upscaler row shows one of them
@@ -834,7 +836,7 @@ static const struct
     int id;
     const char *path;
 } MVR_ON[] = {{IT_VRFILTER, VR_BILINEAR_FLAG}, {IT_VRGAPS, VR_FILL_BLUR_FLAG}, {IT_VRHEAD, VR_HEAD_FLAG},
-              {IT_VRRAW, VR_HEAD_RAW_FLAG},     {IT_VRGAZE, VR_GAZE_FLAG},      {IT_VRZOOM, VR_AIM_ZOOM_FLAG},
+              {IT_VRRAW, VR_HEAD_RAW_FLAG},     {IT_VRGAZE, VR_GAZE_FLAG},
               {IT_VRMOVE, VR_MOVE_HEAD_FLAG}, {IT_VRTILT, VR_TILT_OFF_FLAG}, {IT_VRFP, VR_FP_START_OFF_FLAG},
               {IT_VRSCOPE, VR_SCOPE_OFF_FLAG}, {IT_VRPROTIER, VIVR_DIR "ps5-fg-vr-pro-tier"},
               {IT_VRBVH, VIVR_DIR "ps5-fg-vr-bvh-pro"}};

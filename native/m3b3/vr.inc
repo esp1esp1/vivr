@@ -167,10 +167,15 @@ static volatile bool g_vr_aim_ok = false; /* aiming down the sights in first per
  * 0.3 .. 0.95; absent = 0.55 (menu NEAR; owner 2026-12-10 asked for it nearer than the first 0.85, now EDGE). Live */
 #define VR_HUD_PULL_FLAG VIVR_DIR "ps5-fg-vr-hud-pull"
 #define VR_HUD_PULL_DEFAULT 0.55f
-/* exists: aiming zooms ("First person FOV (VR 70)" 2.0, built in while VR is on, otherwise holds first person at least 70 degrees
- * tall: no aim zoom), and the window keeps the unzoomed size, so the zoomed picture fills it. That patch reads
- * VR_VA_FOV_ZOOM (1 = let the zoom through) and leaves its unzoomed field of view (degrees tall; 0 = not first
- * person) at VR_VA_FOV_UNZOOMED, both game .bss the game leaves alone (reg_shared.h). Live */
+/* AIM ZOOM (owner 2026-12-06: holding L2 "narrows my FOV ... we only see the black border box zoom instead. i'd like it
+ * to actually zoom a bit and not change the black box"; read live: the game's view 81 -> 60, the Aim field of view,
+ * and the window with it, the picture at true size). On (absent or 1): the window keeps the size it had before L2
+ * while the game's view narrows to the Aim field of view, so the picture is zoomed in it (81 / 60 = x1.35), and holds
+ * through the ~0.9 s the view takes to widen again after L2 (vr_record_begin). 0: the window follows the view (true
+ * size, a smaller window). Live. VR_VA_FOV_ZOOM is "First person FOV (VR 70)" 2.0's word to let the game's own zoom
+ * (about 21 degrees) through: never written, so 0 - aiming on foot is the Aim field of view's, other zooms stay out.
+ * VR_VA_FOV_UNZOOMED: that patch's unzoomed field of view (degrees tall; 0 = not first person). Both game .bss the
+ * game leaves alone (reg_shared.h) */
 #define VR_AIM_ZOOM_FLAG VIVR_DIR "ps5-fg-vr-aim-zoom"
 #define VR_VA_FOV_ZOOM 0xe7c5fc0u
 #define VR_VA_FOV_UNZOOMED 0xe7c5fc4u
@@ -178,7 +183,7 @@ static volatile bool g_vr_aim_ok = false; /* aiming down the sights in first per
 static_assert(VR_VA_FOV_AIM + 4u <= VR_VA_FOV_ZOOM && VR_VA_FOV_AIM >= 0xe7c55d8u,
               "the aim field of view's word is not between the published inputs and the aim zoom's words");
 static_assert(VR_VA_FOV_UNZOOMED + 4u <= VR_VA_LOOK_SLOT, "the aim zoom's words overlap the look hook's slot");
-static volatile bool g_vr_aim_zoom = false; /* VR_AIM_ZOOM_FLAG */
+static volatile bool g_vr_aim_zoom = true; /* VR_AIM_ZOOM_FLAG */
 /* the least field of view (degrees tall) outside first person (vr_cam_hook): third person and cut scenes drawn wider,
  * to fill more of the headset. Absent = VR_MIN_FOV_DEFAULT; 0 = the game's own. Live */
 #define VR_MIN_FOV_FLAG VIVR_DIR "ps5-fg-vr-min-fov"
@@ -3085,7 +3090,7 @@ static bool vr_record_begin(uint64_t seq)
             s_hip_fp = v == 2;
         g_vr_view_fp = v == 2 || (v == 0 && s_hip_fp && l2_recent);
         g_vr_aim_ok = l2 && g_vr_view_fp && !vr_seated() && !g_vr_paused;
-        const float aim_fov = g_vr_aim_ok && !g_vr_aim_zoom ? g_vr_aim_fov : 0.0f;
+        const float aim_fov = g_vr_aim_ok ? g_vr_aim_fov : 0.0f;
         *(volatile float *)(uintptr_t)(GAME_BASE + VR_VA_FOV_AIM) = aim_fov; /* the FOV patch's wrapper reads it */
     }
     /* `auto`: the window spans the game camera's own field of view, so everything shows at its true angular size
@@ -3116,8 +3121,20 @@ static bool vr_record_begin(uint64_t seq)
     }
     if (scoped)
         vfov = u * VR_SCOPE_SCALE;
-    else if (g_vr_aim_zoom && u > vfov && u < 3.0f)
-        vfov = u; /* aiming zooms: the window keeps the unzoomed size (VR_AIM_ZOOM_FLAG), the picture is magnified in it */
+    else if (g_vr_aim_zoom)
+    { /* aim zoom (VR_AIM_ZOOM_FLAG): the window's size from before L2, while held and until the game's view is back to
+       * it after (1.5 s at most) */
+        static float s_win = 0.0f;
+        static uint64_t s_aim_tsc = 0;
+        const uint64_t t = tsc();
+        if (g_vr_aim_ok)
+            s_aim_tsc = t;
+        const bool held = g_vr_view_fp && s_aim_tsc && TSC_NS(s_aim_tsc, t) < 1500000000ull;
+        if (held && s_win > vfov && s_win < 3.0f)
+            vfov = s_win;
+        else if (!g_vr_aim_ok)
+            s_win = vfov;
+    }
     if (g_vr_tan_auto && vfov > 0.2f && vfov < 3.0f)
     {
         tw = fminf(3.0f, tanf(0.5f * vfov) * (16.0f / 9.0f) * g_vr_tan_scale);
@@ -5340,7 +5357,7 @@ static bool vr_poll_flag(void)
     vr_haze_poll();
     vr_ui_poll(g_vr_hud);
     g_vr_hud_pull = (uint32_t)(vr_read_number(VR_HUD_PULL_FLAG, VR_HUD_PULL_DEFAULT, 0.3f, 0.95f) * 100.0f + 0.5f);
-    g_vr_aim_zoom = sw_on(VR_AIM_ZOOM_FLAG);
+    g_vr_aim_zoom = vr_read_number(VR_AIM_ZOOM_FLAG, 1.0f, 0.0f, 1.0f) > 0.5f;
     g_vr_move_head = sw_on(VR_MOVE_HEAD_FLAG);
     g_vr_pitch_hold = sw_on(VR_PITCH_HOLD_OFF_FLAG) ? 0.0f
                       : sw_on(VR_PITCH_HOLD_FLAG) ? vr_read_number(VR_PITCH_HOLD_FLAG, 1.0f, 0.1f, 1.0f)
@@ -5389,7 +5406,6 @@ static bool vr_poll_flag(void)
     }
     g_vr_aim_back = vr_read_number(VR_AIM_BACK_FLAG, VR_AIM_BACK_DEFAULT, 0.0f, 40.0f) * 0.01f;
     g_vr_scope = !sw_on(VR_SCOPE_OFF_FLAG);
-    *(volatile uint32_t *)(uintptr_t)(GAME_BASE + VR_VA_FOV_ZOOM) = g_vr_aim_zoom ? 1u : 0u; /* the FOV patch reads it */
     { /* the aim mode of the view now: third person's own (VR_HEAD_AIM_3P_FLAG) when set, else VR_HEAD_AIM_FLAG */
         const bool third = !g_vr_view_fp; /* vr_record_begin's view: aiming in first person stays first person */
         char t3[SW_TEXT_MAX];
