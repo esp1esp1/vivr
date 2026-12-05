@@ -1413,9 +1413,10 @@ static void spawn_step(uint64_t now)
  * negative. The arguments in 8-byte slots: an entity 16 bytes (PLAYER_PED_ID's result: two slots), a Vector3 four
  * packed floats (two slots), an int or a BOOL one. The protection - the fall-protection flag (SET_PED_CONFIG_FLAG
  * 0x419, vice-suite's) and SET_ENTITY_INVINCIBLE - is on while flying and until the player's height has held
- * FLY_LANDED_MS after (FLY_PROTECT_MAX_MS at most). The flag alone did not save a landing (owner 2026-12-04: "it
- * still seems to kill me no matter how slowly i touch down"): the fly keeps the game's fall state going, and the
- * game judges a landing by the fall's height [inference, as GTA V], not its speed. Off: gravity again ---- */
+ * FLY_LANDED_MS after (FLY_PROTECT_MAX_MS at most, FLY_PROTECT_FALL_MS while still falling). The flag alone did not
+ * save a landing (owner 2026-12-04: "it still seems to kill me no matter how slowly i touch down"): the fly keeps
+ * the game's fall state going, and the game judges a landing by the fall's height [inference, as GTA V], not its
+ * speed. Off: gravity again ---- */
 #define FLY_VA_PLAYER 0xdcdbcb0ull
 #define FLY_VA_VEHICLE 0xdcebce0ull /* vice-mod-menu-ps5 LocalPlayerVeh */
 #define FLY_VA_CAMERA 0xd826970ull /* the camera frame: +0x10 its forward row */
@@ -1443,6 +1444,9 @@ static volatile float g_fly_turn = 0.0f; /* fly_step: the right stick's turn, de
 #define FLY_HOVER_LIFT 0.16f     /* m/s up: gravity's pull over a 30 fps frame (g dt / 2), so a hover holds */
 #define FLY_LANDED_MS 2000u      /* the fall protection ends once the height has held this long after flying */
 #define FLY_PROTECT_MAX_MS 60000u
+/* still falling a minute after (fly off 3902 m up, owner 2026-12-05: the protection ended 303 m up): until the height
+ * holds, five minutes at most */
+#define FLY_PROTECT_FALL_MS 300000u
 #define MB_L3 0x2u
 struct fly_nctx
 {
@@ -1657,7 +1661,8 @@ static float g_fly_cur[3]; /* the eased velocity */
 static float g_fly_z = 0.0f;
 static uint64_t g_fly_t = 0;   /* tsc: the last pad read flying */
 static uint64_t g_fly_ped = 0; /* the ped flown, or protected after */
-static uint32_t g_fly_off_ms = 0, g_fly_still_ms = 0, g_fly_log_ms = 0, g_fly_log_frames = 0, g_fly_on_frames = 0;
+static uint32_t g_fly_off_ms = 0, g_fly_still_ms = 0, g_fly_down_ms = 0, g_fly_log_ms = 0, g_fly_log_frames = 0,
+                g_fly_on_frames = 0;
 /* each pad read, before the pad is masked: true while flying (the left stick, L1, R1 and L3 are then hidden from the
  * game) */
 static bool fly_step(const uint8_t *d, uint64_t now)
@@ -1701,7 +1706,7 @@ static bool fly_step(const uint8_t *d, uint64_t now)
     else if (!fly && g_fly_was)
     {
         g_fly_on = false;
-        g_fly_off_ms = g_fly_still_ms = ms, g_fly_z = z;
+        g_fly_off_ms = g_fly_still_ms = g_fly_down_ms = ms, g_fly_z = z;
         dlog(VIVR_DIR "ps5-worker.txt", "fly: off (%s) at height %.1f m after %u game frames flown\n",
              mode == 0 ? "the menu" : !ped ? "no player" : "seated in a vehicle", (double)z,
              g_fly_frames - g_fly_on_frames);
@@ -1717,11 +1722,17 @@ static bool fly_step(const uint8_t *d, uint64_t now)
         if (g_fly_protect)
         { /* the landing protected: until the height has held FLY_LANDED_MS (the player, the same ped) */
             if (ped == g_fly_ped && fabsf(z - g_fly_z) > 0.05f)
+            {
+                if (z < g_fly_z)
+                    g_fly_down_ms = ms;
                 g_fly_z = z, g_fly_still_ms = ms;
-            const char *why = ped != g_fly_ped                            ? "another player"
-                              : ms - g_fly_still_ms >= FLY_LANDED_MS      ? "landed"
-                              : ms - g_fly_off_ms >= FLY_PROTECT_MAX_MS ? "a minute after"
-                                                                         : nullptr;
+            }
+            const bool falling = ms - g_fly_down_ms < 1000u;
+            const char *why = ped != g_fly_ped                                      ? "another player"
+                              : ms - g_fly_still_ms >= FLY_LANDED_MS                ? "landed"
+                              : ms - g_fly_off_ms >= FLY_PROTECT_FALL_MS            ? "five minutes after"
+                              : ms - g_fly_off_ms >= FLY_PROTECT_MAX_MS && !falling ? "a minute after"
+                                                                                    : nullptr;
             if (why)
             {
                 g_fly_protect = 0;
