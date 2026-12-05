@@ -50,9 +50,12 @@ struct cal_flip
 static cal_flip g_cal_flips[CAL_FLIPS];
 static cal_flip g_cal_fl[CAL_N][2]; /* per slot: the flips of frame seq and seq+1 */
 
-/* the flip hook (the game's render thread), every frame, just before frame n is published */
+/* the flip hook (the game's render thread), every frame, just before frame n is published - while a calibration runs
+ * (cal_after_present takes an entry only when its n is the frame's) */
 static void mvview_on_flip(uint64_t n)
 {
+    if (__atomic_load_n(&g_cal_state, __ATOMIC_ACQUIRE) == CAL_OFF)
+        return;
     cal_flip &f = g_cal_flips[n % CAL_FLIPS];
     uint32_t words[3][8];
     f.n = 0;

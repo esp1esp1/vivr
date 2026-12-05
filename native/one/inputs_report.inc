@@ -31,12 +31,17 @@ static void log_desc(pid_t pid, const char *how, uint64_t desc) {
         how, (unsigned long)desc, (unsigned long)addr, w, h, (d1 >> 20) & 0x1ffu, (d3 >> 20) & 0x1fu, d3 >> 28,
         d3 & 0xfffu, (unsigned long)q[0], (unsigned long)q[1], (unsigned long)q[2], (unsigned long)q[3]);
 }
+static void av_gate_service(int game_running); /* ps5fg.c */
+static void vr_hmd_note(void);
 static void report_inputs(pid_t pid, uintptr_t base) {
     struct pub_view pv;
     int ok = 0, waited = 0;
     /* up to 60 s: on base consoles the module's bring-up has been seen to take longer than the 20 s this used to wait
-     * (frame generation started later on its own) */
+     * (frame generation started later on its own). The PSVR2 gate is served meanwhile: the module asks for it within
+     * a second or two of its start and gives up after 20 s (vr.inc) */
     for (int i = 0; i < 120 && !ok; i++) {
+        av_gate_service(1);
+        vr_hmd_note();
         sleep_ms(500);
         waited = (i + 1) / 2;
         uint64_t s1 = 0;

@@ -37,6 +37,57 @@ static uint64_t g_label_wait_ns = 0, g_label_timeouts = 0, g_real_flips = 0, g_r
 static uint64_t g_label_fallbacks = 0;
 static int32_t g_last_real_rc = 0;
 static uint64_t g_arms = 1, g_pauses = 0, g_real_fallback_flips = 0;
+/* a line appended by the housekeeping thread (hk_thread), not by the caller: no /data I/O on the game's threads (flip
+ * hook, pad hook) or on the worker while it builds a block, where one /data stall (100-200 ms) costs frames. Dropped
+ * (counted) when DLOG_N already wait; without the housekeeping thread, written at once as before */
+#define DLOG_N 64u
+struct dlog_ent
+{
+    const char *path;
+    char msg[240];
+};
+static dlog_ent g_dlog[DLOG_N];
+static volatile uint32_t g_dlog_head = 0, g_dlog_tail = 0, g_dlog_lock = 0;
+static uint64_t g_dlog_dropped = 0;
+static bool g_hk_ok = false;
+static void dlog(const char *path, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void dlog(const char *path, const char *fmt, ...)
+{
+    char msg[240];
+    va_list ap;
+    va_start(ap, fmt);
+    const int n = vsnprintf(msg, sizeof(msg), fmt, ap);
+    va_end(ap);
+    if (n <= 0)
+        return;
+    if (n >= (int)sizeof(msg))
+        msg[sizeof(msg) - 2] = '\n'; /* cut short: still a line of its own */
+    if (!g_hk_ok)
+    {
+        flog(path, "%s", msg);
+        return;
+    }
+    while (__atomic_exchange_n(&g_dlog_lock, 1u, __ATOMIC_ACQUIRE))
+        __asm__ volatile("pause");
+    const uint32_t t = g_dlog_tail;
+    if (t - __atomic_load_n(&g_dlog_head, __ATOMIC_ACQUIRE) < DLOG_N)
+    {
+        g_dlog[t % DLOG_N].path = path;
+        memcpy(g_dlog[t % DLOG_N].msg, msg, sizeof(msg));
+        __atomic_store_n(&g_dlog_tail, t + 1u, __ATOMIC_RELEASE);
+    }
+    else
+        g_dlog_dropped++;
+    __atomic_store_n(&g_dlog_lock, 0u, __ATOMIC_RELEASE);
+}
+static void dlog_drain(void) /* hk_thread */
+{
+    for (uint32_t h = g_dlog_head; h != __atomic_load_n(&g_dlog_tail, __ATOMIC_ACQUIRE); h++)
+    {
+        flog(g_dlog[h % DLOG_N].path, "%s", g_dlog[h % DLOG_N].msg);
+        __atomic_store_n(&g_dlog_head, h + 1u, __ATOMIC_RELEASE);
+    }
+}
 /* diagnostic (final-1160 build 11): a trace of the pacing anomalies behind the dropped frames, with times, in
  * /data/vivr/ps5-fg-events.txt (at most 4000 lines a session; nothing is written while all is well) */
 static uint64_t g_ev_n = 0, g_late_blocks = 0;
@@ -47,7 +98,7 @@ static uint64_t ev_ms(void) { return g_loop_start_tsc ? TSC_NS(g_loop_start_tsc,
         if (g_ev_n < 4000)                                                                                             \
         {                                                                                                              \
             g_ev_n++;                                                                                                  \
-            flog(VIVR_DIR "ps5-fg-events.txt", __VA_ARGS__);                                                           \
+            dlog(VIVR_DIR "ps5-fg-events.txt", __VA_ARGS__);                                                           \
         }                                                                                                              \
     } while (0)
 
@@ -293,7 +344,8 @@ static void sw_set(const char *path, bool on)
     __atomic_store_n(&g_sw[i].want_text, 0, __ATOMIC_RELEASE); /* a text asked for before: this wins */
     __atomic_store_n(&g_sw[i].want, on ? 1 : 0, __ATOMIC_RELEASE);
 }
-static volatile bool g_hk_counters = false; /* the worker asks for the counters file */
+static volatile bool g_hk_counters = false;            /* the counters file wanted (the worker, or a pause) */
+static const char *volatile g_hk_why = nullptr;        /* its reason when a pause asked (a string literal) */
 static volatile uint64_t g_hk_rounds = 0, g_hk_max_ns = 0;
 static void write_counters(const char *why);
 static void *hk_thread(void *arg)
@@ -338,7 +390,11 @@ static void *hk_thread(void *arg)
             next = now + NS_TO_TSC(250000000ull);
         }
         if (__atomic_exchange_n(&g_hk_counters, false, __ATOMIC_ACQ_REL))
-            write_counters("running");
+        {
+            const char *const why = __atomic_exchange_n(&g_hk_why, (const char *)nullptr, __ATOMIC_ACQ_REL);
+            write_counters(why ? why : "running");
+        }
+        dlog_drain();
         const uint64_t d = TSC_NS(now, tsc());
         if (d > g_hk_max_ns)
             g_hk_max_ns = d;
@@ -348,7 +404,6 @@ static void *hk_thread(void *arg)
     return nullptr;
 }
 alignas(0x4000) static uint8_t g_hk_stack[128u * 1024u];
-static bool g_hk_ok = false;
 static void start_hk_thread(void)
 {
     pthread_attr_t attr;
@@ -872,7 +927,13 @@ static void fg_pause(const char *why)
     g_loop_end_tsc = tsc();
     if (g_handle >= 0)
         g_rate_restore_rc = sceVideoOutSetFlipRate((int32_t)g_handle, g_game_flip_rate);
-    write_counters(why);
+    if (g_hk_ok)
+    { /* written off the flip hook, which pauses from there */
+        __atomic_store_n(&g_hk_why, why, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_hk_counters, true, __ATOMIC_RELEASE);
+    }
+    else
+        write_counters(why);
 }
 
 extern "C" uint32_t ps5vk_debug_compute_barrier(VkDevice device);
@@ -1372,12 +1433,14 @@ static void present_frame_job(const frame_job &j)
             bool reached = false;
 #if G6_VR
             /* the chain runs right after the game's frame j.seq + 1 and its label (flip_hook): from that label to the
-             * marker is the chain's own GPU time, measured when the label came during the wait */
+             * marker is the chain's own GPU time, measured when the label came during the wait - for the timing lines
+             * only (VR_TIMING_FLAG: vr_timing_log, the catch-ups in vr_frame) */
+            const bool vr_meas = g_vr_timing_on;
             const auto label_at = [&j]() {
                 ps5vk_flush_cpu_cache((const void *)g_label, 4);
                 return (int32_t)(*g_label - (uint32_t)(j.seq + 1u)) >= 0;
             };
-            const bool label_early = label_at();
+            const bool label_early = vr_meas && label_at();
             uint64_t t_label = 0;
             uint32_t iv = 0; /* its slot in g_vr_blk_iv once the label came */
 #endif
@@ -1386,7 +1449,7 @@ static void present_frame_job(const frame_job &j)
             {
                 polled = true;
 #if G6_VR
-                if (!t_label && !label_early && label_at())
+                if (vr_meas && !t_label && !label_early && label_at())
                 {
                     t_label = tsc();
                     iv = g_vr_blk_iv_n;

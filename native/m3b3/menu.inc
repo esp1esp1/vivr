@@ -254,7 +254,8 @@ static ssize_t menu_read_file(const char *path, char *buf, size_t cap)
     buf[n > 0 ? n : 0] = 0;
     return n;
 }
-static bool mx_psp_refresh(void);
+static bool mx_psp_read(void);
+static bool mx_psp_apply(bool have);
 /* the payload's list -> g_mx (the worker, once) */
 static void mx_load(void)
 {
@@ -309,17 +310,22 @@ static void mx_load(void)
         g_mx_on[k] = g_mx[k].usable && flag_on(name);
     }
     g_mx_off = 0;
-    mx_psp_refresh();
+    mx_psp_apply(mx_psp_read());
     mx_build_rows();
     flog(VIVR_DIR "ps5-worker.txt", "menu: %d XML patch entr%s from %s\n", g_mx_n, g_mx_n == 1 ? "y" : "ies",
          got >= 0 ? MX_LIST : "nowhere (no list: the payload writes it at launch)");
 }
-/* the PS Patch System's switches, read again (the worker: at the list's load, and each time the menu opens): which of
- * its entries it has on. True when that changed */
-static bool mx_psp_refresh(void)
+/* the PS Patch System's switches, read again (the worker: at the list's load, and each time the menu opens - the file
+ * read before the pad lock, applied under it: the game's pad thread waits on that lock): which of its entries it has on */
+static char g_mx_psp_sw[64 * 1024];
+static bool mx_psp_read(void)
 {
-    static char sw[64 * 1024];
-    const bool have = menu_read_file(MX_PSP_SETTINGS, sw, sizeof(sw)) > 0;
+    return menu_read_file(MX_PSP_SETTINGS, g_mx_psp_sw, sizeof(g_mx_psp_sw)) > 0;
+}
+/* true when that changed */
+static bool mx_psp_apply(bool have)
+{
+    const char *const sw = g_mx_psp_sw;
     bool changed = false;
     for (int k = 0; k < g_mx_n; k++)
     {
@@ -351,12 +357,11 @@ static const struct
     {IT_VRPHEAD, {"vol-low", "rtshadows-off", "bvh-low", "shadows-1280", "reflections-half"}},
 };
 /* its first row: this launch VR or flat, as the payload decided it (/data/vivr/ps5-fg-vr-launch.txt: "vr" or "flat", then
- * why). Returns whether it changed */
-static bool vrp_status(void)
+ * why - read by the caller, before the pad lock; nullptr: none). Returns whether it changed */
+static bool vrp_status(const char *buf)
 {
-    char buf[160];
     const char *s = "This launch: not known yet";
-    if (menu_read_file(VIVR_DIR "ps5-fg-vr-launch.txt", buf, sizeof(buf)) > 0)
+    if (buf)
         s = strncmp(buf, "vr", 2) == 0          ? "This launch: VR, the patches are in"
             : strstr(buf, "no PS VR2") != nullptr ? "This launch: flat, no headset connected"
                                                   : "This launch: flat, VR is off";
@@ -1302,7 +1307,7 @@ static void spawn_start(uint64_t hash, const char *name, uint64_t now)
     uint32_t model = 0;
     if (!spawn_model(hash, &model))
     {
-        flog(VIVR_DIR "ps5-worker.txt", "spawn: %s is not one of the game's models (hash %016llx)\n", name,
+        dlog(VIVR_DIR "ps5-worker.txt", "spawn: %s is not one of the game's models (hash %016llx)\n", name,
              (unsigned long long)hash);
         return;
     }
@@ -1311,7 +1316,7 @@ static void spawn_start(uint64_t hash, const char *name, uint64_t now)
     ((spawn_request_fn)(uintptr_t)(GAME_BASE + SPAWN_VA_REQUEST))(&g_spawn.req, &g_spawn.model,
                                                                    (void *)(uintptr_t)(GAME_BASE + SPAWN_VA_CTX), 0,
                                                                    9, 1, 0, g_spawn.aux);
-    flog(VIVR_DIR "ps5-worker.txt", "spawn: %s (model %08x) requested, stream handle %04x\n", name, model, g_spawn.req);
+    dlog(VIVR_DIR "ps5-worker.txt", "spawn: %s (model %08x) requested, stream handle %04x\n", name, model, g_spawn.req);
 }
 /* each pad read: the model streamed in yet? then the spawner, and the request released */
 static void spawn_step(uint64_t now)
@@ -1332,7 +1337,7 @@ static void spawn_step(uint64_t now)
     if (slot)
         ((spawn_req_fn)(uintptr_t)(GAME_BASE + SPAWN_VA_RELEASE))(&g_spawn.req);
     g_spawn.active = false;
-    flog(VIVR_DIR "ps5-worker.txt", "spawn: %s %s after %llu ms (the vehicle's handle %08x)\n", g_spawn.name,
+    dlog(VIVR_DIR "ps5-worker.txt", "spawn: %s %s after %llu ms (the vehicle's handle %08x)\n", g_spawn.name,
          ready ? "made" : "NOT made: the model did not stream in", (unsigned long long)ms,
          *(volatile uint32_t *)(uintptr_t)(GAME_BASE + SPAWN_VA_LAST_CHEAT));
 }
@@ -1612,20 +1617,20 @@ static bool fly_step(const uint8_t *d, uint64_t now)
         int err = 0;
         const char *const why = fly_fall_install(&err);
         if (why)
-            flog(VIVR_DIR "ps5-worker.txt", "fly: the high-fall ragdoll stays the game's - %s (%#x)\n", why, (unsigned)err);
+            dlog(VIVR_DIR "ps5-worker.txt", "fly: the high-fall ragdoll stays the game's - %s (%#x)\n", why, (unsigned)err);
         else
-            flog(VIVR_DIR "ps5-worker.txt", "fly: no high-fall ragdoll while flying or landing (the fall event's "
+            dlog(VIVR_DIR "ps5-worker.txt", "fly: no high-fall ragdoll while flying or landing (the fall event's "
                                             "response through our stub)%s\n", err ? " (a protection not restored)" : "");
     }
     if (g_fly_tick_seen && !g_fly_seen_said)
     {
         g_fly_seen_said = true;
-        flog(VIVR_DIR "ps5-worker.txt", "fly: the script tick runs (PLAYER_PED_ID chained)\n");
+        dlog(VIVR_DIR "ps5-worker.txt", "fly: the script tick runs (PLAYER_PED_ID chained)\n");
     }
     if (mode != 0 && !g_fly_tick_seen && !g_fly_said)
     {
         g_fly_said = true;
-        flog(VIVR_DIR "ps5-worker.txt",
+        dlog(VIVR_DIR "ps5-worker.txt",
              "fly: ON in the menu, but the script tick has not run (the loader's script-tick patch is not in) - no fly\n");
     }
     if (fly && (!g_fly_was || ped != g_fly_ped || mode != g_fly_mode))
@@ -1634,13 +1639,13 @@ static bool fly_step(const uint8_t *d, uint64_t now)
         g_fly_fast = false, g_fly_t = 0, g_fly_ped = ped, g_fly_mode = mode;
         g_fly_log_ms = ms, g_fly_log_frames = g_fly_on_frames = g_fly_frames;
         g_fly_protect = 1;
-        flog(VIVR_DIR "ps5-worker.txt", "fly: on (%s) at height %.1f m\n", mode == 2 ? "NO CLIP" : "ON", (double)z);
+        dlog(VIVR_DIR "ps5-worker.txt", "fly: on (%s) at height %.1f m\n", mode == 2 ? "NO CLIP" : "ON", (double)z);
     }
     else if (!fly && g_fly_was)
     {
         g_fly_on = false;
         g_fly_off_ms = g_fly_still_ms = ms, g_fly_z = z;
-        flog(VIVR_DIR "ps5-worker.txt", "fly: off (%s) at height %.1f m after %u game frames flown\n",
+        dlog(VIVR_DIR "ps5-worker.txt", "fly: off (%s) at height %.1f m after %u game frames flown\n",
              mode == 0 ? "the menu" : !ped ? "no player" : "seated in a vehicle", (double)z,
              g_fly_frames - g_fly_on_frames);
     }
@@ -1663,7 +1668,7 @@ static bool fly_step(const uint8_t *d, uint64_t now)
             if (why)
             {
                 g_fly_protect = 0;
-                flog(VIVR_DIR "ps5-worker.txt", "fly: fall protection off (%s, at height %.1f m)\n", why, (double)z);
+                dlog(VIVR_DIR "ps5-worker.txt", "fly: fall protection off (%s, at height %.1f m)\n", why, (double)z);
             }
         }
         g_fly_no_fall = g_fly_protect != 0;
@@ -1676,7 +1681,7 @@ static bool fly_step(const uint8_t *d, uint64_t now)
     if (l3 && !g_fly_l3 && !g_menu_open)
     {
         g_fly_fast = !g_fly_fast;
-        flog(VIVR_DIR "ps5-worker.txt", "fly: %s\n", g_fly_fast ? "fast" : "normal speed");
+        dlog(VIVR_DIR "ps5-worker.txt", "fly: %s\n", g_fly_fast ? "fast" : "normal speed");
     }
     g_fly_l3 = l3;
     float sx = 0.0f, sy = 0.0f, up = 0.0f, tx = 0.0f;
@@ -1721,7 +1726,7 @@ static bool fly_step(const uint8_t *d, uint64_t now)
         const uint32_t skips = 0, restarts = 0, rag = 0, rag3 = 0;
 #endif
         const uint32_t kept = g_fly_falls_kept;
-        flog(VIVR_DIR "ps5-worker.txt",
+        dlog(VIVR_DIR "ps5-worker.txt",
              "fly: %u game frames in %u ms, %.1f m/s%s, height %.1f m, %u lifted, head swing held %.0f cm (jumps to "
              "%.1f m: %u camera calls left alone, %u restarts), ragdoll %u frames (%u to third person), %u falls kept "
              "from the ragdoll\n",
@@ -2669,11 +2674,15 @@ static void menu_poll(void)
             g_menu_change++;
         }
 #endif
-        /* opened: the PS Patch System's switches as they are now (page 3's rows of its entries) */
+        /* opened: the PS Patch System's switches as they are now (page 3's rows of its entries), the files read
+         * before the pad lock */
         if (open)
         {
+            const bool psp = mx_psp_read();
+            char launch[160];
+            const bool have_launch = menu_read_file(VIVR_DIR "ps5-fg-vr-launch.txt", launch, sizeof(launch)) > 0;
             mpad_lock();
-            if (mx_psp_refresh() | vrp_status())
+            if (mx_psp_apply(psp) | vrp_status(have_launch ? launch : nullptr))
             {
                 mx_build_rows();
                 g_menu_change++;

@@ -151,7 +151,7 @@ when frame generation loads.
 | `ps5-fg-vr-hz` | `120` = the headset's 120 Hz mode (the game at 40 fps: over the GPU budget in busy places). On no menu page | 90 Hz | no (next VR start) |
 | `ps5-fg-vr-8bit` | present = 8-bit eye images instead of 10-bit | 10-bit | no |
 | `ps5-fg-vr-gen92` | present = upstream's frame generator in VR (more GPU time; for comparisons) | the VR generator | yes |
-| `ps5-fg-vr-timing` | present = per-stage GPU timings in the VR log | off | yes |
+| `ps5-fg-vr-timing` | present = per-stage GPU timings, the headset's flip timing and its catch-ups in the VR log, measured only while present (2026-12-05: no measuring work by default) | off | yes |
 | `ps5-fg-patch-pro-mode` | present (PS5 Pro) = the game keeps Pro mode (its Pro quality settings and memory) and only PSSR is taken out, instead of the default "PSSR off", which makes the whole game run as a base PS5. Pro mode takes ~1.1 GiB more memory, so the game's GPU heap is shrunk by a further 256 MiB (a number of MiB in the file, 16 .. 1024, sets it) to leave room for the headset. Experimental | off | no (next launch) |
 | `ps5-fg-pssr-shrink` | with PSSR kept (the VR resolution PSSR 35 %, or `ps5-fg-keep-pssr`): how many MiB further the game's GPU heap is shrunk, `0` .. `1024`. PSSR makes the game take ~1 GiB more memory elsewhere, so without this the headset gets none; the heap's own use measured ~3.2 GiB of its 4700 MiB | 640 | no (next launch) |
 | `ps5-fg-patch-lod-75`, `ps5-fg-patch-lod-50` | present = draw distance 75% or 50% (the game's LOD scale: less CPU and GPU time, simpler far models; 50% shows pop-in). The menu's Game patches > Graphics page: Draw distance | full | no (next launch) |

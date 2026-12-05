@@ -106,10 +106,11 @@ __attribute__((section(".text.thread"), used)) void *a_thread(void *arg) {
         s->call_result = (int64_t)((loaded_t)(uintptr_t)(s->alloc_base + s->entry_offset))(s);
         s->called = 1;
     }
-    while (s->run) {
+    while (s->run) { /* parked for the session: nothing waits on the heartbeat (at 16 ms it woke the game's scheduler
+                      * 62.5 times a second) */
         s->heartbeat++;
         if (s->fn_usleep)
-            ((usleep_t)s->fn_usleep)(16000);
+            ((usleep_t)s->fn_usleep)(999999);
     }
     return 0;
 }

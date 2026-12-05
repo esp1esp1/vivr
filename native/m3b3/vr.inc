@@ -2970,10 +2970,10 @@ static bool vr_record_begin(uint64_t seq)
         {
             s_scoped = scoped;
             if (scoped)
-                flog(VR_LOG, "scope: the game's field of view %.1f degrees tall - flat, magnified x%.1f\n",
+                dlog(VR_LOG, "scope: the game's field of view %.1f degrees tall - flat, magnified x%.1f\n",
                      (double)(vfov * 57.29578f), (double)(u * VR_SCOPE_SCALE / vfov));
             else
-                flog(VR_LOG, "scope: off\n");
+                dlog(VR_LOG, "scope: off\n");
         }
     }
     if (scoped)
@@ -2990,7 +2990,7 @@ static bool vr_record_begin(uint64_t seq)
         {
             s_logs++;
             s_logged_tw = tw;
-            flog(VR_LOG, "window: auto, the game's field of view %.1f degrees tall -> half-width tangent %.3f (%.0f "
+            dlog(VR_LOG, "window: auto, the game's field of view %.1f degrees tall -> half-width tangent %.3f (%.0f "
                  "degrees wide)\n", (double)(vfov * 57.29578f), (double)tw,
                  (double)(2.0f * atanf(tw) * 57.29578f));
         }
@@ -3019,7 +3019,7 @@ static bool vr_record_begin(uint64_t seq)
         {
             g_vr_paused = paused;
             g_vr_win_place = paused;
-            flog(VR_LOG, "window: %s\n",
+            dlog(VR_LOG, "window: %s\n",
                  paused ? (wheel           ? "a wheel or menu (the game's menu flag): flat, smaller, fixed where you looked"
                            : clock_stopped ? "paused (the game's clock stopped): flat, smaller, fixed where you looked"
                                            : "a paused menu (no new frames): flat, smaller, fixed where you looked")
@@ -3118,7 +3118,7 @@ static bool vr_record_begin(uint64_t seq)
         if (said != s_said)
         {
             s_said = said;
-            flog(VR_LOG, "aim eye: %s\n", said > 0 ? "aiming - the right eye sees the sights" : said < 0 ? "aiming - the left eye sees the sights" : "both eyes again");
+            dlog(VR_LOG, "aim eye: %s\n", said > 0 ? "aiming - the right eye sees the sights" : said < 0 ? "aiming - the left eye sees the sights" : "both eyes again");
         }
     }
     { /* the vehicle's class when it changes (a new two-wheel class shows here: vr_two_wheels) */
@@ -3132,7 +3132,7 @@ static bool vr_record_begin(uint64_t seq)
                 const uint64_t model = *(volatile uint64_t *)(uintptr_t)(veh + 0x20u);
                 const uint64_t hash =
                     model >= 0x100000000ull && model < 0x80000000000ull ? *(volatile uint64_t *)(uintptr_t)(model + 0x60u) : 0;
-                flog(VR_LOG, "vehicle: class %#llx, model %016llx%s\n",
+                dlog(VR_LOG, "vehicle: class %#llx, model %016llx%s\n",
                      (unsigned long long)(*(volatile uint64_t *)(uintptr_t)veh - GAME_BASE), (unsigned long long)hash,
                      vr_two_wheels(veh)       ? " - two wheels: the eyes raised in first person"
                      : hotas_kind(veh) == 1 ? " - a helicopter: no pitch hold, no comfort switch"
@@ -3140,7 +3140,7 @@ static bool vr_record_begin(uint64_t seq)
                                             : "");
             }
             else
-                flog(VR_LOG, "vehicle: none\n");
+                dlog(VR_LOG, "vehicle: none\n");
         }
     }
     pc.eye_geom = (g_vr_eye_w / 32u) | ((g_vr_eye_h / 8u) << 10) | ((g_vr_guard / 32u) << 20);
@@ -4291,11 +4291,13 @@ static void vr_frame(uint64_t frame)
         disp = sceKernelGetProcessTime() + 20000u;
     g_vr_tm_disp[frame & 255] = disp;
     g_vr_tm_frame[frame & 255] = frame;
+    if (g_vr_timing_on) /* the lead and the catch-ups feed only the timing lines (VR_TIMING_FLAG) */
     {
         const float ahead = (float)(int64_t)(disp - sceKernelGetProcessTime()) / 1000.0f;
         g_vr_tm.ahead_lo = ahead < g_vr_tm.ahead_lo ? ahead : g_vr_tm.ahead_lo;
         g_vr_tm.ahead_hi = ahead > g_vr_tm.ahead_hi ? ahead : g_vr_tm.ahead_hi;
     }
+    if (g_vr_timing_on)
     {
         /* a catch-up: BeginFrame gave this frame the display the frame before had (Hmd2 missed a refresh) - not a
          * horizon threshold, which moves with the lead (+0x30) and the phase */
@@ -4407,7 +4409,8 @@ static void vr_frame(uint64_t frame)
         g_vr_ok++;
     else
         g_vr_submit_fails++;
-    vr_timing_sample();
+    if (g_vr_timing_on)
+        vr_timing_sample();
     vr_grab_frame(pair, s_last.frame, rp, disp);
 }
 
@@ -4530,7 +4533,7 @@ static void vr_gaze_poll(void)
     static uint64_t s_next_us = 0;
     static uint32_t s_reads = 0, s_valid = 0;
     const auto set_ring = [](uint32_t v) {
-        if (!g_vr_panel)
+        if (!g_vr_panel || g_vr_panel[7] == v)
             return;
         __atomic_store_n(&g_vr_panel[7], v, __ATOMIC_RELEASE);
         ps5vk_flush_cpu_cache(&g_vr_panel[7], 4u);
@@ -4594,6 +4597,8 @@ static void vr_gaze_poll(void)
                  (unsigned)src, s_restarts);
     }
     set_fovea(fov_deg ? (fov_deg > 255u ? 255u : fov_deg) << 24 | (s_fovea ? s_fovea : 2048u | 2048u << 12) : 0u);
+    if (!g_vr_gaze_on) /* the gaze: line comes with the probe (VR_GAZE_FLAG), not with foveation */
+        return;
     const uint64_t now = sceKernelGetProcessTime();
     if (now < s_next_us)
         return;
@@ -4822,14 +4827,13 @@ static void vr_say_poll(void)
  * The controller: the game's registry (count u32 0xd827360, table u64 0xd827368, key 0x2b95ea5e in its home group of
  * 16 slots at +0x10 / +0x18 each 16 bytes, group 0x572bd4 & (count - 1), 0x110 bytes) - VI-Patch's fov_fp.asm isfp;
  * its int +0x98: 0 third person, 2 first person. Only with the patch in the game (the payload's built-in fp-toggle,
- * listed in VR_FP_STATE): the buttons alone do other things. Not by reading the hook's bytes: the game's code pages are
+ * listed in VR_GAME_PATCHES_FILE): the buttons alone do other things. Not by reading the hook's bytes: the game's code pages are
  * execute-only, and that read crashed the game (console 2026-12-10). At most 3 presses a controller, 3 s apart.
  * [guess: a new controller each load] */
 #define VR_FP_REG_CNT 0xd827360ull
 #define VR_FP_REG_TBL 0xd827368ull
 #define VR_FP_KEY 0x2b95ea5eu
 #define VR_FP_HASH 0x572bd4u
-#define VR_FP_STATE VIVR_DIR "ps5-fg-game-patches.txt" /* native/one/patches.inc gp_write_state */
 static uint64_t vr_fp_ctrl(void)
 {
     const uint32_t count = *(volatile uint32_t *)(uintptr_t)(GAME_BASE + VR_FP_REG_CNT);
@@ -4872,9 +4876,7 @@ static void vr_fp_tick(uint64_t now)
         since = 0;
         return;
     }
-    char state[512];
-    const int ns = vr_read_text(VR_FP_STATE, state, sizeof(state));
-    if (ns <= 0 || !strstr(state, "\nfp-toggle\n"))
+    if (!g_vr_fp_patch)
     {
         if (!said_patch)
             flog(VR_LOG, "first person: the \"First person\" patch is not in the game - no start in first person\n");

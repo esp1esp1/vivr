@@ -80,8 +80,33 @@ Measured 2026-12-04 (`docs/upstream-v09-frame-time.md`, "Console results"): abou
   it out of the menu path too (`g_hz_vr_launch`); the loader warns when the PS Patch System forces 120 Hz with no
   frame-rate patch. c110p: a paused or stopped loop at 120 Hz holds the game to its frame (`g_stopped_period`,
   `held_while_off`).
-- **The module's region is full** (c110p: image `0x2000000` of `0x2000000`). The ragdoll trace's stubs took ~20 KB;
-  take the trace out once it has done its job, and move large static data to the heap before adding more.
+- **The module's region: 2992 KiB free again (2026-12-05).** c110p filled it (`0x2000000` of `0x2000000`); the trace's
+  removal (c110s) left 48 KiB. The shader compiler's archive went in whole with Mesa's format unit-test table
+  (`u_format_tests.ps5.o`, `util_format_test_cases`, 2.9 MiB, unreferenced): `native/m3b3/build-lsfg.sh` now drops
+  it from its copy of `libpsbc_driver.ps5.a`. The rest is needed: NIR's algebraic tables (6 MiB), the 8 MiB worker
+  stack.
+- **Default-path diagnostics audit (owner, 2026-12-05: "no profiling or debug code … that would impact the
+  performance for everyone").** Done:
+  - the prebuilt driver's bring-up logs (step markers, every pipeline's ISA at its first dispatch, the allocation
+    log) are refused at its `open` (`lsfg_test.cpp` `ps5vk_driver_open`); its failure logs still go through;
+  - no /data writes from the flip hook, the pad hook or the worker's block: the pacing trace (`EV`), the fly and
+    spawn lines, the VR event lines (`window:`, `scope:`, `vehicle:`, `aim eye:`) and the counters file on a pause
+    are written by the housekeeping thread (`dlog`, `loop_label_inline.inc`);
+  - the headset's flip-timing samples, catch-up counts and the chain's GPU interval are measured only with
+    `ps5-fg-vr-timing`; the `gaze:` line only with `ps5-fg-vr-gaze` (it came with foveation); the eye-ring word is
+    stored only when it changes;
+  - the first-person start reads its cached patch state instead of `ps5-fg-game-patches.txt` every 500 ms;
+  - the calibration's per-flip snapshot only while a calibration runs; the capture's 14.7 MB buffer at the first
+    `ps5-mv-capture` instead of at start-up;
+  - the LSFG step markers (about 230 /data writes a start) are no-ops; the flight stick's open retries log only a
+    change;
+  - the module-loader thread sleeps 1 s instead of 16 ms (`threadblob.c`; `threadblob_blob.h` patched at that one
+    immediate, `0x7fa`: our clang 23 compiles other bytes differently from the pinned 22.1.8);
+  - the menu reads the PS Patch System's settings and the launch state before taking the pad lock;
+  - the loader serves the PSVR2 gate while its input report waits (up to 60 s; the module gives up after 20 s).
+  Left as is: the comfort measurement with comfort off (two trig calls a game frame), `fly_tick` armed for every
+  player (about 1-10 µs a frame [INFERENCE]; the landing protection depends on it), the dead probe code
+  (`k_run_probes`: compiled out already).
 - **Heat haze after live switches: fixed in c97** (preset off, owner 2026-12-04). The game's heat-wave distortion,
   drawn over everything beyond ~30 m after some live PSSR switches until a restart: launched at 50 %: 50 -> 45 shimmer,
   -> 50 clear, 50 -> 40 -> 35 -> 50 shimmer; launched at 52 % (c95): -> 45, -> 40, -> 52 clear, then -> 45 shimmer

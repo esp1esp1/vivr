@@ -51,9 +51,15 @@ sh "$CC" $CFLAGS -c "$NAT/tooling/native/app_cpp_runtime.cpp" -o "$O/app_cpp_run
 echo "=== pie link ==="
 # the driver's vkGetInstanceProcAddr (a function) collides with our VKLoader's function pointer of the same name;
 # rename it in a copy of the archive, exactly as link-vk.sh does (the loader calls vk_icdGetInstanceProcAddr instead).
+# Its open goes through lsfg_test.cpp ps5vk_driver_open, which keeps its bring-up logs off /data.
 mkdir -p "$O/driver"
 cp "$VK/lib/libps5vk.ps5.a" "$O/driver/libps5vk.ps5.a"
-"$OBJCOPY" --redefine-sym vkGetInstanceProcAddr=ps5vk_driver_vkGetInstanceProcAddr "$O/driver/libps5vk.ps5.a"
+"$OBJCOPY" --redefine-sym vkGetInstanceProcAddr=ps5vk_driver_vkGetInstanceProcAddr --redefine-sym open=ps5vk_driver_open \
+    "$O/driver/libps5vk.ps5.a"
+# the shader compiler's archive goes in whole (--whole-archive below), so its copy loses Mesa's format unit-test table
+# (u_format_tests: util_format_test_cases, 2.9 MiB of the module's 32 MiB region; nothing references it)
+cp "$VK/lib/libpsbc_driver.ps5.a" "$O/driver/libpsbc_driver.ps5.a"
+"${LLVM_AR:-$(dirname "$OBJCOPY")/llvm-ar}" d "$O/driver/libpsbc_driver.ps5.a" u_format_tests.ps5.o
 
 # STUB_DIR: the import stubs (default the SDK's); EXTRA_LIBS: more inputs for the pie link (e.g. libps5platform.a
 # when the tooling's app_crt calls ps5_fp_ieee). Both for building against an SDK without the AGC stubs.
@@ -73,7 +79,7 @@ STUBS=$(find "$STUB_DIR" -maxdepth 1 -name '*.so' ! -name 'libScePosixForWebKit.
   "$VK/lib/mesa-util/u_thread.o" "$VK/lib/mesa-util/anon_file.o" "$VK/lib/mesa-util/os_file.o" \
   --whole-archive \
   "$O/driver/libps5vk.ps5.a" "$VK/lib/libvk_runtime.ps5.a" \
-  "$VK/lib/libpsbc_driver.ps5.a" "$VK/lib/libpsbc_support.ps5.a" \
+  "$O/driver/libpsbc_driver.ps5.a" "$VK/lib/libpsbc_support.ps5.a" \
   --no-whole-archive \
   --as-needed $STUBS -L "$SDK/target/lib" \
   "$SDK/target/lib/libc++.a" "$SDK/target/lib/libc++abi.a" \

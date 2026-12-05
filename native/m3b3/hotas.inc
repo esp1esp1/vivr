@@ -129,8 +129,11 @@ static int32_t hotas_open(void)
     int32_t cls = -1;
     const int32_t irc = h >= 0 ? scePadGetControllerInformation(h, info) : -1;
     memcpy(&cls, info + 0x10, 4);
-    flog(HOTAS_LOG, "flight stick: user %#x, special port %#x, information %#x: connected %u, device class %d%s\n",
-         (unsigned)u, (unsigned)h, (unsigned)irc, info[0x0c], cls, cls == 8 ? " (a flight stick)" : "");
+    static int32_t s_h = 0x7fffffff, s_irc = 0x7fffffff, s_cls = 0x7fffffff; /* the reader retries: logged on a change */
+    if (h != s_h || irc != s_irc || cls != s_cls)
+        flog(HOTAS_LOG, "flight stick: user %#x, special port %#x, information %#x: connected %u, device class %d%s\n",
+             (unsigned)u, (unsigned)h, (unsigned)irc, info[0x0c], cls, cls == 8 ? " (a flight stick)" : "");
+    s_h = h, s_irc = irc, s_cls = cls;
     if (h >= 0)
     {
         g_hotas_name[0] = 0;
@@ -260,7 +263,7 @@ static int hotas_aircraft(void)
     s_kind = hotas_kind(veh);
     const uint64_t vt =
         veh >= 0x100000000ull && veh < 0x80000000000ull ? *(volatile uint64_t *)(uintptr_t)veh - GAME_BASE : 0;
-    flog(HOTAS_LOG, "flight stick: vehicle class %#llx - %s\n", (unsigned long long)vt,
+    dlog(HOTAS_LOG, "flight stick: vehicle class %#llx - %s\n", (unsigned long long)vt,
          s_kind == 1 ? "a helicopter: the flight stick flies it" : s_kind == 2 ? "a plane: the flight stick flies it"
          : veh ? "not an aircraft" : "on foot");
     return s_kind;

@@ -341,6 +341,83 @@ static VkImageView mv_dummy_view(VkDevice device, VmaAllocator allocator, VkForm
     flog(VIVR_DIR "ps5-worker.txt", "mvview: dummy view format %d -> %d\n", (int)format, (int)r);
     return r == VK_SUCCESS ? view : VK_NULL_HANDLE;
 }
+/* the capture's 14.7 MB buffer and its set: made at the first ps5-mv-capture (mvview_poll), not at start-up - nothing
+ * else uses them, and the driver's pool is tight on a base PS5 */
+static VkDevice g_mv_device = VK_NULL_HANDLE;
+static VmaAllocator g_mv_allocator = VK_NULL_HANDLE;
+static VkDescriptorSetLayout g_mv_layout = VK_NULL_HANDLE;
+static bool mv_capture_buffer(void)
+{
+    if (g_mv_set)
+        return true;
+    const char *const L = VIVR_DIR "ps5-worker.txt";
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VkResult r;
+    {
+        VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bci.size = MV_BYTES;
+        bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        VmaAllocationCreateInfo aci = {};
+        aci.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
+        aci.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
+        VmaAllocation alloc = VK_NULL_HANDLE;
+        VmaAllocationInfo info = {};
+        r = vmaCreateBuffer(g_mv_allocator, &bci, &aci, &buffer, &alloc, &info);
+        g_mv_mapped = info.pMappedData;
+        flog(L, "mvview: buffer %zu bytes -> %d, mapped %p\n", MV_BYTES, (int)r, g_mv_mapped);
+        if (r != VK_SUCCESS || !g_mv_mapped)
+            return false;
+        /* item 45's all-zero first capture: this memory is CPU-cached (type 12) and may still hold DIRTY lines from an
+         * earlier use of the pool; the save's flush after the GPU write then wrote those stale bytes back over the
+         * GPU's. Clean them out now, before the GPU ever writes here (after this the CPU only reads the buffer, so its
+         * lines stay clean and the save's flush only invalidates). */
+        const uint64_t f0 = tsc();
+        ps5vk_flush_cpu_cache(g_mv_mapped, MV_BYTES);
+        flog(L, "mvview: buffer's CPU cache lines flushed once (%llu us)\n", (unsigned long long)(TSC_NS(f0, tsc()) / 1000ull));
+    }
+    VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 3}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1}};
+    VkDescriptorPoolCreateInfo ci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    ci.maxSets = 1;
+    ci.poolSizeCount = 2;
+    ci.pPoolSizes = ps;
+    VkDescriptorPool pool = VK_NULL_HANDLE;
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    r = vkCreateDescriptorPool(g_mv_device, &ci, nullptr, &pool);
+    if (r == VK_SUCCESS)
+    {
+        VkDescriptorSetAllocateInfo ai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        ai.descriptorPool = pool;
+        ai.descriptorSetCount = 1;
+        ai.pSetLayouts = &g_mv_layout;
+        r = vkAllocateDescriptorSets(g_mv_device, &ai, &set);
+    }
+    flog(L, "mvview: descriptor set -> %d\n", (int)r);
+    if (r != VK_SUCCESS)
+        return false;
+    VkDescriptorImageInfo ii[3] = {};
+    VkWriteDescriptorSet w[4] = {};
+    for (int i = 0; i < 3; i++)
+    {
+        ii[i].imageView = g_mv_views[i];
+        ii[i].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        w[i].dstSet = set;
+        w[i].dstBinding = (uint32_t)i;
+        w[i].descriptorCount = 1;
+        w[i].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+        w[i].pImageInfo = &ii[i];
+    }
+    VkDescriptorBufferInfo dbi = {buffer, 0, MV_BYTES};
+    w[3].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    w[3].dstSet = set;
+    w[3].dstBinding = 3;
+    w[3].descriptorCount = 1;
+    w[3].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    w[3].pBufferInfo = &dbi;
+    vkUpdateDescriptorSets(g_mv_device, 4, w, 0, nullptr);
+    g_mv_set = set;
+    return true;
+}
 
 static void mvview_init(VkDevice device, VmaAllocator allocator)
 {
@@ -391,77 +468,16 @@ static void mvview_init(VkDevice device, VmaAllocator allocator)
     g_mv_views[2] = mv_dummy_view(device, allocator, VK_FORMAT_R16G16B16A16_SFLOAT);
     if (!g_mv_views[0] || !g_mv_views[1] || !g_mv_views[2])
         return;
-    VkBuffer buffer = VK_NULL_HANDLE;
-    {
-        VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        bci.size = MV_BYTES;
-        bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-        VmaAllocationCreateInfo aci = {};
-        aci.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
-        aci.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
-        VmaAllocation alloc = VK_NULL_HANDLE;
-        VmaAllocationInfo info = {};
-        r = vmaCreateBuffer(allocator, &bci, &aci, &buffer, &alloc, &info);
-        g_mv_mapped = info.pMappedData;
-        flog(L, "mvview: buffer %zu bytes -> %d, mapped %p\n", MV_BYTES, (int)r, g_mv_mapped);
-        if (r != VK_SUCCESS || !g_mv_mapped)
-            return;
-        /* item 45's all-zero first capture: this memory is CPU-cached (type 12) and may still hold DIRTY lines from an
-         * earlier use of the pool; the save's flush after the GPU write then wrote those stale bytes back over the
-         * GPU's. Clean them out now, before the GPU ever writes here (after this the CPU only reads the buffer, so its
-         * lines stay clean and the save's flush only invalidates). */
-        const uint64_t f0 = tsc();
-        ps5vk_flush_cpu_cache(g_mv_mapped, MV_BYTES);
-        flog(L, "mvview: buffer's CPU cache lines flushed once (%llu us)\n", (unsigned long long)(TSC_NS(f0, tsc()) / 1000ull));
-    }
-    {
-        VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 3}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1}};
-        VkDescriptorPoolCreateInfo ci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        ci.maxSets = 1;
-        ci.poolSizeCount = 2;
-        ci.pPoolSizes = ps;
-        VkDescriptorPool pool = VK_NULL_HANDLE;
-        r = vkCreateDescriptorPool(device, &ci, nullptr, &pool);
-        if (r == VK_SUCCESS)
-        {
-            VkDescriptorSetAllocateInfo ai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-            ai.descriptorPool = pool;
-            ai.descriptorSetCount = 1;
-            ai.pSetLayouts = &layout;
-            r = vkAllocateDescriptorSets(device, &ai, &g_mv_set);
-        }
-        flog(L, "mvview: descriptor set -> %d\n", (int)r);
-        if (r != VK_SUCCESS)
-            return;
-        VkDescriptorImageInfo ii[3] = {};
-        VkWriteDescriptorSet w[4] = {};
-        for (int i = 0; i < 3; i++)
-        {
-            ii[i].imageView = g_mv_views[i];
-            ii[i].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-            w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            w[i].dstSet = g_mv_set;
-            w[i].dstBinding = (uint32_t)i;
-            w[i].descriptorCount = 1;
-            w[i].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-            w[i].pImageInfo = &ii[i];
-        }
-        VkDescriptorBufferInfo dbi = {buffer, 0, MV_BYTES};
-        w[3].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        w[3].dstSet = g_mv_set;
-        w[3].dstBinding = 3;
-        w[3].descriptorCount = 1;
-        w[3].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        w[3].pBufferInfo = &dbi;
-        vkUpdateDescriptorSets(device, 4, w, 0, nullptr);
-    }
+    g_mv_device = device;
+    g_mv_allocator = allocator;
+    g_mv_layout = layout;
     if (!mv_install_hook())
         return;
     cal_init(device, allocator);
     mv_start_writer();
     g_mv_ready = true;
-    flog(L, "mvview: ready (mkdir " VIVR_DIR "ps5-mv-capture for %d captures, %d frames apart; writer thread %s)\n",
-         MV_CAPTURES, MV_SPACING, g_mv_writer_ok ? "on" : "OFF - the present thread saves");
+    flog(L, "mvview: ready (mkdir " VIVR_DIR "ps5-mv-capture for %d captures, %d frames apart - its buffer then; writer "
+         "thread %s)\n", MV_CAPTURES, MV_SPACING, g_mv_writer_ok ? "on" : "OFF - the present thread saves");
 }
 
 
@@ -470,7 +486,7 @@ static bool g_mv_arm_pending = false; /* the worker takes the misses baseline at
 static void mvview_poll(void)
 {
     const bool want = sw_on(VIVR_DIR "ps5-mv-capture");
-    if (want && !g_mv_flag_seen && g_mv_ready)
+    if (want && !g_mv_flag_seen && g_mv_ready && mv_capture_buffer())
     {
         int fd = open(VIVR_DIR "ps5-mv-index.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
         if (fd >= 0)

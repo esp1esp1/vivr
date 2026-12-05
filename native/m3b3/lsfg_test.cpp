@@ -50,17 +50,9 @@ static void mark(int n)
     }
 }
 
-/* two-digit step marker, callable from the LSFG sources (e.g. lsfg_backend.cpp) */
-extern "C" void lsfg_mark(int n)
-{
-    int fd = open(VIVR_DIR "ps5-lsfg-step.txt", O_WRONLY | O_CREAT | O_TRUNC, 0777);
-    if (fd >= 0)
-    {
-        char b[2] = {(char)('0' + (n / 10) % 10), (char)('0' + (n % 10))};
-        (void)!write(fd, b, 2);
-        close(fd);
-    }
-}
+/* the step markers the patch_*.py scripts put in the LSFG sources (bring-up crash localisation): no longer written - a
+ * /data open, truncate and write each, about 230 at every start */
+extern "C" void lsfg_mark(int n) { (void)n; }
 
 /* the app_crt C runtime init, linked but invoked manually (module_start is the entry, not _start) */
 extern "C" void _init_env(void *process_parameters);
@@ -414,6 +406,27 @@ static void stop_loop(const char *why)
 
 static void flog(const char *path, const char *fmt, ...); /* defined with the probes below */
 static void startup_stamp(const char *what);                    /* worker log: a start-up step's time */
+/* the prebuilt driver's open (renamed to this in our copy of libps5vk.ps5.a: build-lsfg.sh). Its bring-up logs - step
+ * markers, every pipeline's ISA at its first dispatch, the first allocations - appended to /data on every run, on the
+ * worker as each generator first ran; those four files are refused (the driver writes only when open succeeds). Its
+ * failure logs (ps5-lsfg-agc.txt, the hang dump) still go through */
+extern "C" int ps5vk_driver_open(const char *path, int flags, ...)
+{
+    static const char *const k_quiet[] = {"/data/ps5-lsfg-dbg.txt", "/data/ps5-isa.txt", "/data/ps5-isa-all.txt",
+                                          "/data/ps5-devmem.txt"};
+    for (const char *q : k_quiet)
+        if (strcmp(path, q) == 0)
+            return -1;
+    int mode = 0;
+    if (flags & O_CREAT)
+    {
+        va_list ap;
+        va_start(ap, flags);
+        mode = va_arg(ap, int);
+        va_end(ap);
+    }
+    return open(path, flags, mode);
+}
 
 /* one command buffer, submitted alone and waited for (ps5vk's submission is synchronous) */
 static bool submit_wait(VkCommandBuffer cmd, const char *what)
@@ -1582,18 +1595,13 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         ps5vk_ps5_set_pool((void *)(uintptr_t)sh->pool_base, pool_bytes);
     }
 
-    /* diagnostic: dump what the module reads from the shared struct; also reset the
-     * driver's fd-level [dbg] marker file (the driver appends to it) for this run */
+    /* diagnostic: dump what the module reads from the shared struct */
     {
-        /* the driver-owned files (contract: prebuilt driver/prebuilt/libps5vk.ps5.a) stay in /data's root
-         * and are unlinked, never truncated - ftrunc would leave an empty file there each launch. */
-        unlink("/data/ps5-lsfg-dbg.txt");
         /* this launch's probe results start empty, so a stale file never reads as a result */
         ftrunc(VIVR_DIR "ps5-probe.txt");
         ftrunc(IMG_LOG);
         ftrunc(GOLD_LOG);
         ftrunc(REP_LOG);
-        unlink("/data/ps5-isa-all.txt"); /* driver-owned (prebuilt), stays in root; the driver appends every pipeline's ISA (patch_driver_isaall.py) */
         ftrunc(VIVR_DIR "ps5-chain.txt");
         ftrunc(VIVR_DIR "ps5-worker.txt");
 #if G6_VR
