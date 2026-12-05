@@ -1349,6 +1349,15 @@ static_assert(FLY_VA_TICK_SLOT >= 0xe7c55d8ull && FLY_VA_TICK_SLOT + 8u <= 0xe7c
 #define FLY_VA_SET_PED_FLAG 0x6c3ee80ull /* SET_PED_CONFIG_FLAG's */
 #define FLY_VA_SET_INVINCIBLE 0x6b63a70ull /* SET_ENTITY_INVINCIBLE's: the entity, a BOOL at +0x10 (its handler) */
 #define FLY_FLAG_NO_FALL 0x419u
+#define FLY_VA_GET_PED_FLAG 0x6c3d8f0ull /* GET_PED_CONFIG_FLAG's: the entity, the id; the BOOL in the result */
+/* while protected, also the ped config flags of Leonida's "No ragdoll" group less its god mode's (its
+ * SET_PED_CONFIG_FLAG ids 0x21 0x33 0x39 0x45 0xd6 0xde; 0x39 goes with its god mode): near the ground or water the game
+ * swaps the flying ped's body for its ragdoll (vr.inc vr_ped_ragdoll). Which one is the fall's is unknown - 0x45 has no
+ * plain read in the code (a task through a vtable reads it [INFERENCE]), 0xde gates a ped position query, 0xd6 a
+ * getter. Their values before are put back when the protection ends */
+static const uint16_t k_fly_rag_flags[3] = {0x45, 0xd6, 0xde};
+static uint8_t g_fly_rag_was[3];
+static volatile uint32_t g_fly_rag_log = 0; /* fly_tick -> fly_step's log: before bits 0-2, after 4-6, 0x100 set */
 #define FLY_VA_FREEZE 0x6b721a0ull /* FREEZE_ENTITY_POSITION's: the entity, a BOOL at +0x10 (its handler) */
 #define FLY_VA_LOCK 0x1050ull      /* (the lock object): the lock every native handler takes */
 #define FLY_VA_UNLOCK 0x1000ull
@@ -1396,12 +1405,15 @@ static float g_fly_last_z = 0.0f, g_fly_hold_z = 0.0f; /* fly_tick, ON: the heig
 static uint32_t g_fly_last_ms = 0;
 static uint64_t g_fly_last_ped = 0;
 static bool g_fly_holding = false;
-static void fly_native(uint64_t va, void *args, int32_t argc)
-{
+static uint64_t fly_native(uint64_t va, void *args, int32_t argc)
+{ /* the result's first word */
     alignas(16) uint8_t ret[32] = {};
     fly_nctx c = {};
     c.args = args, c.ret = ret, c.argc = argc;
     ((fly_native_fn)(uintptr_t)(GAME_BASE + va))(&c);
+    uint64_t r;
+    memcpy(&r, ret, sizeof(r));
+    return r;
 }
 static void fly_world_pos(uint64_t e, float *w)
 {
@@ -1470,6 +1482,19 @@ static void fly_tick(fly_nctx *ctx)
         *(uint64_t *)(a + 16) = (uint64_t)protect, *(uint64_t *)(a + 24) = 0;
         fly_native(FLY_VA_SET_INVINCIBLE, a, 2);
         g_fly_flag_set = protect;
+        uint32_t lg = protect ? 0x100u : 0x200u;
+        for (int i = 0; i < 3; i++)
+        { /* the ragdoll flags (k_fly_rag_flags): on, or back as they were */
+            *(uint64_t *)(a + 16) = k_fly_rag_flags[i], *(uint64_t *)(a + 24) = 0;
+            const uint32_t was = (uint32_t)fly_native(FLY_VA_GET_PED_FLAG, a, 3) & 1u;
+            if (protect)
+                g_fly_rag_was[i] = (uint8_t)was;
+            *(uint64_t *)(a + 24) = protect ? 1u : g_fly_rag_was[i];
+            fly_native(FLY_VA_SET_PED_FLAG, a, 3);
+            *(uint64_t *)(a + 24) = 0;
+            lg |= was << i | ((uint32_t)fly_native(FLY_VA_GET_PED_FLAG, a, 3) & 1u) << (4 + i);
+        }
+        g_fly_rag_log = lg;
     }
     if (clip != g_fly_frozen || (clip && pp != g_fly_clip_ped))
     { /* NO CLIP on / off: frozen, or physics again (off in the air: it falls, protected) */
@@ -1543,6 +1568,11 @@ static bool fly_step(const uint8_t *d, uint64_t now)
     const bool seated = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + FLY_VA_VEHICLE) != 0;
     const int mode = g_ival[IT_FLY];
     const bool fly = mode != 0 && g_fly_tick_seen && ped && !seated;
+    const uint32_t rl = __atomic_exchange_n(&g_fly_rag_log, 0u, __ATOMIC_ACQ_REL);
+    if (rl)
+        flog(VIVR_DIR "ps5-worker.txt", "fly: ragdoll flags 0x45 0xd6 0xde %s: were %u %u %u, now %u %u %u\n",
+             rl & 0x100u ? "on" : "back", rl & 1u, rl >> 1 & 1u, rl >> 2 & 1u, rl >> 4 & 1u, rl >> 5 & 1u,
+             rl >> 6 & 1u);
     const float z = ped ? *(volatile float *)(uintptr_t)(ped + 0x78) : 0.0f;
     if (g_fly_tick_seen && !g_fly_seen_said)
     {

@@ -186,9 +186,12 @@ On the console (c110b, 2026-12-04, the worker log's `fly:` lines and the owner i
   at a take-off: the game's high-fall ragdoll, not an animation, and the first-person camera rides its head. Both
   bodies are built by `0x11793e0` / `0x1183d10` (pool slot, base `0x11acd30`). c110k: while flying, a ragdoll that
   lasts 250 ms switches to third person (with comfort on), first person again 1 s after it ends; the fly line logs
-  the ragdoll frames. To do: block it - the game's switch to the ragdoll body and its can-ragdoll check (GTA V:
-  `SET_PED_CAN_RAGDOLL`, the falling ragdoll-blocking flag) are not found yet; Leonida's `SET_PED_CONFIG_FLAG` ids
-  are 0x21, 0x33, 0x39 (with its god mode), 0x45, 0xd6, 0xde, which one is its "No ragdoll" unknown.
+  the ragdoll frames. Blocking it: the switch to the ragdoll body runs through vtables (relocated at load, zero in the
+  file), so its check cannot be followed statically. The ped config flags live in a per-ped component (resolver
+  `0x788D0(*(u32*)(ped+0x9C))`: value bits at `+0x9C`, forced bits at `+0x10`). c110l sets Leonida's "No ragdoll"
+  group less its god mode's - `0x45`, `0xD6`, `0xDE` - while the fly protects (on with it, back as they were after)
+  and logs them; `0x45` (no plain read in the code) is the likeliest fall flag [INFERENCE]. To see: the ragdoll frames
+  near the ground with them on; then which one alone does it.
 - Still to see: the speeds (`FLY_SPEED` 15 m/s, `FLY_CLIMB` 10, `FLY_FAST` ×3) in the headset. Leonida also sets a
   ragdoll config flag through `SET_PED_CONFIG_FLAG` whose id we do not have.
 
