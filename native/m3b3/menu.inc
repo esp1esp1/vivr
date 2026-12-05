@@ -1645,7 +1645,7 @@ static bool fly_step(const uint8_t *d, uint64_t now)
 #endif
         flog(VIVR_DIR "ps5-worker.txt",
              "fly: %u game frames in %u ms, %.1f m/s%s, height %.1f m, %u lifted, head swing held %.0f cm (jumps to "
-             "%.1f m: %u frames left alone, %u restarts)\n",
+             "%.1f m: %u camera calls left alone, %u restarts)\n",
              g_fly_frames - g_fly_log_frames, ms - g_fly_log_ms, (double)s, g_fly_fast ? " (fast)" : "", (double)z,
              g_fly_lifts - g_fly_log_lifts, (double)held, (double)jump, skips, restarts);
         g_fly_log_ms = ms, g_fly_log_frames = g_fly_frames, g_fly_log_lifts = g_fly_lifts;

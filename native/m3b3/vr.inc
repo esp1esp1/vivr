@@ -1947,16 +1947,18 @@ static bool g_vr_idle_seed = false;
  * 0.1 m, and the comfort measure read 0 degrees/s unexplained: the camera's position alone). The camera is held at the
  * root plus the head's offset from it averaged over VR_FLY_CAM_TAU_MS, in the body's own axes (a turn carries it) */
 #define VR_FLY_CAM_TAU_MS 1000.0f
-/* c110h held "3194 cm" at 45-50 m/s (console 2026-12-04): another camera first in the frame, or the game's camera
- * trailing the body [which, unknown]. Farther from the average than VR_FLY_CAM_CUT: another camera - that frame keeps
- * the game's position and leaves the average, VR_FLY_CAM_REAL of them in a row are real (the hold starts over there).
- * Farther than VR_FLY_CAM_HOLD: the average is dragged along, the camera never held farther from the game's */
+/* c110h held "3194 cm" in most 5 s windows, hovering too (console 2026-12-04): another camera, about 30 m off, called
+ * first in some game frames [INFERENCE]. Each call is held from its own frame. Farther from the average than
+ * VR_FLY_CAM_CUT: another camera, left as the game has it; VR_FLY_CAM_REAL game frames in a row with no near camera
+ * are a real jump (the hold starts over there). Farther than VR_FLY_CAM_HOLD: the average is dragged along, the camera
+ * never held farther from the game's */
 #define VR_FLY_CAM_HOLD 0.6f
 #define VR_FLY_CAM_CUT 5.0f
 #define VR_FLY_CAM_REAL 3u
 static float g_vr_fly_cam_loc[3]; /* that average, in the body's axes (right, forward, up), metres */
-static uint32_t g_vr_fly_cam_ms = 0, g_vr_fly_cam_far = 0;
-static bool g_vr_fly_cam_seed = false;
+static uint32_t g_vr_fly_cam_ms = 0, g_vr_fly_cam_dms = 0, g_vr_fly_cam_far = 0;
+/* moved: a near camera moved the average this game frame */
+static bool g_vr_fly_cam_seed = false, g_vr_fly_cam_moved = false;
 /* since menu.inc's last fly line: the largest swing held back and the largest jump (m), the frames left alone and the
  * restarts */
 static volatile float g_vr_fly_cam_dev = 0.0f, g_vr_fly_cam_jump = 0.0f;
@@ -1973,55 +1975,58 @@ static bool vr_idle_offset(const float *f, float w[3])
     }
     const uint32_t now = *(volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
     if (g_vr_cf_flying)
-    {
+    { /* each call from its own frame: c110h moved every call of a game frame by the first call's move, and with the
+       * other camera first the view jumped there for a frame ("i keep seeing it flash and pull me towards it and then
+       * snap back instantly", owner 2026-12-04) */
         g_vr_idle_seed = false; /* on foot again: the dead zone starts over */
-        if (!g_vr_fly_cam_seed || now != g_vr_fly_cam_ms)
-        {
-            float m[16]; /* the body's rows right, forward, up, then the root (ped +0x40) */
-            for (int i = 0; i < 16; i++)
-                m[i] = ((const volatile float *)(uintptr_t)(ped + 0x40u))[i];
-            float loc[3];
-            for (int r = 0; r < 3; r++)
-                loc[r] = (f[12] - m[12]) * m[4 * r] + (f[13] - m[13]) * m[4 * r + 1] + (f[14] - m[14]) * m[4 * r + 2];
-            const uint32_t dms = now - g_vr_fly_cam_ms;
+        float m[16];            /* the body's rows right, forward, up, then the root (ped +0x40) */
+        for (int i = 0; i < 16; i++)
+            m[i] = ((const volatile float *)(uintptr_t)(ped + 0x40u))[i];
+        float loc[3];
+        for (int r = 0; r < 3; r++)
+            loc[r] = (f[12] - m[12]) * m[4 * r] + (f[13] - m[13]) * m[4 * r + 1] + (f[14] - m[14]) * m[4 * r + 2];
+        if (now != g_vr_fly_cam_ms)
+        { /* a new game frame: the last one with no near camera counts toward a real jump */
+            g_vr_fly_cam_far = g_vr_fly_cam_moved ? 0u : g_vr_fly_cam_far + 1u;
+            g_vr_fly_cam_dms = now - g_vr_fly_cam_ms;
             g_vr_fly_cam_ms = now;
-            float e[3], dev = 0.0f;
-            for (int r = 0; r < 3; r++)
-                e[r] = loc[r] - g_vr_fly_cam_loc[r], dev += e[r] * e[r];
-            dev = sqrtf(dev);
-            bool hold = true;
-            if (!g_vr_fly_cam_seed || dms > 1000u)
-                memcpy(g_vr_fly_cam_loc, loc, sizeof(loc)), g_vr_fly_cam_far = 0, g_vr_fly_cam_seed = true;
-            else if (dev > VR_FLY_CAM_CUT)
-            {
-                if (dev > g_vr_fly_cam_jump)
-                    g_vr_fly_cam_jump = dev;
-                if (++g_vr_fly_cam_far >= VR_FLY_CAM_REAL)
-                {
-                    memcpy(g_vr_fly_cam_loc, loc, sizeof(loc));
-                    g_vr_fly_cam_far = 0;
-                    g_vr_fly_cam_restarts++;
-                }
-                else
-                    hold = false, g_vr_fly_cam_skips++;
-            }
-            else
-            {
-                g_vr_fly_cam_far = 0;
-                float k = fminf((float)dms / VR_FLY_CAM_TAU_MS, 1.0f);
-                if (dev > VR_FLY_CAM_HOLD)
-                    k = fmaxf(k, 1.0f - VR_FLY_CAM_HOLD / dev);
-                for (int r = 0; r < 3; r++)
-                    g_vr_fly_cam_loc[r] += e[r] * k;
-                if (dev > g_vr_fly_cam_dev)
-                    g_vr_fly_cam_dev = dev;
-            }
-            for (int c = 0; c < 3; c++)
-                g_vr_idle_w[c] = hold ? m[12 + c] + g_vr_fly_cam_loc[0] * m[c] + g_vr_fly_cam_loc[1] * m[4 + c] +
-                                            g_vr_fly_cam_loc[2] * m[8 + c] - f[12 + c]
-                                      : 0.0f;
+            g_vr_fly_cam_moved = false;
+            if (g_vr_fly_cam_dms > 1000u)
+                g_vr_fly_cam_seed = false;
         }
-        memcpy(w, g_vr_idle_w, sizeof(g_vr_idle_w));
+        float e[3], dev = 0.0f;
+        for (int r = 0; r < 3; r++)
+            e[r] = loc[r] - g_vr_fly_cam_loc[r], dev += e[r] * e[r];
+        dev = sqrtf(dev);
+        if (!g_vr_fly_cam_seed || g_vr_fly_cam_far >= VR_FLY_CAM_REAL)
+        {
+            if (g_vr_fly_cam_seed)
+                g_vr_fly_cam_restarts++;
+            memcpy(g_vr_fly_cam_loc, loc, sizeof(loc));
+            g_vr_fly_cam_seed = true, g_vr_fly_cam_far = 0, g_vr_fly_cam_moved = true;
+        }
+        else if (dev > VR_FLY_CAM_CUT)
+        { /* another camera: as the game has it. true with no move - the copies near the held camera stay ours */
+            if (dev > g_vr_fly_cam_jump)
+                g_vr_fly_cam_jump = dev;
+            g_vr_fly_cam_skips++;
+            w[0] = w[1] = w[2] = 0.0f;
+            return true;
+        }
+        else if (!g_vr_fly_cam_moved)
+        { /* the frame's first near camera moves the average */
+            float k = fminf((float)g_vr_fly_cam_dms / VR_FLY_CAM_TAU_MS, 1.0f);
+            if (dev > VR_FLY_CAM_HOLD)
+                k = fmaxf(k, 1.0f - VR_FLY_CAM_HOLD / dev);
+            for (int r = 0; r < 3; r++)
+                g_vr_fly_cam_loc[r] += e[r] * k;
+            if (dev > g_vr_fly_cam_dev)
+                g_vr_fly_cam_dev = dev;
+            g_vr_fly_cam_moved = true;
+        }
+        for (int c = 0; c < 3; c++)
+            w[c] = m[12 + c] + g_vr_fly_cam_loc[0] * m[c] + g_vr_fly_cam_loc[1] * m[4 + c] +
+                   g_vr_fly_cam_loc[2] * m[8 + c] - f[12 + c];
         return w[0] != 0.0f || w[1] != 0.0f || w[2] != 0.0f;
     }
     g_vr_fly_cam_seed = false;
