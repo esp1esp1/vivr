@@ -35,6 +35,22 @@ The owner's list (2026-12-05, "what i want to finish tomorrow"):
   `ps5-worker.txt`). Next: create the flag, stand 10 s, fly and hover 10 s; the task only in the flying lines is the
   airborne one; stub its update through its RELRO vtable slot while flying, as `fly_fall_stub` does.
 
+## Driving wheel (Logitech G29): first on-console run
+
+Owner 2026-12-06: wheel support as an option, as the flight stick has. `native/m3b3/wheel.inc` (c112e), written from
+shadPS4's pad structures and untested: a steering wheel (device class 6) on the flight stick's special port, folded
+into the DualSense in any vehicle but aircraft. With the wheel plugged in (power brick on, PS button, user picked):
+
+1. Create `/data/vivr/ps5-fg-wheel`; `ps5-hotas.txt` names the port's device class (expect 6) and its USB id
+   (`046d:c24f` / `c260`; `c294` is the wheel's reduced compatibility mode), `ps5-wheel.txt` shows "connected" and
+   its full rotation.
+2. Turn the wheel fully left, centre, fully right; press each pedal fully; press every button and both paddles:
+   `ps5-wheel.txt` gives the angle's sign and range, each pedal's rest and full values, the button bits. Fix the
+   angle's sign or source in `wheel_apply` if they differ from shadPS4's.
+3. Force feedback: create `/data/vivr/ps5-fg-wheel-ffb-test`; four autocentre tries 2 s apart, each logged - which
+   one (if any) makes the wheel centre. None: try raw USB output through `/dev/ugen` (hid-lg4ff's 7-byte commands).
+4. Drive a car, a bike and a boat; a helicopter still takes the flight stick.
+
 ## Sky: little blocky squares (revisit)
 
 Owner 2026-12-05: little blocky squares in the sky when swinging the head, toward the sun. c110z (`b6cca1e`) read

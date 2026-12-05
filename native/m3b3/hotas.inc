@@ -137,7 +137,8 @@ static int32_t hotas_open(void)
     static int32_t s_h = 0x7fffffff, s_irc = 0x7fffffff, s_cls = 0x7fffffff; /* the reader retries: logged on a change */
     if (h != s_h || irc != s_irc || cls != s_cls)
         flog(HOTAS_LOG, "flight stick: user %#x, special port %#x, information %#x: connected %u, device class %d%s\n",
-             (unsigned)u, (unsigned)h, (unsigned)irc, info[0x0c], cls, cls == 8 ? " (a flight stick)" : "");
+             (unsigned)u, (unsigned)h, (unsigned)irc, info[0x0c], cls,
+             cls == 8 ? " (a flight stick)" : cls == 6 ? " (a steering wheel: wheel.inc)" : "");
     s_h = h, s_irc = irc, s_cls = cls;
     if (h >= 0)
     {
@@ -146,6 +147,9 @@ static int32_t hotas_open(void)
     }
     return h;
 }
+/* wheel.inc (included after this file): a steering wheel on the same port - each read, and whether it is wanted */
+static bool wheel_take(int32_t h, const uint8_t *d, const uint8_t *c, int32_t prc);
+static bool wheel_wanted(void);
 static void *hotas_thread(void *)
 {
     int32_t h = -1;
@@ -155,7 +159,7 @@ static void *hotas_thread(void *)
     memset(last, 0, sizeof(last));
     for (;;)
     {
-        if (g_hotas_off)
+        if (g_hotas_off && !wheel_wanted())
         {
             if (h >= 0)
                 scePadClose(h), h = -1;
@@ -180,7 +184,9 @@ static void *hotas_thread(void *)
             usleep(2000000);
             continue;
         }
-        const bool valid = d[0x4c] && scePadDeviceClassParseData(h, d, c) == 0 && c[0] == 8 && c[4];
+        const int32_t prc = d[0x4c] ? scePadDeviceClassParseData(h, d, c) : -1;
+        const bool valid = !g_hotas_off && prc == 0 && c[0] == 8 && c[4];
+        const bool wheel = wheel_take(h, d, c, prc);
         g_hotas_present = valid;
         if (valid != was_valid)
         {
@@ -225,7 +231,7 @@ static void *hotas_thread(void *)
                 log_lines++;
             }
         }
-        usleep(valid ? HOTAS_READ_US : 1000000u);
+        usleep(valid || wheel ? HOTAS_READ_US : 1000000u);
     }
     return nullptr;
 }
@@ -235,7 +241,7 @@ static void hotas_poll(void)
     alignas(16) static uint8_t s_stack[64 * 1024];
     static bool s_started = false;
     g_hotas_off = sw_on(HOTAS_OFF_FLAG);
-    if (s_started || g_hotas_off)
+    if (s_started || (g_hotas_off && !wheel_wanted()))
         return;
     s_started = true;
     pthread_attr_t attr;

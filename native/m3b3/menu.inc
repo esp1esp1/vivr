@@ -2471,7 +2471,10 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
         *(uint32_t *)d |= MB_OPTIONS;
 #endif
     if (!mask && !flying)
+    {
         hotas_apply(d, now); /* hotas.inc: the flight stick in a helicopter or a plane */
+        wheel_apply(d, now); /* wheel.inc: a steering wheel in any other vehicle */
+    }
     if (tp_hide && !mask)
     {
         *(uint32_t *)d &= ~MB_TOUCHPAD;
@@ -2843,7 +2846,8 @@ static void *menu_thread(void *arg)
         const int pssr = 0;
 #endif
         if (open && (__atomic_load_n(&g_mpic.front, __ATOMIC_SEQ_CST) < 0 || ch != drawn_change || st != drawn_stat ||
-                     (int)hdr != drawn_hdr || (int)g_hotas_present != drawn_hotas || pssr != drawn_pssr ||
+                     (int)hdr != drawn_hdr || (int)(g_hotas_present | g_wheel_present << 1) != drawn_hotas ||
+                     pssr != drawn_pssr ||
                      (vr_panel && !vr_panel_shown())))
         {
             md_view v = {};
@@ -2861,6 +2865,7 @@ static void *menu_thread(void *arg)
             v.pssr = pssr;
             v.vr = vr_panel;
             v.hotas = g_hotas_present;
+            v.wheel = g_wheel_present;
             v.hotas_name = g_hotas_name;
             const uint64_t t0 = tsc();
             md_render(g_mpic.cv, v);
@@ -2873,7 +2878,8 @@ static void *menu_thread(void *arg)
             md_convert(g_mpic.cv, g_mpic.col[back], g_mpic.alpha[back], hdr);
             pic_publish(g_mpic, back, hdr);
             const uint64_t t2 = tsc();
-            drawn_change = ch, drawn_stat = st, drawn_hdr = hdr, drawn_hotas = v.hotas, drawn_pssr = pssr;
+            drawn_change = ch, drawn_stat = st, drawn_hdr = hdr, drawn_pssr = pssr;
+            drawn_hotas = (int)(v.hotas | v.wheel << 1);
             if (g_mrenders++ < 3)
                 flog(VIVR_DIR "ps5-worker.txt", "menu: picture %llu (%s): render %llu ms, convert %llu ms\n",
                      (unsigned long long)g_mrenders, hdr ? "HDR" : "SDR",
@@ -3027,6 +3033,7 @@ static void menu_install(void)
 static void menu_poll(void)
 {
     const bool open = g_menu_open;
+    wheel_poll(); /* wheel.inc: its switches (before hotas_poll, which starts the reader they share) */
     hotas_poll(); /* hotas.inc: the flight stick's reader thread, its off switch */
     if (!g_menu_pad_logged && g_menu_install_t && TSC_NS(g_menu_install_t, tsc()) > 20000000000ull)
     {

@@ -615,7 +615,8 @@ struct md_view
     int pssr;              /* the PSSR scale running in %, 0 = none (vr.inc g_vr_pssr_now): its chip */
     bool vr;               /* the headset shows the game (vr.inc vr_panel_wanted): the green VR chip */
     bool hotas;            /* a flight stick connected (hotas.inc): the HOTAS chip */
-    const char *hotas_name; /* its product name, nullptr / "" = not known */
+    bool wheel;             /* a steering wheel connected (wheel.inc): the WHEEL chip, in the HOTAS chip's place */
+    const char *hotas_name; /* the special port's device's product name, nullptr / "" = not known */
 };
 static inline const md_item *md_page_items(int page, int *count)
 {
@@ -986,7 +987,7 @@ static void md_render(uint16_t *cv, const md_view &v)
             chip(md_rgb{255, 196, 90}, s, md_rgb{250, 225, 170});
         }
         x -= 44.f; /* the last chip's gap */
-        if (v.hotas && v.hotas_name && v.hotas_name[0])
+        if ((v.hotas || v.wheel) && v.hotas_name && v.hotas_name[0])
         { /* the flight stick's name under its chip, right-aligned (MF_HELP: all of ASCII; MF_STAT has capitals) */
             char cut[64];
             const char *n = md_fit(MF_HELP, v.hotas_name, MD_W - L - x - 30.f, cut, sizeof(cut));
@@ -994,10 +995,10 @@ static void md_render(uint16_t *cv, const md_view &v)
         }
     }
     md_hline(cv, MD_INSET + 252, 1.2f, L - 10, MD_W - L + 10, MD_WHITE, 0.7f, true);
-    if (v.hotas)
-    { /* a flight stick (hotas.inc): a green dot and HOTAS DETECTED, right-aligned on the subtitle's line (the status
-       * chips' line is full) */
-        const char *h = "HOTAS DETECTED";
+    if (v.hotas || v.wheel)
+    { /* a flight stick (hotas.inc) or a wheel (wheel.inc): a green dot and HOTAS / WHEEL DETECTED, right-aligned on
+       * the subtitle's line (the status chips' line is full) */
+        const char *h = v.wheel ? "WHEEL DETECTED" : "HOTAS DETECTED";
         const float hx = MD_W - L - md_text_w(MF_STAT, h, 2.f), hy = MD_INSET + 140;
         md_dot(cv, hx - 18, hy + 15, md_rgb{90, 230, 140}, 7);
         md_text(cv, MF_STAT, hx, hy, h, md_rgb{170, 240, 190}, 2.f);

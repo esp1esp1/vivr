@@ -468,6 +468,7 @@ static inline void blk_stage(blk_kind) {}
 #include "post_rcas.inc" /* FidelityFX RCAS sharpening + optional color/contrast polish (SDR + 10-bit HDR) */
 #endif
 #include "hotas.inc" /* the flight stick (libScePad's special port): before vr.inc, which asks it for aircraft */
+#include "wheel.inc" /* a steering wheel on the same port (hotas.inc's reader hands it each read) */
 #if G6_VR
 #include "vr.inc" /* the picture in the PSVR2 headset (VR-DESIGN.md), switched live by /data/vivr/ps5-fg-vr */
 #endif

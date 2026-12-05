@@ -243,6 +243,16 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   the flight stick does nothing else. While one is connected the menu shows **HOTAS DETECTED** at the top right, with its USB product
   name under it (e.g. "T.Flight Hotas"). `/data/vivr/ps5-fg-hotas-off` switches it off; `/data/vivr/ps5-fg-hotas` logs its data
   to `/data/vivr/ps5-hotas.txt` while the file is there.
+- **Driving wheel (experimental, not yet tried on a console):** a PS4 / PS5 steering wheel (written for the Logitech
+  G29 / G923, PlayStation versions; plugged in by USB with its power brick, its PS button pressed once and your user
+  picked), read on the flight stick's port as a steering wheel. Seated in a car, bike or boat (not an aircraft): the
+  wheel steers (the left stick's left / right; `/data/vivr/ps5-fg-wheel-range` = the turn lock to lock that gives full
+  steering, degrees, default `360`), the accelerator = R2, the brake = L2 (each pedal calibrates itself: press it
+  fully once after connecting), the wheel's buttons are passed on. On foot it does nothing. The DualSense keeps working.
+  GTA sends no force feedback, so the wheel has no centring spring; `/data/vivr/ps5-fg-wheel-ffb-test` (its text a
+  strength in %, default 25) tries to switch the wheel's own autocentre on and logs each try. While one is connected
+  the menu shows **WHEEL DETECTED** where HOTAS DETECTED goes. `/data/vivr/ps5-fg-wheel-off` switches it off;
+  `/data/vivr/ps5-fg-wheel` logs its data to `/data/vivr/ps5-wheel.txt` while the file is there.
 
 ## Logs
 
@@ -254,6 +264,7 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
 | `/data/vivr/ps5-fg-loader.txt` | the loader: game checks, memory, module load |
 | `/data/vivr/ps5-fg-auto.txt` | the auto launcher |
 | `/data/vivr/ps5-hotas.txt` | the flight stick: found / connected, its USB devices and name, the vehicle class on each change |
+| `/data/vivr/ps5-wheel.txt` | the driving wheel: connected, its full rotation, the autocentre test's tries; with `ps5-fg-wheel`, every change of its data (also for any other special-port device that is not a flight stick) |
 | `/data/vivr/ps5-fg-vr-room/` | not a log: a copy of the PS VR2 room setup (`/system_data/priv/vrtracker2/nobackup`: the tracker's map and boundary), refreshed by the loader at each start when it changed. Nothing writes it back yet |
 
 ## Known issues
