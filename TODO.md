@@ -50,6 +50,9 @@ into the DualSense in any vehicle but aircraft. With the wheel plugged in (power
 3. Force feedback: create `/data/vivr/ps5-fg-wheel-ffb-test`; four autocentre tries 2 s apart, each logged - which
    one (if any) makes the wheel centre. None: try raw USB output through `/dev/ugen` (hid-lg4ff's 7-byte commands).
 4. Drive a car, a bike and a boat; a helicopter still takes the flight stick.
+5. Both plugged in (c112f): `ps5-hotas.txt`'s `special port: user ... index ...` lines show which slot the second
+   device took (the foreground user's index 1, or index 0 of the user picked at its PS button); the menu shows
+   HOTAS AND WHEEL. If neither slot answers, the second device's user / slot is the lead.
 
 ## Sky: little blocky squares (revisit)
 

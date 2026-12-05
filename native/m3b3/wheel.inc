@@ -121,7 +121,7 @@ static bool wheel_take(int32_t h, const uint8_t *d, const uint8_t *c, int32_t pr
             char xs[0x14 * 2 + 1];
             hotas_hex(xs, sizeof(xs), x, 0x14);
             flog(WHEEL_LOG, "wheel: connected, its data valid (\"%s\"); extended information %#x: capability %#x, full "
-                 "rotation %u degrees | %s\n", g_hotas_name, (unsigned)xr, x[8], mx, xs);
+                 "rotation %u degrees | %s\n", g_wheel_name, (unsigned)xr, x[8], mx, xs);
             __atomic_add_fetch(&g_wheel_gen, 1u, __ATOMIC_RELEASE);
         }
         else

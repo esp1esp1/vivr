@@ -615,8 +615,9 @@ struct md_view
     int pssr;              /* the PSSR scale running in %, 0 = none (vr.inc g_vr_pssr_now): its chip */
     bool vr;               /* the headset shows the game (vr.inc vr_panel_wanted): the green VR chip */
     bool hotas;            /* a flight stick connected (hotas.inc): the HOTAS chip */
-    bool wheel;             /* a steering wheel connected (wheel.inc): the WHEEL chip, in the HOTAS chip's place */
-    const char *hotas_name; /* the special port's device's product name, nullptr / "" = not known */
+    bool wheel;             /* a steering wheel connected (wheel.inc): the chip says WHEEL (both: HOTAS AND WHEEL) */
+    const char *hotas_name; /* the flight stick's product name, nullptr / "" = not known */
+    const char *wheel_name; /* the wheel's, the same way */
 };
 static inline const md_item *md_page_items(int page, int *count)
 {
@@ -987,18 +988,23 @@ static void md_render(uint16_t *cv, const md_view &v)
             chip(md_rgb{255, 196, 90}, s, md_rgb{250, 225, 170});
         }
         x -= 44.f; /* the last chip's gap */
-        if ((v.hotas || v.wheel) && v.hotas_name && v.hotas_name[0])
-        { /* the flight stick's name under its chip, right-aligned (MF_HELP: all of ASCII; MF_STAT has capitals) */
+        const char *const hn = v.hotas && v.hotas_name ? v.hotas_name : "";
+        const char *const wn = v.wheel && v.wheel_name ? v.wheel_name : "";
+        char names[136];
+        snprintf(names, sizeof(names), "%s%s%s", hn, hn[0] && wn[0] ? " / " : "", wn);
+        if (names[0])
+        { /* the special controllers' names under their chip, right-aligned (MF_HELP: all of ASCII; MF_STAT has
+           * capitals) */
             char cut[64];
-            const char *n = md_fit(MF_HELP, v.hotas_name, MD_W - L - x - 30.f, cut, sizeof(cut));
+            const char *n = md_fit(MF_HELP, names, MD_W - L - x - 30.f, cut, sizeof(cut));
             md_text(cv, MF_HELP, MD_W - L - md_text_w(MF_HELP, n, 0.f), y + 2, n, md_rgb{150, 215, 170}, 0.f);
         }
     }
     md_hline(cv, MD_INSET + 252, 1.2f, L - 10, MD_W - L + 10, MD_WHITE, 0.7f, true);
     if (v.hotas || v.wheel)
-    { /* a flight stick (hotas.inc) or a wheel (wheel.inc): a green dot and HOTAS / WHEEL DETECTED, right-aligned on
+    { /* a flight stick (hotas.inc), a wheel (wheel.inc) or both: a green dot and what is DETECTED, right-aligned on
        * the subtitle's line (the status chips' line is full) */
-        const char *h = v.wheel ? "WHEEL DETECTED" : "HOTAS DETECTED";
+        const char *h = v.hotas && v.wheel ? "HOTAS AND WHEEL" : v.wheel ? "WHEEL DETECTED" : "HOTAS DETECTED";
         const float hx = MD_W - L - md_text_w(MF_STAT, h, 2.f), hy = MD_INSET + 140;
         md_dot(cv, hx - 18, hy + 15, md_rgb{90, 230, 140}, 7);
         md_text(cv, MF_STAT, hx, hy, h, md_rgb{170, 240, 190}, 2.f);

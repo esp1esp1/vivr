@@ -36,6 +36,7 @@ extern "C" int32_t sceUserServiceGetForegroundUser(int32_t *user);
 #define HOTAS_USB_GET_DEVICE_DESC 0x40125569ul /* _IOR('U', 105, usb_device_descriptor: 18 bytes) */
 #define HOTAS_USB_GET_STRING_DESC 0xc020556eul /* _IOWR('U', 110, usb_gen_descriptor: 32 bytes) */
 static char g_hotas_name[64]; /* the flight stick's product name (the menu shows it), "" = not known */
+static char g_wheel_name[64]; /* a steering wheel's (wheel.inc), the same way */
 /* a string descriptor as ASCII ("" = none) */
 static void hotas_usb_string(int fd, uint8_t idx, char *o, size_t cap)
 {
@@ -58,10 +59,24 @@ static void hotas_usb_string(int fd, uint8_t idx, char *o, size_t cap)
         o[k++] = buf[i] >= 0x20 && buf[i] < 0x7f && !buf[i + 1] ? (char)buf[i] : '?';
     o[k] = 0;
 }
-/* the first USB device neither Sony's nor of a device class of its own: its product name into g_hotas_name; every
- * device logged */
-static void hotas_usb_name(void)
+/* case-insensitive: does s contain w? */
+static bool hotas_has(const char *s, const char *w)
 {
+    for (; *s; s++)
+    {
+        size_t i = 0;
+        while (w[i] && s[i] && (s[i] | 0x20) == (w[i] | 0x20))
+            i++;
+        if (!w[i])
+            return true;
+    }
+    return false;
+}
+/* the USB devices neither Sony's nor of a device class of its own: a wheel's product name (Logitech's 046d, or
+ * "wheel" / "racing" in its name) into g_wheel_name, any other's into g_hotas_name; every device logged */
+static void hotas_usb_names(void)
+{
+    g_hotas_name[0] = g_wheel_name[0] = 0;
     int opened = 0, err = 0; /* err: the last open's errno other than "no such device" */
     for (int b = 0; b < 4; b++)
         for (int a = 2; a < 10; a++) /* .1: the root hubs */
@@ -84,16 +99,20 @@ static void hotas_usb_name(void)
                 char maker[64], product[64];
                 hotas_usb_string(fd, dd[14], maker, sizeof(maker));
                 hotas_usb_string(fd, dd[15], product, sizeof(product));
-                const bool pick = vid != 0x054cu && dd[4] == 0 && !g_hotas_name[0] && (product[0] || maker[0]);
-                flog(HOTAS_LOG, "flight stick: USB %s %04x:%04x class %u \"%s\" \"%s\"%s\n", path, vid, pid, dd[4], maker,
-                     product, pick ? " - its name" : "");
+                const bool named = vid != 0x054cu && dd[4] == 0 && (product[0] || maker[0]);
+                const bool wheel =
+                    named && (vid == 0x046du || hotas_has(product, "wheel") || hotas_has(product, "racing"));
+                char *const dst = !named ? nullptr : wheel ? g_wheel_name : g_hotas_name;
+                const bool pick = dst && !dst[0];
+                flog(HOTAS_LOG, "special port: USB %s %04x:%04x class %u \"%s\" \"%s\"%s\n", path, vid, pid, dd[4], maker,
+                     product, !pick ? "" : wheel ? " - the wheel's name" : " - the flight stick's name");
                 if (pick)
-                    snprintf(g_hotas_name, sizeof(g_hotas_name), "%s", product[0] ? product : maker);
+                    snprintf(dst, 64, "%s", product[0] ? product : maker);
             }
             close(fd);
         }
-    if (!g_hotas_name[0])
-        flog(HOTAS_LOG, "flight stick: no USB name found (%d devices opened, last open error %d)\n", opened, err);
+    if (!g_hotas_name[0] && !g_wheel_name[0])
+        flog(HOTAS_LOG, "special port: no USB name found (%d devices opened, last open error %d)\n", opened, err);
 }
 
 struct hotas_snap
@@ -120,73 +139,141 @@ static void hotas_hex(char *o, size_t cap, const uint8_t *b, size_t n)
         k += (size_t)snprintf(o + k, cap - k, "%02x", b[i]);
     o[k < cap ? k : cap - 1] = 0;
 }
-/* a handle on the special port for the foreground user; < 0: none */
-static int32_t hotas_open(void)
+/* the special port's slots (owner 2026-12-06: "could we have wheel and hotas at the same time?"). A second special
+ * controller cannot share index 0 of the foreground user's port; whether it takes index 1 or the port of the user
+ * picked at its PS button is unverified, so all are opened: the foreground user's index 0 and 1, index 0 of each
+ * other user logged in. Each read's device by its class: 8 a flight stick, 6 a steering wheel (wheel.inc) */
+#define HOTAS_SLOTS 6
+struct hotas_slot
 {
-    int32_t u = -1;
-    if (sceUserServiceGetForegroundUser(&u) != 0 || u == -1)
-        return -1;
-    int32_t h = scePadOpen(u, 2, 0, nullptr);
-    if ((uint32_t)h == 0x80920004u) /* already open: its handle */
-        h = scePadGetHandle(u, 2, 0);
-    alignas(16) uint8_t info[0x100];
-    memset(info, 0, sizeof(info));
-    int32_t cls = -1;
-    const int32_t irc = h >= 0 ? scePadGetControllerInformation(h, info) : -1;
-    memcpy(&cls, info + 0x10, 4);
-    static int32_t s_h = 0x7fffffff, s_irc = 0x7fffffff, s_cls = 0x7fffffff; /* the reader retries: logged on a change */
-    if (h != s_h || irc != s_irc || cls != s_cls)
-        flog(HOTAS_LOG, "flight stick: user %#x, special port %#x, information %#x: connected %u, device class %d%s\n",
-             (unsigned)u, (unsigned)h, (unsigned)irc, info[0x0c], cls,
-             cls == 8 ? " (a flight stick)" : cls == 6 ? " (a steering wheel: wheel.inc)" : "");
-    s_h = h, s_irc = irc, s_cls = cls;
-    if (h >= 0)
+    int32_t user, index, h;
+    int32_t rc, cls; /* the last open's result and class, as logged */
+};
+extern "C" int32_t sceUserServiceGetLoginUserIdList(int32_t *ids); /* 4 user ids, -1 = none */
+/* the slots wanted now: the open ones kept, the rest opened (each result logged on a change), a slot whose user is
+ * gone closed. true = one opened */
+static bool hotas_scan(hotas_slot *sl, int &n)
+{
+    int32_t fg = -1, ids[4] = {-1, -1, -1, -1};
+    if (sceUserServiceGetForegroundUser(&fg) != 0)
+        fg = -1;
+    if (sceUserServiceGetLoginUserIdList(ids) != 0)
+        ids[0] = ids[1] = ids[2] = ids[3] = -1;
+    hotas_slot want[HOTAS_SLOTS];
+    int nw = 0;
+    const auto add = [&](int32_t u, int32_t i) {
+        if (u == -1 || nw >= HOTAS_SLOTS)
+            return;
+        for (int k = 0; k < nw; k++)
+            if (want[k].user == u && want[k].index == i)
+                return;
+        want[nw++] = hotas_slot{u, i, -1, 0x7fffffff, 0x7fffffff};
+    };
+    add(fg, 0);
+    add(fg, 1);
+    for (int k = 0; k < 4; k++)
+        add(ids[k], 0);
+    for (int k = 0; k < n; k++)
     {
-        g_hotas_name[0] = 0;
-        hotas_usb_name();
+        bool kept = false;
+        for (int j = 0; j < nw; j++)
+            if (want[j].user == sl[k].user && want[j].index == sl[k].index)
+                want[j] = sl[k], kept = true;
+        if (!kept && sl[k].h >= 0)
+        {
+            scePadClose(sl[k].h);
+            flog(HOTAS_LOG, "special port: user %#x index %d closed (logged out)\n", (unsigned)sl[k].user, sl[k].index);
+        }
     }
-    return h;
+    bool opened = false;
+    for (int j = 0; j < nw; j++)
+    {
+        hotas_slot &s = want[j];
+        if (s.h >= 0)
+            continue;
+        int32_t h = scePadOpen(s.user, 2, s.index, nullptr);
+        if ((uint32_t)h == 0x80920004u) /* already open: its handle */
+            h = scePadGetHandle(s.user, 2, s.index);
+        alignas(16) uint8_t info[0x100];
+        memset(info, 0, sizeof(info));
+        int32_t cls = -1;
+        const int32_t irc = h >= 0 ? scePadGetControllerInformation(h, info) : -1;
+        memcpy(&cls, info + 0x10, 4);
+        if (h != s.rc || cls != s.cls)
+            flog(HOTAS_LOG, "special port: user %#x index %d -> %#x, information %#x: connected %u, device class %d%s\n",
+                 (unsigned)s.user, s.index, (unsigned)h, (unsigned)irc, info[0x0c], cls,
+                 cls == 8 ? " (a flight stick)" : cls == 6 ? " (a steering wheel: wheel.inc)" : "");
+        s.rc = h, s.cls = cls;
+        if (h >= 0)
+            s.h = h, opened = true;
+    }
+    memcpy(sl, want, sizeof(hotas_slot) * (size_t)nw);
+    n = nw;
+    return opened;
 }
 /* wheel.inc (included after this file): a steering wheel on the same port - each read, and whether it is wanted */
 static bool wheel_take(int32_t h, const uint8_t *d, const uint8_t *c, int32_t prc);
 static bool wheel_wanted(void);
 static void *hotas_thread(void *)
 {
-    int32_t h = -1;
+    hotas_slot sl[HOTAS_SLOTS];
+    int n = 0;
+    uint64_t next_scan = 0;
     bool was_valid = false;
     uint32_t log_lines = 0;
     alignas(16) uint8_t last[0x30];
     memset(last, 0, sizeof(last));
+    alignas(16) static uint8_t none_d[0x400], none_c[0x40]; /* no wheel: all zero */
     for (;;)
     {
         if (g_hotas_off && !wheel_wanted())
         {
-            if (h >= 0)
-                scePadClose(h), h = -1;
+            for (int k = 0; k < n; k++)
+                if (sl[k].h >= 0)
+                    scePadClose(sl[k].h);
+            n = 0, next_scan = 0;
             g_hotas_present = was_valid = false;
+            (void)wheel_take(-1, none_d, none_c, -1);
             usleep(1000000);
             continue;
         }
-        if (h < 0 && (h = hotas_open()) < 0)
+        if (tsc() >= next_scan)
         {
-            usleep(5000000);
-            continue;
+            if (hotas_scan(sl, n))
+                hotas_usb_names();
+            next_scan = tsc() + NS_TO_TSC(5000000000ull);
         }
-        alignas(16) uint8_t d[0x400], c[0x40];
-        memset(c, 0, sizeof(c));
-        const int32_t rr = scePadReadState(h, d);
-        if (rr != 0)
-        { /* the handle went away (another user, the controller): open again */
-            flog(HOTAS_LOG, "flight stick: read %#x - opening again\n", (unsigned)rr);
-            scePadClose(h);
-            h = -1;
-            g_hotas_present = was_valid = false;
-            usleep(2000000);
-            continue;
+        alignas(16) uint8_t d[HOTAS_SLOTS][0x400], c[HOTAS_SLOTS][0x40];
+        int32_t prc[HOTAS_SLOTS];
+        int fs = -1, ws = -1, other = -1; /* the flight stick's slot, the wheel's, another device's (the wheel's log) */
+        for (int k = 0; k < n; k++)
+        {
+            prc[k] = -1;
+            if (sl[k].h < 0)
+                continue;
+            memset(c[k], 0, sizeof(c[k]));
+            const int32_t rr = scePadReadState(sl[k].h, d[k]);
+            if (rr != 0)
+            { /* the handle went away (another user, the controller): opened again at the next scan, 2 s on */
+                flog(HOTAS_LOG, "special port: user %#x index %d: read %#x - opening again\n", (unsigned)sl[k].user,
+                     sl[k].index, (unsigned)rr);
+                scePadClose(sl[k].h);
+                sl[k].h = -1, sl[k].rc = 0x7fffffff;
+                next_scan = tsc() + NS_TO_TSC(2000000000ull);
+                continue;
+            }
+            prc[k] = d[k][0x4c] ? scePadDeviceClassParseData(sl[k].h, d[k], c[k]) : -1;
+            const bool ok = prc[k] == 0 && c[k][4];
+            if (ok && c[k][0] == 8)
+                fs = fs < 0 ? k : fs;
+            else if (ok && c[k][0] == 6)
+                ws = ws < 0 ? k : ws;
+            else if (d[k][0x4c] && other < 0)
+                other = k;
         }
-        const int32_t prc = d[0x4c] ? scePadDeviceClassParseData(h, d, c) : -1;
-        const bool valid = !g_hotas_off && prc == 0 && c[0] == 8 && c[4];
-        const bool wheel = wheel_take(h, d, c, prc);
+        const bool valid = !g_hotas_off && fs >= 0;
+        const int wk = ws >= 0 ? ws : other;
+        const bool wheel = wk >= 0 ? wheel_take(sl[wk].h, d[wk], c[wk], prc[wk]) : wheel_take(-1, none_d, none_c, -1);
         g_hotas_present = valid;
         if (valid != was_valid)
         {
@@ -196,12 +283,13 @@ static void *hotas_thread(void *)
         hotas_snap s = {};
         if (valid)
         {
-            memcpy(&s.buttons, d, 4);
-            memcpy(&s.x, c + 0x08, 2);
-            memcpy(&s.y, c + 0x0a, 2);
-            s.twist = c[0x0c];
-            s.throttle = c[0x0d];
-            s.rocker = c[0x0e];
+            const uint8_t *const fd = d[fs], *const fc = c[fs];
+            memcpy(&s.buttons, fd, 4);
+            memcpy(&s.x, fc + 0x08, 2);
+            memcpy(&s.y, fc + 0x0a, 2);
+            s.twist = fc[0x0c];
+            s.throttle = fc[0x0d];
+            s.rocker = fc[0x0e];
             s.t = tsc();
         }
 #if G6_VR
@@ -212,20 +300,20 @@ static void *hotas_thread(void *)
             __atomic_add_fetch(&g_hotas_recenter_w, 1u, __ATOMIC_RELEASE);
         s_l3 = l3;
 #endif
-        const uint32_t n = g_hotas_seq + 1u;
-        g_hotas_s[n & 1u] = s;
-        __atomic_store_n(&g_hotas_seq, n, __ATOMIC_RELEASE);
+        const uint32_t sn = g_hotas_seq + 1u;
+        g_hotas_s[sn & 1u] = s;
+        __atomic_store_n(&g_hotas_seq, sn, __ATOMIC_RELEASE);
         if (valid && log_lines < 4000u && sw_on(HOTAS_LOG_FLAG))
         {
             uint8_t now[0x30];
             memset(now, 0, sizeof(now));
-            memcpy(now, d, 10);
-            memcpy(now + 0x10, c, 0x18);
+            memcpy(now, d[fs], 10);
+            memcpy(now + 0x10, c[fs], 0x18);
             if (memcmp(now, last, sizeof(now)) != 0)
             {
                 memcpy(last, now, sizeof(now));
                 char cl[56];
-                hotas_hex(cl, sizeof(cl), c, 0x18);
+                hotas_hex(cl, sizeof(cl), c[fs], 0x18);
                 flog(HOTAS_LOG, "buttons %08x X %5u Y %5u twist %3u throttle %3u rocker %3u | %s\n", s.buttons, s.x,
                      s.y, s.twist, s.throttle, s.rocker, cl);
                 log_lines++;

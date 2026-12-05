@@ -2867,6 +2867,7 @@ static void *menu_thread(void *arg)
             v.hotas = g_hotas_present;
             v.wheel = g_wheel_present;
             v.hotas_name = g_hotas_name;
+            v.wheel_name = g_wheel_name;
             const uint64_t t0 = tsc();
             md_render(g_mpic.cv, v);
 #if G6_VR
