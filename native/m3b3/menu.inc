@@ -1349,14 +1349,6 @@ static_assert(FLY_VA_TICK_SLOT >= 0xe7c55d8ull && FLY_VA_TICK_SLOT + 8u <= 0xe7c
 #define FLY_VA_SET_PED_FLAG 0x6c3ee80ull /* SET_PED_CONFIG_FLAG's */
 #define FLY_VA_SET_INVINCIBLE 0x6b63a70ull /* SET_ENTITY_INVINCIBLE's: the entity, a BOOL at +0x10 (its handler) */
 #define FLY_FLAG_NO_FALL 0x419u
-#define FLY_VA_CLEAR_TASKS 0x6d2e960ull /* CLEAR_PED_TASKS_IMMEDIATELY's: the entity (gta6-dump natives.json) */
-/* near the ground or water the game swaps the flying ped's body for its ragdoll (vr.inc vr_ped_ragdoll). Leonida's
- * "No ragdoll" group's config flags less its god mode's (0x45 0xd6 0xde, c110l) changed nothing: on, it ragdolled 150
- * frames in 150 hovering at 5-8 m (console 2026-12-04). CLEAR_PED_TASKS_IMMEDIATELY at most each FLY_CLEAR_MS - in GTA V
- * it puts a ragdolled ped back on its animated body [to see in GTA VI] */
-#define FLY_CLEAR_MS 500u
-static uint32_t g_fly_clear_ms = 0;
-static volatile uint32_t g_fly_clears = 0; /* fly_step's log takes it */
 #define FLY_VA_FREEZE 0x6b721a0ull /* FREEZE_ENTITY_POSITION's: the entity, a BOOL at +0x10 (its handler) */
 #define FLY_VA_LOCK 0x1050ull      /* (the lock object): the lock every native handler takes */
 #define FLY_VA_UNLOCK 0x1000ull
@@ -1479,14 +1471,6 @@ static void fly_tick(fly_nctx *ctx)
         fly_native(FLY_VA_SET_INVINCIBLE, a, 2);
         g_fly_flag_set = protect;
     }
-#if G6_VR
-    if (on && ms - g_fly_clear_ms >= FLY_CLEAR_MS && vr_ped_ragdoll())
-    { /* the ragdoll: the animated body back (FLY_VA_CLEAR_TASKS) */
-        g_fly_clear_ms = ms;
-        fly_native(FLY_VA_CLEAR_TASKS, a, 2);
-        g_fly_clears++;
-    }
-#endif
     if (clip != g_fly_frozen || (clip && pp != g_fly_clip_ped))
     { /* NO CLIP on / off: frozen, or physics again (off in the air: it falls, protected) */
         *(uint64_t *)(a + 16) = clip ? 1u : 0u, *(uint64_t *)(a + 24) = 0;
@@ -1663,10 +1647,9 @@ static bool fly_step(const uint8_t *d, uint64_t now)
 #endif
         flog(VIVR_DIR "ps5-worker.txt",
              "fly: %u game frames in %u ms, %.1f m/s%s, height %.1f m, %u lifted, head swing held %.0f cm (jumps to "
-             "%.1f m: %u camera calls left alone, %u restarts), ragdoll %u frames (%u to third person, %u cleared)\n",
+             "%.1f m: %u camera calls left alone, %u restarts), ragdoll %u frames (%u to third person)\n",
              g_fly_frames - g_fly_log_frames, ms - g_fly_log_ms, (double)s, g_fly_fast ? " (fast)" : "", (double)z,
-             g_fly_lifts - g_fly_log_lifts, (double)held, (double)jump, skips, restarts, rag, rag3,
-             __atomic_exchange_n(&g_fly_clears, 0u, __ATOMIC_ACQ_REL));
+             g_fly_lifts - g_fly_log_lifts, (double)held, (double)jump, skips, restarts, rag, rag3);
         g_fly_log_ms = ms, g_fly_log_frames = g_fly_frames, g_fly_log_lifts = g_fly_lifts;
     }
     return true;

@@ -190,9 +190,11 @@ On the console (c110b, 2026-12-04, the worker log's `fly:` lines and the owner i
   file), so its check cannot be followed statically. The ped config flags live in a per-ped component (resolver
   `0x788D0(*(u32*)(ped+0x9C))`: value bits at `+0x9C`, forced bits at `+0x10`). c110l set Leonida's "No ragdoll"
   group less its god mode's - `0x45`, `0xD6`, `0xDE` - while the fly protected: they read 1 after, and it still
-  ragdolled 150 frames in 150 hovering at 5-8 m ("flailing", owner) - not the gate; removed. c110m: while flying, a
-  ragdoll gets `CLEAR_PED_TASKS_IMMEDIATELY` (`0x6D2E960`) at most every 500 ms - GTA V's way back to the animated body
-  [to see]; the fly line logs the clears.
+  ragdolled 150 frames in 150 hovering at 5-8 m ("flailing", owner) - not the gate; removed. Leonida sets 0x45 and
+  0xDE in its god mode (with SET_ENTITY_INVINCIBLE and proofs), not its "No ragdoll". c110m's
+  `CLEAR_PED_TASKS_IMMEDIATELY` (`0x6D2E960`) every 500 ms while ragdolled: still 150 in 150; removed (c110n). The
+  live RELRO (vtables, relocated at load) is dumped to `~/opt/g6/notes/relro-v01.002.001.bin` so the virtual calls
+  can be followed statically.
 - Still to see: the speeds (`FLY_SPEED` 15 m/s, `FLY_CLIMB` 10, `FLY_FAST` ×3) in the headset. Leonida also sets a
   ragdoll config flag through `SET_PED_CONFIG_FLAG` whose id we do not have.
 
