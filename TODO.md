@@ -36,8 +36,9 @@ Numbers and method: `docs/vr-tests.md`. Over four launches the owner picked fove
 the headroom patches made no measurable difference (the first launch was an outlier). Done in c104: foveation on by
 default at 10°. At PSSR 45 % (c106b, 10°) the hitches were gone: 0-6 overruns a 20 s pan against 130-140 at 52 %,
 and the owner saw none. Done in c107 / c108 (owner's call): a PS5 Pro's VR defaults are PSSR 45 %, GPU headroom OFF
-and the game's own Pro preset (the PS5 preset only with its switch). Open: a base PS5 (1116p TAA, headroom in) has
-not had the guided pans.
+and the game's own Pro preset (the PS5 preset only with its switch). c110t (owner 2026-12-05, after the beach club
+tests): the PS5 preset goes in at every PSSR VR launch (`ps5-fg-patch-ps5-preset-off` keeps the Pro preset); PSSR 45 %
+and headroom OFF stay. Open: a base PS5 (1116p TAA, headroom in) has not had the guided pans.
 
 ## VR frame time: PSSR at 35 %
 
@@ -48,12 +49,24 @@ Measured 2026-12-04 (`docs/upstream-v09-frame-time.md`, "Console results"): abou
   TileHeap a further 640 MiB with PSSR kept: 732 MiB free at VR start, eye scale 1.35, owner: picture and HUD right;
   three save loads fine. Open: the counter's peak in busy places (seen 3336 of 4060 in the first minutes; over the
   budget the game only raises a soft flag). E1's 1076 MiB with the old 4700 is still unexplained.
-- **Vehicles too fast with PSSR (owner, 2026-12-04): not reproduced.** The game's camera clock (`0xe799610`, ms)
-  read every 4 s while driving: PSSR 50 % with the preset off 1.01x real time, with the preset on 0.998-1.029x
-  (30 game frames a second both); the owner: physics normal both times. Watch for it again (which scale, which place);
-  if it comes back, the same clock read tells a fast game from a fast vehicle. 2026-12-05 in VR, driving: 0.95-1.06x
-  (`~/opt/g6/scripts/clockwatch.py` logs it from a launch); the judder at a car-jack was the game's GPU time (our block
-  11.8 ms late, 4-11 Hmd2 catch-ups a second for 5 s).
+- **Vehicles too fast with PSSR (owner, 2026-12-04, again 2026-12-05): not reproduced.** The game's camera clock
+  (`0xe799610`, ms) read every 4 s while driving: PSSR 50 % with the preset off 1.01x real time, with the preset on
+  0.998-1.029x (30 game frames a second both); the owner: physics normal both times. 2026-12-05 in VR, driving:
+  0.95-1.06x (`~/opt/g6/scripts/clockwatch.py` logs it from a launch); the judder at a car-jack was the game's GPU time
+  (our block 11.8 ms late, 4-11 Hmd2 catch-ups a second for 5 s). Later that night (c110r, PSSR 35 % with headroom and
+  the PS5 preset), "feel like my game speed is sped up" while driving: 30.00 game frames a second over 89 s seated (the
+  VR log's frames a window), the step `0x0afab4a0` read live = 1/30 (`0x3d088889`), the picture at true size (70
+  degrees tall -> 102 wide, scale 1.0): real speed. The camera clock stands still in some states (it stopped for 20 s+
+  while the owner drove), so the frame count at the fixed step is the better measure. [INFERENCE] heavy scenes had
+  dropped the game to 28-29 frames a second since 2026-12-04 (the club regression below), 3-7 % slow, so a held 30 may
+  read as fast.
+- **Beach club GPU regression (owner, 2026-12-05): the PS5 preset (c110t).** "very choppy at the club scene", PSSR
+  35 %, "rock solid here at some point": the game's frame still on the GPU when our block started in 97 % of frames
+  (~15.5 ms after the hand-in), 2-6 Hmd2 catch-ups a second, 28-29 game frames a second; our block unchanged. The
+  launch had the Pro preset (c108) and no headroom - c107's default, plus the five `-off` flags left from the 12-04
+  headroom test (an `-off` flag wins over `-on`). Club tests that night: `docs/vr-tests.md`. c110t: the PS5 preset at
+  every PSSR VR launch. Headroom stays OFF on a Pro: with the PS5 preset in it made no difference the club's swing
+  could show (why: `docs/vr-tests.md`).
 - **Game speed at 120 Hz: c110p + c110q.** The owner, 2026-12-05: "very sped up" on the flat screen at first load,
   new since 2026-12-04 (it had held its speed before VR for most of the project). The stock game's 30 fps lock is a
   flip rate (every second vblank): at 120 Hz it is 60 fps, twice its speed (the game steps its world per frame).

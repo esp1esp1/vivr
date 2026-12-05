@@ -210,7 +210,11 @@ static int gp_in_vr_set(const char *id) {
 }
 /* the VR set's GPU headroom patches, which a PS5 Pro leaves out of a VR launch unless /data/vivr/ps5-fg-patch-<id>-on
  * (the menu's GPU headroom ON): over four launches they made no measurable difference to the head-turn hitches there
- * (owner 2026-12-04, docs/vr-tests.md). A base PS5, or a console not known, keeps them in */
+ * (owner 2026-12-04, docs/vr-tests.md, a quiet spot at PSSR 52 %), nor at the beach club with the PS5 preset in
+ * (2026-12-05, PSSR 52 %: 48 % of frames late without, 65 % with - within the club's run-to-run swing). What they cut,
+ * the PS5 preset mostly has already (the Pro's ray-traced sun and local shadows, GI, BVH 3), and "No RT shadows" does
+ * not touch the Pro preset's RT sun or local shadows (VR-DESIGN.md, the PS5 Pro look). A base PS5, or a console not
+ * known, keeps them in */
 static int gp_vr_pro_out(const char *id, int model) {
     static const char *const HEADROOM[] = {"vol-low", "rtshadows-off", "bvh-low", "shadows-1280", "reflections-half"};
     if (model != GP_MODEL_PRO)
@@ -430,13 +434,14 @@ int one_patch_game(int pid) {
         if (vr && strncmp(id, "res-", 4) == 0)
             want[i] = strcmp(id, vr_res) == 0;
         /* PSSR's scales and the PS5 preset: PSSR's own patches, written only with PSSR live. At a VR launch the VR
-         * resolution PSSR NN % puts its scale in, and the PS5 preset only with its own switch
-         * (/data/vivr/ps5-fg-patch-ps5-preset): a Pro's VR default keeps the game's Pro preset (owner 2026-12-04, who
-         * plays that way; the hitch-free PSSR 45 % run had it); flat, their switches */
+         * resolution PSSR NN % puts its scale in, and the PS5 preset goes in with it unless
+         * /data/vivr/ps5-fg-patch-ps5-preset-off (owner 2026-12-05: PSSR 45 % with the PS5 preset as the default; the
+         * beach club at PSSR 35 % with the Pro preset had the game's frame on the GPU into our block in 97 % of frames,
+         * 2-6 Hmd2 catch-ups a second, with the PS5 preset 0 % and none); flat, their switches */
         const int pssr_scale_id = strncmp(id, "pssr-", 5) == 0 && id[5] >= '0' && id[5] <= '9';
         if (pssr_scale_id || strcmp(id, "ps5-preset") == 0) {
             if (vr)
-                want[i] = vr_pssr && (pssr_scale_id ? strcmp(id, vr_res) == 0 : gp_on(id));
+                want[i] = vr_pssr && (pssr_scale_id ? strcmp(id, vr_res) == 0 : !gp_on("ps5-preset-off"));
             if (want[i] && !pssr_live) {
                 if (!said)
                     out("game patches: \"%s\" needs PSSR live, and it is not at this launch - not applied\n",

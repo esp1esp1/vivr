@@ -273,3 +273,37 @@ profile lines), `hitch-test-vr.txt`, `hitch-test-worker.txt` (the logs at the ma
 (headroom AUTO), `hitch-test5.json`, `hitch-test6.json` and their `-vr.txt` logs (c105, headroom AUTO),
 `hitch-test7.json`, `hitch-test7-vr.txt` (c105, headroom OFF), `hitch-test8.json`, `hitch-test8-vr.txt` (c106b,
 PSSR 45 %).
+
+## 2026-12-05: the beach club, render scale, preset and headroom (c110q-c110r)
+
+**Report (owner):** "very choppy at the club scene", PSSR 35 %, where it had been "rock solid".
+
+**Setup:** the owner stood at the same spot in the beach club, about 60 s a launch, looking into the busy part; the
+windows are the VR log's seconds (`stages` + `game:` + `timing:` + `hmd2` lines). Foveation 10°, the TV at 60 Hz.
+
+| Launch (60-70 s each) | Frames still on the game's GPU at our block | Mean late | Hmd2 catch-ups/s | Game fps |
+|---|---|---|---|---|
+| 35 %, Pro preset, headroom out (`-off` flags left from 12-04) | 97 % | ~15.5 ms | 2-6 | 28-29 |
+| 35 %, PS5 preset + headroom (the owner: "its solid now") | 0 % | 0.0 ms | 0 | 30.0 |
+| 52 %, PS5 preset, headroom out | 48 % (0-3 % for 30 s, 100 % for 30 s) | 2.5 ms | 0.58 (one 3 s burst) | 29.7 |
+| 52 %, PS5 preset + headroom | 65 % | 5.2 ms | 1.73 (bursts of 11-24) | 29.4 |
+
+Then within the last launch, live switches at the same spot (`/data/vivr/ps5-fg-vr-res`, 45 s each, the first 8 s
+after the switch dropped): 45 %: 81 %, 4.7 ms, 0.02 catch-ups/s; 35 %: 46 %, 1.3 ms, 0.04.
+
+**Shows:** the Pro preset is what put the game over budget at 35 % (it differs from the base preset almost only in
+ray tracing: VR-DESIGN.md, the PS5 Pro look). 52 % has visible hitch bursts with or without headroom; 45 % and 35 %
+did not. The owner's call: **PSSR 45 % with the PS5 preset is a Pro's VR default (c110t)**, headroom OFF.
+
+**Why headroom shows nothing [INFERENCE from the patch sites and the 12-10 settings dumps]:** each headroom patch
+forces one setting read in the game's settings routine (`0x4373f11`-`0x437444f`) to its lowest tier. With the PS5
+preset in, the costly ones are already off (RtDirectionalShadows / RtLocalShadows 0, GI 1, BVH 2): `rtshadows-off`
+zeroes RtDynamicShadows and RtLODLightShadows, which matter little without the RT sun, and BVH 2 -> 0 cuts geometry
+the RT passes barely use. What is left (volumetrics, the sun map 2048 -> 1280, reflections) is worth about a
+millisecond, smaller than the club's swing from minute to minute: the 45 % window above ran later than the 52 % one
+before it. With the Pro preset, "No RT shadows" does not touch the RT sun or local shadows, so the Pro's main cost
+stays; and `shadows-1280` forces the sun map tier to 1 where the Pro preset has 0 (12-04's settings block: `+0xc64`
+= 0), which may add raster shadow work. A test that could see a 1 ms difference needs alternating launches (3+
+pairs) at one spot and one time of day.
+
+**Not measured:** the 45 % launch without headroom at the club (the default now); the phone call's UI stutter there.
