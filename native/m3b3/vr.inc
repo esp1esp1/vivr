@@ -1942,15 +1942,64 @@ static float g_vr_idle_root[3]; /* the root's position at the last game frame */
 static float g_vr_idle_w[3];    /* this game frame's move */
 static uint32_t g_vr_idle_ms = 0;
 static bool g_vr_idle_seed = false;
+/* flying (menu.inc's fly, g_vr_cf_flying): the root moves and the fall animation swings the head bone well past the
+ * dead zone (owner 2026-12-04: "I still bounce up and down somewhat while hovering in no clip", the root still to
+ * 0.1 m, and the comfort measure read 0 degrees/s unexplained: the camera's position alone). The camera is held at the
+ * root plus the head's offset from it averaged over VR_FLY_CAM_TAU_MS, in the body's own axes (a turn carries it) */
+#define VR_FLY_CAM_TAU_MS 1000.0f
+static float g_vr_fly_cam_loc[3]; /* that average, in the body's axes (right, forward, up), metres */
+static uint32_t g_vr_fly_cam_ms = 0;
+static bool g_vr_fly_cam_seed = false;
+static volatile float g_vr_fly_cam_dev = 0.0f; /* the largest swing held back since menu.inc's last fly line (m) */
 static bool vr_idle_offset(const float *f, float w[3])
 {
     const uint64_t ped = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_PLAYER_PED);
-    if (g_vr_idle_hold <= 0.0f || !g_vr_view_fp || ped < 0x100000000ull || ped >= 0x80000000000ull)
-    {
+    if ((g_vr_idle_hold <= 0.0f && !g_vr_cf_flying) || !g_vr_view_fp || ped < 0x100000000ull ||
+        ped >= 0x80000000000ull)
+    { /* the fly's hold runs with the idle hold off too */
         g_vr_idle_seed = false;
+        g_vr_fly_cam_seed = false;
         return false;
     }
     const uint32_t now = *(volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
+    if (g_vr_cf_flying)
+    {
+        g_vr_idle_seed = false; /* on foot again: the dead zone starts over */
+        if (!g_vr_fly_cam_seed || now != g_vr_fly_cam_ms)
+        {
+            float m[16]; /* the body's rows right, forward, up, then the root (ped +0x40) */
+            for (int i = 0; i < 16; i++)
+                m[i] = ((const volatile float *)(uintptr_t)(ped + 0x40u))[i];
+            float loc[3];
+            for (int r = 0; r < 3; r++)
+                loc[r] = (f[12] - m[12]) * m[4 * r] + (f[13] - m[13]) * m[4 * r + 1] + (f[14] - m[14]) * m[4 * r + 2];
+            const uint32_t dms = now - g_vr_fly_cam_ms;
+            float dev = 0.0f;
+            if (!g_vr_fly_cam_seed || dms > 1000u)
+                memcpy(g_vr_fly_cam_loc, loc, sizeof(loc));
+            else
+            {
+                const float k = fminf((float)dms / VR_FLY_CAM_TAU_MS, 1.0f);
+                for (int r = 0; r < 3; r++)
+                {
+                    const float e = loc[r] - g_vr_fly_cam_loc[r];
+                    g_vr_fly_cam_loc[r] += e * k;
+                    dev += e * e;
+                }
+            }
+            dev = sqrtf(dev);
+            if (dev > g_vr_fly_cam_dev)
+                g_vr_fly_cam_dev = dev;
+            for (int c = 0; c < 3; c++)
+                g_vr_idle_w[c] = m[12 + c] + g_vr_fly_cam_loc[0] * m[c] + g_vr_fly_cam_loc[1] * m[4 + c] +
+                                 g_vr_fly_cam_loc[2] * m[8 + c] - f[12 + c];
+            g_vr_fly_cam_ms = now;
+            g_vr_fly_cam_seed = true;
+        }
+        memcpy(w, g_vr_idle_w, sizeof(g_vr_idle_w));
+        return w[0] != 0.0f || w[1] != 0.0f || w[2] != 0.0f;
+    }
+    g_vr_fly_cam_seed = false;
     if (!g_vr_idle_seed || now != g_vr_idle_ms)
     {
         const volatile float *const p = (const volatile float *)(uintptr_t)(ped + 0x70u);

@@ -1633,11 +1633,18 @@ static bool fly_step(const uint8_t *d, uint64_t now)
     g_fly_hold = fabsf(g_fly_cur[2]) < 0.3f;
     g_fly_on = true;
     if (ms - g_fly_log_ms >= 5000u)
-    { /* the tick at work: its frames, the speed, the height */
+    { /* the tick at work: its frames, the speed, the height; VR: the head's swing the camera hold took out */
         const float s = sqrtf(g_fly_cur[0] * g_fly_cur[0] + g_fly_cur[1] * g_fly_cur[1] + g_fly_cur[2] * g_fly_cur[2]);
-        flog(VIVR_DIR "ps5-worker.txt", "fly: %u game frames in %u ms, %.1f m/s%s, height %.1f m, %u lifted\n",
+#if G6_VR
+        const float held = g_vr_fly_cam_dev * 100.0f;
+        g_vr_fly_cam_dev = 0.0f;
+#else
+        const float held = 0.0f;
+#endif
+        flog(VIVR_DIR "ps5-worker.txt",
+             "fly: %u game frames in %u ms, %.1f m/s%s, height %.1f m, %u lifted, head swing held %.0f cm\n",
              g_fly_frames - g_fly_log_frames, ms - g_fly_log_ms, (double)s, g_fly_fast ? " (fast)" : "", (double)z,
-             g_fly_lifts - g_fly_log_lifts);
+             g_fly_lifts - g_fly_log_lifts, (double)held);
         g_fly_log_ms = ms, g_fly_log_frames = g_fly_frames, g_fly_log_lifts = g_fly_lifts;
     }
     return true;
