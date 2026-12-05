@@ -177,7 +177,12 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
 - **Spawn vehicles** (main page): helicopters, planes, cars and motorcycles (a row each), made next to you by the
   game's own cheat spawner. Left / right picks one, Cross makes it; the one made before stays. Each spawn writes a
   `spawn:` line to `/data/vivr/ps5-worker.txt`. Use it in free roam (a vehicle made during a mission may break it). A
-  spawned vehicle can hang in the air until something touches it. (Fly like Superman is hidden for now: `TODO.md`.)
+  spawned vehicle can hang in the air until something touches it.
+- **Fly like Superman** (Spawn vehicles page, off at every start): ON, the left stick flies where you look (look up
+  to climb), R1 rises, L1 sinks, a click of L3 switches fast (3×) on and off; let go and you hover. While flying the
+  game does not see the left stick, L1, R1 or L3. Not in a vehicle. The game's fall protection is on while flying and
+  until you have landed after switching it off. It needs the `script-tick` game patch, on at every launch
+  (`/data/vivr/ps5-fg-patch-script-tick-off` turns it off). Experimental: `fly:` lines in `/data/vivr/ps5-worker.txt`.
 - **Answers:** L1 + R1 + ✕ = yes, L1 + R1 + ◯ = no. This answers questions shown in the headset; the answers go to
   `/data/vivr/ps5-fg-vr-answers.txt`. Both combinations are hidden from the game.
 - **Recenter:** L1 + R1 + △, or holding Options for 0.6 s, makes the way you face now straight ahead (head tracking),

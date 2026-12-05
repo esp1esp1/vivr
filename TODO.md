@@ -124,41 +124,34 @@ through a wrapper (`make_xml.py` `fov_vr70`, 0x936bc00); while aiming in first p
 view to the Aim field of view, except under 15° (taken for a scope), which the headset shows flat and magnified
 (`vr.inc` `VR_SCOPE_FOV_DEG`, `ps5-fg-vr-scope-off`). If a scope over 15° turns up, move the threshold.
 
-## Fly like Superman (hidden from the menu)
+## Fly like Superman (rebuilt 2026-12-11; not tried on the console yet)
 
-The Spawn vehicles page no longer shows the **Fly like Superman** row (`IT_FLY`, `menu_draw.h`). The code stays in
-`native/m3b3/menu.inc` (`fly_step`, the `FLY_VA_*` addresses) and is off at every start, so without the row it never
-runs. To bring it back, add `IT_FLY` to the `SPAWN[]` page list in `menu_draw.h` `md_build_pages`.
+The Spawn vehicles page shows **Fly like Superman** again (`IT_FLY`, off at every start). It now flies as Leonida
+Menu v0.6 does: once a game frame the game's own `SET_ENTITY_VELOCITY` native (ELF VA `0x6B61490`) moves the player,
+on a script thread. The loader's `script-tick` patch (`make_xml.py` `script_tick`, on at every launch unless
+`ps5-fg-patch-script-tick-off`) chains `PLAYER_PED_ID` (ELF VA `0x6C7C1D0`) through a stub at `0x8f6be00` that calls
+the qword at `.bss` `0xe7c5fa0`; the module writes `fly_tick` there (`menu.inc` `menu_install`, after checking the
+stub is in). The pad hook works the velocity out (`fly_step`): left stick where you look, R1 up, L1 down, L3 fast;
+those are hidden from the game while flying.
 
-Why it is hidden:
+To check on the console (the worker log's `fly:` lines):
 
-- After about a second of flying the left stick locks: the game puts the player into its fall state and keeps the
-  falling animation running while we hold the position.
-- Holding the player with the game's freeze function, called from the pad-read thread, crashed the game at once (c34,
-  reverted). The address was right: `0x6B721A0` (ELF VA) IS `FREEZE_ENTITY_POSITION` (natives.json, a clean prologue;
-  `0x6B641E0` is the set-coords native `_0x294E68AB82610485`). The crash was the thread, and calling a native handler
-  as a plain C function: handlers take a native context pointer.
+- The first `fly: N game frames in 5000 ms` line: the tick runs (N about 150 at 30 fps) and the native calls hold.
+- Hover: the height holds with nothing held (`FLY_HOVER_LIFT` 0.16 m/s is g·dt/2 at 30 fps; raise or lower it if the
+  player sinks or rises).
+- Whether the game still plays its falling animation or ragdolls while flying. Leonida also sets a ragdoll config
+  flag through `SET_PED_CONFIG_FLAG` (`0x6C3EE80`) whose id we do not have (the natives table has no
+  `SET_PED_CAN_RAGDOLL`).
+- The fall protection (flag `0x419`, vice-suite's: on while flying and until the height holds 2 s after): switch the
+  fly off high up and land.
+- The speeds (`FLY_SPEED` 15 m/s, `FLY_CLIMB` 10, `FLY_FAST` ×3) in the headset.
 
-How Leonida Menu v0.6 flies (static reverse of its unstripped loader, 2026-12-04):
+The native context, read from the handlers (2026-12-11): `+0x00` the arguments, `+0x08` the result, `+0x10` an int
+that must not be negative (else the handler writes a hash into the arguments). Arguments go in 8-byte slots: an
+entity is a 16-byte handle (`PLAYER_PED_ID`'s result, two slots), a Vector3 four packed floats (two slots, not one
+slot per float as in GTA V), an int or BOOL one. Every handler takes the game's lock (`0xe6b6f10`) itself. Leonida's
+full reverse is on the owner's Mac: `~/opt/g6/notes/leonida-v0.6-superman.md` (not in this repo: it quotes their
+binary; its code sketch packs vectors wrongly).
 
-- It is an external elfldr payload that writes an executor into GTA through ps5debug, and swaps three game callback
-  pointers (runtime `0xa6caff0`, `0xa7df5a0`, `0xa7ea780`) for its own, chaining the originals. One is the controller
-  read; the others run its code on the game's threads.
-- Superman ("R1 up, L1 down, L3 fast"): each frame `SET_ENTITY_VELOCITY(ped, direction × speed)` (handler ELF VA
-  `0x6B61490`) on that thread, ragdoll kept off with `SET_PED_CONFIG_FLAG` (`0x6C3EE80`), optionally
-  `SET_ENTITY_INVINCIBLE` (`0x6B63A70`). The engine moves the ped itself, so no fall state is forced. No clip uses the
-  set-coords native instead.
-- Its invoker: `rdi` = a context of {args pointer, a second pointer at `+0x08` (the return, [inference]), argument
-  count at `+0x10`}; the handler address is the ELF VA + `0x400000`. Console check (read only, 2026-12-04): the
-  velocity, freeze and set-coords handlers read the same bytes live at ELF VA + `0x400000` as in the eboot.
-
-What revisiting needs (estimate: about a day):
-
-- A script-thread tick: detour `PLAYER_PED_ID` (ELF VA `0x6C7C1D0`, called by every script each frame) or take one of
-  Leonida's callback slots. Natives must never be called from the pad or render threads.
-- A small native-call helper building the context. Vector3 arguments take one 8-byte slot per float [inference, from
-  GTA V's convention]. Check the context layout against a known native's reads before the first call.
-- Keep the pad reading in `menu_pad_hook`; hand the stick, R1/L1 and L3 to the tick. On stop, clear the ragdoll flag
-  and keep the existing fall protection (`g_fly_protect`).
-- Leonida's full reverse (addresses, invoker disassembly, a code sketch whose argument packing needs the fix above) is
-  on the owner's Mac: `~/opt/g6/notes/leonida-v0.6-superman.md` (not in this repo: it quotes their binary).
+The first fly (holding the position by writing the matrix from the pad thread: the left stick locked after a second
+in the game's fall state; a native called from the pad thread crashed the game, c34) is gone.

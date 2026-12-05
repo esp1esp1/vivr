@@ -6,8 +6,8 @@
  *   flat launch's, a VR launch has its own: gp_vr_res), rt-sun (a PS5 Pro, without pro-mode); the VR set (GP_VR_SET:
  *   first person, the clear-picture, prone and GPU headroom patches) on by themselves at a VR launch only, unless
  *   /data/vivr/ps5-fg-patch-<id>-off (a PS5 Pro leaves the GPU headroom ones out unless /data/vivr/ps5-fg-patch-<id>-on:
- *   gp_vr_pro_out); closefix is on unless
- *   /data/vivr/ps5-fg-patch-closefix-off (v0.7: no menu row).
+ *   gp_vr_pro_out); closefix and script-tick (Fly like Superman's script tick) are on unless
+ *   /data/vivr/ps5-fg-patch-<id>-off (no menu rows).
  * Then the players' own XML patches (user_patches.inc), in the same stop.
  * m2inj calls one_patch_game (M2INJ_PATCH) once for a new game process, before anything else - before the game check,
  * which then sees "PSSR off" as the 13.00 backport has it (as native/patch/pssroff.elf does).
@@ -389,6 +389,14 @@ int one_patch_game(int pid) {
             want[i] = 1;
             if (!said)
                 out("game patches: \"%s\" on by default (" VIVR_DIR "ps5-fg-patch-closefix-off turns it off)\n",
+                    GP_PATCHES[i].name);
+        }
+        /* the script tick (Fly like Superman, menu.inc fly_tick): on unless /data/vivr/ps5-fg-patch-script-tick-off - with
+         * the menu's row off it changes nothing (the stub's slot stays 0 until the module writes it) */
+        if (strcmp(id, "script-tick") == 0 && !want[i] && !gp_on("script-tick-off")) {
+            want[i] = 1;
+            if (!said)
+                out("game patches: \"%s\" on by default (" VIVR_DIR "ps5-fg-patch-script-tick-off turns it off)\n",
                     GP_PATCHES[i].name);
         }
         /* PSSR off, always (unless /data/vivr/ps5-fg-keep-pssr): frame generation reads its motion vectors from the

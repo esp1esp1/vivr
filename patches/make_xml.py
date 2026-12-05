@@ -78,6 +78,29 @@ def heat_haze_live():
     assert len(stub) == 22 * 2
     return [(HAZE_SITE + BASE, "c5fa104f64", "e9" + rel(HAZE_SITE, 5, S)),
             (HAZE_STUB + BASE, "00" * 22, stub)]
+# the script tick (Fly like Superman: native/m3b3/menu.inc fly_tick): the game's PLAYER_PED_ID native (its handler,
+# called many times a frame by the running scripts, on the script threads) goes through a stub in the padding. The stub
+# runs the native (its first three instructions - push rbp; mov rbp, rsp; push r15, nothing rip-relative - moved into
+# the stub, then back into it) and then, while the .bss qword TICK_SLOT is not zero, calls that with the native's
+# context (rdi: +0x00 the arguments, +0x08 the result - the player's 16-byte ped handle by then). Our module writes the
+# slot: the game's natives must run on a script thread (one called from the pad thread crashed the game, c34). On its
+# own (the slot 0) it changes nothing. On by itself at every launch (native/one/patches.inc). nayr.
+TICK_SITE, TICK_STUB, TICK_SLOT = 0x6c7c1d0, 0x8f6be00, 0xe7c5fa0   # VAs; TICK_SLOT = menu.inc FLY_VA_TICK_SLOT
+def script_tick():
+    import struct as _s
+    def rel(at, n, target): return _s.pack("<i", target - (at + n)).hex()
+    S, O = TICK_STUB, TICK_STUB + 28
+    stub = ("53" + "4889fb"                                   # push rbx; mov rbx, rdi (the context)
+            + "e8" + rel(S + 4, 5, O)                         # call .orig (the native)
+            + "488b05" + rel(S + 9, 7, TICK_SLOT)             # mov rax, [slot]
+            + "4885c0" + "7405"                               # test rax, rax; jz .done
+            + "4889df" + "ffd0"                               # mov rdi, rbx; call rax
+            + "5b" + "c3"                                     # .done: pop rbx; ret
+            + "554889e54157"                                  # .orig: the native's first three instructions
+            + "e9" + rel(O + 6, 5, TICK_SITE + 6))            # jmp back into the native
+    assert len(stub) == 39 * 2
+    return [(TICK_SITE + BASE, "554889e54157", "e9" + rel(TICK_SITE, 5, S) + "90"),
+            (TICK_STUB + BASE, "00" * 39, stub)]
 pssr_35 = pssr_scale(0.35)
 # the PS5 preset with PSSR kept: 22 of the readers of the cached "is this a Pro" byte (0xe0e7650) moved to a byte that
 # reads 0, so the game picks the base PS5's graphics preset (not the Pro's ray-traced tiers) while PSSR stays. Criminal,
@@ -249,6 +272,7 @@ variants = [
   ("PSSR 52 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1984x1116 (31/60 of 4K) and upscales to 4K. Applied by the VR resolution PSSR 52 %. Not exactly 1080p, as the base PS5's 1116p. Enable only one PSSR scale.", "nayr (upstream #164's PSSR 35 %)", pssr_scale(0.51666671)),
   ("PS5 preset with PSSR", "PS5 Pro with PSSR kept: the base PS5's graphics preset (not the Pro's ray-traced tiers), PSSR stays. Applied with the VR resolutions PSSR 35 / 40 / 45 / 52 %.", "Criminal, Raul (VI-Patch)", ps5_preset),
   ("Heat haze switch (VR menu)", "The VR menu's Heat haze row (VR patches page), live: AUTO turns the game's heat-wave distortion off from the first live PSSR switch until the next launch (a switch can leave it drawn over everything far away); OFF and ON at once. On its own it changes nothing. Applied by itself at a VR launch.", "nayr", heat_haze_live()),
+  ("Script tick (Fly like Superman)", "Lets the mod run its per-frame code on the game's script threads (through the PLAYER_PED_ID native), which the in-game menu's Fly like Superman needs. On its own it changes nothing. Applied by itself at every launch.", "nayr", script_tick()),
 ]
 ok = True
 for name, note, author, lines in variants:
@@ -286,7 +310,7 @@ if len(sys.argv) > 3:
            "Low volumetrics": "vol-low", "No RT shadows": "rtshadows-off", "Low BVH": "bvh-low",
            "Shadow maps 1280": "shadows-1280", "Reflections half": "reflections-half",
            "PSSR 35 %": "pssr-35", "PSSR 40 %": "pssr-40", "PSSR 45 %": "pssr-45", "PSSR 52 %": "pssr-52",
-           "PS5 preset with PSSR": "ps5-preset", "Heat haze switch": "haze-live"}
+           "PS5 preset with PSSR": "ps5-preset", "Heat haze switch": "haze-live", "Script tick": "script-tick"}
     def pid_of(name):
         return next(v for k, v in ids.items() if name.startswith(k))
     def carr(h):

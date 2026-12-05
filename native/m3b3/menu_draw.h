@@ -124,7 +124,7 @@ enum
                  * gp_vr_res) */
     IT_VRPPSSR, /* the same switch with PSSR: 35 / 40 / 45 / 52 % */
     IT_VRPHAZE, /* the heat haze, live: /data/vivr/ps5-fg-vr-haze (menu.inc MVR_NUM; vr.inc vr_haze_poll) */
-    IT_FLY,      /* fly like Superman (menu.inc fly_step): memory only, off at every start; on no page (TODO.md) */
+    IT_FLY,      /* fly like Superman (menu.inc fly_step / fly_tick): memory only, off at every start */
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -293,7 +293,7 @@ static const md_item MD_IT[IT_COUNT] = {
      "Aiming down the sights in first person, the view is\nat least this tall (game: ~21°). 70°: no zoom. At once."},
     {"↻", "Headset refresh", 2, {"90 HZ", "120 HZ"},
      "120 HZ holds the game at 40 fps: over the GPU budget\nin busy places. At the next VR start (VR off and on)."},
-    {"✚", "Spawn vehicles", 0, {}, "Helicopters, planes, cars and motorcycles made next\nto you by the game's own cheat spawner."},
+    {"✚", "Spawn vehicles", 0, {}, "Fly like Superman, and helicopters, planes, cars and\nmotorcycles made next to you by the game's spawner."},
     /* the names of menu.inc SPAWN_HELI / SPAWN_PLANE / SPAWN_CAR, in their order (vals[nvals] is the shown-only slot) */
     {"✦", "Helicopters", 9, {"MAVERICK", "BUZZARD", "SWIFT", "VOLATUS", "SUPERVOLITO", "POLICE MAV", "SEA SPARROW", "CARGOBOB",
                             "VALKYRIE"},
@@ -328,7 +328,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"☀", "Heat haze", 3, {"AUTO", "OFF", "ON", "OTHER"},
      "AUTO: on until a live PSSR switch, then off (a switch\ncan leave it wrong). OFF / ON apply at once."},
     {"↻", "Fly like Superman", 2, {"OFF", "ON"},
-     "ON: you hover; R2 flies where you look, L2 back. Land\nbefore OFF: a high fall can kill. Experimental."},
+     "ON: left stick flies where you look, R1 up, L1 down,\nL3 fast; let go and you hover. Experimental."},
 };
 /* the help of the rows whose values differ most: one a value */
 static const char *const MD_MODE_HELP[6] = {
@@ -508,8 +508,7 @@ static void md_build_pages(const md_state &s)
     md_page_set(5, VR3D, (int)(sizeof(VR3D) / sizeof(VR3D[0])), s);
     md_page_set(6, EYES, (int)(sizeof(EYES) / sizeof(EYES[0])), s);
     md_page_set(7, gfx, ng, s);
-    /* Fly like Superman (IT_FLY) is on no page until it is revisited (TODO.md): it stays off */
-    static const int SPAWN[] = {IT_SPAWNHELI, IT_SPAWNPLANE, IT_SPAWNCAR, IT_SPAWNBIKE};
+    static const int SPAWN[] = {IT_FLY, IT_SPAWNHELI, IT_SPAWNPLANE, IT_SPAWNCAR, IT_SPAWNBIKE};
     md_page_set(8, SPAWN, (int)(sizeof(SPAWN) / sizeof(SPAWN[0])), s);
     md_page_set(9, RIDE, (int)(sizeof(RIDE) / sizeof(RIDE[0])), s);
     md_page_set(10, vrs, nvrs, s);

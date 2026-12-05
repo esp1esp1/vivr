@@ -242,7 +242,7 @@ static uint32_t g_vr_cf_n = 0;   /* game frames measured since the last log line
 static uint32_t g_vr_cf_to3 = 0, g_vr_cf_back = 0;
 static volatile int g_vr_cf_car = 0, g_vr_cf_mode = -1; /* the car step (vr_cf_measure) and the view mode, for the log */
 /* set by the menu's pad hook (menu.inc): the last Triangle press on foot (tsc; the game's enter-a-vehicle button), and
- * whether the Superman fly holds the player - its turns are no forced camera, and comfort leaves them alone */
+ * whether Fly like Superman flies the player - its turns are no forced camera, and comfort leaves them alone */
 static volatile uint64_t g_vr_cf_tri_tsc = 0;
 static volatile bool g_vr_cf_flying = false;
 static bool g_vr_fp_patch = false; /* the "First person" patch (fp-toggle) is in the game: VR_GAME_PATCHES_FILE */
