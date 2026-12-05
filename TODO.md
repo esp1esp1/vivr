@@ -130,8 +130,9 @@ The Spawn vehicles page shows **Fly like Superman** again (`IT_FLY`, off at ever
 Menu v0.6 does: once a game frame the game's own `SET_ENTITY_VELOCITY` native (ELF VA `0x6B61490`) moves the player,
 on a script thread. The loader's `script-tick` patch (`make_xml.py` `script_tick`, on at every launch unless
 `ps5-fg-patch-script-tick-off`) chains `PLAYER_PED_ID` (ELF VA `0x6C7C1D0`) through a stub at `0x8f6be00` that calls
-the qword at `.bss` `0xe7c5fa0`; the module writes `fly_tick` there (`menu.inc` `menu_install`, after checking the
-stub is in). The pad hook works the velocity out (`fly_step`): left stick where you look, R1 up, L1 down, L3 fast;
+the qword at `.bss` `0xe7c5fa0`; the module writes `fly_tick` there (`menu.inc` `menu_install`; it cannot check the
+stub: the game's code pages are execute-only, and c110's first try crashed the game reading them - the tick's first
+call says it is in). The pad hook works the velocity out (`fly_step`): left stick where you look, R1 up, L1 down, L3 fast;
 those are hidden from the game while flying.
 
 To check on the console (the worker log's `fly:` lines):

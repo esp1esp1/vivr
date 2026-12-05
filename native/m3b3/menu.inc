@@ -1340,9 +1340,7 @@ static void spawn_step(uint64_t now)
 #define FLY_VA_VEHICLE 0xdcebce0ull /* vice-mod-menu-ps5 LocalPlayerVeh */
 #define FLY_VA_CAMERA 0xd826970ull /* the camera frame: +0x10 its forward row */
 #define FLY_VA_TIME_MS 0xe799610ull /* game time, ms (vr.inc VR_CAM_TIME_MS) */
-#define FLY_VA_TICK_SITE 0x6c7c1d0ull /* PLAYER_PED_ID's handler: the script tick's jump (make_xml.py TICK_SITE) */
-#define FLY_VA_TICK_STUB 0x8f6be00ull /* its stub (TICK_STUB) */
-#define FLY_VA_TICK_SLOT 0xe7c5fa0ull /* the .bss qword the stub calls through (TICK_SLOT) */
+#define FLY_VA_TICK_SLOT 0xe7c5fa0ull /* the .bss qword the script tick's stub calls through (make_xml.py TICK_SLOT) */
 static_assert(FLY_VA_TICK_SLOT >= 0xe7c55d8ull && FLY_VA_TICK_SLOT + 8u <= 0xe7c5facull,
               "the free .bss after mvview.inc's mv_pub, below vr.inc VR_VA_HAZE_OFF");
 #define FLY_VA_SET_VELOCITY 0x6b61490ull /* SET_ENTITY_VELOCITY's handler (gta6-dump natives.json) */
@@ -1366,7 +1364,7 @@ struct fly_nctx
     uint64_t more[6];
 };
 typedef void (*fly_native_fn)(fly_nctx *);
-static bool g_fly_tick_in = false;        /* the stub is in the game and fly_tick in its slot (menu_install) */
+static volatile bool g_fly_tick_seen = false; /* fly_tick has been called: the loader's script-tick stub is in */
 static volatile bool g_fly_on = false;     /* fly_step: flying (the tick puts g_fly_v in each game frame) */
 static volatile float g_fly_v[3];          /* fly_step: the velocity, world m/s */
 static volatile int g_fly_protect = 0;     /* fly_step: the fall-protection flag wanted (1) or not (0) */
@@ -1385,6 +1383,8 @@ static void fly_native(uint64_t va, void *args, int32_t argc)
  * logs, on the pad thread */
 static void fly_tick(fly_nctx *ctx)
 {
+    if (!g_fly_tick_seen)
+        g_fly_tick_seen = true;
     const bool on = g_fly_on;
     const int protect = g_fly_protect;
     if (!on && protect == g_fly_flag_set)
@@ -1410,7 +1410,7 @@ static void fly_tick(fly_nctx *ctx)
         g_fly_frames++;
     }
 }
-static bool g_fly_was = false, g_fly_fast = false, g_fly_l3 = false, g_fly_said = false;
+static bool g_fly_was = false, g_fly_fast = false, g_fly_l3 = false, g_fly_said = false, g_fly_seen_said = false;
 static float g_fly_cur[3]; /* the eased velocity */
 static float g_fly_z = 0.0f;
 static uint64_t g_fly_t = 0;   /* tsc: the last pad read flying */
@@ -1423,12 +1423,18 @@ static bool fly_step(const uint8_t *d, uint64_t now)
     const uint64_t ped = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + FLY_VA_PLAYER);
     const uint32_t ms = *(volatile uint32_t *)(uintptr_t)(GAME_BASE + FLY_VA_TIME_MS);
     const bool seated = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + FLY_VA_VEHICLE) != 0;
-    const bool fly = g_ival[IT_FLY] == 1 && g_fly_tick_in && ped && !seated;
+    const bool fly = g_ival[IT_FLY] == 1 && g_fly_tick_seen && ped && !seated;
     const float z = ped ? *(volatile float *)(uintptr_t)(ped + 0x78) : 0.0f;
-    if (g_ival[IT_FLY] == 1 && !g_fly_tick_in && !g_fly_said)
+    if (g_fly_tick_seen && !g_fly_seen_said)
+    {
+        g_fly_seen_said = true;
+        flog(VIVR_DIR "ps5-worker.txt", "fly: the script tick runs (PLAYER_PED_ID chained)\n");
+    }
+    if (g_ival[IT_FLY] == 1 && !g_fly_tick_seen && !g_fly_said)
     {
         g_fly_said = true;
-        flog(VIVR_DIR "ps5-worker.txt", "fly: ON in the menu, but the script tick is not in the game - no fly\n");
+        flog(VIVR_DIR "ps5-worker.txt",
+             "fly: ON in the menu, but the script tick has not run (the loader's script-tick patch is not in) - no fly\n");
     }
     if (fly && (!g_fly_was || ped != g_fly_ped))
     {
@@ -2373,19 +2379,10 @@ static void menu_install(void)
          g_menu_model == 2 ? "PS5 Pro" : g_menu_model == 1 ? "base PS5" : "console not known",
          (long long)g_menu_dms_mib, g_hz_offered > 0 ? "yes" : g_hz_offered == 0 ? "no" : "not asked yet",
          g_ival[IT_PRESET] < g_mp_n ? g_mp[g_ival[IT_PRESET]].name : "CUSTOM / STOCK");
-    { /* the script tick (Fly like Superman): fly_tick into the stub's slot, when the loader put the stub in */
-        const uint8_t *const site = (const uint8_t *)(uintptr_t)(GAME_BASE + FLY_VA_TICK_SITE);
-        const uint8_t *const stub = (const uint8_t *)(uintptr_t)(GAME_BASE + FLY_VA_TICK_STUB);
-        int32_t rel = 0;
-        memcpy(&rel, site + 1, 4);
-        g_fly_tick_in = site[0] == 0xe9 && (int64_t)FLY_VA_TICK_SITE + 5 + rel == (int64_t)FLY_VA_TICK_STUB &&
-                        stub[0] == 0x53 && stub[1] == 0x48 && stub[2] == 0x89 && stub[3] == 0xfb;
-        if (g_fly_tick_in)
-            *(volatile uint64_t *)(uintptr_t)(GAME_BASE + FLY_VA_TICK_SLOT) = (uint64_t)(uintptr_t)&fly_tick;
-        flog(VIVR_DIR "ps5-worker.txt", "fly: the script tick %s\n",
-             g_fly_tick_in ? "is in (PLAYER_PED_ID chained)"
-                           : "is not in the game (the loader's script-tick patch): Fly like Superman cannot fly");
-    }
+    /* the script tick (Fly like Superman): fly_tick into the stub's slot. Not checked here: the game's code pages are
+     * execute-only (c110's first try read the stub's bytes and crashed the game); the tick's first call
+     * (g_fly_tick_seen) says the stub is in. Without the stub nothing calls the slot (our free .bss) */
+    *(volatile uint64_t *)(uintptr_t)(GAME_BASE + FLY_VA_TICK_SLOT) = (uint64_t)(uintptr_t)&fly_tick;
     md_init_tiling();
     g_menu_install_t = tsc();
     const uint64_t cur = *(volatile uint64_t *)(uintptr_t)MENU_PAD_GOT;
