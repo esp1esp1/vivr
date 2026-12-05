@@ -31,7 +31,9 @@ generator runs in place of upstream's FSR3 and LSFG generators (the eye images n
 - **Frame rate.** The game is held at 30 fps. The motion-vector frame generator makes the two frames between each pair
   of real ones, which gives 90 frames a second for the headset.
 - **Stereo 3D.** Each frame is turned into a left and a right eye image from the game's depth (a depth-based
-  reprojection of the one rendered view). The minimap and compass are held flat at screen depth.
+  reprojection of the one rendered view). The minimap and compass are held flat at screen depth. The game's prompts,
+  markers and subtitles sit in front of whatever is beside them, so an object's edges do not cover their text (menu:
+  VR picture > UI in front).
 - **HUD in view.** The game's HUD sits at the picture's edges, past what the lenses show with the wide first-person
   view. The minimap, bars, money, notifications and phone are drawn again nearer the middle, flat, from the game's own
   UI layer (menu: VR picture > HUD in view, NEAR / MID / EDGE / OFF).
@@ -138,7 +140,7 @@ when frame generation loads.
 | `ps5-fg-vr-hud-off` | present = the HUD is not drawn again in view (menu: HUD in view OFF) | absent | yes |
 | `ps5-fg-vr-hud-pull` | how far in the HUD is drawn: the outer edges at this share of the view to the nose side, `0.3` .. `0.95` (menu NEAR `0.55`, MID `0.7`, EDGE `0.85`) | 0.55 | yes |
 | `ps5-fg-vr-edge-guide` | `1` = depth outlines follow the picture's own colour edges instead of the render's pixel grid. Costs about 0.6 ms of GPU time a frame for little: "slightly better" at 1296p, no better at PSSR 35 % | off | yes |
-| `ps5-fg-vr-ui-depth-off` | present = the game's prompts, markers and subtitles take the depth of whatever is under them, as before. By default, where the UI layer covers the picture (and 16 4K px around it, so a prompt moves as one piece) it sits in front of the nearest surface that could slide over it in either eye, so an object's edges and the gap filled beside them no longer cover a prompt's text. The crosshair at the middle keeps its target's depth. Needs the UI layer (`ps5-fg-uidesc.txt` or a built-in descriptor) | absent (on) | yes |
+| `ps5-fg-vr-ui-depth-off` | present = the game's prompts, markers and subtitles take the depth of whatever is under them, as before (menu: VR picture > UI in front OFF). By default, where the UI layer covers the picture (and 16 4K px around it, so a prompt moves as one piece) it sits in front of the nearest surface that could slide over it in either eye, so an object's edges and the gap filled beside them no longer cover a prompt's text. The crosshair at the middle keeps its target's depth. Needs the UI layer (`ps5-fg-uidesc.txt` or a built-in descriptor) | absent (on) | yes |
 | `ps5-fg-vr-ui-depth-show` | present = what the game draws into its UI layer is tinted green in the headset: a check that a prompt is in the UI layer (one that is not stays at the depth under it) | absent | yes |
 | `ps5-fg-uidesc.txt` | the game's UI layer's image descriptor, 8 hex words. Built in for a PS5 Pro with the launcher's PSSR off or a VR resolution PSSR 35 / 40 / 45 / 52 % (one a scale, live switches included); anywhere else find it with `ps5-fg-dcbdump` (below). The file overrides the built-in one at the launch | built in | at HUD in view ON |
 | `ps5-fg-dcbdump` | create it in game: a one-shot dump of one frame's GPU commands to `/data/vivr/ps5-dcb.bin` / `.txt` (one hitch). `python3 native/tools/dcb_probe_decode.py ps5-dcb.bin ps5-dcb.txt` names the pass that draws into the display buffer from a 3840x2160 fmt 56 layer: that layer is the UI's | absent | yes |
@@ -196,7 +198,7 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   (holding the touchpad needs no L1, which draws your gun). The game never sees a touchpad press that opens the menu;
   a short tap reaches it when you let go (the map opens then). In VR it shows in the headset as a panel in front
   of you, with a green **VR** mark in its header. Its main page has the **VR picture** page (dark-area lift, HDR white,
-  edge fade, eye resolution, HUD in view), the **VR 3D & head** page (3D strength, nearest depth, gaps, screen size,
+  edge fade, eye resolution, HUD in view, UI in front), the **VR 3D & head** page (3D strength, nearest depth, gaps, screen size,
   Wide 3rd person, Stick turns, head tracking, and **More head & ride**: head in generated frames, First-person start,
   Run direction, Tilt stereo), the **VR eyes** page (foveation, the gaze ring and its height), the **VR aim** page
   (aim follows head: AIM = mode 2, GUN = mode 6, aim zoom, aim field of view, the aiming eye, aim pull-back, phone
@@ -273,8 +275,9 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
 - **Rain.** Falling rain looks flat and large in the headset: the game draws its rain streaks without depth, so the
   3D picture puts each drop at the depth of whatever is behind it (a wall, the sky), where its on-screen size reads as
   huge. A VR patch that leaves out the falling streaks (wet surfaces and sound kept) is the planned fix (`TODO.md`).
-- **HUD.** Only the minimap and compass are held flat where the game draws them; the rest of the HUD there takes the
-  depth of the scene behind it. The copies drawn in view (HUD in view) are flat.
+- **HUD.** Only the minimap and compass are held flat where the game draws them. The rest of the game's UI there
+  (prompts, markers, subtitles) sits just in front of the nearest surface beside it (UI in front), so its depth
+  changes with the scene. The copies drawn in view (HUD in view) are flat.
 - **Menus and wheels.** While GTA is paused (its clock stopped, or no new 3D frame), or its menu flag is up (the L1
   loadout, the radio, the pause menu), the picture goes flat (no depth), smaller (`ps5-fg-vr-menu-scale`) and stays
   where you were looking, so the menu reads and does not follow your head. The HUD copies in view are off meanwhile.
