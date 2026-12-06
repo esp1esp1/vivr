@@ -13,23 +13,19 @@
  * that is not an aircraft (wheel_apply; aircraft are the flight stick's): the angle as the left stick's X, the
  * accelerator as R2, the brake as L2, its buttons passed on. The DualSense keeps working.
  * Force feedback: GTA sends none; a G29 keeps its own stiff centring spring from power-up (console 2026-12-06), as
- * nothing replaces it. libScePad has no wheel force-feedback call (13.60's exports); the test switch looks for a way
- * to send Logitech's own autocentre command (hid-lg4ff lg4ff_set_autocenter_default) through scePadOutputReport
- * (OpenOrbis Pad.h: handle, type, report, length) - wheel_ffb_tick.
+ * nothing replaces it. GTA's process cannot send one: the kernel pad driver refuses it output reports (libScePad's
+ * scePadOutputReport -> 0x80920101 / 0x80920104, scePadSetProcessPrivilege -> -1). The launcher tries from its own
+ * process (native/auto/wheel_ffb.inc).
  * /data/vivr/ps5-fg-wheel-off: no wheel. /data/vivr/ps5-fg-wheel: its data logged (changes only) to
  * /data/vivr/ps5-wheel.txt while the file is there. /data/vivr/ps5-fg-wheel-range: how far the wheel turns, lock to
- * lock, for full steering (degrees, 90 .. 1080, default 360). /data/vivr/ps5-fg-wheel-ffb-test: the autocentre test,
- * its text the strength in % (1 .. 100, empty = 25); removed: autocentre off ---- */
+ * lock, for full steering (degrees, 90 .. 1080, default 360) ---- */
 #define WHEEL_OFF_FLAG VIVR_DIR "ps5-fg-wheel-off"
 #define WHEEL_LOG_FLAG VIVR_DIR "ps5-fg-wheel"
 #define WHEEL_LOG VIVR_DIR "ps5-wheel.txt"
 #define WHEEL_RANGE_FLAG VIVR_DIR "ps5-fg-wheel-range"
-#define WHEEL_FFB_TEST_FLAG VIVR_DIR "ps5-fg-wheel-ffb-test"
 #define WHEEL_CLASS 6
 #define WHEEL_RANGE_DEFAULT 360.0f
 extern "C" int32_t scePadDeviceClassGetExtendedInformation(int32_t handle, void *info);
-extern "C" int32_t scePadOutputReport(int32_t handle, int32_t type, uint8_t *report, int32_t length);
-extern "C" int32_t scePadSetProcessPrivilege(int32_t privilege);
 
 struct wheel_snap
 {
@@ -45,82 +41,12 @@ static volatile uint32_t g_wheel_gen = 0;  /* + 1 at each connection: the pedals
 static volatile bool g_wheel_off = false;
 static volatile bool g_wheel_present = false; /* a wheel connected, its data valid (the menu's WHEEL chip) */
 static volatile float g_wheel_range = WHEEL_RANGE_DEFAULT;
-static volatile uint32_t g_wheel_ffb_pct = 0; /* the autocentre test's strength, 0 = off */
 static volatile uint32_t g_wheel_max_deg = 0; /* its full rotation (extended information), 0 = not known */
 
 /* hotas.inc's reader thread runs while either is wanted */
 static bool wheel_wanted(void)
 {
     return !g_wheel_off;
-}
-/* the force feedback probe (reader thread; /data/vivr/ps5-fg-wheel-ffb-test, its text a strength in %): Logitech's
- * "set autocentre" (hid-lg4ff, 7 bytes) through scePadOutputReport. Console 2026-12-06 (c112j, every type 0..255 and
- * report ID 0..255): 0x80920104 for all but types 48..79 (0x30..0x4f), which answered 0x80920101 ([INFERENCE]
- * shadPS4's INVALID_REPORT_ID / NOT_PERMITTED). So this asks scePadSetProcessPrivilege(1) first (logged), then tries
- * those types alone: the command bare and behind the type as a report ID byte, at 7, 8, 16, 32 and 64 bytes. A
- * refused call sends nothing; the first one taken sends the command (a spring, never a constant force) and
- * "activate" (0x14) the same way, and the probe stops there. Each run of equal results is logged. The launcher's USB
- * route (native/auto/wheel_usb.inc) works from the same switch */
-static int32_t wheel_ffb_send(int32_t h, int32_t type, bool prefixed, int32_t len, const uint8_t cmd[7])
-{
-    alignas(16) uint8_t r[72] = {};
-    memcpy(r + (prefixed ? 1 : 0), cmd, 7);
-    if (prefixed)
-        r[0] = (uint8_t)type;
-    return scePadOutputReport(h, type, r, len);
-}
-static void wheel_ffb_tick(int32_t h, bool fresh)
-{
-    static const int32_t LEN[5] = {7, 8, 16, 32, 64};
-    static const uint32_t N = 32u * 5u * 2u; /* types 48..79 x lengths x bare / prefixed */
-    static uint32_t s_pct = 0, s_k = 0, s_run = 0;
-    static int32_t s_rc = 0;
-    static bool s_priv = false;
-    static uint64_t s_next = 0;
-    if (fresh)
-        s_pct = 0; /* a new connection: the probe from the start */
-    const uint32_t pct = g_wheel_ffb_pct;
-    if (pct != s_pct)
-        s_pct = pct, s_k = 0, s_run = 0, s_next = 0;
-    if (!pct || s_k >= N || tsc() < s_next)
-        return;
-    if (!s_priv)
-    {
-        s_priv = true;
-        flog(WHEEL_LOG, "ffb probe: scePadSetProcessPrivilege(1) -> %#x\n", (unsigned)scePadSetProcessPrivilege(1));
-    }
-    const uint32_t mag = 65535u * pct / 100u;
-    uint32_t a = mag <= 0xaaaau ? 0x0cu * mag : 0x0cu * 0xaaaau + 0x06u * (mag - 0xaaaau);
-    const uint32_t b = mag <= 0xaaaau ? 0x80u * mag : 0x80u * 0xaaaau + 0xffu * (mag - 0xaaaau);
-    a >>= 1; /* not a MOMO wheel */
-    const uint8_t set[7] = {0xfe, 0x0d, (uint8_t)(a / 0xaaaau), (uint8_t)(a / 0xaaaau), (uint8_t)(b / 0xaaaau), 0, 0};
-    static const uint8_t ACT[7] = {0x14};
-    for (int i = 0; i < 8 && s_k < N; i++, s_k++)
-    {
-        const int32_t t = 48 + (int32_t)(s_k % 32u), len = LEN[(s_k / 32u) % 5u];
-        const bool pre = s_k >= N / 2u;
-        const int32_t rc = wheel_ffb_send(h, t, pre, len, set);
-        if (rc >= 0)
-        {
-            const int32_t rc2 = wheel_ffb_send(h, t, pre, len, ACT);
-            flog(WHEEL_LOG, "ffb probe: TAKEN - autocentre %u %% (type %d, %s, %d bytes) fe 0d %02x %02x %02x -> %#x, 14 -> "
-                 "%#x\n", pct, t, pre ? "the type in front" : "bare", len, set[2], set[3], set[4], (unsigned)rc,
-                 (unsigned)rc2);
-            s_k = N;
-            return;
-        }
-        if (s_k == 0)
-            s_rc = rc, s_run = 0;
-        else if (rc != s_rc)
-        {
-            flog(WHEEL_LOG, "ffb probe: tries %u .. %u -> %#x\n", s_run, s_k - 1u, (unsigned)s_rc);
-            s_rc = rc, s_run = s_k;
-        }
-        if (s_k + 1u == N)
-            flog(WHEEL_LOG, "ffb probe: tries %u .. %u -> %#x; nothing taken (try k: type 48 + k %% 32, length "
-                 "{7,8,16,32,64}[k / 32 %% 5], the type in front from %u)\n", s_run, N - 1u, (unsigned)s_rc, N / 2u);
-    }
-    s_next = tsc() + NS_TO_TSC(100000000ull);
 }
 /* each read of the special port (hotas.inc hotas_thread): d the pad data, c its device-class data, prc the parse's
  * result. Publishes a steering wheel's state; logs (WHEEL_LOG_FLAG) any special device that is not a flight stick.
@@ -131,7 +57,6 @@ static bool wheel_take(int32_t h, const uint8_t *d, const uint8_t *c, int32_t pr
     static uint32_t s_lines = 0;
     static uint8_t s_last[0x28];
     const bool wheel = !g_wheel_off && d[0x4c] && prc == 0 && c[4] && c[0] == WHEEL_CLASS;
-    const bool fresh = wheel && !s_was;
     if (wheel != s_was)
     {
         s_was = wheel;
@@ -193,8 +118,6 @@ static bool wheel_take(int32_t h, const uint8_t *d, const uint8_t *c, int32_t pr
             s_lines++;
         }
     }
-    if (wheel)
-        wheel_ffb_tick(h, fresh);
     return wheel;
 }
 /* the worker (menu_poll, twice a second): the switches */
@@ -205,9 +128,6 @@ static void wheel_poll(void)
     const int rn = sw_text(WHEEL_RANGE_FLAG, t, sizeof(t));
     const float r = rn > 0 ? strtof(t, nullptr) : WHEEL_RANGE_DEFAULT;
     g_wheel_range = r >= 90.0f && r <= 1080.0f ? r : WHEEL_RANGE_DEFAULT;
-    const int fn = sw_text(WHEEL_FFB_TEST_FLAG, t, sizeof(t));
-    const float f = fn > 0 ? strtof(t, nullptr) : 25.0f;
-    g_wheel_ffb_pct = fn < 0 ? 0u : (uint32_t)(f >= 1.0f && f <= 100.0f ? f : 25.0f);
 }
 /* a pedal 0 .. 255 (the game's pad thread): its rest is the first value seen after a connection, its full travel
  * the farthest from it seen since - either way round - and nothing until it has been pressed past a quarter of its

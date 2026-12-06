@@ -54,13 +54,19 @@ into the DualSense in any vehicle but aircraft. With the wheel plugged in (power
 3. Force feedback: `/data/vivr/ps5-fg-wheel-ffb-test`. 2026-12-06: scePadOutputReport refused every form - types
    0..255 and report IDs 0..255 gave 0x80920104, types 48..79 (0x30..0x4f) 0x80920101 ([INFERENCE] invalid report ID
    / not permitted); nothing reached the wheel, and the owner finds the power-up spring too stiff. USB from the
-   launcher (native/auto/wheel_usb.inc, c112k..m): the wheel's switch PS5 = a DualSense-like descriptor (output report
+   launcher (c112k..m, removed in c112n): the wheel's switch PS5 = a DualSense-like descriptor (output report
    2, 47 bytes), PS4 = a DualShock 4-like one (output report 5, 31 bytes), both 046d:c260; SET_REPORT on the control
    pipe -> EIO; the interrupt OUT endpoint /dev/usb/1.2.3 takes every write (id + report, bare 7 bytes, id + 64
    bytes), yet neither autocentre nor the RPM LED commands (f8 12 mask) did anything - [INFERENCE] the console's pad
    driver owns the device and drops them. In game, scePadSetProcessPrivilege(1) -> 0xffffffff and types 48..79 still
    0x80920101. No param.json attribute bit is known for wheels (GT7 1.00 attribute3 0x44, F1 24 0xC01040: only 120 Hz
-   in common). Next: libScePad's own check (subagent PadFfbRE, local://pad-ffb-re.md).
+   in common). libScePad's code in GTA's process (2026-12-06; scePadOutputReport 0x800a03a90 on this boot):
+   0x80920104 is its own type range check (only 0x30..0x4f pass; the type is a selector, the report goes bare, at
+   most 64 bytes); 0x80920101 is byte 0x89 of the kernel pad driver's 0xC0184852 query - a per-process output
+   permission that scePadSetProcessPrivilege (ioctl 0x80044807) asks for and the driver refuses GTA (-1); the send
+   itself is ioctl 0x80184845. No app attribute is read. c112n: the launcher (debugger authid, all caps) asks for
+   the permission for its own process, opens the special port and sends the command with each type 0x30..0x4f
+   (native/auto/wheel_ffb.inc, log `ps5-wheel-ffb.txt`). Result pending; refused too: only kernel-side privilege left.
 4. Drive a car, a bike and a boat; a helicopter still takes the flight stick. Owner 2026-12-06: "driving mostly
    works" (the brake pedal, L2, held reverses).
 5. Both plugged in (c112f): `ps5-hotas.txt`'s `special port: user ... index ...` lines show which slot the second
