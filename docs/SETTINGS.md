@@ -5,7 +5,7 @@ graphics each console and preset gets. The [README](../README.md) covers install
 
 ## VR patches applied at a VR launch
 
-At a **VR launch** (the game started with `/data/vivr/ps5-fg-vr` there and the PS VR2 connected over USB), the payload
+At a **VR launch** (no `/data/vivr/ps5-fg-vr-off`, the PS VR2 connected over USB and the game marked as a PS VR2 app), the payload
 applies a set of game patches recommended for the headset. Start the game without the headset and none of them go in:
 the game plays as usual. Your own selections are left alone: a patch you switched on yourself stays on at every launch,
 and a VR patch with an entry switched on in the PS Patch System at the same place is left to that entry. The payload's
@@ -86,9 +86,10 @@ when frame generation loads.
 
 | File | Value | Default | Live |
 |---|---|---|---|
-| `ps5-fg-vr` | `auto` (the window matches the game's field of view), or a number (a fixed half-width tangent). Delete the file to turn VR off. | — | yes |
+| `ps5-fg-vr-off` | present = VR off: the game always starts on the TV (menu: VR headset, the TV main page's first row) | VR on | next launch |
+| `ps5-fg-vr` | the VR screen size: `auto` (the window matches the game's field of view, also with no file), `auto0.9` / `auto1.1` (smaller / larger), or a number (a fixed half-width tangent) | `auto` | yes |
 | `ps5-fg-vr-ipd` | eye baseline in mm (`0` = flat image) | 63 | yes |
-| `ps5-fg-vr-head` | present = your head turns the game's camera (menu: VR 3D & head > Head turns camera) | off | yes |
+| `ps5-fg-vr-head-off` | present = your head no longer turns the game's camera (menu: VR 3D & head > Head turns camera) | head tracking on | yes |
 | `ps5-fg-vr-head-aim` | how aiming follows your head (with head tracking on). Absent (or `7`) = SMOOTH, the default: the picture turns late, as with `0` (less lag, and the game's camera does not bump into your body or a car's interior); the game's camera frame turns after the picture is drawn from it (the sound follows your head), and the camera matrix the shots come from turns only while L2 or R2 is held and 0.5 s after (turned always, your first-person body leans with your head). `0` = OFF: your head turns only the picture (aiming and the sound stay the game camera's). `2` (or empty) = AIM: the camera system's own frame turns, so aiming, shots and the crosshair follow; `6` = GUN: your head turns the game's own look input, so the first-person gun turns too and the stick still works. `6` (GUN) acts as `2` (AIM) while you sit in a vehicle, and is back on foot. Works with the First person FOV patches. Experimental | SMOOTH | yes |
 | `ps5-fg-vr-head-aim-3p` | the aim mode in third person (menu: VR aim > Aim in 3rd person). Absent = as `ps5-fg-vr-head-aim`; `0` = off (your head turns only the picture: plain head tracking); `2` = AIM; `6` = GUN; `7` = SMOOTH. Follows the view as you switch (R3 + D-pad Right) | absent | yes |
 | `ps5-fg-vr-hud-off` | present = the HUD is not drawn again in view (menu: HUD in view OFF) | absent | yes |

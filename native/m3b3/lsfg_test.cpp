@@ -1857,7 +1857,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
 #if G6_MVFG
 #if G6_VR
     struct stat vr_st;
-    const bool lsfg_wanted = stat(VR_FLAG, &vr_st) != 0 || !vr_hmd_present();
+    const bool lsfg_wanted = stat(VR_OFF_FLAG, &vr_st) == 0 || !vr_hmd_present();
 #else
     const bool lsfg_wanted = true;
 #endif

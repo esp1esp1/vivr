@@ -373,6 +373,7 @@ static bool vrp_status(const char *buf)
     if (buf)
         s = strncmp(buf, "vr", 2) == 0          ? "This launch: VR, the patches are in"
             : strstr(buf, "no PS VR2") != nullptr ? "This launch: flat, no headset connected"
+            : strstr(buf, "not marked") != nullptr ? "This launch: flat, send vr-enable.elf"
                                                   : "This launch: flat, VR is off";
     if (strcmp(s, g_md_vrp_status) == 0)
         return false;
@@ -848,7 +849,7 @@ static const struct
 {
     int id;
     const char *path;
-} MVR_ON[] = {{IT_VRFILTER, VR_BILINEAR_FLAG}, {IT_VRGAPS, VR_FILL_BLUR_FLAG}, {IT_VRHEAD, VR_HEAD_FLAG},
+} MVR_ON[] = {{IT_VRFILTER, VR_BILINEAR_FLAG}, {IT_VRGAPS, VR_FILL_BLUR_FLAG}, {IT_VRHEAD, VR_HEAD_OFF_FLAG},
               {IT_VRRAW, VR_HEAD_RAW_FLAG},     {IT_VRGAZE, VR_GAZE_FLAG},
               {IT_VRMOVE, VR_MOVE_HEAD_FLAG}, {IT_VRTILT, VR_TILT_OFF_FLAG}, {IT_VRFP, VR_FP_START_OFF_FLAG},
               {IT_VRSCOPE, VR_SCOPE_OFF_FLAG}, {IT_VRPROTIER, VIVR_DIR "ps5-fg-vr-pro-tier"},
@@ -980,15 +981,15 @@ static void mvr_read(void)
     g_ival[IT_VRPUPS] = g_ival[IT_VRPPSSR] < MD_IT[IT_VRPPSSR].nvals ? 1 : 0;
     for (const auto &r : MVR_ON)
         g_ival[r.id] = sw_on(r.path) ? 1 : 0;
-    const int vn = sw_text(VR_FLAG, t, sizeof(t));
+    const int vn = sw_text(VR_FLAG, t, sizeof(t)); /* no file = "auto" */
     g_ival[IT_VRSIZE] = 1;
-    if (vn >= 0)
+    if (vn >= 0 && strcmp(t, "auto") != 0)
     {
         g_ival[IT_VRSIZE] = 3; /* OTHER: a fixed size, or a scale no value stands for */
         if (!strncmp(t, "auto", 4))
         {
             static const float SC[3] = {0.9f, 1.0f, 1.1f};
-            g_ival[IT_VRSIZE] = mvr_index(t[4] ? strtof(t + 4, nullptr) : 1.0f, SC, 3);
+            g_ival[IT_VRSIZE] = mvr_index(strtof(t + 4, nullptr), SC, 3);
         }
     }
     char h[SW_TEXT_MAX];
@@ -1016,7 +1017,7 @@ static void mvr_read(void)
         const float p = pn > 0 ? strtof(h, nullptr) : VR_HUD_PULL_DEFAULT;
         g_ival[IT_VRHUD] = fabsf(p - 0.55f) < 0.01f ? 1 : fabsf(p - 0.7f) < 0.01f ? 2 : fabsf(p - 0.85f) < 0.01f ? 3 : 4;
     }
-    g_ival[IT_VR] = vn < 0 ? 0 : 1;
+    g_ival[IT_VR] = sw_on(VR_OFF_FLAG) ? 0 : 1;
     for (int id = IT_VR; id < IT_COUNT; id++)
         g_mvr_last[id] = g_ival[id];
 }
@@ -1070,17 +1071,16 @@ static void mvr_write(void)
             mvr_put(VR_HUD_PULL_FLAG, MVR_HUD[g_ival[IT_VRHUD]]);
     }
     const int vr = g_ival[IT_VR], size = g_ival[IT_VRSIZE];
-    if (vr == g_mvr_last[IT_VR] && size == g_mvr_last[IT_VRSIZE])
-        return;
-    g_mvr_last[IT_VR] = vr, g_mvr_last[IT_VRSIZE] = size;
-    if (vr == 0)
+    if (vr != g_mvr_last[IT_VR])
     {
-        mvr_put(VR_FLAG, nullptr);
-        return;
+        g_mvr_last[IT_VR] = vr;
+        sw_set(VR_OFF_FLAG, vr == 0);
     }
-    char t[SW_TEXT_MAX];
-    const bool had = sw_text(VR_FLAG, t, sizeof(t)) >= 0;
-    mvr_put(VR_FLAG, size >= 0 && size < 3 ? MVR_SIZE[size] : had ? t : "auto"); /* OTHER: its text as it is */
+    if (size == g_mvr_last[IT_VRSIZE])
+        return;
+    g_mvr_last[IT_VRSIZE] = size;
+    if (size >= 0 && size < 3) /* OTHER: the file as it is */
+        mvr_put(VR_FLAG, size == 1 ? nullptr : MVR_SIZE[size]);
 }
 #endif
 
@@ -1294,7 +1294,7 @@ static void menu_hz_bringup(int32_t handle)
     bool want = flag_on("patch-120hz");
 #if G6_VR
     struct stat vr_st;
-    g_hz_vr_launch = stat(VR_FLAG, &vr_st) == 0 && vr_hmd_present();
+    g_hz_vr_launch = stat(VR_OFF_FLAG, &vr_st) != 0 && vr_hmd_present();
     if (want && g_hz_vr_launch)
     {
         want = false;

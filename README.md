@@ -95,22 +95,19 @@ lives in `/data/vivr/`.
 1. **Mark the game as a PS VR2 app (once).** With the game closed, send `vr-enable.elf` to your ELF loader. It sets
    the "PS VR2 supported" bit in the system's app database, backing the database up first to `/data/vivr/ps5-vi-vr/`.
    A notification says whether it worked. A system database refresh can undo the bit (it was lost once after a
-   kstuff reinstall): if the VR log says *the game is NOT a PS VR2 app*, send `vr-enable.elf` again.
+   kstuff reinstall): a launch with the headset then stays on the TV with a notification, *no VR this time*; send
+   `vr-enable.elf` again.
 2. **Send `ps5-vi-vr-auto.elf`** once per console boot, or put it in your payload manager's autoload. It stays
    resident and arms every game launch. Nothing else needs copying: the menu writes the settings, and every setting
    has a default.
-3. **Switch VR on in the menu.** Start the game. About 5 s after you reach the game world the menu opens by itself on
-   the disclaimer: accept it with Cross. The menu's first row is **VR headset**: press Cross for ON, then close the
-   game. (Later, hold the touchpad for 0.6 s to open the menu.)
-4. **Start the game with the headset on.** Frame generation loads when you reach the game world and the headset
-   switches to the game. For head tracking, open the menu in the headset and set VR 3D & head > Head turns camera ON.
+3. **Start the game with the headset on.** VR and head tracking are on by default. The headset switches to the game
+   when you reach the game world; a few seconds later the menu opens by itself in the headset on the disclaimer
+   (first launch only): accept it with Cross. Hold the touchpad for 0.6 s to open the menu again.
 
-Or by hand, instead of step 3: create `/data/vivr/ps5-fg-vr` containing `auto`, and for head tracking an empty file
-`/data/vivr/ps5-fg-vr-head`.
-
-With VR on, the game still launches flat whenever the PS VR2 is off or unplugged at launch, so you can play on the TV
-without changing anything. An older install's `/data/ps5-fg-*` files are moved into `/data/vivr/` on the launcher's
-first run; nothing else in `/data` is touched.
+The game still launches flat whenever the PS VR2 is off or unplugged at launch, so you can play on the TV without
+changing anything. To stay on the TV with the headset on, set **VR headset** OFF, the first row of the menu's main page
+on the TV. An older install's `/data/ps5-fg-*` files are moved into `/data/vivr/` on the launcher's first run; nothing
+else in `/data` is touched.
 
 ## Controls
 
@@ -290,7 +287,7 @@ All in `/data/vivr/`. Include them when you report a problem.
 
 ## Uninstall
 
-- **VR off:** VR headset OFF on the menu's main page (without the headset), or delete `/data/vivr/ps5-fg-vr`. Frame generation on the TV keeps
+- **VR off:** VR headset OFF on the menu's main page (on the TV), or create `/data/vivr/ps5-fg-vr-off`. Frame generation on the TV keeps
   working.
 - **Clear the PS VR2 bit:** create `/data/vivr/ps5-vi-vr/vr-disable`, then send `vr-enable.elf` again. The database
   backup it made is in `/data/vivr/ps5-vi-vr/`.

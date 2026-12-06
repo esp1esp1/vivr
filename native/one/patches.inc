@@ -245,23 +245,52 @@ static int gp_psvr2(char *where, size_t cap) {
         }
     return 0;
 }
-/* this launch's kind, decided once a game process: 1 = VR (/data/vivr/ps5-fg-vr there and the PS VR2 connected), 0 = flat.
- * Logged, and written for the menu (its VR patches page says which, and why) */
+/* VR: libSceHmd2 starts only for a PS VR2 app - attribute3 bit 0x400 in the game's app info, else sceHmd2Initialize
+ * returns 0x8a72001f. The bit comes from the system's app database at launch (vr-enable.elf, VR-DESIGN.md); setting it
+ * in the running game's record does not work (the sysctl returns 0 and the record stays as it was, console 2026-12-06).
+ * The record: sysctl {CTL_KERN, KERN_PROC, 0x23, pid}, attribute3 at +0x4c of 0x58 bytes. 1 = a PS VR2 app, 0 = not,
+ * -1 = not readable (then as before: VR is tried) */
+static int gp_vr_app(int pid) {
+    int mib[4] = {CTL_KERN, KERN_PROC, 0x23, pid};
+    uint8_t ai[0x58] = {0};
+    size_t len = sizeof(ai);
+    if (sysctl(mib, 4, ai, &len, NULL, 0) != 0) {
+        out("VR: the game's app info could not be read (errno %d)\n", errno);
+        return -1;
+    }
+    uint32_t a3 = 0;
+    memcpy(&a3, ai + 0x4c, 4);
+    out("VR: the game is %sa PS VR2 app (attribute3 %#x)\n", a3 & 0x400u ? "" : "NOT ", a3);
+    return (a3 & 0x400u) != 0;
+}
+/* this launch's kind, decided once a game process: 1 = VR, 0 = flat. VR is on by default (owner 2026-12-06: a first
+ * launch with the headset goes straight into VR, the disclaimer in the headset); the menu's VR headset OFF writes
+ * /data/vivr/ps5-fg-vr-off. VR = that switch absent, the PS VR2 connected and the game marked as a PS VR2 app: unmarked
+ * (vr-enable.elf never sent), Hmd2 would refuse the game after the VR patches went in - a first-person game on the TV -
+ * so it is a flat launch with a notification, and vr_hmd_note tells the module there is no headset. Logged, and written
+ * for the menu (its VR patches page says which, and why) */
 #define GP_VR_LAUNCH_FILE VIVR_DIR "ps5-fg-vr-launch.txt"
+static int g_gp_vr_app = -1; /* gp_vr_app of this launch's game (vr_hmd_note) */
 static int gp_vr_launch(int pid) {
     static int for_pid = -1, kind = 0;
     if (pid == for_pid)
         return kind;
     for_pid = pid;
     struct stat st;
-    const int flag = stat(VIVR_DIR "ps5-fg-vr", &st) == 0;
+    const int on = stat(VIVR_DIR "ps5-fg-vr-off", &st) != 0;
     char where[24] = "";
-    kind = flag && gp_psvr2(where, sizeof(where));
-    const char *why = kind   ? "the PS VR2 is connected and VR is on"
-                      : flag ? "VR is on, but no PS VR2 is connected"
-                             : "VR is off (no " VIVR_DIR "ps5-fg-vr)";
+    const int hmd = on && gp_psvr2(where, sizeof(where));
+    g_gp_vr_app = on ? gp_vr_app(pid) : -1; /* also for a headset plugged in mid-game (vr_hmd_note) */
+    kind = hmd && g_gp_vr_app != 0;
+    const char *why = kind  ? "the PS VR2 is connected and VR is on"
+                      : hmd ? "the game is not marked as a PS VR2 app (send vr-enable.elf once)"
+                      : on  ? "VR is on, but no PS VR2 is connected"
+                            : "VR is off (" VIVR_DIR "ps5-fg-vr-off)";
     out("launch: %s - %s%s%s%s: %s\n", kind ? "VR" : "flat", why, kind ? " (" : "", kind ? where : "",
         kind ? ")" : "", kind ? "the VR patches go in by themselves" : "no VR patches");
+    if (hmd && !kind)
+        notify("VIVR: no VR this time - the game is not marked as a PS VR2 app.\n"
+               "Close it, send vr-enable.elf once, then start it again.");
     FILE *f = fopen(GP_VR_LAUNCH_FILE, "w");
     if (f) {
         fprintf(f, "%s\n%s\n", kind ? "vr" : "flat", why);

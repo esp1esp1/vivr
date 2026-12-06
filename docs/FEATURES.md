@@ -281,8 +281,8 @@ files. At a VR launch a recommended set goes in automatically, and you keep your
 - Optional: your own `Lossless.dll` (Lossless Scaling 3.2.2.0), only for the LSFG generator on the TV. VR and the
   default generator need none — it is never included here.
 - Setup: two files. Mark the game as a PS VR2 app once (`vr-enable.elf`), send the auto launcher
-  (`ps5-vi-vr-auto.elf`), switch VR on in the in-game menu (VR headset, the main page's first row), and restart the game with the
-  headset on. **For VR, turn the console's HDR off** — the headset can't show HDR, and HDR on costs the
+  (`ps5-vi-vr-auto.elf`), and start the game with the headset on: VR and head tracking are on by default.
+  **For VR, turn the console's HDR off** — the headset can't show HDR, and HDR on costs the
   picture sharpness and GPU time. Leave the game's 40 FPS / 60 FPS and 120 Hz-forced patches off in VR.
 
 ---
@@ -319,7 +319,7 @@ files. At a VR launch a recommended set goes in automatically, and you keep your
 ## For tinkerers
 
 Every setting is a file in `/data/vivr/` holding one value; the menu writes the same files. A few of the switches by
-name: `ps5-fg-vr` (turns VR on), `ps5-fg-vr-head` (head tracking), `ps5-fg-vr-head-aim` / `-head-aim-3p` (how aiming
+name: `ps5-fg-vr-off` (VR off), `ps5-fg-vr-head-off` (head tracking off), `ps5-fg-vr-head-aim` / `-head-aim-3p` (how aiming
 follows the head), `ps5-fg-vr-6dof`, `ps5-fg-vr-ipd` (3D strength), `ps5-fg-vr-foveate` (foveation),
 `ps5-fg-vr-gaze` (eye-tracking ring), `ps5-fg-vr-hud-off` / `-hud-pull` (HUD in view), `ps5-fg-vr-res` (VR render
 resolution / PSSR scale), `ps5-fg-vr-pro-tier` / `-rt-sun` / `-bvh` (Pro settings, PS5 Pro), `ps5-fg-vr-bike-raise`,

@@ -86,13 +86,14 @@ repo root, with the BUILD.md environment exported:
 ## Install and operate
 
 README "Install" is the procedure: `vr-enable.elf` once → send `ps5-vi-vr-auto.elf` each boot (or autoload it) →
-in the game's menu, VR headset ON (the main page's first row off the headset; writes `/data/vivr/ps5-fg-vr` containing `auto`) → restart the
-game with the headset connected.
+start the game with the headset on. VR and head tracking are on by default (since v0.2.0; off = `ps5-fg-vr-off`,
+`ps5-fg-vr-head-off`).
 Payloads go to the console's ELF loader, typically `nc -w 3 <PS5_IP> 9021 < file.elf`, or through a payload manager.
 
-- **VR launch vs flat launch:** VR needs `/data/vivr/ps5-fg-vr` AND a PS VR2 on USB when the game starts. Without the headset
-  the game launches flat: TV frame generation and the normal menu, no VR patches. Plugging the headset in mid-game
-  starts VR, but the VR patches only go in at launch.
+- **VR launch vs flat launch:** VR needs no `/data/vivr/ps5-fg-vr-off`, a PS VR2 on USB when the game starts, and the
+  game marked as a PS VR2 app (`vr-enable.elf`; unmarked = flat with a notification, patches.inc gp_vr_launch). Without
+  the headset the game launches flat: TV frame generation and the normal menu, no VR patches. Plugging the headset in
+  mid-game starts VR, but the VR patches only go in at launch.
 - **In-game menu:** hold the touchpad 0.6 s (or L1 + R1 + touchpad). In VR it shows in the headset.
 - **Talking to the player in the headset** (useful for guided tests): write text to `/data/vivr/ps5-fg-vr-say` (`|` = new
   line). It shows in the headset until the player answers (L1 + R1 + ✕ yes / L1 + R1 + ◯ no, logged with a unix time

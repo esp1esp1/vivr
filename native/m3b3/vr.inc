@@ -39,7 +39,10 @@ extern "C" int64_t sceKernelGetDirectMemorySize(void);
 extern "C" int32_t sceKernelAllocateDirectMemory(int64_t, int64_t, size_t, size_t, int, int64_t *);
 extern "C" int32_t sceKernelAvailableDirectMemorySize(int64_t, int64_t, uint64_t, uint64_t *, uint64_t *);
 extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, size_t);
+/* the screen size while VR is on (vr_poll_flag); no file = "auto". VR itself is on unless VR_OFF_FLAG exists (owner
+ * 2026-12-06: a first launch with the headset goes straight into VR) */
 #define VR_FLAG VIVR_DIR "ps5-fg-vr"
+#define VR_OFF_FLAG VIVR_DIR "ps5-fg-vr-off"
 #define VR_SWAPRB_FLAG VIVR_DIR "ps5-fg-vr-swaprb"
 #define VR_8BIT_FLAG VIVR_DIR "ps5-fg-vr-8bit" /* eye layers 8:8:8:8 instead of 2:10:10:10 (Hmd2's panel); read when the output starts */
 #define VR_IPD_FLAG VIVR_DIR "ps5-fg-vr-ipd" /* the eye baseline in mm, live; 0 = flat */
@@ -77,7 +80,7 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_MODE_120HZ UINT64_C(0x2000f)
 #define VR_HZ_FLAG VIVR_DIR "ps5-fg-vr-hz" /* the headset's refresh: 120, else 90; read when the output starts */
 #define VR_FPS_FLAG VIVR_DIR "ps5-fg-vr-fps" /* the game's frame rate in VR mode (default refresh / 3); read then too */
-#define VR_HEAD_FLAG VIVR_DIR "ps5-fg-vr-head" /* step 3: the game camera follows the head (vr_cam_hook), live */
+#define VR_HEAD_OFF_FLAG VIVR_DIR "ps5-fg-vr-head-off" /* step 3: the game camera follows the head (vr_cam_hook) unless it exists (on by default since v0.2.0), live */
 #define VR_HEAD_LAG_FLAG VIVR_DIR "ps5-fg-vr-head-lag" /* step 3: submit the pose this many camera calls before the tag's (negative: after), live */
 #define VR_HEAD_RAW_FLAG VIVR_DIR "ps5-fg-vr-head-raw" /* step 3: generated frames interpolate the head's turn too, live */
 #define VR_FREEZE_FLAG VIVR_DIR "ps5-fg-vr-freeze" /* the headset keeps one pair: Hmd2's correction alone moves it, live */
@@ -1393,7 +1396,7 @@ struct vr_cam_rec
 };
 static vr_cam_rec g_vr_cam_ring[VR_CAM_TAGS];
 static uint32_t g_vr_cam_seq = 0;
-static volatile bool g_vr_head_on = false;       /* VR_HEAD_FLAG exists and the hook is in (vr_head_arm) */
+static volatile bool g_vr_head_on = false;       /* no VR_HEAD_OFF_FLAG and the hook is in (vr_head_arm) */
 static volatile bool g_vr_head_recenter = false; /* the next frame's facing becomes straight ahead */
 static float g_vr_head_ref_yaw = 0.0f;
 static bool g_vr_pos_reref = true; /* a recentre: vr_cam_move takes the head's position then as its origin */
@@ -3036,12 +3039,12 @@ __asm__(".pushsection .text.vr_look_entry,\"ax\",@progbits\n"
         ".size vr_look_entry, .-vr_look_entry\n"
         ".popsection\n");
 
-/* the VR thread, at each flag poll: the hook's slot holds vr_cam_entry while VR runs, VR_HEAD_FLAG exists and the
+/* the VR thread, at each flag poll: the hook's slot holds vr_cam_entry while VR runs, VR_HEAD_OFF_FLAG is absent and the
  * loader put the jump in (VR_VA_CAM_OK); the aim slot holds vr_aim_hook while head tracking is on, VR_HEAD_AIM_FLAG
  * exists and the aim site is in (VR_VA_AIM_OK). Each switch-on takes the head's facing then as straight ahead */
 static void vr_head_arm(bool vr_on)
 {
-    const bool want = vr_on && sw_on(VR_HEAD_FLAG);
+    const bool want = vr_on && !sw_on(VR_HEAD_OFF_FLAG);
     const bool hook = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_CAM_OK) == VR_CAM_OK_MAGIC;
     const bool on = want && hook;
     static bool s_told = false, s_aim_told = false;
@@ -5410,14 +5413,16 @@ static void vr_haze_poll(void)
                      : "AUTO: no live PSSR switch at this launch");
 }
 
-/* the flag: exists = on; its content, a number = the window's half-width tangent, `auto` = the game's field of view
- * (vr_record). The baseline file's, the eye baseline in mm (0 = flat). */
+/* VR wanted: VR_OFF_FLAG absent. VR_FLAG's content, a number = the window's half-width tangent, `auto` (also no file) =
+ * the game's field of view (vr_record). The baseline file's, the eye baseline in mm (0 = flat). */
 static bool vr_poll_flag(void)
 {
-    char text[32];
-    const int n = vr_read_text(VR_FLAG, text, sizeof(text));
-    if (n < 0)
+    if (sw_on(VR_OFF_FLAG))
         return false;
+    char text[32];
+    int n = vr_read_text(VR_FLAG, text, sizeof(text));
+    if (n < 0)
+        n = snprintf(text, sizeof(text), "auto");
     const bool autosize = strncmp(text, "auto", 4) == 0;
     if (autosize != g_vr_tan_auto)
     {
@@ -5887,5 +5892,6 @@ static void vr_start(void)
             rc_create = pthread_create(&th, &attr, vr_thread, nullptr);
         pthread_attr_destroy(&attr);
     }
-    flog(VIVR_DIR "ps5-worker.txt", "vr: thread setstack %d create %d (idle until %s)\n", rc_set, rc_create, VR_FLAG);
+    flog(VIVR_DIR "ps5-worker.txt", "vr: thread setstack %d create %d (idle while %s or no headset)\n", rc_set, rc_create,
+         VR_OFF_FLAG);
 }

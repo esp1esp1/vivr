@@ -533,32 +533,6 @@ static void sensors_finish(void) {
 #define AV_REQ VIVR_DIR "ps5-fg-vr-av"
 #define AV_ACK VIVR_DIR "ps5-fg-vr-av-ok"
 #if !ONE_CONTROL
-/* VR: libSceHmd2 starts only for a PS VR2 app - attribute3 bit 0x400 in the game's app info, else sceHmd2Initialize
- * returns 0x8a72001f. The bit comes from the system's app database at launch (VR-DESIGN.md: the appinfo.db edit, which
- * a database refresh undoes - gone by 2026-12-06). Setting it in the running game's record does not work: the sysctl
- * returns 0 and the record stays as it was (console 2026-12-06). So while /data/vivr/ps5-fg-vr exists the loader only reads
- * the record (sysctl {CTL_KERN, KERN_PROC, 0x23, pid}, attribute3 at +0x4c of 0x58 bytes) and says what Hmd2 will do. */
-#define VR_ON_FLAG VIVR_DIR "ps5-fg-vr"
-static void check_vr_app(pid_t pid) {
-    const int fd = open(VR_ON_FLAG, O_RDONLY);
-    if (fd < 0)
-        return;
-    close(fd);
-    int mib[4] = {CTL_KERN, KERN_PROC, 0x23, pid};
-    uint8_t ai[0x58] = {0};
-    size_t len = sizeof(ai);
-    if (sysctl(mib, 4, ai, &len, NULL, 0) != 0) {
-        out("VR: the game's app info could not be read (errno %d)\n", errno);
-        return;
-    }
-    uint32_t a3 = 0;
-    memcpy(&a3, ai + 0x4c, 4);
-    if (a3 & 0x400u)
-        out("VR: the game is a PS VR2 app (attribute3 %#x)\n", a3);
-    else
-        out("VR: the game is NOT a PS VR2 app (attribute3 %#x): the headset will refuse it - redo the appinfo.db edit "
-            "(VR-DESIGN.md), then start the game again\n", a3);
-}
 /* VR step 3 (reg_shared.h VR_VA_CAM_*): the jump into the camera stub. Inert until the module arms the slot, so it goes
  * in for every launch; a site or stub place not as expected leaves the game untouched (head tracking then stays off).
  * The stub (S = its place in the code area, cave.inc one_cave_cam; code pages are execute-only: it reads only the
@@ -905,8 +879,9 @@ static void vr_room_backup(void) {
 
 /* the PS VR2 on USB, for the module (vr.inc VR_HMD_FILE): "1" connected, "0" not. The module's VR thread calls Hmd2
  * only while it reads "1": Hmd2 in a game marked as a PS VR2 title with no headset brings up the system's "you need
- * PlayStation VR2" screen (console 2026-12-04, a launch with the headset unplugged). Written at the launch and every
- * 2 s while the game runs, so plugging it in mid-game still starts VR */
+ * PlayStation VR2" screen (console 2026-12-04, a launch with the headset unplugged). A game not marked as a PS VR2 app
+ * (patches.inc gp_vr_launch) is "0" too: Hmd2 refuses it. Written at the launch and every 2 s while the game runs, so
+ * plugging it in mid-game still starts VR */
 #define VR_HMD_FILE VIVR_DIR "ps5-fg-vr-hmd"
 static void vr_hmd_note(void) {
     static int last = -1;
@@ -918,7 +893,7 @@ static void vr_hmd_note(void) {
         return;
     next_ms = now_ms + 2000u;
     char where[24];
-    const int on = gp_psvr2(where, sizeof(where));
+    const int on = g_gp_vr_app != 0 && gp_psvr2(where, sizeof(where));
     if (on == last)
         return;
     last = on;
@@ -927,7 +902,9 @@ static void vr_hmd_note(void) {
         (void)!write(fd, on ? "1" : "0", 1);
         close(fd);
     }
-    out("headset: the PS VR2 %s\n", on ? "is connected" : "is not connected (VR waits for it)");
+    out("headset: %s\n", on                 ? "the PS VR2 is connected"
+                         : g_gp_vr_app == 0 ? "no VR - the game is not marked as a PS VR2 app"
+                                            : "the PS VR2 is not connected (VR waits for it)");
 }
 #endif
 /* the live switches in /data that are not the normal settings: diagnostics that change what frame generation does
@@ -1090,7 +1067,6 @@ int main(void) {
             (unsigned long)rs.seen_calls);
         return 1;
     }
-    check_vr_app(pid);           /* VR: will Hmd2 accept the game (its PS VR2 app bit)? */
     install_cam_hook(pid, base); /* VR step 3: inert until the module arms it */
     vr_hmd_note();               /* before the module: its VR thread reads it */
     const int r = m3b3c_main();
