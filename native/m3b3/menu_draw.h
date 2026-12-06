@@ -91,6 +91,7 @@ enum
     IT_VRDEAD,
     IT_VRRAW,
     IT_VRBIKE, /* the eye height on two wheels: VR_BIKE_RAISE_FLAG (vr.inc vr_cam_hook) */
+    IT_VRCAR,  /* the eye height in cars, vans, boats: VR_CAR_RAISE_FLAG (vr.inc vr_ride_raise) */
     IT_VRMORE, /* -> the VR head & ride page (9) */
     IT_VREYES,    /* -> the VR eyes page (6) */
     IT_VRFOVEATE, /* VR eyes */
@@ -286,7 +287,9 @@ static const md_item MD_IT[IT_COUNT] = {
     {"⚡", "Head in gen. frames", 2, {"OFF", "ON"},
      "Generated frames follow the head's turn too:\nsmoother turns, more edge artifacts. At once."},
     {"⇥", "Bike eye height", 5, {"OFF", "+10 CM", "+20 CM", "+30 CM", "+40 CM", "OTHER"},
-     "Your eyes raised on motorbikes, scooters and bicycles\n(first person sits low there). Applies at once."},
+     "Your eyes raised on motorbikes, scooters and bicycles\n(first person). The wheel's + / - adjust one ride."},
+    {"⇥", "Car eye height", 7, {"-10 CM", "-5 CM", "OFF", "+5 CM", "+10 CM", "+15 CM", "+20 CM", "OTHER"},
+     "Your eyes raised in cars, vans and boats (first\nperson). The wheel's + / - adjust one ride."},
     {"☰", "More head & ride", 0, {}, "Head in generated frames, first-person start, run\ndirection, tilt stereo, the wheel's rumble and spring."},
     {"◉", "VR eyes", 0, {}, "Foveation and its type (eye tracked or the middle),\nthe eye tracker's gaze ring and its height."},
     {"◈", "Foveation", 5, {"OFF", "5°", "10°", "15°", "20°", "OTHER"},
@@ -331,7 +334,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"⚙", "Motorcycles", 3, {"SANCHEZ", "ENDURO", "SFB1000"},
      "Left / right picks one, Cross makes it next to you.\nThe last one made stays when you make another."},
     {"◉", "VR settings", 0, {},
-     "What this launch was, first person, prone, bike eye\nheight, the clear picture and exposure."},
+     "What this launch was, first person, prone, bike and\ncar eye height, the clear picture and exposure."},
     {"◉", g_md_vrp_status, 0, {},
      "VR rows apply when the game starts with the PS VR2\nconnected and VR on.", true},
     {"◈", "First person", 2, {"AUTO", "OFF", "MIXED"},
@@ -542,6 +545,7 @@ static void md_build_pages(const md_state &s)
     vrs[nvrs++] = IT_VRPFP;
     vrs[nvrs++] = IT_VRPPRONE;
     vrs[nvrs++] = IT_VRBIKE;
+    vrs[nvrs++] = IT_VRCAR;
     vrs[nvrs++] = IT_VRPCLEAR;
     vrs[nvrs++] = IT_VRPEXPO;
     vrs[nvrs++] = IT_VRPHAZE;

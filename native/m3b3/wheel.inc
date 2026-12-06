@@ -54,9 +54,10 @@ static bool wheel_wanted(void)
 }
 /* the red dial and + / - (console 2026-12-05, c113g: the pad data's device-unique data, its last byte d[0x77] - 0x04
  * clockwise, 0x02 anticlockwise, 0x01 pressed, + 0x10, - 0x08; each dial click a short pulse, so a quick turn can fall
- * between reads). The dial steps the rumble (/data/vivr/ps5-fg-wheel-rumble) up / down, + / - the spring
- * (/data/vivr/ps5-fg-wheel-spring): the menu rows' values; the default (no switch) 30 % / 20 %, the launcher's, which
- * shows a new level on the RPM lights (native/auto/wheel_usb.inc). A press of the dial is the horn (wheel_keys) */
+ * between reads). The dial steps the rumble (/data/vivr/ps5-fg-wheel-rumble) up / down through the menu row's values
+ * (no switch: the launcher's 30 %), which the launcher shows on the RPM lights (native/auto/wheel_usb.inc); + / - the
+ * seated eye height (vr.inc vr_seat_step; owner 2026-12-05 - the spring is the menu's alone now). A press of the dial
+ * is the horn (wheel_keys) */
 #define WHEEL_RUMBLE_FLAG VIVR_DIR "ps5-fg-wheel-rumble"
 #define WHEEL_SPRING_FLAG VIVR_DIR "ps5-fg-wheel-spring"
 /* the dial's press last seen (tsc; the hotas reader thread writes it, the game's pad read uses it) */
@@ -71,7 +72,9 @@ struct wheel_steps
     int dflt; /* the step with no switch */
 };
 static const wheel_steps WHEEL_RUMBLE = {WHEEL_RUMBLE_FLAG, "rumble", {0, 10, 20, 30, 50, 75, 100}, 3};
-static const wheel_steps WHEEL_SPRING = {WHEEL_SPRING_FLAG, "spring", {0, 10, 20, 25, 35, 50, 100}, 2};
+#if G6_VR
+static void vr_seat_step(int dir); /* vr.inc */
+#endif
 /* a strength one step up (dir 1) or down (-1) */
 static void wheel_step(const wheel_steps &w, int dir, const char *why)
 {
@@ -104,10 +107,12 @@ static void wheel_dial(uint8_t b)
         wheel_step(WHEEL_RUMBLE, 1, "red dial clockwise");
     else if (rise & 0x02u)
         wheel_step(WHEEL_RUMBLE, -1, "red dial anticlockwise");
+#if G6_VR
     if (rise & 0x10u)
-        wheel_step(WHEEL_SPRING, 1, "+");
+        vr_seat_step(1);
     else if (rise & 0x08u)
-        wheel_step(WHEEL_SPRING, -1, "-");
+        vr_seat_step(-1);
+#endif
 }
 /* each read of the special port (hotas.inc hotas_thread): d the pad data, c its device-class data, prc the parse's
  * result. Publishes a steering wheel's state; logs (WHEEL_LOG_FLAG) any special device that is not a flight stick.

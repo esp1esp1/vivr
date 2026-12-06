@@ -815,6 +815,7 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRWIDE, VR_MIN_FOV_FLAG, VR_MIN_FOV_DEFAULT, 4, {0.0f, 60.0f, 70.0f, 80.0f}},
     {IT_VRTURN, VR_TURN_FLAG, 1.0f, 3, {0.0f, 1.0f, 2.0f}},
     {IT_VRBIKE, VR_BIKE_RAISE_FLAG, VR_BIKE_RAISE_DEFAULT, 5, {0.0f, 10.0f, 20.0f, 30.0f, 40.0f}},
+    {IT_VRCAR, VR_CAR_RAISE_FLAG, 0.0f, 7, {-10.0f, -5.0f, 0.0f, 5.0f, 10.0f, 15.0f, 20.0f}},
     {IT_VRAIMBACK, VR_AIM_BACK_FLAG, VR_AIM_BACK_DEFAULT, 5, {0.0f, 10.0f, 15.0f, 20.0f, 25.0f}},
     {IT_VRPHONE, VR_PHONE_BACK_FLAG, VR_PHONE_BACK_DEFAULT, 5, {0.0f, 5.0f, 10.0f, 15.0f, 20.0f}},
     /* Aim zoom: absent = OFF, no zoom (vr.inc VR_AIM_ZOOM_FLAG); ON writes "1" */

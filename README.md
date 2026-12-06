@@ -198,7 +198,8 @@ when frame generation loads.
 | `ps5-fg-vr-car-exit-delay` | with `ps5-fg-vr-comfort-3p`: getting out of a vehicle (Triangle in the seat), the view stays first person this many seconds before third person shows the rest of the exit, `0` .. `4`. On foot before then: the whole exit in first person | 1 | yes |
 | `ps5-fg-vr-min-fov` | the least field of view outside first person, in degrees tall: third person (about 49°) and cut scenes (28–45°) are drawn at least this wide, so they fill more of the headset, things still at their true size. `0` = the game's own. First person's aim field of view, aim zoom and scopes are left alone; third person's aim zoom is lost. In first person on foot, while you are not aiming, the view never narrows below the widest it has been (whatever this file says): taking the phone out used to drop it from your field of view setting to the game's base one. Needs head tracking. Menu: VR 3D & head > Wide 3rd person | 70 | yes |
 | `ps5-fg-vr-turn` | how the camera's own turns reach the generated frames. `1` (first person): the whole turn of the drawn camera between two real frames (stick, head, comfort) is taken out of the motion, and each generated frame is turned to its point in between, so a stick turn no longer smears; the window's edges stay put and a thin strip at the trailing edge takes the window's edge pixels. `2` = every view (a third-person camera also moves as it orbits: that part is still interpolated, so the character can smear a little); `0` = off (the stick's turn interpolated by its motion vectors, as before). Turns over 29° between two real frames are left to the motion. Needs head tracking. The VR log's `turn:` line counts it. Menu: VR 3D & head > Stick turns (FRAMEGEN / ROTATE / ROTATE ALL) | 1 | yes |
-| `ps5-fg-vr-bike-raise` | cm the first-person camera is raised on a motorbike, scooter or bicycle, where GTA's sits low (`0` = off). Needs head tracking. The VR log's `vehicle:` line names each vehicle's class and model when you get in. Menu: VR settings > Bike eye height | 20 | yes |
+| `ps5-fg-vr-bike-raise` | cm the first-person camera is raised on a motorbike, scooter or bicycle, where GTA's sits low (`0` = off, `-30` .. `80`). Needs head tracking. The VR log's `vehicle:` line names each vehicle's class and model when you get in. Menu: VR settings > Bike eye height; the wheel's + / − adjust it for one ride | 20 | yes |
+| `ps5-fg-vr-car-raise` | the same in cars, vans and boats (not aircraft): cm up, or down when negative, `-30` .. `40`. Menu: VR settings > Car eye height; the wheel's + / − adjust it for one ride | 0 | yes |
 | `ps5-fg-vr-6dof` | present = GTA's camera also moves with your head (lean, crouch, step), from where it was at the last recentre (L1+R1+Triangle), as far as you move. Its text scales the movement, `0.1` .. `3` (empty = `1`, true size). Needs `ps5-fg-vr-head-aim` other than `0` (the camera moves where it is turned) | off | yes |
 | `ps5-fg-vr-6dof-phone` | while the phone is out (first person on foot; the game narrows its field of view then): `1` = the head's move goes to the drawn view alone instead of where the game publishes its camera, so the phone GTA holds before that camera stays in your hand as you lean; `2` = the drawn view and the camera's copies, in the camera function. `0` = as everywhere else (the phone follows your head); `3` / `4` = `1` / `2` all the time (tests). Known: with `1`, NPCs' hair near you drifts off their heads while you lean with the phone out. The VR log's `6dof:` lines show the switches | `1` | yes |
 | `ps5-fg-vr-phone-back` | cm the view eases back while the phone is out, so the phone sits farther from your eyes (with `ps5-fg-vr-6dof-phone` `1` or `2`). `0` .. `30`; `0` = off. Menu: VR aim > Phone distance | `5` | yes |
@@ -244,7 +245,7 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   Run direction, Tilt stereo, Wheel rumble, Wheel spring, Wheel dead zone), the **VR eyes** page (foveation, its type: eye tracked or stationary, the gaze ring and its height), the **VR aim** page
   (aim follows head: AIM = mode 2, GUN = mode 6, aim zoom, aim field of view, the aiming eye, aim pull-back, phone
   distance and scope view), **VR settings**
-  (what this launch was, First person, Prone, Bike eye height, Clear picture, Exposure, Heat haze) and **VR graphics**
+  (what this launch was, First person, Prone, Bike eye height, Car eye height, Clear picture, Exposure, Heat haze) and **VR graphics**
   (Preset, Upscaler and Render resolution for VR, Pro settings, draw distance, Volumetrics, GPU headroom, Reset to
   defaults). They write the files above. Preset, Mode and Tuning are hidden in VR: their 40 -> 120 frame rate and
   generator settings are not for the headset.
@@ -316,13 +317,13 @@ rows marked *anywhere* below work there.
 | L3 | Horn (GTA's L3) | in a vehicle |
 | **Red dial press** | **Horn** (L3, about 0.35 s a press) | in a vehicle |
 | **Red dial turn** | **Rumble strength** up / down: OFF, 10, 20, 30, 50, 75, 100 % | anywhere |
-| **+ / −** | **Spring strength** up / down: OFF, 10, 20, 25, 35, 50, 100 % | anywhere |
+| **+ / −** | **Eye height for this ride** up / down by 2 cm, in first person, from the menu's Car / Bike eye height; the headset shows the height. Nothing is saved: getting out goes back to the menu's height | in a vehicle |
 | **Right / left paddle** | **Radio station** next / previous, directly (no radio strip; the radio must be on) | in a vehicle |
 | L2 / R2 buttons | Nothing (the pedals are L2 / R2) | |
 | Options | Pause (GTA's) | in a vehicle |
 | PS | The console's | |
 
-A change of rumble or spring shows on the RPM lights for 2 s (one light per 20 %). The paddles and L1 / R1: GTA
+A change of rumble or spring (dial or menu) shows on the RPM lights for 2 s (one light per 20 %). The paddles and L1 / R1: GTA
 never gets the paddles as L1 / R1 (in a car those draw the sidearm and shoot); the module writes the station into the
 car radio's request entry, which GTA retunes to, only with the radio on and the station playing found in the radio
 strip's list (each click's result: `ps5-wheel.txt`).

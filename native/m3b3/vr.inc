@@ -209,10 +209,19 @@ static volatile float g_vr_min_fov = VR_MIN_FOV_DEFAULT;
 static volatile uint32_t g_vr_turn_mode = 1;
 /* TWO WHEELS: on a motorbike, scooter or bicycle GTA's first-person camera sits low (owner 2026-12-11: "far too low",
  * the flat game with a first-person mod too). In first person while the player's vehicle is a two-wheeler
- * (vr_two_wheels) the camera is raised this many cm, straight up in the world (vr_cam_hook). 0 = off. Live */
+ * (vr_two_wheels) the camera is raised this many cm, straight up in the world (vr_cam_hook). 0 = off, -30 .. 80. Live.
+ * CARS (any other vehicle but an aircraft - cars, vans, boats): VR_CAR_RAISE_FLAG the same (-30 .. 40, default 0).
+ * Both are the menu's defaults; the wheel's + / - move this ride's eyes by VR_RIDE_STEP_CM on top, nothing saved, gone
+ * when the player gets out (vr_seat_step, vr_say_poll; owner 2026-12-05) */
 #define VR_BIKE_RAISE_FLAG VIVR_DIR "ps5-fg-vr-bike-raise"
 #define VR_BIKE_RAISE_DEFAULT 20.0f
 static volatile float g_vr_bike_raise = VR_BIKE_RAISE_DEFAULT * 0.01f; /* metres */
+#define VR_CAR_RAISE_FLAG VIVR_DIR "ps5-fg-vr-car-raise"
+static volatile float g_vr_car_raise = 0.0f; /* metres */
+#define VR_RIDE_STEP_CM 2.0f
+static volatile float g_vr_ride_adj = 0.0f;  /* metres: this ride's + / - */
+static volatile uint64_t g_vr_ride_veh = 0;  /* the vehicle g_vr_ride_adj is for, 0 = none */
+static volatile uint32_t g_vr_ride_note = 0; /* vr_say_poll's note: count << 16 | (cm + 128) & 0xff */
 /* exists: in look mode (aim mode 6) running goes where the head looks; else where the body faces (the left stick is
  * turned back by the head's yaw, menu.inc menu_pad_hook). Live */
 #define VR_MOVE_HEAD_FLAG VIVR_DIR "ps5-fg-vr-move-head"
@@ -2164,6 +2173,18 @@ static bool vr_idle_offset(const float *f, float w[3])
     memcpy(w, g_vr_idle_w, sizeof(g_vr_idle_w));
     return w[0] != 0.0f || w[1] != 0.0f || w[2] != 0.0f;
 }
+/* veh's eyes raised in first person, metres: Bike / Car eye height, plus this ride's + / - (vr_seat_step) within the
+ * class's range; 0 on foot and in an aircraft */
+static float vr_ride_raise(uint64_t veh)
+{
+    if (!veh)
+        return 0.0f;
+    const bool bike = vr_two_wheels(veh);
+    if (!bike && hotas_kind(veh) != 0)
+        return 0.0f;
+    const float base = bike ? g_vr_bike_raise : g_vr_car_raise;
+    return veh == g_vr_ride_veh ? fmaxf(-0.3f, fminf(bike ? 0.8f : 0.4f, base + g_vr_ride_adj)) : base;
+}
 static uint64_t vr_fp_ctrl(void);
 /* GTA's thread: the camera's move in the world for the frame f (rows right, forward, up, position): the head's
  * (VR_6DOF_FLAG, held) plus the eyes' raise in first person on two wheels (VR_BIKE_RAISE_FLAG, straight up). Moved
@@ -2190,11 +2211,11 @@ static bool vr_cam_offset(const float *f, vr_pose *head, float w[3])
             any = true;
         }
     }
-    if (g_vr_bike_raise > 0.0f && vr_two_wheels(vr_vehicle()))
     {
-        const uint64_t vc = vr_fp_ctrl();
+        const float raise = vr_ride_raise(vr_vehicle());
+        const uint64_t vc = raise != 0.0f ? vr_fp_ctrl() : 0;
         if (vc && *(volatile int32_t *)(uintptr_t)(vc + 0x98u) == 2)
-            w[2] += g_vr_bike_raise, any = true; /* GTA's world: z up, metres */
+            w[2] += raise, any = true; /* GTA's world: z up, metres */
     }
     { /* aiming in first person (VR_AIM_BACK_FLAG): the camera eased back along the view; GTA's thread, a call or two a
        * frame - the ease runs on the clock */
@@ -5027,6 +5048,24 @@ static void vr_say_show(const char *text, uint64_t ns)
     ps5vk_flush_cpu_cache(h, 4u);
     g_vr_say_until = ns ? tsc() + NS_TO_TSC(ns) : 0;
 }
+/* the wheel's + (dir 1) / - (-1), the hotas reader thread (wheel.inc wheel_dial): this ride's eyes VR_RIDE_STEP_CM up /
+ * down from the height in use, at once, nothing saved; a new vehicle starts from its default (vr_ride_raise).
+ * vr_say_poll shows the height in the headset */
+static void vr_seat_step(int dir)
+{
+    const uint64_t veh = vr_vehicle();
+    if (!veh || (!vr_two_wheels(veh) && hotas_kind(veh) != 0))
+        return; /* on foot, or an aircraft */
+    if (veh != g_vr_ride_veh)
+    {
+        g_vr_ride_adj = 0.0f;
+        g_vr_ride_veh = veh;
+    }
+    const bool bike = vr_two_wheels(veh);
+    const float to = fmaxf(-0.3f, fminf(bike ? 0.8f : 0.4f, vr_ride_raise(veh) + dir * VR_RIDE_STEP_CM * 0.01f));
+    g_vr_ride_adj = to - (bike ? g_vr_bike_raise : g_vr_car_raise);
+    g_vr_ride_note = ((g_vr_ride_note >> 16) + 1u) << 16 | ((uint32_t)((int)roundf(to * 100.0f) + 128) & 0xffu);
+}
 /* the VR thread, every 0.5 s: VR_SAY_FLAG new or changed -> its text, shown until the file goes (or an answer removes
  * it); the pad's answers -> VR_ANSWERS_LOG and the banner for 2.5 s; a timed banner's time up -> hidden */
 static void vr_say_poll(void)
@@ -5076,6 +5115,21 @@ static void vr_say_poll(void)
              g_vr_head_on ? "on" : "off");
         if (!g_vr_say_from_file)
             vr_say_show("View recentred", 1500000000ull);
+    }
+    if (!vr_seated()) /* out of the vehicle: the next ride starts from its default */
+        g_vr_ride_veh = 0;
+    { /* the wheel's + / - (vr_seat_step): the height for 1.5 s */
+        static uint32_t s_note = 0;
+        const uint32_t sn = g_vr_ride_note;
+        if (sn != s_note)
+        {
+            s_note = sn;
+            char t[48];
+            snprintf(t, sizeof(t), "Eye height %+d cm (this ride)", (int)(sn & 0xffu) - 128);
+            flog(VR_LOG, "ride: %s\n", t);
+            if (!g_vr_say_from_file)
+                vr_say_show(t, 1500000000ull);
+        }
     }
     for (const uint32_t w = __atomic_load_n(&g_vr_ans_w, __ATOMIC_ACQUIRE); g_vr_ans_r != w; g_vr_ans_r++)
     {
@@ -5459,7 +5513,8 @@ static bool vr_poll_flag(void)
     g_vr_menu_scale = vr_read_number(VR_MENU_SCALE_FLAG, VR_MENU_SCALE_DEFAULT, 0.3f, 1.0f);
     g_vr_gaze_on = sw_on(VR_GAZE_FLAG);
     g_vr_turn_mode = (uint32_t)(vr_read_number(VR_TURN_FLAG, 1.0f, 0.0f, 2.0f) + 0.5f);
-    g_vr_bike_raise = vr_read_number(VR_BIKE_RAISE_FLAG, VR_BIKE_RAISE_DEFAULT, 0.0f, 80.0f) * 0.01f;
+    g_vr_bike_raise = vr_read_number(VR_BIKE_RAISE_FLAG, VR_BIKE_RAISE_DEFAULT, -30.0f, 80.0f) * 0.01f;
+    g_vr_car_raise = vr_read_number(VR_CAR_RAISE_FLAG, 0.0f, -30.0f, 40.0f) * 0.01f;
     g_vr_gaze_dx = vr_read_number(VR_GAZE_DX_FLAG, 0.0f, -15.0f, 15.0f) * 0.017453293f;
     g_vr_gaze_dy = vr_read_number(VR_GAZE_DY_FLAG, 0.0f, -15.0f, 15.0f) * 0.017453293f;
     g_vr_foveate_deg = (uint32_t)(vr_read_number(VR_FOVEATE_FLAG, VR_FOVEATE_DEFAULT, 0.0f, 90.0f) + 0.5f);
