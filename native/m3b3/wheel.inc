@@ -503,67 +503,15 @@ static void radio_step(int dir)
     g_radio_note = ((g_radio_note >> 24) + 1u) << 24 | (dir > 0 ? 1u << 23 : 0u) | (uint32_t)code << 16 |
                    (uint32_t)(from & 0xff) << 8 | (uint32_t)(to & 0xff);
 }
-/* the station's name for the headset (owner 2026-12-05: show it on a paddle change; vr.inc vr_say_poll). Read only
- * (local radio-names-re): the station -> its asset [+0x368] -> name hash [+8] -> the radio object's UI table ([+8],
- * u16 count +0x10, 0x18-byte entries {name hash, text key, icon key ..}) -> the text key; then the game's text
- * store as its resident lookup 0x8BE9B30 walks it, over every live descriptor (count [0xE76B244], live bitmap
- * [0xE76B258], array [0xE76B238] stride [0xE76B240]): descriptor -> table -> map {u32 groups, ptr} -> SwissTable groups
- * of 0x110 (16 control bytes, 16 entries {u32 key, ptr text object}); a text object's vtable 0xA3B7D20, its UTF-8
- * string at +8. Not resident (only a game call would load it): none, retried for RADIO_NAME_RETRY_NS, then the
- * station's number. Scanned RADIO_NAME_BATCH descriptors a pass of the hotas reader thread (each read a syscall) */
-#define TEXT_DESC_BASE_VA 0xe76b238ull
-#define TEXT_DESC_STRIDE_VA 0xe76b240ull
-#define TEXT_DESC_COUNT_VA 0xe76b244ull
-#define TEXT_DESC_LIVE_VA 0xe76b258ull
-#define TEXT_OBJ_VTABLE_VA 0xa3b7d20ull
-#define RADIO_NAME_BATCH 256u
-#define RADIO_NAME_RETRY_NS 2000000000ull
+/* the station's name for the headset (owner 2026-12-05: show it on a paddle change; vr.inc vr_say_poll). The game's
+ * own text is not readable: its text store's descriptors hold no table until a game call loads one (c113x, console
+ * 2026-12-06: 2347 live, each {0, id}), so the names come from RADIO_NAMES, lines "KEY name" - KEY the station's text
+ * key in hex: the station -> its asset [+0x368] -> name hash [+8] -> the radio object's UI table ([+8], u16 count
+ * +0x10, 0x18-byte entries {name hash, text key, icon key ..}). A key not in the file: "station N" and the key in the
+ * log, to add it. Read on each change (the hotas reader thread; a small file) */
+#define RADIO_NAMES VIVR_DIR "ps5-radio-names.txt"
 static char g_radio_name[64];                  /* the hotas reader thread writes it, then g_radio_name_seq */
 static volatile uint32_t g_radio_name_seq = 0; /* vr.inc shows g_radio_name on each change */
-/* a scan's counts for the log when a name is not found: live descriptors, their maps, KEY found, its object's vtable */
-static uint32_t g_rn_live = 0, g_rn_maps = 0, g_rn_hits = 0;
-static uint64_t g_rn_vt = 0;
-/* KEY in live descriptor idx's map: its text object's string, 0 none */
-static uint64_t text_in_desc(uint64_t descb, uint32_t dstride, uint64_t live, uint32_t idx, uint32_t key)
-{
-    uint8_t bits = 0;
-    if (!rp_rd(live + (idx >> 3), &bits, 1) || !(bits & (1u << (idx & 7u))))
-        return 0;
-    g_rn_live++;
-    const uint64_t tbl = rp_q(descb + (uint64_t)idx * dstride), map = tbl ? rp_q(tbl) : 0;
-    const uint32_t cap = map ? rp_d(map) : 0u;
-    const uint64_t groups = cap && !(cap & (cap - 1u)) && cap <= 0x100000u ? rp_q(map + 8) : 0;
-    if (!groups)
-        return 0;
-    g_rn_maps++;
-    const uint32_t mask = cap - 1u;
-    const uint8_t h2 = key & 0x7fu;
-    uint32_t g = (key >> 7) & mask;
-    for (uint32_t probe = 0; probe <= mask; probe++, g = (g + 1u) & mask)
-    {
-        uint8_t grp[0x110];
-        if (!rp_rd(groups + (uint64_t)g * 0x110u, grp, sizeof(grp)))
-            return 0;
-        bool empty = false;
-        for (unsigned s = 0; s < 16u; s++)
-        {
-            empty |= grp[s] == 0x80u; /* the probe ends at a group with an empty slot */
-            uint32_t k;
-            uint64_t obj;
-            memcpy(&k, grp + 0x10u + s * 0x10u, 4);
-            memcpy(&obj, grp + 0x18u + s * 0x10u, 8);
-            if (grp[s] != h2 || k != key || !obj)
-                continue;
-            g_rn_hits++;
-            g_rn_vt = rp_q(obj);
-            if (g_rn_vt == GAME_BASE + TEXT_OBJ_VTABLE_VA)
-                return rp_q(obj + 8);
-        }
-        if (empty)
-            return 0;
-    }
-    return 0;
-}
 /* the station's text key (the UI table's), 0 none */
 static uint32_t radio_text_key(uint64_t ro, uint64_t station)
 {
@@ -580,87 +528,43 @@ static uint32_t radio_text_key(uint64_t ro, uint64_t station)
     }
     return 0;
 }
-static uint32_t g_rn_key = 0, g_rn_to = 0, g_rn_idx = 0, g_rn_hint = 0xffffffffu; /* the hotas reader thread's */
-static uint64_t g_rn_t0 = 0;
-static void radio_name_publish(const char *s)
+/* KEY's name from RADIO_NAMES into out; false: none */
+static bool radio_name_of(uint32_t key, char *out, size_t n)
 {
-    snprintf(g_radio_name, sizeof(g_radio_name), "Radio: %s", s);
-    __atomic_add_fetch(&g_radio_name_seq, 1u, __ATOMIC_RELEASE);
-    flog(WHEEL_LOG, "wheel: radio [%u] text key %08x -> %s\n", g_rn_to, g_rn_key, g_radio_name);
-    g_rn_key = 0;
-}
-/* one pass's share of the scan for g_rn_key */
-static void radio_name_poll(void)
-{
-    if (!g_rn_key)
-        return;
-    const uint32_t cnt = rp_d(GAME_BASE + TEXT_DESC_COUNT_VA), dstride = rp_d(GAME_BASE + TEXT_DESC_STRIDE_VA);
-    const uint64_t descb = rp_q(GAME_BASE + TEXT_DESC_BASE_VA), live = rp_q(GAME_BASE + TEXT_DESC_LIVE_VA);
-    uint64_t s = 0;
-    if (cnt && cnt <= 0x100000u && dstride && descb && live)
+    static char text[4096];
+    const int fd = key ? open(RADIO_NAMES, O_RDONLY) : -1;
+    if (fd < 0)
+        return false;
+    const ssize_t got = read(fd, text, sizeof(text) - 1u);
+    close(fd);
+    text[got > 0 ? got : 0] = 0;
+    for (char *line = text; line && *line;)
     {
-        if (!g_rn_idx)
+        char *next = strchr(line, '\n');
+        if (next)
+            *next++ = 0;
+        char *end = nullptr;
+        const unsigned long k = strtoul(line, &end, 16);
+        if (end != line && k == key)
         {
-            g_rn_live = g_rn_maps = g_rn_hits = 0;
-            g_rn_vt = 0;
-            if (g_rn_hint < cnt) /* the descriptor that held the last name first */
-                s = text_in_desc(descb, dstride, live, g_rn_hint, g_rn_key);
+            while (*end == ' ' || *end == '\t')
+                end++;
+            size_t len = strlen(end);
+            while (len && (end[len - 1] == '\r' || end[len - 1] == ' '))
+                end[--len] = 0;
+            if (len)
+            {
+                snprintf(out, n, "%s", end);
+                return true;
+            }
         }
-        for (uint32_t end = g_rn_idx + RADIO_NAME_BATCH; !s && g_rn_idx < cnt && g_rn_idx < end; g_rn_idx++)
-            if ((s = text_in_desc(descb, dstride, live, g_rn_idx, g_rn_key)) != 0)
-                g_rn_hint = g_rn_idx;
+        line = next;
     }
-    if (s)
-    {
-        char t[48];
-        uint32_t n = 0, o = 0;
-        bool tag = false; /* ~x~ formatting tags left out */
-        for (char c; n < 47u && o < sizeof(t) - 1u && rp_rd(s + n, &c, 1) && c; n++)
-            if (c == '~')
-                tag = !tag;
-            else if (!tag)
-                t[o++] = c;
-        t[o] = 0;
-        if (o)
-        {
-            radio_name_publish(t);
-            return;
-        }
-    }
-    if (g_rn_idx < cnt && cnt <= 0x100000u)
-        return; /* more to scan on the next pass */
-    if (TSC_NS(g_rn_t0, tsc()) < RADIO_NAME_RETRY_NS)
-    {
-        g_rn_idx = 0; /* not resident yet: the game may load it with the station */
-        return;
-    }
-    flog(WHEEL_LOG,
-         "wheel: radio [%u] text key %08x not found: %u descriptors (stride %#x), the last scan %u live, %u maps, key "
-         "found %u times (vtable %llx, want %llx)\n",
-         g_rn_to, g_rn_key, cnt, dstride, g_rn_live, g_rn_maps, g_rn_hits,
-         (unsigned long long)(g_rn_vt ? g_rn_vt - GAME_BASE : 0), (unsigned long long)TEXT_OBJ_VTABLE_VA);
-    /* the first live descriptors' chain as read (each read checked: 0 = unreadable), to see where it breaks */
-    for (uint32_t i = 0, shown = 0; i < cnt && cnt <= 0x100000u && shown < 4u; i++)
-    {
-        uint8_t bits = 0;
-        if (!rp_rd(live + (i >> 3), &bits, 1) || !(bits & (1u << (i & 7u))))
-            continue;
-        uint64_t d[2] = {};
-        const bool dok = rp_rd(descb + (uint64_t)i * dstride, d, 16);
-        const uint64_t map = d[0] ? rp_q(d[0]) : 0, m[2] = {map ? rp_q(map) : 0, map ? rp_q(map + 8) : 0};
-        flog(WHEEL_LOG, "wheel:   descriptor %u (%s): %llx %llx -> [%llx] %llx -> %llx %llx\n", i, dok ? "read" : "unreadable",
-             (unsigned long long)d[0], (unsigned long long)d[1], (unsigned long long)d[0], (unsigned long long)map,
-             (unsigned long long)m[0], (unsigned long long)m[1]);
-        shown++;
-    }
-    char t[24];
-    snprintf(t, sizeof(t), "station %u", g_rn_to + 1u);
-    radio_name_publish(t);
+    return false;
 }
-/* the hotas reader thread: the paddles' results into the wheel's log, a written one's name looked up */
+/* the hotas reader thread: the paddles' results into the wheel's log, a written one's name to the headset */
 static void radio_note_log(void)
 {
-    radio_name_poll();
     static uint32_t s_note = 0;
     const uint32_t note = g_radio_note;
     if (note == s_note)
@@ -680,19 +584,15 @@ static void radio_note_log(void)
          (note >> 8) & 0xffu, note & 0xffu, code < 9 ? WHY[code] : "?");
     const uint64_t ro = code == 0 ? rp_q(GAME_BASE + RADIO_OBJ_VA) : 0;
     const uint32_t to = note & 0xffu;
-    if (ro && to < 64u)
-    {
-        g_rn_to = to;
-        g_rn_key = radio_text_key(ro, rp_q(ro + 0x40 + to * 8u));
-        g_rn_idx = 0;
-        g_rn_t0 = tsc();
-        if (!g_rn_key)
-        {
-            char t[24];
-            snprintf(t, sizeof(t), "station %u", to + 1u);
-            radio_name_publish(t);
-        }
-    }
+    if (!ro || to >= 64u)
+        return;
+    const uint32_t key = radio_text_key(ro, rp_q(ro + 0x40 + to * 8u));
+    char name[48];
+    if (!radio_name_of(key, name, sizeof(name)))
+        snprintf(name, sizeof(name), "station %u", to + 1u);
+    snprintf(g_radio_name, sizeof(g_radio_name), "Radio: %s", name);
+    __atomic_add_fetch(&g_radio_name_seq, 1u, __ATOMIC_RELEASE);
+    flog(WHEEL_LOG, "wheel: radio [%u] text key %08x -> %s\n", to, key, g_radio_name);
 }
 /* the window probe (owner 2026-12-05; VEH_SNAP_FLAG): the wheel's L3 in a vehicle writes one file per press,
  * VIVR_DIR ps5-veh-N.bin (N from 1 each game; unreadable pages zero), before and after rolling the windows with the
