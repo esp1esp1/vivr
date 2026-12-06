@@ -12,7 +12,12 @@
  * OUT, report ID + command; 2 = SET_REPORT (output) on the control pipe, report ID + command; 3 = interrupt OUT, the
  * bare 7 bytes. The spring goes out on the interrupt OUT endpoint at each strength change, each reconnection and
  * every 30 s. Only the OUT endpoint is opened: the console's own driver keeps reading the wheel's input. Logs which
- * driver holds the HID interface (USB_GET_IFACE_DRIVER) - nothing is detached. Log /data/vivr/ps5-wheel-usb.txt */
+ * driver holds the HID interface (USB_GET_IFACE_DRIVER) - nothing is detached. Console 2026-12-06 (c112u, G29 in PS4
+ * mode, assigned): every interrupt OUT transfer ends NORMAL_COMPLETION (the wheel takes the packet), SET_REPORT EIO,
+ * yet no LED lit and the spring stayed. "burst" in the text: the bus traffic over 1 s idle (USB_DEVICESTATS: more
+ * interrupt transfers than the IN endpoint's polling = the console's driver sends its own output reports), then all
+ * RPM LEDs for 4 s and autocentre off for 6 s, each repeated every 8 ms - wins over a driver that keeps overwriting.
+ * Log /data/vivr/ps5-wheel-usb.txt */
 #include <sys/ioctl.h>
 #include <dev/usb/usb.h>
 #include <dev/usb/usb_ioctl.h>
@@ -337,16 +342,98 @@ static void wusb_led_test(void) {
     for (int v = 0; v < 3; v++)
         wusb_send(v, OFF, "rpm leds off", 0);
 }
-/* the switch's text: the strength (a leading number, none = 25, at most 100) and whether it asks for the LED test */
-static unsigned wusb_pct(int *leds) {
+/* the bus traffic to the wheel over 1 s while nothing here sends (USB_DEVICESTATS: completed transfers per type).
+ * Interrupt IN alone at the endpoint's interval is ~1000 / interval a second; more is the console's own driver
+ * sending output reports, which would overwrite ours */
+static void wusb_traffic(const char *when) {
+    struct usb_device_stats a, b;
+    if (ioctl(g_wusb.fd, USB_DEVICESTATS, &a) != 0) {
+        wusb_log("traffic (%s): USB_DEVICESTATS error %d\n", when, errno);
+        return;
+    }
+    sleep(1);
+    if (ioctl(g_wusb.fd, USB_DEVICESTATS, &b) != 0)
+        return;
+    wusb_log("traffic (%s) in 1 s: control %u, interrupt %u ok / %u failed\n", when,
+             b.uds_requests_ok[UE_CONTROL] - a.uds_requests_ok[UE_CONTROL],
+             b.uds_requests_ok[UE_INTERRUPT] - a.uds_requests_ok[UE_INTERRUPT],
+             b.uds_requests_fail[UE_INTERRUPT] - a.uds_requests_fail[UE_INTERRUPT]);
+}
+/* one command repeated every 8 ms for ms milliseconds on route 0 (the PS5's own format): wins over a console driver
+ * that keeps sending its own state, if that is why single commands show nothing */
+static void wusb_burst_one(const uint8_t cmd[7], const char *what, int ms) {
+    int ok = 0, bad = 0, last = 0;
+    for (int t = 0; t < ms; t += 8) {
+        uint8_t r[64];
+        memset(r, 0, sizeof(r));
+        r[0] = (uint8_t)(g_wusb.out_id >= 0 ? g_wusb.out_id : 0);
+        memcpy(r + 1, cmd, 7);
+        const int len = 1 + (g_wusb.out_bytes < 7 ? 7 : g_wusb.out_bytes > 63 ? 63 : g_wusb.out_bytes);
+        const int rc = wusb_fs_send(r, len);
+        if (rc == 0)
+            ok++;
+        else
+            bad++, last = rc;
+        usleep(8000);
+    }
+    wusb_log("burst %s %02x %02x %02x for %d ms: %d delivered, %d failed (last %d)\n", what, cmd[0], cmd[1], cmd[2], ms,
+             ok, bad, last);
+}
+/* the burst test: all five RPM LEDs for 4 s, off, then autocentre off for 6 s */
+static void wusb_burst_test(void) {
+    wusb_log("burst test: all RPM LEDs 4 s, then autocentre off 6 s, every 8 ms\n");
+    static const uint8_t LEDS[7] = {0xf8, 0x12, 0x1f, 0, 0, 0, 0};
+    static const uint8_t LEDS_OFF[7] = {0xf8, 0x12, 0, 0, 0, 0, 0};
+    static const uint8_t AC_OFF[7] = {0xf5};
+    wusb_burst_one(LEDS, "rpm leds all", 4000);
+    wusb_burst_one(LEDS_OFF, "rpm leds off", 200);
+    wusb_burst_one(AC_OFF, "autocentre off", 6000);
+}
+/* the first-byte sweep: "all RPM LEDs on" with every value 0x00..0xff as the packet's byte 0, the command at byte 1,
+ * 16 ms apart (4 s); held 4 s; then "off" the same way. A G29 in PS4 mode ignores byte 0 = report ID 5 (c112u/v), yet
+ * the adapter that receives a PS5's own force feedback as a G29 needs its fallback for byte 0 != 5 (ps5-wheel-adapter
+ * ffb.c: "The PS5 LED diagnostic confirmed that this fallback is required") - the console's packets lead with
+ * another byte. The LEDs stay lit from the first value the wheel takes. (No packet capture: the console has no
+ * /dev/bpf, c112w.) */
+static void wusb_sweep_one(const uint8_t cmd[7], const char *what) {
+    int ok = 0, bad = 0, last = 0;
+    for (int x = 0; x < 256; x++) {
+        uint8_t r[64];
+        memset(r, 0, sizeof(r));
+        r[0] = (uint8_t)x;
+        memcpy(r + 1, cmd, 7);
+        const int len = 1 + (g_wusb.out_bytes < 7 ? 7 : g_wusb.out_bytes > 63 ? 63 : g_wusb.out_bytes);
+        const int rc = wusb_fs_send(r, len);
+        if (rc == 0)
+            ok++;
+        else
+            bad++, last = rc;
+        usleep(16000);
+    }
+    wusb_log("sweep %s %02x %02x %02x, byte 0 = 0x00..0xff: %d delivered, %d failed (last %d)\n", what, cmd[0], cmd[1],
+             cmd[2], ok, bad, last);
+}
+static void wusb_sweep_test(void) {
+    wusb_log("sweep test: all RPM LEDs with byte 0 = 0x00..0xff (4 s), held 4 s, then off the same way\n");
+    static const uint8_t LEDS[7] = {0xf8, 0x12, 0x1f, 0, 0, 0, 0};
+    static const uint8_t LEDS_OFF[7] = {0xf8, 0x12, 0, 0, 0, 0, 0};
+    wusb_sweep_one(LEDS, "rpm leds all");
+    sleep(4);
+    wusb_sweep_one(LEDS_OFF, "rpm leds off");
+}
+/* the switch's text: the strength (a leading number, none = 25, at most 100), whether it asks for the LED test
+ * ("led"), the burst test ("burst") and the first-byte sweep ("sweep") */
+static unsigned wusb_pct(int *leds, int *burst, int *sweep) {
     char t[32] = {0};
-    *leds = 0;
+    *leds = 0, *burst = 0, *sweep = 0;
     FILE *f = fopen(WUSB_FLAG, "r");
     if (!f)
         return 25;
     const size_t n = fread(t, 1, sizeof(t) - 1, f);
     fclose(f);
     *leds = strstr(t, "led") != NULL;
+    *burst = strstr(t, "burst") != NULL;
+    *sweep = strstr(t, "sweep") != NULL;
     if (!n || t[0] < '0' || t[0] > '9')
         return 25;
     const unsigned long v = strtoul(t, NULL, 10);
@@ -356,15 +443,19 @@ static void *wheel_usb_thread(void *arg) {
     (void)arg;
     unsigned sent = 1000; /* the strength last sent, 1000 = none */
     int led_done = 0;     /* the LED test ran for the switch's current text */
+    int burst_done = 0;   /* the burst test ran for the switch's current text */
+    int sweep_done = 0;   /* the first-byte sweep ran for the switch's current text */
     time_t last = 0;
     for (;;) {
         sleep(2);
         struct stat st;
         if (stat(WUSB_FLAG, &st) != 0) {
             wusb_close();
-            sent = 1000, led_done = 0;
+            sent = 1000, led_done = 0, burst_done = 0, sweep_done = 0;
             continue;
         }
+        int leds = 0, burst = 0, sweep = 0;
+        const unsigned pct = wusb_pct(&leds, &burst, &sweep);
         if (g_wusb.fd >= 0) { /* still there? */
             struct usb_device_descriptor dd;
             if (ioctl(g_wusb.fd, USB_GET_DEVICE_DESC, &dd) != 0) {
@@ -378,12 +469,19 @@ static void *wheel_usb_thread(void *arg) {
                 continue;
             wusb_describe();
             wusb_fs_open();
+            wusb_traffic("idle, as found");
         }
-        int leds = 0;
-        const unsigned pct = wusb_pct(&leds);
         if (leds && !led_done)
             wusb_led_test();
         led_done = leds;
+        if (burst && !burst_done) {
+            wusb_traffic("idle, before the burst");
+            wusb_burst_test();
+        }
+        burst_done = burst;
+        if (sweep && !sweep_done)
+            wusb_sweep_test();
+        sweep_done = sweep;
         const time_t now = time(NULL);
         if (pct != sent || now - last >= 30) {
             if (pct != sent)
