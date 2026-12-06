@@ -288,9 +288,10 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   wheel steers (the left stick's left / right; `/data/vivr/ps5-fg-wheel-range` = the turn lock to lock that gives full
   steering, degrees, default `360`), the accelerator = R2, the brake = L2 (each pedal calibrates itself: press it
   fully once after connecting), the wheel's buttons are passed on. On foot it does nothing. The DualSense keeps working.
-  GTA sends no force feedback; a G29 keeps its own centring spring from power-up (nothing replaces it), so it pulls
-  back to centre as a car's wheel does. `/data/vivr/ps5-fg-wheel-ffb-test` (its text a strength in %, default 25) tries
-  to set the wheel's autocentre and logs each try. The wheel and a flight
+  GTA sends no force feedback; a G29 keeps its own stiff centring spring from power-up (nothing replaces it), so it pulls
+  back to centre as a car's wheel does. `/data/vivr/ps5-fg-wheel-ffb-test` (its text the spring's strength in %,
+  default 25, `0` = off) tries to set it (experimental): the launcher sends Logitech's autocentre command to the wheel
+  over USB, again every 30 s while the file is there (log `/data/vivr/ps5-wheel-usb.txt`). The wheel and a flight
   stick can be plugged in together (two USB ports; which slot the console gives the second one is read each start:
   `ps5-hotas.txt` lists each): the flight stick flies aircraft, the wheel drives the rest. While one is connected the
   menu shows **WHEEL DETECTED** where HOTAS DETECTED goes (both: **HOTAS AND WHEEL**). `/data/vivr/ps5-fg-wheel-off`

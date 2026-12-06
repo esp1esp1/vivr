@@ -51,10 +51,13 @@ into the DualSense in any vehicle but aircraft. With the wheel plugged in (power
    L1 0x400, R1 0x800, L2 0x100 / R2 0x200 (the wheel's own, also 255 on the pad's trigger bytes; masked in
    `wheel_apply`, the pedals are L2 / R2), L3 0x2, R3 0x4, D-pad 0x10..0x80. Options, Share and the red dial / + / -
    not seen. Angle -120 .. +18 in this sweep (no full lock).
-3. Force feedback: `/data/vivr/ps5-fg-wheel-ffb-test`. 2026-12-06: the four guesses (type 0 / 1, 7 / 16 bytes) were
-   all refused with 0x80920104 ([INFERENCE] invalid report ID), nothing sent; the owner finds the G29's power-up
-   spring too stiff. c112j probes type 0..255, report ID 0..255 in front, then lengths, and logs each run of results
-   (`ffb probe:` lines; `TAKEN` = sent). Nothing taken: raw USB through `/dev/ugen` (hid-lg4ff's 7-byte commands).
+3. Force feedback: `/data/vivr/ps5-fg-wheel-ffb-test`. 2026-12-06: scePadOutputReport refused every form - types
+   0..255 and report IDs 0..255 gave 0x80920104, types 48..79 (0x30..0x4f) 0x80920101 ([INFERENCE] invalid report ID
+   / not permitted); nothing reached the wheel, and the owner finds the power-up spring too stiff. c112k: the launcher
+   (native/auto/wheel_usb.inc, raised rights) opens the wheel's /dev/ugen node, logs its configuration and HID report
+   descriptors (`ps5-wheel-usb.txt`) and sends the autocentre command as HID SET_REPORT behind each declared output
+   report ID (GIMX: the PS4-mode G29 takes the classic commands one byte in); in game, scePadSetProcessPrivilege(1)
+   and then types 48..79 again. Next: which output report moved the spring; then a menu row for its strength.
 4. Drive a car, a bike and a boat; a helicopter still takes the flight stick.
 5. Both plugged in (c112f): `ps5-hotas.txt`'s `special port: user ... index ...` lines show which slot the second
    device took (the foreground user's index 1, or index 0 of the user picked at its PS button); the menu shows
