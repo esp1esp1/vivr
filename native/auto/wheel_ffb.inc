@@ -69,10 +69,25 @@ static void *wffb_sym(const char *lib, const char *name) {
         wffb_log("%s: no %s\n", base, name);
     return (void *)a;
 }
-/* the libraries, their initialisation and the permission: once; 1 = ready. Each call is logged before it runs: c112n
- * stopped after loading both libraries, with no result from sceUserServiceInitialize (console 2026-12-06, 70 s and
- * more). The pad's calls come first now, so the permission's answer is logged even if the user service never
- * answers. */
+/* the launcher's own identity (the one before raise_rights) for a library's start-up: c112n's user service start
+ * never returned and c112o's scePadInit killed the launcher, both under the debugger authid - the suspect, not
+ * proven. The authid and capabilities are the process's, so the launcher's other threads run under them too for
+ * these calls (finding and arming the game needs no more). 1 = switched */
+static int wffb_as_orig(void) {
+    if (!g_orig_authid) {
+        wffb_log("no identity saved (the launcher started as the debugger): the calls run as the debugger\n");
+        return 0;
+    }
+    const int a = (int)kernel_set_ucred_authid(getpid(), g_orig_authid);
+    const int c = (int)kernel_set_ucred_caps(getpid(), g_orig_caps);
+    wffb_log("the launcher's own identity for the libraries' start-up: authid -> %d, caps -> %d; now authid %#llx\n", a,
+             c, (unsigned long long)kernel_get_ucred_authid(getpid()));
+    return a == 0 && c == 0;
+}
+/* the libraries, their initialisation and the permission: once; 1 = ready. Each call is logged before it runs (c112n
+ * stopped after loading both libraries, with no result from sceUserServiceInitialize, console 2026-12-06). Both
+ * start-up calls run as the launcher's own identity, then the debugger's again for the permission, whose answer is
+ * logged whether or not the rest works. */
 static int wffb_setup(void) {
     static int s_state = 0; /* 0 = not tried, 1 = ready, -1 = failed (logged) */
     if (s_state)
@@ -89,10 +104,15 @@ static int wffb_setup(void) {
     if (!f_us_init || !f_us_foreground || !f_pad_init || !f_pad_privilege || !f_pad_open || !f_pad_close ||
         !f_pad_output)
         return 0;
-    wffb_log("symbols found; calling scePadInit\n");
-    wffb_log("scePadInit -> %#x; calling scePadSetProcessPrivilege(1)\n", (unsigned)f_pad_init());
-    wffb_log("scePadSetProcessPrivilege(1) -> %#x; calling sceUserServiceInitialize\n", (unsigned)f_pad_privilege(1));
+    wffb_log("symbols found\n");
+    (void)wffb_as_orig();
+    wffb_log("calling scePadInit\n");
+    wffb_log("scePadInit -> %#x; calling sceUserServiceInitialize\n", (unsigned)f_pad_init());
     wffb_log("sceUserServiceInitialize -> %#x\n", (unsigned)f_us_init(NULL));
+    raise_rights();
+    wffb_log("the debugger again (authid %#llx); calling scePadSetProcessPrivilege(1)\n",
+             (unsigned long long)kernel_get_ucred_authid(getpid()));
+    wffb_log("scePadSetProcessPrivilege(1) -> %#x\n", (unsigned)f_pad_privilege(1));
     s_state = 1;
     return 1;
 }

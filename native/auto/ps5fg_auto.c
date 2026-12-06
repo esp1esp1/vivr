@@ -109,13 +109,21 @@ static void logf_(const char *fmt, ...) {
     }
 }
 
+/* this launcher's authid and capabilities before raise_rights (wheel_ffb.inc puts them back for the pad and user
+ * libraries' start-up); 0 = the launcher already ran as the debugger */
+static uint64_t g_orig_authid;
+static uint8_t g_orig_caps[16];
 static void raise_rights(void) {
     static const uint8_t caps[16] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
                                      0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
     const pid_t self = getpid();
-    if (kernel_get_ucred_authid(self) != AUTHID_DEBUGGER) {
+    g_orig_authid = kernel_get_ucred_authid(self);
+    if (g_orig_authid != AUTHID_DEBUGGER) {
+        (void)kernel_get_ucred_caps(self, g_orig_caps);
         (void)kernel_set_ucred_authid(self, AUTHID_DEBUGGER);
         (void)kernel_set_ucred_caps(self, caps);
+    } else {
+        g_orig_authid = 0;
     }
 }
 
