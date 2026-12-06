@@ -10,6 +10,7 @@
  * haptic_source_lg.c: the PS4-mode G29, 046d:c260, takes the classic commands one byte in), bare when it declares
  * none. Again at each reconnection, strength change and every 30 s (the console may set it back). Log
  * /data/vivr/ps5-wheel-usb.txt. Request numbers and layouts: FreeBSD dev/usb/usb_ioctl.h. */
+#include <dirent.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include "../vivr_dir.h"
@@ -118,10 +119,17 @@ static struct {
 } g_wusb_out[WUSB_MAX_OUT];
 static int g_wusb_nout;
 
+/* the endpoint the commands go out on, as FreeBSD's ugen names it (/dev/usb/BUS.ADDR.EP): the wheel's bus and address
+ * (wusb_find) and its HID interface's interrupt OUT endpoint (wusb_describe); the control pipe answered SET_REPORT
+ * with EIO (console 2026-12-06: the G29 takes output reports only there) */
+static int g_wusb_bus, g_wusb_addr, g_wusb_ep_out = -1, g_wusb_epfd = -1, g_wusb_ctrl_bad;
+
 /* the configuration and each HID interface's report descriptor, logged; their output reports into g_wusb_out */
 static void wusb_describe(int fd) {
     static uint8_t cfg[1024], rep[1024];
-    g_wusb_nout = 0;
+    g_wusb_nout = 0, g_wusb_ep_out = -1, g_wusb_ctrl_bad = 0;
+    if (g_wusb_epfd >= 0)
+        close(g_wusb_epfd), g_wusb_epfd = -1;
     _Alignas(8) uint8_t g[32];
     memset(g, 0, sizeof(g));
     void *p = cfg;
@@ -143,9 +151,12 @@ static void wusb_describe(int fd) {
         if (d[1] == 4 && d[0] >= 9) { /* an interface */
             iface = d[2], hid = d[5] == 3;
             wusb_log("interface %d: class %u subclass %u protocol %u, %u endpoints\n", iface, d[5], d[6], d[7], d[4]);
-        } else if (d[1] == 5 && d[0] >= 7) /* an endpoint */
+        } else if (d[1] == 5 && d[0] >= 7) { /* an endpoint */
             wusb_log("  endpoint %#04x: type %u, %u bytes, interval %u\n", d[2], d[3] & 3u, (unsigned)(d[4] | d[5] << 8),
                      d[6]);
+            if (hid && !(d[2] & 0x80) && (d[3] & 3u) == 3u && g_wusb_ep_out < 0)
+                g_wusb_ep_out = d[2] & 0x0f;
+        }
         else if (d[1] == 0x21 && d[0] >= 9 && hid && iface >= 0 && d[6] == 0x22) { /* its HID descriptor */
             int len = d[7] | d[8] << 8, act = 0;
             if (len > (int)sizeof(rep))
@@ -172,7 +183,44 @@ static void wusb_describe(int fd) {
         }
     }
 }
-/* one 7-byte command into every output report of at least 7 bytes; quiet = log only failures */
+/* a report out through the interrupt OUT endpoint's node; 0 or the errno */
+static int wusb_ep_write(const uint8_t *r, int len) {
+    if (g_wusb_ep_out < 0)
+        return ENODEV;
+    char path[32];
+    snprintf(path, sizeof(path), "/dev/usb/%d.%d.%d", g_wusb_bus, g_wusb_addr, g_wusb_ep_out);
+    if (g_wusb_epfd < 0) {
+        g_wusb_epfd = open(path, O_WRONLY);
+        if (g_wusb_epfd < 0) {
+            const int e = errno;
+            static int s_last = 0;
+            if (e != s_last) { /* once per reason: what /dev/usb holds for the wheel */
+                s_last = e;
+                char pre[16], names[256] = "";
+                snprintf(pre, sizeof(pre), "%d.%d.", g_wusb_bus, g_wusb_addr);
+                DIR *dir = opendir("/dev/usb");
+                if (dir) {
+                    size_t k = 0;
+                    for (struct dirent *de; (de = readdir(dir)) != NULL;)
+                        if (!strncmp(de->d_name, pre, strlen(pre)) && k + strlen(de->d_name) + 2 < sizeof(names))
+                            k += (size_t)snprintf(names + k, sizeof(names) - k, " %s", de->d_name);
+                    closedir(dir);
+                }
+                wusb_log("endpoint node %s: open error %d (/dev/usb has:%s)\n", path, e, names[0] ? names : " none");
+            }
+            return e;
+        }
+        wusb_log("endpoint node %s: opened\n", path);
+    }
+    const ssize_t w = write(g_wusb_epfd, r, (size_t)len);
+    if (w == len)
+        return 0;
+    const int e = w < 0 ? errno : EIO;
+    close(g_wusb_epfd), g_wusb_epfd = -1;
+    return e;
+}
+/* one 7-byte command into every output report of at least 7 bytes: SET_REPORT on the control pipe until it fails
+ * with EIO, then the interrupt OUT endpoint; quiet = log only failures */
 static void wusb_send(int fd, const uint8_t cmd[7], const char *what, int quiet) {
     for (int k = 0; k < g_wusb_nout; k++) {
         const int id = g_wusb_out[k].id, bytes = g_wusb_out[k].bytes;
@@ -184,10 +232,22 @@ static void wusb_send(int fd, const uint8_t cmd[7], const char *what, int quiet)
         if (off)
             r[0] = (uint8_t)id;
         memcpy(r + off, cmd, 7);
-        const int e = wusb_request(fd, 0x21, 0x09, (uint16_t)(0x0200 | (id >= 0 ? id : 0)),
-                                   (uint16_t)g_wusb_out[k].iface, r, (uint16_t)(off + bytes), NULL);
+        int e = EIO;
+        const char *how = "endpoint";
+        if (!g_wusb_ctrl_bad) {
+            how = "set report";
+            e = wusb_request(fd, 0x21, 0x09, (uint16_t)(0x0200 | (id >= 0 ? id : 0)), (uint16_t)g_wusb_out[k].iface, r,
+                             (uint16_t)(off + bytes), NULL);
+            if (e == EIO) {
+                wusb_log("set report (interface %d, id %d): error %d - the interrupt endpoint from now on\n",
+                         g_wusb_out[k].iface, id, e);
+                g_wusb_ctrl_bad = 1, quiet = 0, how = "endpoint";
+            }
+        }
+        if (g_wusb_ctrl_bad)
+            e = wusb_ep_write(r, off + bytes);
         if (!quiet || e)
-            wusb_log("set report (interface %d, id %d, %d bytes) %s %02x %02x %02x %02x %02x -> %s %d\n",
+            wusb_log("%s (interface %d, id %d, %d bytes) %s %02x %02x %02x %02x %02x -> %s %d\n", how,
                      g_wusb_out[k].iface, id, off + bytes, what, cmd[0], cmd[1], cmd[2], cmd[3], cmd[4],
                      e ? "error" : "ok", e);
     }
@@ -224,6 +284,7 @@ static int wusb_find(int *writable, char *path, size_t cap) {
                 wusb_log("wheel: %s %04x:%04x, opened %s\n", path, dd[8] | dd[9] << 8, dd[10] | dd[11] << 8,
                          rw ? "read-write" : "read-only (nothing can be sent)");
                 *writable = rw;
+                g_wusb_bus = bus, g_wusb_addr = a;
                 return fd;
             }
             close(fd);
