@@ -57,6 +57,9 @@ static bool wheel_wanted(void)
 #define WHEEL_SPRING_FLAG VIVR_DIR "ps5-fg-wheel-spring"
 /* the dial's press last seen (tsc; the hotas reader thread writes it, the game's pad read uses it) */
 static volatile uint64_t g_wheel_horn_t = 0;
+#define VEH_SNAP_FLAG VIVR_DIR "ps5-fg-veh-snap"
+static volatile bool g_veh_snap_on = false; /* the window probe: L3 snapshots the vehicle (veh_snapshot) */
+static void veh_snapshot(void);
 struct wheel_steps
 {
     const char *path, *name;
@@ -154,6 +157,12 @@ static bool wheel_take(int32_t h, const uint8_t *d, const uint8_t *c, int32_t pr
             __atomic_add_fetch(&g_hotas_recenter_w, 1u, __ATOMIC_RELEASE);
         s_up = up;
 #endif
+        g_veh_snap_on = sw_on(VEH_SNAP_FLAG);
+        static bool s_l3 = false;
+        const bool l3 = (s.buttons & 0x2u) != 0;
+        if (l3 && !s_l3 && g_veh_snap_on)
+            veh_snapshot();
+        s_l3 = l3;
     }
     const uint32_t n = g_wheel_seq + 1u;
     g_wheel_s[n & 1u] = s;
@@ -223,12 +232,14 @@ static int wheel_pedal(int i, uint16_t v)
 }
 /* the wheel's own buttons for car controls with no button of their own on a G29 (owner 2026-12-05): the dial's press
  * = the horn (L3 0x2 while pressed, at least WHEEL_HORN_NS: the press is a short pulse), R3 (0x4) = the headlights (a
- * Circle 0x2000 tap, GTA VI's lights button in a car; R3 itself, look behind, is held back). The paddles (L1 0x400 /
- * R1 0x800 - in a car they would draw the sidearm and shoot) are held back: playing the radio strip's L1 / R1 for them
- * opened it but never changed the station (console 2026-12-05, ps5-radio.txt). The game's pad thread only */
+ * Circle 0x2000 tap, GTA VI's lights button in a car; R3 itself, look behind, is held back), the paddles (L1 0x400 /
+ * R1 0x800 - in a car they would draw the sidearm and shoot) the radio station (radio_step: left previous, right
+ * next; playing the radio strip's L1 / R1 instead opened it but never changed the station, console 2026-12-05).
+ * The game's pad thread only */
 #define WHEEL_HORN_NS 350000000ull
 #define WHEEL_TAP_NS 120000000ull
 #define WHEEL_HELD_BACK (0xc00u | 0x4u | 0x10u) /* the paddles, R3, D-pad up (the view's recentre: wheel_take) */
+static void radio_step(int dir); /* below, with the radio probe */
 static uint32_t wheel_keys(uint32_t wb, uint64_t now)
 {
     static uint32_t s_prev = 0;
@@ -245,6 +256,10 @@ static uint32_t wheel_keys(uint32_t wb, uint64_t now)
         out |= 0x2000u;
     else
         s_lights = 0;
+    if (rise & 0x800u)
+        radio_step(1);
+    else if (rise & 0x400u)
+        radio_step(-1);
     return out;
 }
 /* the game's pad read (menu_pad_hook, not masked): the wheel into the DualSense's data, seated in a vehicle that is
@@ -268,7 +283,7 @@ static void wheel_apply(uint8_t *d, uint64_t now)
     /* not L2 / R2 (the pedals' below), the held-back buttons (wheel_keys) nor bit 31, "intercepted": set on every G29
      * report after its PS button was pressed (console 2026-12-06); in the DualSense's data it would make the game drop
      * the pad's input */
-    b |= s.buttons & ~(0x300u | WHEEL_HELD_BACK | 0x80000000u);
+    b |= s.buttons & ~(0x300u | WHEEL_HELD_BACK | (g_veh_snap_on ? 0x2u : 0u) | 0x80000000u);
     b |= wheel_keys(s.buttons, now);
     /* the angle: the float, or (none there) the raw position over the wheel's full rotation */
     float ang = s.angle;
@@ -291,29 +306,38 @@ static void wheel_apply(uint8_t *d, uint64_t now)
         b |= 0x100u;
     memcpy(d, &b, 4);
 }
-/* the radio probe (owner 2026-12-05: can the station change without the radio strip?), /data/vivr/ps5-fg-radio-log ->
- * /data/vivr/ps5-radio.txt. Read only, from the hotas reader thread (hotas_thread), 4 times a second; every address
- * checked mapped and readable first (sceKernelQueryMemoryProtection, dcbprobe.inc). Fields from VI-Patch (vipatch.c,
- * radio/custom/radiocustom.c, live-confirmed there on 01.002.001): the radio object [eboot+0xDCEC6C0] - +0x40 the
- * station list (its first +0x964 entries the wheel's), +0x840 the list's length, +0xF68 the station playing, +0xF90 the
- * playing emitter, +0xF98 the player's vehicle (0 on foot), byte +0x1008 the radio on; the vehicle's radio emitter in
- * the hash map at +0xFA8 (bucket count) / +0xFB0 (buckets of 0x110: 16 control bytes, 16 {key, emitter}), key
- * [[[eboot+0xDCDBCB0]+0x20]+0x60] - its +0x1C0 station, +0x1D0 next station, +0x200 on / off request, byte +0x3D7 on.
- * Logs the wheel's stations once, then a line on each change (with both objects' bytes around those fields) and every
- * 10 s. "strip flag": GTA's slow-time flag (byte 0xadb71ac bit 2; up for the radio strip, the weapon wheel, slow motion) */
-#define RADIO_SLOWTIME_VA 0xadb71acull
-#define RADIO_LOG_FLAG VIVR_DIR "ps5-fg-radio-log"
-#define RADIO_LOG VIVR_DIR "ps5-radio.txt"
+/* the radio (owner 2026-12-05: change the station without the radio strip). Addresses: VI-Patch (vipatch.c,
+ * radio/custom/radiocustom.c) and our own reading of 01.002.001 (DirectCarControls, 2026-12-05). The radio object
+ * [eboot+0xDCEC6C0]: +0x40 the station list (its first +0x964 entries the wheel's), +0x840 the list's length, +0xF68
+ * the station playing, +0xF98 the player's vehicle, byte +0x1008 the radio on. The car's radio emitter is what the
+ * game's getter 0x45149A0 returns (radio_emitter): the hash map at +0xFA8 / +0xFB0 keyed [[[eboot+0xDCDBCB0]+0x20]+0x60]
+ * if that emitter's radio is on (byte +0x3D7), else the vehicle's own - its handle (+0x9C) through the entity pool
+ * (0x28BD60), the entity's audio object (+0x28; +0x1B0 its extension list, sorted {u32 key, u16 index}), extension
+ * 0x6E24E5B7 in the pool at [eboot+0xAD94E20], + 0x70. (On foot the map's emitter is the headphones', its radio off:
+ * console 2026-12-05.) Emitter: +0x1C0 the station playing, +0x1D0 the station asked for - the audio update notices a
+ * change (0xE423xx) and retunes (0xE43BC5: +0x1C0 = +0x1D0) -, +0x1E0 its sequence, +0x200 on / off request, +0x38C
+ * the retune state, byte +0x3D7 the radio on. Every address is checked mapped and readable (writable for the one
+ * write) first (sceKernelQueryMemoryProtection, dcbprobe.inc) */
 #define RADIO_OBJ_VA 0xdcec6c0ull
 #define RADIO_PED_VA 0xdcdbcb0ull
-static bool rp_rd(uint64_t p, void *out, size_t n)
+#define RADIO_HANDLE_STRIDE_VA 0xdcdbc74ull /* 0x28BD60: an entity handle's slot */
+#define RADIO_HANDLE_TAB_VA 0xdcdbc80ull
+#define RADIO_HANDLE_POOL_VA 0xdcdbc90ull
+#define RADIO_EXT_DEFAULT_VA 0x15b1f90ull /* the audio object's default extension-list getter (vtable +0x170) */
+#define RADIO_EXT_POOL_VA 0xad94e20ull
+#define RADIO_EXT_KEY 0x6e24e5b7u
+static bool rp_ok(uint64_t p, size_t n, uint32_t need)
 {
     if (!sceKernelQueryMemoryProtection || p < 0x10000ull || p >= 0x0000800000000000ull || !n || n > 0x1000)
         return false;
     void *s = nullptr, *e = nullptr;
     uint32_t prot = 0;
-    if (sceKernelQueryMemoryProtection((void *)(uintptr_t)p, &s, &e, &prot) != 0 || !(prot & 1u) ||
-        p < (uint64_t)(uintptr_t)s || p + n > (uint64_t)(uintptr_t)e)
+    return sceKernelQueryMemoryProtection((void *)(uintptr_t)p, &s, &e, &prot) == 0 && (prot & need) == need &&
+           p >= (uint64_t)(uintptr_t)s && p + n <= (uint64_t)(uintptr_t)e;
+}
+static bool rp_rd(uint64_t p, void *out, size_t n)
+{
+    if (!rp_ok(p, n, 1u))
         return false;
     memcpy(out, (const void *)(uintptr_t)p, n);
     return true;
@@ -323,12 +347,17 @@ static uint64_t rp_q(uint64_t p)
     uint64_t v = 0;
     return rp_rd(p, &v, 8) ? v : 0;
 }
-static uint64_t rp_emitter(uint64_t ro)
+static uint32_t rp_d(uint64_t p)
+{
+    uint32_t v = 0;
+    return rp_rd(p, &v, 4) ? v : 0;
+}
+static uint64_t rp_map_emitter(uint64_t ro)
 {
     const uint64_t g = rp_q(GAME_BASE + RADIO_PED_VA), v = g ? rp_q(g + 0x20) : 0, key = v ? rp_q(v + 0x60) : 0;
-    uint32_t n = 0;
+    const uint32_t n = rp_d(ro + 0xfa8);
     const uint64_t tb = rp_q(ro + 0xfb0);
-    if (!key || !rp_rd(ro + 0xfa8, &n, 4) || !n || !tb || (n & (n - 1u)) || n > 4096u)
+    if (!n || !tb || (n & (n - 1u)) || n > 4096u)
         return 0;
     const uint32_t h = (uint32_t)key, mask = n - 1u;
     const uint8_t want = h & 0x7fu;
@@ -353,6 +382,55 @@ static uint64_t rp_emitter(uint64_t ro)
     }
     return 0;
 }
+/* the game's getter 0x45149A0, read only; *path: 1 the map's, 2 the vehicle's, -1 the audio object overrides its
+ * extension-list getter (not followed), 0 none */
+static uint64_t radio_emitter(uint64_t ro, int *path)
+{
+    *path = 0;
+    const uint64_t me = rp_map_emitter(ro);
+    uint8_t on = 0;
+    if (me && rp_rd(me + 0x3d7, &on, 1) && on)
+        return *path = 1, me;
+    const uint64_t v = rp_q(ro + 0xf98);
+    const uint32_t h = v ? rp_d(v + 0x9c) : 0u;
+    if ((h & 0x3e0000u) != 0x40000u)
+        return 0;
+    const uint32_t i = (h & 0x1ffffu) * rp_d(GAME_BASE + RADIO_HANDLE_STRIDE_VA) + 9u;
+    const uint64_t tab = rp_q(GAME_BASE + RADIO_HANDLE_TAB_VA), pool = rp_q(GAME_BASE + RADIO_HANDLE_POOL_VA);
+    uint16_t slot = 0xffffu;
+    if (!tab || !pool || !rp_rd(tab + (uint64_t)i * 2u, &slot, 2) || slot == 0xffffu)
+        return 0;
+    const uint64_t ent = (uint64_t)slot * rp_q(pool + 0x98) + rp_q(pool + 0x90);
+    const uint64_t ext = rp_q(ent + 0x28), vt = ext ? rp_q(ext) : 0;
+    if (!vt)
+        return 0;
+    if (rp_q(vt + 0x170) != GAME_BASE + RADIO_EXT_DEFAULT_VA)
+        return *path = -1, 0;
+    const uint64_t a = ext + 0x1b0, arr = rp_q(a + 0x10);
+    uint8_t fl = 0;
+    uint16_t n = 0;
+    if (!rp_rd(a + 0x3e, &fl, 1) || !(fl & 8u) || !rp_rd(a + 0x18, &n, 2) || !n || !arr)
+        return 0;
+    uint64_t lo = 0, cnt = n; /* the first entry whose key is not below RADIO_EXT_KEY */
+    while (cnt)
+    {
+        const uint64_t half = cnt >> 1;
+        if (rp_d(arr + (lo + half) * 8u) < RADIO_EXT_KEY)
+            lo += half + 1u, cnt -= half + 1u;
+        else
+            cnt = half;
+    }
+    uint16_t pidx = 0;
+    if (lo >= n || rp_d(arr + lo * 8u) != RADIO_EXT_KEY || !rp_rd(arr + lo * 8u + 4u, &pidx, 2))
+        return 0;
+    const uint64_t P = rp_q(GAME_BASE + RADIO_EXT_POOL_VA), bits_at = P ? rp_q(P + 0x20) : 0;
+    if (!bits_at || (~rp_d(bits_at + (uint64_t)pidx * 4u) & rp_d(P + 0x28)))
+        return 0;
+    const uint64_t base = rp_q(P), e = base ? rp_q(base + (uint32_t)(pidx * rp_d(P + 8))) : 0;
+    if (!e)
+        return 0;
+    return *path = 2, e + 0x70;
+}
 static int rp_index(const uint64_t *st, uint32_t n, uint64_t p)
 {
     for (uint32_t i = 0; i < n; i++)
@@ -360,13 +438,105 @@ static int rp_index(const uint64_t *st, uint32_t n, uint64_t p)
             return (int)i;
     return -1;
 }
+/* a paddle (wheel_keys, the game's main thread - the audio update's too, so no race): the next / previous wheel
+ * station into the car's emitter +0x1D0, only with the radio on, the station playing found in the wheel's list and
+ * the field writable. The step goes from the station asked for when that is a wheel station (quick clicks), else the
+ * one playing. The result for radio_note_log (no file writes on the game's thread): count << 24 | code << 16 | from
+ * << 8 | to; code 0 written, 1 no station list, 2 no emitter, 3 the radio off, 4 the station playing not in the
+ * wheel, 5 not writable, 6 = 2 with the vehicle's audio object overriding its getter. Bit 23: next */
+static volatile uint32_t g_radio_note = 0;
+static void radio_step(int dir)
+{
+    int code = 0, from = 0xff, to = 0xff, path = 0;
+    const uint64_t ro = rp_q(GAME_BASE + RADIO_OBJ_VA);
+    const uint32_t wheel = ro ? rp_d(ro + 0x964) : 0u;
+    uint64_t st[64];
+    uint8_t on = 0;
+    uint64_t em = 0;
+    if (wheel < 2u || wheel > 64u || !rp_rd(ro + 0x40, st, wheel * 8u))
+        code = 1;
+    else if (!(em = radio_emitter(ro, &path)))
+        code = path < 0 ? 6 : 2;
+    else if (!rp_rd(em + 0x3d7, &on, 1) || !on)
+        code = 3;
+    else
+    {
+        const int cur = rp_index(st, wheel, rp_q(em + 0x1c0)), req = rp_index(st, wheel, rp_q(em + 0x1d0));
+        if (cur < 0)
+            code = 4;
+        else if (!rp_ok(em + 0x1d0, 8, 3u))
+            code = 5;
+        else
+        {
+            from = req >= 0 ? req : cur;
+            to = (from + dir + (int)wheel) % (int)wheel;
+            *(volatile uint64_t *)(uintptr_t)(em + 0x1d0) = st[to];
+        }
+    }
+    g_radio_note = ((g_radio_note >> 24) + 1u) << 24 | (uint32_t)code << 16 | (uint32_t)(from & 0xff) << 8 |
+                   (uint32_t)(to & 0xff) | (dir > 0 ? 0x80000000u >> 8 : 0u); /* bit 23: next */
+}
+/* the hotas reader thread: the paddles' results into the wheel's log */
+static void radio_note_log(void)
+{
+    static uint32_t s_note = 0;
+    const uint32_t note = g_radio_note;
+    if (note == s_note)
+        return;
+    s_note = note;
+    static const char *const WHY[] = {"written",           "no station list", "no emitter",
+                                      "radio off",         "the station playing is not a wheel station",
+                                      "field not writable", "no emitter (its audio object overrides the getter)"};
+    const unsigned code = (note >> 16) & 0x7fu;
+    flog(WHEEL_LOG, "wheel: paddle -> radio %s: station [%u] -> [%u]: %s\n", note & 0x800000u ? "next" : "previous",
+         (note >> 8) & 0xffu, note & 0xffu, code < 7 ? WHY[code] : "?");
+}
+/* the window probe (owner 2026-12-05): with /data/vivr/ps5-fg-veh-snap, the wheel's L3 in a vehicle writes the
+ * vehicle object's first 16 KiB to /data/vivr/ps5-veh-N.bin (N from 1 each game; unreadable pages zero) - before and
+ * after rolling the windows with the car menu, to find the window state. L3 then does not reach the game (the dial's
+ * press is the horn). The hotas reader thread */
+static void veh_snapshot(void)
+{
+    static unsigned s_n = 0;
+    const uint64_t v = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + HOTAS_VA_VEHICLE);
+    if (!v)
+    {
+        flog(WHEEL_LOG, "wheel: L3 -> vehicle snapshot: not in a vehicle\n");
+        return;
+    }
+    char path[64];
+    snprintf(path, sizeof(path), VIVR_DIR "ps5-veh-%u.bin", ++s_n);
+    const int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0777);
+    if (fd < 0)
+        return;
+    uint8_t page[0x1000];
+    unsigned ok = 0;
+    for (unsigned k = 0; k < 4u; k++)
+    {
+        if (rp_rd(v + k * 0x1000u, page, sizeof(page)))
+            ok++;
+        else
+            memset(page, 0, sizeof(page));
+        (void)!write(fd, page, sizeof(page));
+    }
+    close(fd);
+    flog(WHEEL_LOG, "wheel: L3 -> vehicle %llx snapshot %u: %s (%u of 4 KiB read)\n", (unsigned long long)v, s_n, path,
+         ok);
+}
+/* the radio probe, /data/vivr/ps5-fg-radio-log -> /data/vivr/ps5-radio.txt (read only, the hotas reader thread, 4
+ * times a second): the wheel's stations once, then a line on each change and every 10 s. "strip flag": GTA's
+ * slow-time flag (byte 0xadb71ac bit 2; up for the radio strip, the weapon wheel, slow motion) */
+#define RADIO_SLOWTIME_VA 0xadb71acull
+#define RADIO_LOG_FLAG VIVR_DIR "ps5-fg-radio-log"
+#define RADIO_LOG VIVR_DIR "ps5-radio.txt"
 static void radio_probe(void)
 {
+    radio_note_log();
     if (!sw_on(RADIO_LOG_FLAG))
         return;
     static uint64_t s_t = 0, s_t0 = 0, s_beat = 0, s_list0 = 0;
     static uint32_t s_lines = 0, s_wheel = 0;
-    static uint64_t s_key[10];
+    static uint64_t s_key[11];
     const uint64_t now = tsc();
     if ((s_t && TSC_NS(s_t, now) < 250000000ull) || s_lines > 20000u)
         return;
@@ -375,72 +545,48 @@ static void radio_probe(void)
         s_t0 = now;
     const unsigned ms = (unsigned)(TSC_NS(s_t0, now) / 1000000ull);
     const uint64_t ro = rp_q(GAME_BASE + RADIO_OBJ_VA);
-    uint32_t wheel = 0, count = 0, x970 = 0;
+    const uint32_t wheel = ro ? rp_d(ro + 0x964) : 0u, count = ro ? rp_d(ro + 0x840) : 0u;
     uint64_t st[64];
-    if (!ro || !rp_rd(ro + 0x964, &wheel, 4) || !rp_rd(ro + 0x840, &count, 4) || wheel < 2u || wheel > 64u ||
-        !rp_rd(ro + 0x40, st, wheel * 8u))
+    if (wheel < 2u || wheel > 64u || !rp_rd(ro + 0x40, st, wheel * 8u))
     {
         if (!s_beat || TSC_NS(s_beat, now) > 10000000000ull)
             s_beat = now, s_lines++, flog(RADIO_LOG, "%7u ms: radio object %llx: no station list\n", ms, (unsigned long long)ro);
         return;
     }
-    (void)rp_rd(ro + 0x970, &x970, 4);
     if (wheel != s_wheel || st[0] != s_list0)
-    { /* the wheel's stations: pointer, u16 at +8 (VI-Patch's station id), the first 0x20 bytes */
+    {
         s_wheel = wheel, s_list0 = st[0];
-        flog(RADIO_LOG, "%7u ms: radio object %llx, %u stations, %u in the wheel:\n", ms, (unsigned long long)ro, count,
+        flog(RADIO_LOG, "%7u ms: radio object %llx, %u stations, %u in the wheel\n", ms, (unsigned long long)ro, count,
              wheel);
-        for (uint32_t i = 0; i < wheel; i++)
-        {
-            uint8_t a[0x20] = {};
-            char hx[0x20 * 2 + 3]; /* hotas_hex keeps 3 spare */
-            const bool ok = rp_rd(st[i], a, sizeof(a));
-            hotas_hex(hx, sizeof(hx), a, sizeof(a));
-            uint16_t id;
-            memcpy(&id, a + 8, 2);
-            flog(RADIO_LOG, "  [%2u] %llx id %5u | %s\n", i, (unsigned long long)st[i], ok ? id : 0u, ok ? hx : "-");
-            s_lines++;
-        }
+        s_lines++;
     }
-    uint64_t veh = 0, cur = 0, f90 = 0, est = 0, enx = 0;
+    uint64_t veh = 0, cur = 0, est = 0, enx = 0;
     uint8_t on = 0, eon = 0;
-    uint32_t ereq = 0;
+    uint32_t eseq = 0, ereq = 0, estate = 0;
     (void)rp_rd(ro + 0xf98, &veh, 8);
     (void)rp_rd(ro + 0xf68, &cur, 8);
-    (void)rp_rd(ro + 0xf90, &f90, 8);
     (void)rp_rd(ro + 0x1008, &on, 1);
-    const uint64_t em = rp_emitter(ro);
+    int path = 0;
+    const uint64_t em = radio_emitter(ro, &path);
     if (em)
     {
-        (void)rp_rd(em + 0x1c0, &est, 8);
-        (void)rp_rd(em + 0x1d0, &enx, 8);
-        (void)rp_rd(em + 0x200, &ereq, 4);
+        est = rp_q(em + 0x1c0), enx = rp_q(em + 0x1d0);
+        eseq = rp_d(em + 0x1e0), ereq = rp_d(em + 0x200), estate = rp_d(em + 0x38c);
         (void)rp_rd(em + 0x3d7, &eon, 1);
     }
     const uint8_t flag = *(volatile uint8_t *)(uintptr_t)(GAME_BASE + RADIO_SLOWTIME_VA);
-    const uint64_t key[10] = {veh, cur, f90, on, em, est, enx, ereq, eon, (uint64_t)(flag & 4u)};
+    const uint64_t key[11] = {veh, cur, on, em, est, enx, eseq, ereq, estate, eon, (uint64_t)(flag & 4u)};
     const bool changed = memcmp(key, s_key, sizeof(key)) != 0;
     if (!changed && s_beat && TSC_NS(s_beat, now) < 10000000000ull)
         return;
     memcpy(s_key, key, sizeof(key));
     s_beat = now;
     flog(RADIO_LOG,
-         "%7u ms: %s | vehicle %llx | playing %llx [%d] on %u emitter %llx | emitter %llx: station %llx [%d] next %llx "
-         "[%d] request %u on %u | +0x970 %u | strip flag %u\n",
+         "%7u ms: %s | vehicle %llx | playing %llx [%d] on %u | emitter %llx (%s): station %llx [%d] asked %llx [%d] "
+         "seq %u request %u state %u on %u | strip flag %u\n",
          ms, changed ? "change" : "same  ", (unsigned long long)veh, (unsigned long long)cur, rp_index(st, wheel, cur), on,
-         (unsigned long long)f90, (unsigned long long)em, (unsigned long long)est, rp_index(st, wheel, est),
-         (unsigned long long)enx, rp_index(st, wheel, enx), ereq, eon, x970, (flag >> 2) & 1u);
+         (unsigned long long)em, path == 1 ? "map" : path == 2 ? "vehicle" : path < 0 ? "override" : "none",
+         (unsigned long long)est, rp_index(st, wheel, est), (unsigned long long)enx, rp_index(st, wheel, enx), eseq, ereq,
+         estate, eon, (flag >> 2) & 1u);
     s_lines++;
-    if (changed)
-    { /* the bytes around the fields: radio object +0xF40..+0x1020, the emitter +0x1A0..+0x220 and +0x3C0..+0x3E0 */
-        uint8_t a[0xe0];
-        char hx[0xe0 * 2 + 3];
-        if (rp_rd(ro + 0xf40, a, sizeof(a)))
-            hotas_hex(hx, sizeof(hx), a, sizeof(a)), flog(RADIO_LOG, "    object +f40: %s\n", hx);
-        if (em && rp_rd(em + 0x1a0, a, 0x80))
-            hotas_hex(hx, sizeof(hx), a, 0x80), flog(RADIO_LOG, "    emitter +1a0: %s\n", hx);
-        if (em && rp_rd(em + 0x3c0, a, 0x20))
-            hotas_hex(hx, sizeof(hx), a, 0x20), flog(RADIO_LOG, "    emitter +3c0: %s\n", hx);
-        s_lines += 3;
-    }
 }
