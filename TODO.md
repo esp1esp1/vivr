@@ -46,9 +46,11 @@ into the DualSense in any vehicle but aircraft. With the wheel plugged in (power
    +0x08 float is degrees (-83.3 at raw 27757: (raw - 32768) / 32768 x 450), pedals read 65535 before the first valid
    report and 0 at rest after. Its own centring spring is on from power-up (the angle slid back from -83 to -3 by
    itself). Every report after its PS button had buttons bit 31 (intercepted): c112i masks it in `wheel_apply`.
-2. Turn the wheel fully left, centre, fully right; press each pedal fully; press every button and both paddles:
-   `ps5-wheel.txt` gives the angle's sign and range, each pedal's rest and full values, the button bits. Fix the
-   angle's sign or source in `wheel_apply` if they differ from shadPS4's.
+2. Done 2026-12-06: accelerator / brake / clutch at +0x0e / +0x10 / +0x12, 0 at rest and 65535 full (handbrake and
+   gear 0: no shifter). Buttons on the DualSense's bits: Cross 0x4000, Circle 0x2000, Square 0x8000, Triangle 0x1000,
+   L1 0x400, R1 0x800, L2 0x100 / R2 0x200 (the wheel's own, also 255 on the pad's trigger bytes; masked in
+   `wheel_apply`, the pedals are L2 / R2), L3 0x2, R3 0x4, D-pad 0x10..0x80. Options, Share and the red dial / + / -
+   not seen. Angle -120 .. +18 in this sweep (no full lock).
 3. Force feedback: `/data/vivr/ps5-fg-wheel-ffb-test`. 2026-12-06: the four guesses (type 0 / 1, 7 / 16 bytes) were
    all refused with 0x80920104 ([INFERENCE] invalid report ID), nothing sent; the owner finds the G29's power-up
    spring too stiff. c112j probes type 0..255, report ID 0..255 in front, then lengths, and logs each run of results
