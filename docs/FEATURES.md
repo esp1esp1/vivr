@@ -185,7 +185,6 @@ files. At a VR launch a recommended set goes in automatically, and you keep your
   Graphics, your XML patches, and — in VR — VR picture, VR 3D & head, VR eyes, VR aim, VR settings, VR graphics, Pro
   settings. In VR the main page becomes the VR rows; the TV-only frame-rate and generator rows are hidden *(the
   presets and Pro-settings rows in the headset were not yet confirmed on the console at the time of writing)*.
-- **Answers in the headset** — L1 + R1 + ✕ for yes, L1 + R1 + ◯ for no, for questions shown in the headset.
 - **Recenter** — L1 + R1 + Triangle, or hold Options for 0.6 s.
 - **A disclaimer** opens the menu the first time until you accept it (Cross on "I understand — continue"); the
   launcher also shows a notice until it is accepted.

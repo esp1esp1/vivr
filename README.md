@@ -111,7 +111,6 @@ first run; nothing else in `/data` is touched.
 |---|---|---|
 | Hold the touchpad 0.6 s, or L1 + R1 + touchpad | Open / close the menu (a short tap still reaches the game: the map) | anywhere |
 | L1 + R1 + △, or hold Options 0.6 s | Recentre the view: the way you face becomes straight ahead (a tap of Options still pauses) | VR |
-| L1 + R1 + ✕ / L1 + R1 + ◯ | Yes / no to a question shown in the headset | VR |
 | R3 + D-pad right | First / third person | in play |
 | Double-tap ◯, standing still | Lie down prone / get up | on foot |
 
