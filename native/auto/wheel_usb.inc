@@ -122,12 +122,12 @@ static int g_wusb_nout;
 /* the endpoint the commands go out on, as FreeBSD's ugen names it (/dev/usb/BUS.ADDR.EP): the wheel's bus and address
  * (wusb_find) and its HID interface's interrupt OUT endpoint (wusb_describe); the control pipe answered SET_REPORT
  * with EIO (console 2026-12-06: the G29 takes output reports only there) */
-static int g_wusb_bus, g_wusb_addr, g_wusb_ep_out = -1, g_wusb_epfd = -1, g_wusb_ctrl_bad;
+static int g_wusb_bus, g_wusb_addr, g_wusb_ep_out = -1, g_wusb_epfd = -1;
 
 /* the configuration and each HID interface's report descriptor, logged; their output reports into g_wusb_out */
 static void wusb_describe(int fd) {
     static uint8_t cfg[1024], rep[1024];
-    g_wusb_nout = 0, g_wusb_ep_out = -1, g_wusb_ctrl_bad = 0;
+    g_wusb_nout = 0, g_wusb_ep_out = -1;
     if (g_wusb_epfd >= 0)
         close(g_wusb_epfd), g_wusb_epfd = -1;
     _Alignas(8) uint8_t g[32];
@@ -219,44 +219,36 @@ static int wusb_ep_write(const uint8_t *r, int len) {
     close(g_wusb_epfd), g_wusb_epfd = -1;
     return e;
 }
-/* one 7-byte command into every output report of at least 7 bytes: SET_REPORT on the control pipe until it fails
- * with EIO, then the interrupt OUT endpoint; quiet = log only failures */
-static void wusb_send(int fd, const uint8_t cmd[7], const char *what, int quiet) {
-    for (int k = 0; k < g_wusb_nout; k++) {
-        const int id = g_wusb_out[k].id, bytes = g_wusb_out[k].bytes;
-        if (bytes < 7 || bytes > 63)
+/* one 7-byte command out of the interrupt OUT endpoint in each framing of mask (bit v: framing v): 0 = the output
+ * report's ID, then the command, padded to the report (GIMX: the PS4-mode G29 takes the classic commands one byte
+ * in); 1 = the bare 7 bytes (the PC-mode wheels' report, no ID); 2 = as 0, padded to the 64-byte packet. The control
+ * pipe answered SET_REPORT with EIO (console 2026-12-06), so only the endpoint. quiet = log only failures */
+static const char *const WUSB_FRAMING[3] = {"id + report", "bare 7 bytes", "id + 64 bytes"};
+static void wusb_send(const uint8_t cmd[7], const char *what, int quiet, unsigned mask) {
+    if (g_wusb_nout <= 0)
+        return;
+    const int id = g_wusb_out[0].id, bytes = g_wusb_out[0].bytes;
+    for (int v = 0; v < 3; v++) {
+        if (!(mask & (1u << v)))
             continue;
         uint8_t r[64];
         memset(r, 0, sizeof(r));
-        const int off = id >= 0 ? 1 : 0;
+        const int off = v != 1 && id >= 0 ? 1 : 0;
         if (off)
             r[0] = (uint8_t)id;
         memcpy(r + off, cmd, 7);
-        int e = EIO;
-        const char *how = "endpoint";
-        if (!g_wusb_ctrl_bad) {
-            how = "set report";
-            e = wusb_request(fd, 0x21, 0x09, (uint16_t)(0x0200 | (id >= 0 ? id : 0)), (uint16_t)g_wusb_out[k].iface, r,
-                             (uint16_t)(off + bytes), NULL);
-            if (e == EIO) {
-                wusb_log("set report (interface %d, id %d): error %d - the interrupt endpoint from now on\n",
-                         g_wusb_out[k].iface, id, e);
-                g_wusb_ctrl_bad = 1, quiet = 0, how = "endpoint";
-            }
-        }
-        if (g_wusb_ctrl_bad)
-            e = wusb_ep_write(r, off + bytes);
+        const int len = v == 1 ? 7 : v == 2 ? 64 : off + (bytes < 7 ? 7 : bytes > 63 ? 63 : bytes);
+        const int e = wusb_ep_write(r, len);
         if (!quiet || e)
-            wusb_log("%s (interface %d, id %d, %d bytes) %s %02x %02x %02x %02x %02x -> %s %d\n", how,
-                     g_wusb_out[k].iface, id, off + bytes, what, cmd[0], cmd[1], cmd[2], cmd[3], cmd[4],
-                     e ? "error" : "ok", e);
+            wusb_log("endpoint (%s, %d bytes) %s %02x %02x %02x %02x %02x -> %s %d\n", WUSB_FRAMING[v], len, what, cmd[0],
+                     cmd[1], cmd[2], cmd[3], cmd[4], e ? "error" : "ok", e);
     }
 }
-/* hid-lg4ff lg4ff_set_autocenter_default: the spring at pct %, or autocentre off at 0 */
-static void wusb_autocentre(int fd, unsigned pct, int quiet) {
+/* hid-lg4ff lg4ff_set_autocenter_default: the spring at pct %, or autocentre off at 0 - in every framing */
+static void wusb_autocentre(unsigned pct, int quiet) {
     if (!pct) {
         static const uint8_t OFF[7] = {0xf5};
-        wusb_send(fd, OFF, "autocentre off", quiet);
+        wusb_send(OFF, "autocentre off", quiet, 7u);
         return;
     }
     const uint32_t mag = 65535u * pct / 100u;
@@ -265,8 +257,21 @@ static void wusb_autocentre(int fd, unsigned pct, int quiet) {
     a >>= 1; /* not a MOMO wheel */
     const uint8_t set[7] = {0xfe, 0x0d, (uint8_t)(a / 0xaaaau), (uint8_t)(a / 0xaaaau), (uint8_t)(b / 0xaaaau), 0, 0};
     static const uint8_t ACT[7] = {0x14};
-    wusb_send(fd, set, "autocentre set", quiet);
-    wusb_send(fd, ACT, "autocentre on", quiet);
+    wusb_send(set, "autocentre set", quiet, 7u);
+    wusb_send(ACT, "autocentre on", quiet, 7u);
+}
+/* the path check (the switch's text holds "led"): the wheel's RPM LEDs (GIMX ff_lg.h: extended command 0xf8, 0x12
+ * SET_RPM_LEDS, a mask of five) lit in one framing at a time for 3 s each - framing 0 lights one LED, 1 two, 2
+ * three - then all off. How many light says which framing the wheel takes */
+static void wusb_led_test(void) {
+    wusb_log("LED test: framing 0 = 1 LED, 1 = 2 LEDs, 2 = 3 LEDs, 3 s each\n");
+    for (int v = 0; v < 3; v++) {
+        const uint8_t leds[7] = {0xf8, 0x12, (uint8_t)((1u << (v + 1)) - 1u), 0, 0, 0, 0};
+        wusb_send(leds, "rpm leds", 0, 1u << v);
+        sleep(3);
+    }
+    static const uint8_t OFF[7] = {0xf8, 0x12, 0, 0, 0, 0, 0};
+    wusb_send(OFF, "rpm leds off", 0, 7u);
 }
 /* a Logitech device's ugen node, opened read-write (else read-only: described, nothing sent); -1 = none */
 static int wusb_find(int *writable, char *path, size_t cap) {
@@ -291,13 +296,16 @@ static int wusb_find(int *writable, char *path, size_t cap) {
         }
     return -1;
 }
-static unsigned wusb_pct(void) {
-    char t[16] = {0};
+/* the switch's text: the strength (a leading number, none = 25, at most 100) and whether it asks for the LED test */
+static unsigned wusb_pct(int *leds) {
+    char t[32] = {0};
+    *leds = 0;
     FILE *f = fopen(WUSB_FLAG, "r");
     if (!f)
         return 25;
     const size_t n = fread(t, 1, sizeof(t) - 1, f);
     fclose(f);
+    *leds = strstr(t, "led") != NULL;
     if (!n || t[0] < '0' || t[0] > '9')
         return 25;
     const unsigned long v = strtoul(t, NULL, 10);
@@ -307,6 +315,7 @@ static void *wheel_usb_thread(void *arg) {
     (void)arg;
     int fd = -1, writable = 0;
     unsigned sent = 1000; /* the strength last sent, 1000 = none */
+    int led_done = 0;     /* the LED test ran for the switch's current text */
     time_t last = 0;
     char path[24];
     for (;;) {
@@ -315,7 +324,7 @@ static void *wheel_usb_thread(void *arg) {
         if (stat(WUSB_FLAG, &st) != 0) {
             if (fd >= 0)
                 close(fd), fd = -1;
-            sent = 1000;
+            sent = 1000, led_done = 0;
             continue;
         }
         if (fd >= 0) { /* still there? */
@@ -334,12 +343,16 @@ static void *wheel_usb_thread(void *arg) {
         }
         if (!writable)
             continue;
-        const unsigned pct = wusb_pct();
+        int leds = 0;
+        const unsigned pct = wusb_pct(&leds);
+        if (leds && !led_done)
+            wusb_led_test();
+        led_done = leds;
         const time_t now = time(NULL);
         if (pct != sent || now - last >= 30) {
             if (pct != sent)
                 wusb_log("autocentre %u %%\n", pct);
-            wusb_autocentre(fd, pct, pct == sent);
+            wusb_autocentre(pct, pct == sent);
             sent = pct, last = now;
         }
     }
