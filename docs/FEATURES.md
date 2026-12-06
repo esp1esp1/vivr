@@ -279,8 +279,9 @@ files. At a VR launch a recommended set goes in automatically, and you keep your
 - A **PS VR2**, connected and set up, for the VR part.
 - Optional: your own `Lossless.dll` (Lossless Scaling 3.2.2.0), only for the LSFG generator on the TV. VR and the
   default generator need none — it is never included here.
-- Setup: mark the game as a PS VR2 app once (`vr-enable.elf`), switch VR on, send the auto launcher, and start the
-  game with the headset on. **For VR, turn the console's HDR off** — the headset can't show HDR, and HDR on costs the
+- Setup: two files. Mark the game as a PS VR2 app once (`vr-enable.elf`), send the auto launcher
+  (`ps5-vi-vr-auto.elf`), switch VR on in the in-game menu (Game patches > VR headset), and restart the game with the
+  headset on. **For VR, turn the console's HDR off** — the headset can't show HDR, and HDR on costs the
   picture sharpness and GPU time. Leave the game's 40 FPS / 60 FPS and 120 Hz-forced patches off in VR.
 
 ---

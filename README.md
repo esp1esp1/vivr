@@ -80,13 +80,17 @@ To uninstall, delete `/data/vivr/`.
    Game patches > Your XML patches. That page also lists the PS Patch System's own file: entries switched on there
    show **ON - PS PATCH** (read-only, live each time the menu opens; change them in the PS Patch System, which writes
    them), the rest can be switched on here.
-3. **Switch VR on.** Create the file `/data/vivr/ps5-fg-vr` containing `auto`. For head tracking, also create
-   `/data/vivr/ps5-fg-vr-head` containing `1`. Or, in the game, open the menu (L1 + R1 + touchpad) and set Game patches >
-   VR headset ON, then VR 3D & head > Head turns camera ON: the menu writes both files.
-4. **Send `ps5-vi-vr-auto.elf`** once per console boot (or put it in your payload manager's autoload). It stays
-   resident and arms every game launch. Its log is `/data/vivr/ps5-fg-auto.txt`.
-5. **Start the game** with the headset on. Frame generation loads when you reach the game world, and the headset
-   switches to the game.
+3. **Send `ps5-vi-vr-auto.elf`** once per console boot (or put it in your payload manager's autoload). It stays
+   resident and arms every game launch. Its log is `/data/vivr/ps5-fg-auto.txt`. Nothing else needs copying: the
+   switch files are written by the menu, and every setting has a default.
+4. **Switch VR on in the menu.** Start the game, open the menu (hold the touchpad for 0.6 s, or L1 + R1 + touchpad;
+   the first time it opens on the disclaimer: Cross accepts it), go to Game patches > VR headset and press Cross for
+   ON. Then close the game.
+5. **Start the game with the headset on.** Frame generation loads when you reach the game world, and the headset
+   switches to the game. For head tracking, open the menu in the headset and set VR 3D & head > Head turns camera ON.
+
+Or by hand, instead of step 4: create the file `/data/vivr/ps5-fg-vr` containing `auto`, and for head tracking
+`/data/vivr/ps5-fg-vr-head` containing `1`. The menu writes the same two files.
 
 ## VR patches
 
