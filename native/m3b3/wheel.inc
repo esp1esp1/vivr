@@ -522,10 +522,17 @@ static void radio_note_log(void)
     flog(WHEEL_LOG, "wheel: paddle -> radio %s: station [%u] -> [%u]: %s\n", note & 0x800000u ? "next" : "previous",
          (note >> 8) & 0xffu, note & 0xffu, code < 9 ? WHY[code] : "?");
 }
-/* the window probe (owner 2026-12-05): with /data/vivr/ps5-fg-veh-snap, the wheel's L3 in a vehicle writes the
- * vehicle object's first 16 KiB to /data/vivr/ps5-veh-N.bin (N from 1 each game; unreadable pages zero) - before and
- * after rolling the windows with the car menu, to find the window state. L3 then does not reach the game (the dial's
- * press is the horn). The hotas reader thread */
+/* the window probe (owner 2026-12-05; VEH_SNAP_FLAG): the wheel's L3 in a vehicle writes one file per press,
+ * VIVR_DIR ps5-veh-N.bin (N from 1 each game; unreadable pages zero), before and after rolling the windows with the
+ * car menu, to find the window state (windows-re: the VehicleGlass pool, the vehicle's components). L3 then does not
+ * reach the game (the dial's press is the horn). Read only, the hotas reader thread. Layout:
+ *   0x00000 header: "VSNP2", then u64 V (HOTAS_VA_VEHICLE), E (the radio's vehicle, [RADIO_OBJ_VA]+0xF98), u32 E+0x9C
+ *           handle, u32 the record's stride (u16s); at 0x40 u64 glass pool, base, u32 stride, count; at 0x100 the record
+ *           (u16 a component type, 0xFFFF none); at 0x200 per type t < 64: u64 the element's address, u64 its size
+ *   0x01000 V's first 16 KiB      0x05000 E's first 16 KiB
+ *   0x09000 the glass pool's per-element words (count u32)      0x0A000 its elements (count * stride, 32 KiB at most)
+ *   0x12000 + t * 0x400: component t's element (its first 1 KiB) */
+#define VEH_GLASS_POOL_VA 0xd51bf08ull /* VehicleGlassComponentEntity's pool: 0x3C7FF30 stores it (0xF0 x 0x80) */
 static void veh_snapshot(void)
 {
     static unsigned s_n = 0;
@@ -540,18 +547,57 @@ static void veh_snapshot(void)
     const int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0777);
     if (fd < 0)
         return;
-    uint8_t page[0x1000];
-    unsigned ok = 0;
-    for (unsigned k = 0; k < 4u; k++)
-    {
-        if (rp_rd(v + k * 0x1000u, page, sizeof(page)))
-            ok++;
-        else
-            memset(page, 0, sizeof(page));
-        (void)!write(fd, page, sizeof(page));
-    }
+    static uint8_t buf[0x22000]; /* the hotas reader thread alone */
+    memset(buf, 0, sizeof(buf));
+    unsigned ok = 0, comps = 0;
+    auto grab = [&](uint64_t at, uint32_t off, uint32_t len) {
+        for (uint32_t k = 0; at && k < len; k += 0x1000u) /* page by page: one unmapped page loses itself alone */
+        {
+            const uint32_t n = len - k < 0x1000u ? len - k : 0x1000u;
+            ok += rp_rd(at + k, buf + off + k, n) ? 1u : 0u;
+        }
+    };
+    const uint64_t ro = rp_q(GAME_BASE + RADIO_OBJ_VA), e = ro ? rp_q(ro + 0xf98) : 0;
+    const uint32_t h = e ? rp_d(e + 0x9c) : 0u, stride = rp_d(GAME_BASE + RADIO_HANDLE_STRIDE_VA);
+    const uint64_t tab = rp_q(GAME_BASE + RADIO_HANDLE_TAB_VA), pool = rp_q(GAME_BASE + RADIO_HANDLE_POOL_VA);
+    const uint64_t gp = rp_q(GAME_BASE + VEH_GLASS_POOL_VA), gbase = gp ? rp_q(gp) : 0;
+    const uint32_t gstride = gp ? rp_d(gp + 8) : 0u, gcount = gp ? rp_d(gp + 0xc) : 0u;
+    memcpy(buf, "VSNP2", 5);
+    memcpy(buf + 8, &v, 8);
+    memcpy(buf + 0x10, &e, 8);
+    memcpy(buf + 0x18, &h, 4);
+    memcpy(buf + 0x1c, &stride, 4);
+    memcpy(buf + 0x40, &gp, 8);
+    memcpy(buf + 0x48, &gbase, 8);
+    memcpy(buf + 0x50, &gstride, 4);
+    memcpy(buf + 0x54, &gcount, 4);
+    grab(v, 0x1000u, 0x4000u);
+    grab(e, 0x5000u, 0x4000u);
+    if (gp && gcount && gcount <= 0x400u)
+        grab(rp_q(gp + 0x20), 0x9000u, gcount * 4u);
+    if (gbase && gstride && gcount && (uint64_t)gstride * gcount <= 0x8000u)
+        grab(gbase, 0xa000u, gstride * gcount);
+    if (h && tab && pool && stride && stride <= 0x80u && rp_rd(tab + (uint64_t)(h & 0x1ffffu) * stride * 2u, buf + 0x100,
+                                                                stride * 2u))
+        for (uint32_t t = 0; t < stride && t < 64u; t++)
+        {
+            uint16_t slot;
+            memcpy(&slot, buf + 0x100 + t * 2u, 2);
+            const uint64_t cb = slot != 0xffffu ? rp_q(pool + t * 0x10u) : 0, cs = cb ? rp_q(pool + t * 0x10u + 8u) : 0;
+            if (!cs || cs > 0x100000u)
+                continue;
+            const uint64_t at = cb + (uint64_t)slot * cs, len = cs < 0x400u ? cs : 0x400u;
+            memcpy(buf + 0x200 + t * 16u, &at, 8);
+            memcpy(buf + 0x208 + t * 16u, &cs, 8);
+            grab(at, 0x12000u + t * 0x400u, (uint32_t)len);
+            comps++;
+        }
+    (void)!write(fd, buf, sizeof(buf));
     close(fd);
-    flog(WHEEL_LOG, "wheel: L3 -> vehicle %llx snapshot %u: %s (%u of 4 KiB read)\n", (unsigned long long)v, s_n, path,
+    flog(WHEEL_LOG,
+         "wheel: L3 -> vehicle snapshot %u: %s - V %llx, E %llx (handle %x), %u components, glass pool %llx (%u x %#x), "
+         "%u pages read\n",
+         s_n, path, (unsigned long long)v, (unsigned long long)e, h, comps, (unsigned long long)gbase, gcount, gstride,
          ok);
 }
 /* the radio probe, /data/vivr/ps5-fg-radio-log -> /data/vivr/ps5-radio.txt (read only, the hotas reader thread, 4

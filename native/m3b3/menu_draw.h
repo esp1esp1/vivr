@@ -145,6 +145,7 @@ enum
     IT_WHRUMBLE,  /* the steering wheel's rumble %: /data/vivr/ps5-fg-wheel-rumble (native/auto/wheel_usb.inc) */
     IT_WHSPRING,  /* its centring spring %: /data/vivr/ps5-fg-wheel-spring (the same) */
     IT_WHDEAD,    /* where its smallest turn starts on the stick %: /data/vivr/ps5-fg-wheel-deadzone (wheel.inc) */
+    IT_PERIPH,    /* -> the peripherals page (MD_PERIPH_PAGE): the wheel's rows */
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -195,7 +196,8 @@ enum
     OVL_GAME,  /* bit 1: the game's own FPS counter (next launch) */
     OVL_BOTH
 };
-#define MD_PAGES 15 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes, 7 graphics, 8 spawn vehicle, 9 VR head & ride, 10 VR settings, 11 VR graphics, 12 Pro settings, 13 the disclaimer, 14 VR aim */
+#define MD_PAGES 16 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes, 7 graphics, 8 spawn vehicle, 9 VR head & ride, 10 VR settings, 11 VR graphics, 12 Pro settings, 13 the disclaimer, 14 VR aim, 15 peripherals */
+#define MD_PERIPH_PAGE 15
 #define MD_DISC_PAGE 13
 #define MD_AIM_PAGE 14
 #define MD_XML_PAGE 3 /* built at run time (menu.inc); the others from the values (md_build_pages) */
@@ -290,7 +292,7 @@ static const md_item MD_IT[IT_COUNT] = {
      "Your eyes raised on motorbikes, scooters and bicycles\n(first person). The wheel's + / - adjust one ride."},
     {"⇥", "Car eye height", 7, {"-10 CM", "-5 CM", "OFF", "+5 CM", "+10 CM", "+15 CM", "+20 CM", "OTHER"},
      "Your eyes raised in cars, vans and boats (first\nperson). The wheel's + / - adjust one ride."},
-    {"☰", "More head & ride", 0, {}, "Head in generated frames, first-person start, run\ndirection, tilt stereo, the wheel's rumble and spring."},
+    {"☰", "More head & ride", 0, {}, "Head in generated frames, first-person start, run\ndirection, tilt stereo."},
     {"◉", "VR eyes", 0, {}, "Foveation and its type (eye tracked or the middle),\nthe eye tracker's gaze ring and its height."},
     {"◈", "Foveation", 5, {"OFF", "5°", "10°", "15°", "20°", "OTHER"},
      "Full sharpness this far around where you look (the\nmiddle if untracked); cheaper beyond. Applies at once."},
@@ -389,6 +391,7 @@ static const md_item MD_IT[IT_COUNT] = {
      "How hard a steering wheel pulls back to centre.\nOFF: it turns freely. Applies at once."},
     {"◌", "Wheel dead zone", 7, {"OFF", "5%", "10%", "15%", "20%", "25%", "30%", "OTHER"},
      "Small wheel turns start this far along the stick,\npast GTA's own dead zone. OFF: as the wheel reads."},
+    {"☸", "Peripherals", 0, {}, "The steering wheel's rumble, centring spring and\ndead zone."},
 };
 /* the help of the rows whose values differ most: one a value */
 static const char *const MD_MODE_HELP[6] = {
@@ -526,7 +529,9 @@ static void md_build_pages(const md_state &s)
         /* the headset: no Preset or Mode (their frame rates, 40 -> 120, are not for it: it holds the game at 30), no
          * Tuning (the generator's rows stay as they are); Graphics and VR settings on the main page, the VR switch
          * and the headset's refresh on VR settings */
-        static const int MAIN_VR[] = {IT_VRPIC, IT_VR3D, IT_VREYES, IT_VRAIMPG, IT_VRPATCHES, IT_GFX, IT_PATCHES, IT_SPAWN};
+        /* Game patches are on no page in the headset for now (owner 2026-12-05: Peripherals in their place); their
+         * switches still work */
+        static const int MAIN_VR[] = {IT_VRPIC, IT_VR3D, IT_VREYES, IT_VRAIMPG, IT_VRPATCHES, IT_GFX, IT_PERIPH, IT_SPAWN};
         md_page_set(0, MAIN_VR, (int)(sizeof(MAIN_VR) / sizeof(MAIN_VR[0])), s);
         patches[np++] = IT_XML;
     }
@@ -540,6 +545,7 @@ static void md_build_pages(const md_state &s)
             patches[np++] = IT_VR;
             patches[np++] = IT_VRPATCHES;
         }
+        patches[np++] = IT_PERIPH; /* off the headset: on game patches (the main page is full) */
         vrs[nvrs++] = IT_VRGFX; /* off the headset: to set them before a VR launch (or after one failed) */
     }
     vrs[nvrs++] = IT_VRPFP;
@@ -582,7 +588,8 @@ static void md_build_pages(const md_state &s)
     /* eight rows at most (MD_MAX_ITEMS): the rest of the head's on page 9 */
     static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRSIZE, IT_VRWIDE, IT_VRTURN, IT_VRHEAD, IT_VRMORE};
     /* Head dead zone stays OFF, on no page (its /data switch still works); Bike eye height is on VR settings */
-    static const int RIDE[] = {IT_VRRAW, IT_VRFP, IT_VRMOVE, IT_VRTILT, IT_WHRUMBLE, IT_WHSPRING, IT_WHDEAD};
+    static const int RIDE[] = {IT_VRRAW, IT_VRFP, IT_VRMOVE, IT_VRTILT};
+    static const int PERIPH[] = {IT_WHRUMBLE, IT_WHSPRING, IT_WHDEAD};
     /* STATIONARY foveation: no eye tracking, so no gaze rows */
     int eyes[4], neyes = 0;
     eyes[neyes++] = IT_VRFOVEATE;
@@ -602,6 +609,7 @@ static void md_build_pages(const md_state &s)
     static const int SPAWN[] = {IT_FLY, IT_SPAWNHELI, IT_SPAWNPLANE, IT_SPAWNCAR, IT_SPAWNBIKE};
     md_page_set(8, SPAWN, (int)(sizeof(SPAWN) / sizeof(SPAWN[0])), s);
     md_page_set(9, RIDE, (int)(sizeof(RIDE) / sizeof(RIDE[0])), s);
+    md_page_set(MD_PERIPH_PAGE, PERIPH, (int)(sizeof(PERIPH) / sizeof(PERIPH[0])), s);
     md_page_set(10, vrs, nvrs, s);
     md_page_set(11, vgfx, nvg, s);
     md_page_set(12, PROSET, (int)(sizeof(PROSET) / sizeof(PROSET[0])), s);
@@ -952,6 +960,7 @@ static void md_render(uint16_t *cv, const md_view &v)
     md_text(cv, MF_TITLE, L, MD_INSET + 34, "VIVR", MD_WHITE, 3.f, MD_TITLE_GRAD);
     md_text(cv, MF_SUB, L + 2, MD_INSET + 136,
             v.page == MD_AIM_PAGE ? "VR AIM"
+            : v.page == MD_PERIPH_PAGE ? "PERIPHERALS"
             : v.page == MD_DISC_PAGE ? "DISCLAIMER"
             : v.page == 12 ? "PRO SETTINGS"
             : v.page == 11 ? "VR GRAPHICS"

@@ -2224,6 +2224,8 @@ static void menu_input(uint32_t b, uint64_t now)
             go_to(0, md_row_of(0, IT_VREYES));
         else if (page == MD_AIM_PAGE)
             go_to(0, md_row_of(0, IT_VRAIMPG));
+        else if (page == MD_PERIPH_PAGE) /* from the main page in the headset, from game patches without it */
+            md_row_of(0, IT_PERIPH) >= 0 ? go_to(0, md_row_of(0, IT_PERIPH)) : go_to(2, md_row_of(2, IT_PERIPH));
         else if (page == 5)
             go_to(0, md_row_of(0, IT_VR3D));
         else if (page == 4)
@@ -2282,6 +2284,8 @@ static void menu_input(uint32_t b, uint64_t now)
             go_to(MD_AIM_PAGE, 0);
         else if (id == IT_SPAWN && go)
             go_to(8, 0);
+        else if (id == IT_PERIPH && go)
+            go_to(MD_PERIPH_PAGE, 0);
         else if (id == IT_XML && go)
         {
             g_mx_off = 0;

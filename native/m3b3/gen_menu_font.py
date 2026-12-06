@@ -20,7 +20,8 @@ ASCII = ''.join(chr(c) for c in range(32, 127))
 CAPS = ' ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
 ICONS = ('⚡✦▣☰✂◉☀≋✕'  # the main page's icons
          '⚙◷↻≈◈▤▦←'      # overlay & patches, and that page's
-         '⇥⊗★✚')                                       # skip intro, close fix, preset, save preset
+         '⇥⊗★✚'                                        # skip intro, close fix, preset, save preset
+         '☸↕⇤⊕⊙◌◎◐')                                   # peripherals (a wheel), and rows drawn blank before
 # (enum name, ttf, px, characters) - the order is the MF_* enum in the header
 FACES = [
     ('MF_TITLE', BOLD, 86, CAPS),

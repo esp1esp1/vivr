@@ -242,13 +242,14 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   of you, with a green **VR** mark in its header. Its main page has the **VR picture** page (dark-area lift, HDR white,
   edge fade, eye resolution, HUD in view, UI in front), the **VR 3D & head** page (3D strength, nearest depth, gaps, screen size,
   Wide 3rd person, Stick turns, head tracking, and **More head & ride**: head in generated frames, First-person start,
-  Run direction, Tilt stereo, Wheel rumble, Wheel spring, Wheel dead zone), the **VR eyes** page (foveation, its type: eye tracked or stationary, the gaze ring and its height), the **VR aim** page
+  Run direction, Tilt stereo), the **VR eyes** page (foveation, its type: eye tracked or stationary, the gaze ring and its height), the **VR aim** page
   (aim follows head: AIM = mode 2, GUN = mode 6, aim zoom, aim field of view, the aiming eye, aim pull-back, phone
   distance and scope view), **VR settings**
-  (what this launch was, First person, Prone, Bike eye height, Car eye height, Clear picture, Exposure, Heat haze) and **VR graphics**
+  (what this launch was, First person, Prone, Bike eye height, Car eye height, Clear picture, Exposure, Heat haze), **VR graphics**
   (Preset, Upscaler and Render resolution for VR, Pro settings, draw distance, Volumetrics, GPU headroom, Reset to
-  defaults). They write the files above. Preset, Mode and Tuning are hidden in VR: their 40 -> 120 frame rate and
-  generator settings are not for the headset.
+  defaults) and **Peripherals** (Wheel rumble, Wheel spring, Wheel dead zone; without the headset it is on the Game
+  patches page). They write the files above. Preset, Mode and Tuning are hidden in VR: their 40 -> 120 frame rate and
+  generator settings are not for the headset; so is the Game patches page for now (its files still work).
   Sharpening (HIGH), filtering (SHARP), lens matching (1.3), the head dead zone (off) and the headset refresh (90 Hz)
   are on no page; their files still work. VR on / off is on the Game patches page without the headset only (Cross
   only, so a stray left / right never turns it off): it is the switch the launcher reads, so OFF makes the next launch
@@ -328,7 +329,7 @@ never gets the paddles as L1 / R1 (in a car those draw the sidearm and shoot); t
 car radio's request entry, which GTA retunes to, only with the radio on and the station playing found in the radio
 strip's list (each click's result: `ps5-wheel.txt`).
 
-Settings (menu: More head & ride; files in `/data/vivr/`, all live):
+Settings (menu: Peripherals; files in `/data/vivr/`, all live):
 
 | Row | File | Values |
 |---|---|---|
@@ -342,7 +343,7 @@ drives the spring and the rumble over USB itself (log `/data/vivr/ps5-wheel-usb.
 left stick past about 30 % while the wheel is connected, the pad's own steering wins (the hotwiring minigame).
 `/data/vivr/ps5-fg-wheel-off` switches the wheel off; `/data/vivr/ps5-fg-wheel` logs its data to
 `/data/vivr/ps5-wheel.txt`; `/data/vivr/ps5-fg-radio-log` logs the radio's state to `/data/vivr/ps5-radio.txt`;
-`/data/vivr/ps5-fg-veh-snap` (a probe) makes the wheel's L3 save the vehicle's memory to `ps5-veh-N.bin` instead of
+`/data/vivr/ps5-fg-veh-snap` (a probe, read only) makes the wheel's L3 save the vehicle's memory to `ps5-veh-N.bin` instead of
 reaching GTA.
 
 ## Logs
