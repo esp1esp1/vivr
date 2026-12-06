@@ -5116,6 +5116,18 @@ static void vr_say_poll(void)
         if (!g_vr_say_from_file)
             vr_say_show("View recentred", 1500000000ull);
     }
+    { /* a paddle's new radio station (wheel.inc radio_name_poll): its name for 2 s */
+        static uint32_t s_radio = 0;
+        const uint32_t rn = __atomic_load_n(&g_radio_name_seq, __ATOMIC_ACQUIRE);
+        if (rn != s_radio)
+        {
+            s_radio = rn;
+            char t[64];
+            snprintf(t, sizeof(t), "%s", g_radio_name);
+            if (!g_vr_say_from_file)
+                vr_say_show(t, 2000000000ull);
+        }
+    }
     { /* the wheel's L3 window probe (wheel.inc veh_snapshot): each press confirmed in the headset */
         static uint32_t s_snap = 0;
         const uint32_t sn = g_veh_snap_note;
