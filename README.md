@@ -288,11 +288,11 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   wheel steers (the left stick's left / right; `/data/vivr/ps5-fg-wheel-range` = the turn lock to lock that gives full
   steering, degrees, default `360`), the accelerator = R2, the brake = L2 (each pedal calibrates itself: press it
   fully once after connecting), the wheel's buttons are passed on. On foot it does nothing. The DualSense keeps working.
-  GTA sends no force feedback; a G29 keeps its own stiff centring spring from power-up (nothing replaces it), so it pulls
-  back to centre as a car's wheel does. `/data/vivr/ps5-fg-wheel-ffb-test` (the spring's strength in %, `0` = off) is an
-  experiment that does not work yet: with it there, every 30 s the game's identity is raised for a moment so the game
-  can ask the pad driver to accept its output reports, and the command is still refused (libScePad's own check on the
-  wheel's handle; TODO.md, driving wheel step 3; log `/data/vivr/ps5-wheel-ffb.txt`). The wheel and a flight stick can
+  GTA sends no force feedback, so the launcher sets a G29's centring spring itself over USB: 20 % by default (lighter
+  than the stiff spring it powers up with), `/data/vivr/ps5-fg-wheel-spring` = the strength in % (`0` = off, at most
+  `100`; the stiffness comes in steps: 10 % = level 0, 20 % = 1, 25 % = 2, 35 % = 3), applied within 2 s and again every 30 s.
+  Tested with the G29's switch on **PS4**; on PS5 the same command goes out untested. Log
+  `/data/vivr/ps5-wheel-usb.txt`. The wheel and a flight stick can
   be plugged in together (two USB ports; which slot the console gives the second one is read each start:
   `ps5-hotas.txt` lists each): the flight stick flies aircraft, the wheel drives the rest. While one is connected the
   menu shows **WHEEL DETECTED** where HOTAS DETECTED goes (both: **HOTAS AND WHEEL**). `/data/vivr/ps5-fg-wheel-off`
@@ -308,7 +308,8 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
 | `/data/vivr/ps5-fg-loader.txt` | the loader: game checks, memory, module load |
 | `/data/vivr/ps5-fg-auto.txt` | the auto launcher |
 | `/data/vivr/ps5-hotas.txt` | the flight stick: found / connected, its USB devices and name, the vehicle class on each change |
-| `/data/vivr/ps5-wheel.txt` | the driving wheel: connected, its full rotation, the autocentre test's tries; with `ps5-fg-wheel`, every change of its data (also for any other special-port device that is not a flight stick) |
+| `/data/vivr/ps5-wheel.txt` | the driving wheel: connected, its full rotation; with `ps5-fg-wheel`, every change of its data (also for any other special-port device that is not a flight stick) |
+| `/data/vivr/ps5-wheel-usb.txt` | the driving wheel's centring spring (the launcher): the wheel found on USB, its switch position, each strength set |
 | `/data/vivr/ps5-fg-vr-room/` | not a log: a copy of the PS VR2 room setup (`/system_data/priv/vrtracker2/nobackup`: the tracker's map and boundary), refreshed by the loader at each start when it changed. Nothing writes it back yet |
 
 ## Known issues

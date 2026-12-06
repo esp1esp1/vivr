@@ -214,7 +214,6 @@ static bool hotas_scan(hotas_slot *sl, int &n)
 /* wheel.inc (included after this file): a steering wheel on the same port - each read, and whether it is wanted */
 static bool wheel_take(int32_t h, const uint8_t *d, const uint8_t *c, int32_t prc);
 static bool wheel_wanted(void);
-static void wheel_ffb(int32_t h); /* wheel.inc: the centring spring (open: TODO.md, driving wheel step 3) */
 static void *hotas_thread(void *)
 {
     hotas_slot sl[HOTAS_SLOTS];
@@ -235,7 +234,6 @@ static void *hotas_thread(void *)
             n = 0, next_scan = 0;
             g_hotas_present = was_valid = false;
             (void)wheel_take(-1, none_d, none_c, -1);
-            wheel_ffb(-1);
             usleep(1000000);
             continue;
         }
@@ -321,7 +319,6 @@ static void *hotas_thread(void *)
                 log_lines++;
             }
         }
-        wheel_ffb(wk >= 0 ? sl[wk].h : -1);
         usleep(valid || wheel ? HOTAS_READ_US : 1000000u);
     }
     return nullptr;

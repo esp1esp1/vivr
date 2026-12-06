@@ -12,9 +12,9 @@
  * The game's pad read (menu.inc menu_pad_hook) folds it into the DualSense's data while the player sits in a vehicle
  * that is not an aircraft (wheel_apply; aircraft are the flight stick's): the angle as the left stick's X, the
  * accelerator as R2, the brake as L2, its buttons passed on. The DualSense keeps working.
- * Force feedback: GTA sends none; a G29 keeps its own stiff centring spring from power-up (console 2026-12-06), as
- * nothing replaces it. GTA's process cannot send one: libScePad refuses it output reports for the wheel's handle
- * (scePadOutputReport -> 0x80920101) and scePadSetProcessPrivilege -> -1 there. Open: TODO.md, driving wheel step 3.
+ * Force feedback: GTA sends none, so a G29 keeps the stiff centring spring it powers up with. The launcher sets the
+ * spring itself over USB (native/auto/wheel_usb.inc, /data/vivr/ps5-fg-wheel-spring). GTA's process cannot: libScePad
+ * refuses it output reports for the wheel's handle (scePadOutputReport -> 0x80920101; TODO.md, driving wheel step 3).
  * /data/vivr/ps5-fg-wheel-off: no wheel. /data/vivr/ps5-fg-wheel: its data logged (changes only) to
  * /data/vivr/ps5-wheel.txt while the file is there. /data/vivr/ps5-fg-wheel-range: how far the wheel turns, lock to
  * lock, for full steering (degrees, 90 .. 1080, default 360) ---- */
@@ -25,22 +25,6 @@
 #define WHEEL_CLASS 6
 #define WHEEL_RANGE_DEFAULT 360.0f
 extern "C" int32_t scePadDeviceClassGetExtendedInformation(int32_t handle, void *info);
-/* force feedback (open - TODO.md, driving wheel step 3): the spring's command from inside the game. In GTA's process
- * scePadSetProcessPrivilege -> -1; asked while the launcher holds this process's authid and capabilities at the
- * debugger's it is granted (native/auto/wheel_ffb.inc): this writes "want", the launcher raises them and writes "go",
- * scePadSetProcessPrivilege runs here, and "want" goes when the call is over, which is the launcher's sign to put them
- * back. The reports are refused after it all the same (libScePad's own check on the handle's entry). While
- * /data/vivr/ps5-fg-wheel-ffb-test is there (its text the spring's strength in %, empty = 25, 0 = autocentre off)
- * the command is sent again at each strength change and every 30 s. Log /data/vivr/ps5-wheel-ffb.txt */
-#define WHEEL_FFB_FLAG VIVR_DIR "ps5-fg-wheel-ffb-test"
-#define WHEEL_FFB_LOG VIVR_DIR "ps5-wheel-ffb.txt"
-#define WHEEL_FFB_WANT VIVR_DIR "ps5-fg-wheel-ffb-want"
-#define WHEEL_FFB_GO VIVR_DIR "ps5-fg-wheel-ffb-go"
-#define WHEEL_FFB_WAIT_NS 2500000000ull /* without a "go" by then: given up (the launcher puts the authid back after 4 s) */
-#define WHEEL_FFB_RETRY_NS 10000000000ull
-#define WHEEL_FFB_RESEND_NS 30000000000ull
-extern "C" int32_t scePadOutputReport(int32_t handle, int32_t type, uint8_t *report, int32_t length);
-extern "C" int32_t scePadSetProcessPrivilege(int32_t privilege);
 
 struct wheel_snap
 {
@@ -143,124 +127,6 @@ static void wheel_poll(void)
     const int rn = sw_text(WHEEL_RANGE_FLAG, t, sizeof(t));
     const float r = rn > 0 ? strtof(t, nullptr) : WHEEL_RANGE_DEFAULT;
     g_wheel_range = r >= 90.0f && r <= 1080.0f ? r : WHEEL_RANGE_DEFAULT;
-}
-static bool wheel_ffb_exists(const char *path)
-{
-    struct stat st;
-    return stat(path, &st) == 0;
-}
-/* the switch's text: the strength in % (a leading number, none = 25, at most 100) */
-static unsigned wheel_ffb_pct(void)
-{
-    char t[16] = {};
-    const int fd = open(WHEEL_FFB_FLAG, O_RDONLY);
-    if (fd < 0)
-        return 25;
-    const ssize_t n = read(fd, t, sizeof(t) - 1);
-    close(fd);
-    if (n <= 0 || t[0] < '0' || t[0] > '9')
-        return 25;
-    const unsigned long v = strtoul(t, nullptr, 10);
-    return v > 100 ? 100u : (unsigned)v;
-}
-/* one 7-byte command swept across report types 0x00..0x13f (libScePad's own selector, not a report ID), each result code
- * logged as the ranges that share one: this shows where the type floor / ceiling is (the live code's range check takes
- * 0x50..0x12f) and whether the handle check (0x80920101) runs before the type-range check (0x80920104) - if every type
- * gives 0x80920101 the handle's entry is the sole blocker and the type is irrelevant. */
-static void wheel_ffb_send(int32_t h, const uint8_t cmd[7], const char *what)
-{
-    uint8_t r[64];
-    memset(r, 0, sizeof(r));
-    memcpy(r, cmd, 7);
-    int taken = 0;
-    int32_t run_from = 0, prev = 0;
-    bool have = false;
-    for (int32_t t = 0; t <= 0x140; t++)
-    {
-        int32_t a = 0;
-        if (t < 0x140)
-        {
-            a = scePadOutputReport(h, t, r, 7);
-            taken += a >= 0;
-        }
-        if (!have) { run_from = t; prev = a; have = true; continue; }
-        if (t == 0x140 || a != prev)
-        {
-            flog(WHEEL_FFB_LOG, "%s types %#x..%#x -> %#x\n", what, (unsigned)run_from, (unsigned)(t - 1), (unsigned)prev);
-            run_from = t;
-            prev = a;
-        }
-    }
-    flog(WHEEL_FFB_LOG, "%s %02x %02x %02x %02x %02x: taken by %d of 0x140 types\n", what, cmd[0], cmd[1], cmd[2],
-         cmd[3], cmd[4], taken);
-}
-/* hid-lg4ff lg4ff_set_autocenter_default: the spring at pct %, or autocentre off at 0 */
-static void wheel_ffb_autocentre(int32_t h, unsigned pct)
-{
-    if (!pct)
-    {
-        static const uint8_t OFF[7] = {0xf5};
-        wheel_ffb_send(h, OFF, "autocentre off");
-        return;
-    }
-    const uint32_t mag = 65535u * pct / 100u;
-    uint32_t a = mag <= 0xaaaau ? 0x0cu * mag : 0x0cu * 0xaaaau + 0x06u * (mag - 0xaaaau);
-    const uint32_t b = mag <= 0xaaaau ? 0x80u * mag : 0x80u * 0xaaaau + 0xffu * (mag - 0xaaaau);
-    a >>= 1; /* not a MOMO wheel */
-    const uint8_t set[7] = {0xfe, 0x0d, (uint8_t)(a / 0xaaaau), (uint8_t)(a / 0xaaaau), (uint8_t)(b / 0xaaaau), 0, 0};
-    static const uint8_t ACT[7] = {0x14};
-    wheel_ffb_send(h, set, "autocentre set");
-    wheel_ffb_send(h, ACT, "autocentre on");
-}
-/* libScePad 13.60 in the running game, 2026-12-06 (the live code; the export scePadOutputReport is a 12-byte forwarder
- * to the body): the 0x80920101 of scePadOutputReport is its own check before any driver call - the handle's entry,
- * found in its table (the wheel's special-port handle IS there), must have +0x10 in {0, 2, 16} and +0x20 non-zero. With
- * the game's authid at the debugger's the ask is granted (scePadSetProcessPrivilege -> 0) and the reports sent in that
- * window are refused all the same (c112q, c112r), so this check, not the driver, is what stops the wheel. Which of the
- * two fields fails was not read: a diagnostic that took &scePadOutputReport for the library's function read from a wrong
- * address and crashed the game (c112s) - the module's import is not the function's address in libScePad. Also open: the
- * live code's type range is 0x50..0x12f and every send so far used 0x30..0x4f. */
-/* hotas.inc's reader thread, each loop: h the wheel's handle (-1 = none connected) */
-static void wheel_ffb(int32_t h)
-{
-    static unsigned s_sent = 1000; /* the strength last sent, 1000 = none */
-    static bool s_ok = false; /* the last send's window: the ask granted */
-    static uint64_t s_last = 0, s_next = 0;
-    if (!wheel_ffb_exists(WHEEL_FFB_FLAG))
-    {
-        s_sent = 1000, s_ok = false;
-        return;
-    }
-    const unsigned pct = wheel_ffb_pct();
-    uint64_t now = tsc();
-    /* sent again at each strength change and every 30 s, each time in its own window */
-    if (now < s_next)
-        return;
-    if (s_ok && pct == s_sent && TSC_NS(s_last, now) < WHEEL_FFB_RESEND_NS)
-        return;
-    s_next = now + NS_TO_TSC(WHEEL_FFB_RETRY_NS);
-    (void)unlink(WHEEL_FFB_GO); /* one left by an earlier try */
-    if (!wheel_ffb_exists(WHEEL_FFB_WANT))
-    {
-        const int fd = open(WHEEL_FFB_WANT, O_WRONLY | O_CREAT | O_TRUNC, 0777);
-        if (fd >= 0)
-            close(fd);
-    }
-    const uint64_t until = now + NS_TO_TSC(WHEEL_FFB_WAIT_NS);
-    while (!wheel_ffb_exists(WHEEL_FFB_GO) && tsc() < until)
-        usleep(50000);
-    const bool go = wheel_ffb_exists(WHEEL_FFB_GO);
-    const int32_t pr = go ? scePadSetProcessPrivilege(1) : -2;
-    flog(WHEEL_FFB_LOG, "wheel %d: %s; scePadSetProcessPrivilege(1) -> %#x\n", (int)h,
-         go ? "the launcher raised this process's authid (\"go\" seen)" : "no \"go\" from the launcher in 2.5 s",
-         (unsigned)pr);
-    if (go)
-        wheel_ffb_autocentre(h, pct); /* inside the window: "want" stays until the reports are out */
-    (void)unlink(WHEEL_FFB_GO);
-    (void)unlink(WHEEL_FFB_WANT); /* the launcher puts the authid back now */
-    s_ok = pr == 0, s_sent = pct, s_last = tsc();
-    if (!s_ok)
-        s_next = tsc() + NS_TO_TSC(WHEEL_FFB_RETRY_NS);
 }
 /* a pedal 0 .. 255 (the game's pad thread): its rest is the first value seen after a connection, its full travel
  * the farthest from it seen since - either way round - and nothing until it has been pressed past a quarter of its

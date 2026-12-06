@@ -51,58 +51,30 @@ into the DualSense in any vehicle but aircraft. With the wheel plugged in (power
    L1 0x400, R1 0x800, L2 0x100 / R2 0x200 (the wheel's own, also 255 on the pad's trigger bytes; masked in
    `wheel_apply`, the pedals are L2 / R2), L3 0x2, R3 0x4, D-pad 0x10..0x80. Options, Share and the red dial / + / -
    not seen. Angle -120 .. +18 in this sweep (no full lock).
-3. Force feedback (the wheel's centring spring) - OPEN. Switch `/data/vivr/ps5-fg-wheel-ffb-test` (its text the spring's
-   strength in %, `0` = autocentre off), log `ps5-wheel-ffb.txt`. GTA sends no force feedback, so a G29 keeps its stiff
-   power-up spring; the owner finds it too tight. Status 2026-12-06: nothing has reached the wheel.
+3. Force feedback (the wheel's centring spring) - DONE 2026-12-06 (found c112z, feature c113): the launcher sets it over USB,
+   `native/auto/wheel_usb.inc`; default 20 % (owner: "feels good for now"), `/data/vivr/ps5-fg-wheel-spring`, log
+   `ps5-wheel-usb.txt`. Tested with the switch on PS4 only.
 
-   **Where the command stops (read from libScePad 13.60 in the running game, 2026-12-06).** `scePadOutputReport(handle,
-   type, report, length)`: the report pointer must be valid (else 0x80920102), the length at most 64 (0x80920104), the
-   type in a range of its own (0x80920104; the live code takes 0x50..0x12f - see the open point below). Then it looks the
-   handle up in its own table; the entry found must have +0x10 in {0, 2, 16} and +0x20 non-zero, else **0x80920101**.
-   Only then does it send the driver its ioctl 0x80184845. So 0x80920101 and 0x80920104 are libScePad's own answers, not
-   the driver's; the earlier reading of them here (byte 0x89 of the driver's 0xC0184852 query) was wrong. The table's
-   base this boot was 0x800a1c018 (`lea rcx, [rip + 0x17f6f]` at the function's +0x92); the handles compared are at
-   base +0x1c + i * 0x5c8, where the DualSense (0x03640800) and the wheel (0x03670801, special port, class 6) both
-   stand, i.e. the wheel's handle IS found and one of the two entry checks is what fails for it.
+   **How.** OmniPad-PS5's way to USB pads on 13.60 (`src/usb_hotplug.c`): FreeBSD usbfs (USB_FS_INIT / OPEN / START /
+   COMPLETE) on `/dev/ugenB.A`, the HID interface's interrupt OUT endpoint only; the console's driver (`usb_hid1`
+   "Logitech G29 Driving Force Racing Wheel") keeps the wheel and its input. The packet: byte 0 = **0x30**, then
+   Logitech's classic 7-byte command, padded to the output report (32 bytes in PS4 mode). Found by sweeping byte 0
+   over 0x00..0xff with the RPM LED command (`f8 12 mask`) and narrowing by how many LEDs lit (c112x/y).
 
-   **Tried.**
-   - In the game as it is: `scePadSetProcessPrivilege(1)` -> -1; every output report refused.
-   - Raw USB from the launcher (c112k..m, removed in c112n): the wheel's switch PS5 = a DualSense-like descriptor
-     (output report 2, 47 bytes), PS4 = a DualShock 4-like one (output report 5, 31 bytes), both 046d:c260; SET_REPORT
-     on the control pipe -> EIO; the interrupt OUT endpoint /dev/usb/1.2.3 takes every write (id + report, bare 7 bytes,
-     id + 64 bytes), yet neither autocentre nor the RPM LED commands (f8 12 mask) did anything - [INFERENCE] the
-     console's pad driver owns the device and drops them.
-   - The launcher starting libSceUserService and libScePad itself to send from its own process (c112n..c112p): FAILED
-     before any pad call - `sceUserServiceInitialize(NULL)` never returned (c112n), `scePadInit` killed the launcher
-     (c112o, kernel log `signo: 0xa0020101`), `scePadInit` never returned under the launcher's own identity too (c112p).
-     Each hang left the launcher unkillable until a reboot. Not the identity.
-   - The call made in the game while the launcher holds the game's identity at the debugger's (c112q..c112t, the
-     current code): the module writes `ps5-fg-wheel-ffb-want`, the launcher switches the game's authid and capabilities
-     for the call and back after it (native/auto/wheel_ffb.inc; 50-100 ms windows, verified in the log), and the module
-     calls `scePadSetProcessPrivilege(1)` there (wheel.inc `wheel_ffb`). It is GRANTED (-> 0). The reports are refused
-     all the same, 0x80920101 for every type 0x30..0x4f, sent after the window (c112q) or inside it (c112r). So the
-     driver's per-process allowance is not what stops the wheel; libScePad's entry check is.
-   - A diagnostic inside the game that took `&scePadOutputReport` for the library's function (c112s): read from a wrong
-     address and crashed GTA 2.5 min into a launch (coredump PPSA38500_1796525188); removed in c112t. The module's
-     import is not the library's function address.
+   **Dead ends, for the record.**
+   - Report ID 5 as byte 0 (what the descriptor declares, and what ps5-wheel-adapter / GIMX suggest): every transfer
+     NORMAL_COMPLETION, the wheel ignores it, 500 packets every 8 ms included. SET_REPORT on the control pipe: EIO
+     (stall), in both switch positions. ugen's endpoint node `/dev/usb/B.A.EP` (c112l/m): write() only queues into
+     ugen's FIFO and never reports a failed transfer - its "accepted" meant nothing.
+   - The console sends the wheel no output reports while idle (USB_DEVICESTATS: 0 interrupt, 1 control transfer a
+     second), so nothing overwrites ours. No USB capture is possible: the console has no `/dev/bpf`.
+   - In GTA's process: `scePadOutputReport` on the wheel's handle -> 0x80920101, libScePad's own check on the handle's
+     table entry (+0x10 in {0, 2, 16} and +0x20 non-zero) before any driver call; `scePadSetProcessPrivilege(1)` -> -1,
+     granted (0) only while the launcher raised the game's authid to the debugger's, and the reports still refused
+     (c112q..t, removed in c113). Starting libScePad in the launcher hung or killed it (c112n..p).
 
-   **Open.**
-   - Which of the two entry checks fails for the wheel (+0x10 not 0 / 2 / 16, or +0x20 zero) was NOT read: from outside
-     the game (the read-only inspector) the entry pointers came out as zeros at the addresses the live code's address
-     arithmetic gives, so that arithmetic is still not understood - it needs the function disassembled whole, not the
-     offsets guessed (`~/opt/g6/notes/libScePad-13.60-*.bin` is a dump from ANOTHER boot: its addresses and data layout
-     differ, and the export `scePadOutputReport` is a 12-byte forwarder to the real body).
-   - The type range. All sends used 0x30..0x4f, which the live code's own range check should refuse with 0x80920104 -
-     yet the log shows 0x80920101 for them. Not explained. A send with types 0x50..0x12f has never been tried and is the
-     cheapest next test.
-   - No param.json attribute bit is known for wheels (GT7 1.00 attribute3 0x44, F1 24 0xC01040: only 120 Hz in common).
-
-   **Next, in order.** (1) Types 0x50..0x12f from the module as it is (one run, flag on). (2) Read the wheel's entry the
-   right way - disassemble the live function whole and follow its own address arithmetic - and see which check fails.
-   (3) By that answer: send through another of libScePad's functions that does take a special-port device, or build the
-   driver's request (ioctl 0x80184845: a byte 1, a 32-bit field from the entry, a pointer to the report, the type in
-   the request's upper 16 bits) and send it on libScePad's own `/dev/hid` descriptor from inside the game's identity
-   window.
+   **Open.** The PS5 switch position (output report 2, 47 bytes): whether 0x30 + command works there. Effects beyond the
+   spring (constant force from the car's speed / road) would need GTA's vehicle state; not planned.
 4. Drive a car, a bike and a boat; a helicopter still takes the flight stick. Owner 2026-12-06: "driving mostly
    works" (the brake pedal, L2, held reverses).
 5. Both plugged in (c112f): `ps5-hotas.txt`'s `special port: user ... index ...` lines show which slot the second
