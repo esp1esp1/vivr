@@ -239,8 +239,14 @@ static void vib_hap_send(void)
     }
     if (s_fd < 0)
         return;
-    const uint32_t p[4] = {0x50414856u /* "VHAP" */, ++s_seq, __atomic_exchange_n(&g_hap_peak_milli, 0u, __ATOMIC_RELAXED),
-                           __atomic_exchange_n(&g_hap_grains, 0u, __ATOMIC_RELAXED)};
+    /* seated in a vehicle that is not an aircraft (as wheel.inc wheel_apply): bit 31 of the last word, and the haptics
+     * only then - on foot the DualSense's (gunfire, footsteps, melee) must not shake the wheel, and the launcher lets
+     * the wheel go limp (no spring) */
+    const uint64_t veh = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + HOTAS_VA_VEHICLE);
+    const bool car = veh && hotas_kind(veh) == 0;
+    const uint32_t peak = __atomic_exchange_n(&g_hap_peak_milli, 0u, __ATOMIC_RELAXED);
+    const uint32_t grains = __atomic_exchange_n(&g_hap_grains, 0u, __ATOMIC_RELAXED) & 0x7fffffffu;
+    const uint32_t p[4] = {0x50414856u /* "VHAP" */, ++s_seq, car ? peak : 0u, grains | (car ? 0x80000000u : 0u)};
     struct sockaddr_in to;
     memset(&to, 0, sizeof(to));
     to.sin_len = sizeof(to);

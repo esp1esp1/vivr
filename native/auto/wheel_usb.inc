@@ -13,8 +13,10 @@
  * (fe 0d k k s 00 00, then 14 to switch it on; f5 = off), whose stiffness comes in steps: 10 % -> 0, 20 % -> 1,
  * 25 % -> 2, 35 % -> 3. With the switch on PS5 the wheel declares a DualSense-like output report (id 2, 47 bytes);
  * the same packet goes out there, untested.
- * /data/vivr/ps5-fg-wheel-spring: the strength in % (0 = off, at most 100; no file = 20). Sent when the wheel is found,
- * at each change and every 30 s. /data/vivr/ps5-fg-wheel-off leaves the wheel alone. Log /data/vivr/ps5-wheel-usb.txt
+ * /data/vivr/ps5-fg-wheel-spring: the strength in % (0 = off, at most 100; no file = 20), only while the game says the
+ * player sits in a car (bit 31 of the haptics packet's last word, below; on foot, in an aircraft or with no game the
+ * spring is off and the wheel limp). Sent when that changes, when the wheel is found, at each change and every 30 s.
+ * /data/vivr/ps5-fg-wheel-off leaves the wheel alone. Log /data/vivr/ps5-wheel-usb.txt
  * THE RUMBLE (c113e): GTA drives the DualSense's haptics as audio; the module sends that stream's loudest sample per
  * ~4 ms here over UDP 127.0.0.1:WUSB_HAP_PORT (native/m3b3/vib.inc vib_hap_send). An envelope of it (instant attack, a
  * 60 ms release: WUSB_DECAY a step) times ps5-fg-wheel-rumble's % (0 = off, no file = WUSB_RUMBLE_DEFAULT) is played as a
@@ -347,7 +349,9 @@ static void *wheel_usb_thread(void *arg) {
     const double decay = WUSB_DECAY;
     double env = 0.0;
     uint64_t house = 0, flip = 0, heard = 0, stats_t = 0, rumble_t = 0, leds_off = 0;
-    int rumble_known = 0;
+    int rumble_known = 0, spring_known = 0;
+    unsigned spring_flag = WUSB_SPRING_DEFAULT;
+    int car = 0; /* the game's last packet: seated in a car (bit 31 of its last word) */
     uint8_t played = 0x80; /* the force the wheel has */
     int dir = 1;
     unsigned pkts = 0, sends = 0, errs = 0, peak_milli = 0;
@@ -361,8 +365,9 @@ static void *wheel_usb_thread(void *arg) {
                 played = 0x80; /* a new connection starts with no force */
         }
         /* the strengths four times a second (the menu rows; the red dial and + / -: native/m3b3/wheel.inc
-         * wheel_dial); a change shows on the RPM lights for 2 s. The spring goes out on a change, on a new connection
-         * and every WUSB_RESEND_S */
+         * wheel_dial); a change shows on the RPM lights for 2 s. The spring only while seated in a car (owner
+         * 2026-12-05: the wheel was stiff running around), else off: it goes out when that changes, on a change, on
+         * a new connection and every WUSB_RESEND_S */
         if (now - rumble_t >= 250) {
             rumble_t = now;
             const unsigned r = wusb_flag_pct(WUSB_RUMBLE_FLAG, WUSB_RUMBLE_DEFAULT);
@@ -372,16 +377,19 @@ static void *wheel_usb_thread(void *arg) {
                 leds_off = now + 2000;
             }
             rumble = r, rumble_known = 1;
-            const unsigned sp = wusb_flag_pct(WUSB_SPRING_FLAG, WUSB_SPRING_DEFAULT);
+            const unsigned sf = wusb_flag_pct(WUSB_SPRING_FLAG, WUSB_SPRING_DEFAULT);
+            if (sf != spring_flag && spring_known && ready) {
+                wusb_lights(sf);
+                leds_off = now + 2000;
+            }
+            spring_flag = sf, spring_known = 1;
+            const unsigned sp = car ? sf : 0u;
             const time_t secs = time(NULL);
             if (ready && (sp != sent || secs - last >= WUSB_RESEND_S)) {
                 const int rc = wusb_spring(sp);
                 if (sp != sent || rc)
-                    wusb_log("spring %u %%: %s %d\n", sp, rc ? "error" : "set", rc);
-                if (sp != sent && sent != 1000) {
-                    wusb_lights(sp);
-                    leds_off = now + 2000;
-                }
+                    wusb_log("spring %u %% (%s): %s %d\n", sp, car ? "in a car" : "not in a car", rc ? "error" : "set",
+                             rc);
                 sent = sp, last = secs; /* a failed send is retried with the next resend */
             }
         }
@@ -400,9 +408,12 @@ static void *wheel_usb_thread(void *arg) {
                 if (p[2] > peak_milli)
                     peak_milli = p[2];
                 heard = now, pkts++;
+                car = (p[3] & 0x80000000u) != 0;
             }
         env = peak > env * decay ? peak : env * decay;
         if (now - heard > WUSB_STALE_MS)
+            env = 0.0, car = 0; /* the game closed or stopped sending */
+        if (!car)
             env = 0.0;
         if (!ready)
             continue;
