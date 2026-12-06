@@ -20,6 +20,7 @@
  * lock, for full steering (degrees, 90 .. 1080, default 360) ---- */
 #define WHEEL_OFF_FLAG VIVR_DIR "ps5-fg-wheel-off"
 #define WHEEL_LOG_FLAG VIVR_DIR "ps5-fg-wheel"
+#define WHEEL_PAD_STICK 40 /* the DualSense's left stick this far from centre (of 128) keeps its X (wheel_apply) */
 #define WHEEL_LOG VIVR_DIR "ps5-wheel.txt"
 #define WHEEL_RANGE_FLAG VIVR_DIR "ps5-fg-wheel-range"
 #define WHEEL_CLASS 6
@@ -322,7 +323,10 @@ static void wheel_apply(uint8_t *d, uint64_t now)
     if (!(ang == ang) || fabsf(ang) > 1800.0f || (ang == 0.0f && (s.raw < 32000u || s.raw > 33536u)))
         ang = ((float)s.raw - 32768.0f) / 32768.0f * 0.5f * (float)(g_wheel_max_deg ? g_wheel_max_deg : 900u);
     const float u = fmaxf(-1.0f, fminf(1.0f, ang / (0.5f * g_wheel_range)));
-    if (fabsf(ang) > 1.0f)
+    /* the DualSense's left stick pushed (beyond WHEEL_PAD_STICK of 128, any direction): its own X stays - the
+     * hotwiring minigame turns it while seated, and a wheel at rest is a few degrees off centre (owner 2026-12-05) */
+    const int px = (int)d[4] - 128, py = (int)d[5] - 128;
+    if (fabsf(ang) > 1.0f && px * px + py * py <= WHEEL_PAD_STICK * WHEEL_PAD_STICK)
         d[4] = (uint8_t)lrintf(128.0f + u * 127.0f);
     const int r2 = wheel_pedal(0, s.accel), l2 = wheel_pedal(1, s.brake);
     if (r2 > d[9])
