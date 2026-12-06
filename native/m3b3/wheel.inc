@@ -1,20 +1,21 @@
 /* ---- DRIVING WHEEL (owner 2026-12-06: "add driving wheel support as an option like we did with the HOTAS for
- * flight"; a Logitech G29, PlayStation). Untested on the console: written from the documented structures, to probe
- * and drive with the first wheel connected.
+ * flight"; a Logitech G29, PlayStation). Read on the console 2026-12-06 (G29 in PS4 mode, 046d:c260: class 6, the
+ * float degrees, full rotation 900); driving with it not yet tried.
  * A wheel answers on libScePad's special port as the flight stick does (type 2), as device class 6 (steering wheel).
  * hotas.inc's reader thread opens that port and hands each read here (wheel_take). scePadDeviceClassParseData's
- * steering-wheel data (shadPS4 pad.h OrbisPadDeviceClassData): +0x08 the angle (float, degrees [unverified: sign,
- * range]), +0x0c the raw position (u16), +0x0e accelerator, +0x10 brake, +0x12 clutch, +0x14 handbrake (u16 each),
+ * steering-wheel data (shadPS4 pad.h OrbisPadDeviceClassData): +0x08 the angle (float, degrees: -83.3 at raw 27757,
+ * left negative [INFERENCE: the side; the owner turned left first]), +0x0c the raw position (u16), +0x0e accelerator,
+ * +0x10 brake, +0x12 clutch, +0x14 handbrake (u16 each),
  * +0x16 the gear; its buttons and D-pad in the pad data's buttons word. Its extended information
  * (scePadDeviceClassGetExtendedInformation, 0x14 bytes, shadPS4 OrbisPadDeviceClassExtendedInformation): +0x08
  * capability, +0x0a the wheel's full rotation in degrees (u16).
  * The game's pad read (menu.inc menu_pad_hook) folds it into the DualSense's data while the player sits in a vehicle
  * that is not an aircraft (wheel_apply; aircraft are the flight stick's): the angle as the left stick's X, the
  * accelerator as R2, the brake as L2, its buttons passed on. The DualSense keeps working.
- * Force feedback: GTA sends none, and a G29 left alone turns freely after its startup sweep (Linux hid-lg4ff: no
- * autocentre until one is set). libScePad has no wheel force-feedback call (13.60's exports); the test switch sends
- * Logitech's own autocentre command (hid-lg4ff lg4ff_set_autocenter_default) through scePadOutputReport (OpenOrbis
- * Pad.h: handle, type, report, length), each of four type / length guesses in turn, 2 s apart, each logged.
+ * Force feedback: GTA sends none; a G29 keeps its own stiff centring spring from power-up (console 2026-12-06), as
+ * nothing replaces it. libScePad has no wheel force-feedback call (13.60's exports); the test switch looks for a way
+ * to send Logitech's own autocentre command (hid-lg4ff lg4ff_set_autocenter_default) through scePadOutputReport
+ * (OpenOrbis Pad.h: handle, type, report, length) - wheel_ffb_tick.
  * /data/vivr/ps5-fg-wheel-off: no wheel. /data/vivr/ps5-fg-wheel: its data logged (changes only) to
  * /data/vivr/ps5-wheel.txt while the file is there. /data/vivr/ps5-fg-wheel-range: how far the wheel turns, lock to
  * lock, for full steering (degrees, 90 .. 1080, default 360). /data/vivr/ps5-fg-wheel-ffb-test: the autocentre test,
@@ -51,51 +52,85 @@ static bool wheel_wanted(void)
 {
     return !g_wheel_off;
 }
-/* the autocentre test (reader thread): Logitech's "set autocentre" then "activate", 7 bytes each (hid-lg4ff), sent
- * with each of four type / length guesses in turn, 2 s apart; a strength of 0 after one was sent: autocentre off */
+/* the force feedback probe (reader thread; /data/vivr/ps5-fg-wheel-ffb-test, its text a strength in %): Logitech's
+ * "set autocentre" (hid-lg4ff, 7 bytes) through scePadOutputReport. Type 0 / 1 at 7 / 16 bytes were all refused
+ * with 0x80920104 (console 2026-12-06; [INFERENCE] shadPS4's INVALID_REPORT_ID, 0x80920103 its INVALID_REPORT_LENGTH),
+ * so the probe looks for a form the console takes: A each type 0 .. 255 with the command; B type 0 with each report
+ * ID 0 .. 255 in front of it; C each length 1 .. 64 for the first try refused only for its length. A refused call
+ * sends nothing; the first one taken sends the command (a spring, never a constant force) and "activate" (0x14) the
+ * same way, and the probe stops there. Each run of equal results is logged; removed after one was taken: autocentre
+ * off (0xf5) that way */
+static int32_t wheel_ffb_send(int32_t h, int32_t type, int32_t id, int32_t len, const uint8_t cmd[7])
+{
+    alignas(16) uint8_t r[72] = {};
+    memcpy(r + (id >= 0 ? 1 : 0), cmd, 7);
+    if (id >= 0)
+        r[0] = (uint8_t)id;
+    return scePadOutputReport(h, type, r, len);
+}
 static void wheel_ffb_tick(int32_t h, bool fresh)
 {
-    static uint32_t s_pct = 0, s_try = 0;
+    static const char *const PHASE[3] = {"type", "report id", "length"};
+    static uint32_t s_pct = 0, s_phase = 0, s_k = 0, s_run = 0;
+    static int32_t s_rc = 0, s_lt = 0, s_lid = -1, s_ok_t = 0, s_ok_id = -1, s_ok_len = 0;
+    static bool s_len = false, s_ok = false; /* a try refused for its length (s_lt / s_lid); one taken (s_ok_*) */
     static uint64_t s_next = 0;
     if (fresh)
-        s_pct = 0, s_try = 0, s_next = 0; /* a new connection: the test from the start */
+        s_pct = 0, s_ok = false; /* a new connection: the probe from the start */
     const uint32_t pct = g_wheel_ffb_pct;
-    struct guess
-    {
-        int32_t type, len;
-    };
-    static const guess G[4] = {{0, 7}, {0, 16}, {1, 7}, {1, 16}};
-    alignas(16) uint8_t r[16];
     if (pct != s_pct)
     {
-        if (!pct && s_pct)
-        { /* off: autocentre off (0xf5) with the last guess tried */
-            memset(r, 0, sizeof(r));
-            r[0] = 0xf5;
-            const guess g = G[s_try ? s_try - 1u : 0u];
-            const int32_t rc = scePadOutputReport(h, g.type, r, g.len);
-            flog(WHEEL_LOG, "ffb test: off - OutputReport(type %d, %d bytes) f5 -> %#x\n", g.type, g.len, (unsigned)rc);
+        if (!pct && s_pct && s_ok)
+        {
+            static const uint8_t OFF[7] = {0xf5};
+            const int32_t rc = wheel_ffb_send(h, s_ok_t, s_ok_id, s_ok_len, OFF);
+            flog(WHEEL_LOG, "ffb probe: off - f5 (type %d, report id %d, %d bytes) -> %#x\n", s_ok_t, s_ok_id, s_ok_len,
+                 (unsigned)rc);
         }
-        s_pct = pct, s_try = 0, s_next = 0;
+        s_pct = pct, s_phase = 0, s_k = 0, s_run = 0, s_len = false, s_ok = false, s_next = 0;
     }
-    if (!pct || s_try >= 4u || tsc() < s_next)
+    if (!pct || s_phase > 2 || tsc() < s_next)
         return;
     const uint32_t mag = 65535u * pct / 100u;
     uint32_t a = mag <= 0xaaaau ? 0x0cu * mag : 0x0cu * 0xaaaau + 0x06u * (mag - 0xaaaau);
     const uint32_t b = mag <= 0xaaaau ? 0x80u * mag : 0x80u * 0xaaaau + 0xffu * (mag - 0xaaaau);
     a >>= 1; /* not a MOMO wheel */
-    const guess g = G[s_try];
-    memset(r, 0, sizeof(r));
-    r[0] = 0xfe, r[1] = 0x0d, r[2] = (uint8_t)(a / 0xaaaau), r[3] = r[2], r[4] = (uint8_t)(b / 0xaaaau);
-    const int32_t rc1 = scePadOutputReport(h, g.type, r, g.len);
-    memset(r, 0, sizeof(r));
-    r[0] = 0x14;
-    const int32_t rc2 = scePadOutputReport(h, g.type, r, g.len);
-    flog(WHEEL_LOG, "ffb test %u of 4: autocentre %u %% - OutputReport(type %d, %d bytes) fe 0d %02x %02x %02x -> %#x, "
-         "14 -> %#x\n", s_try + 1u, pct, g.type, g.len, (unsigned)(a / 0xaaaau), (unsigned)(a / 0xaaaau),
-         (unsigned)(b / 0xaaaau), (unsigned)rc1, (unsigned)rc2);
-    s_try++;
-    s_next = tsc() + NS_TO_TSC(2000000000ull);
+    const uint8_t set[7] = {0xfe, 0x0d, (uint8_t)(a / 0xaaaau), (uint8_t)(a / 0xaaaau), (uint8_t)(b / 0xaaaau), 0, 0};
+    static const uint8_t ACT[7] = {0x14};
+    for (int i = 0; i < 8 && s_phase <= 2; i++)
+    {
+        const uint32_t n = s_phase == 2 ? 64u : 256u;
+        const int32_t t = s_phase == 0 ? (int32_t)s_k : s_phase == 1 ? 0 : s_lt;
+        const int32_t id = s_phase == 1 ? (int32_t)s_k : s_phase == 2 ? s_lid : -1;
+        const int32_t len = s_phase == 2 ? (int32_t)s_k + 1 : 16;
+        const int32_t rc = wheel_ffb_send(h, t, id, len, set);
+        if (rc >= 0)
+        {
+            const int32_t rc2 = wheel_ffb_send(h, t, id, len, ACT);
+            flog(WHEEL_LOG, "ffb probe: TAKEN - autocentre %u %% (type %d, report id %d, %d bytes) fe 0d %02x %02x %02x -> "
+                 "%#x, 14 -> %#x\n", pct, t, id, len, set[2], set[3], set[4], (unsigned)rc, (unsigned)rc2);
+            s_ok = true, s_ok_t = t, s_ok_id = id, s_ok_len = len, s_phase = 3;
+            return;
+        }
+        if (rc == (int32_t)0x80920103 && !s_len && s_phase < 2)
+            s_len = true, s_lt = t, s_lid = id;
+        if (s_k == 0)
+            s_rc = rc, s_run = 0;
+        else if (rc != s_rc)
+        {
+            flog(WHEEL_LOG, "ffb probe: %s %u .. %u -> %#x\n", PHASE[s_phase], s_run, s_k - 1u, (unsigned)s_rc);
+            s_rc = rc, s_run = s_k;
+        }
+        if (++s_k < n)
+            continue;
+        flog(WHEEL_LOG, "ffb probe: %s %u .. %u -> %#x\n", PHASE[s_phase], s_run, n - 1u, (unsigned)s_rc);
+        s_k = 0, s_phase++;
+        if (s_phase == 2 && !s_len)
+            s_phase = 3;
+        if (s_phase > 2)
+            flog(WHEEL_LOG, "ffb probe: nothing taken%s\n", s_len ? "" : " (no try refused only for its length)");
+    }
+    s_next = tsc() + NS_TO_TSC(100000000ull);
 }
 /* each read of the special port (hotas.inc hotas_thread): d the pad data, c its device-class data, prc the parse's
  * result. Publishes a steering wheel's state; logs (WHEEL_LOG_FLAG) any special device that is not a flight stick.

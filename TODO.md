@@ -49,8 +49,10 @@ into the DualSense in any vehicle but aircraft. With the wheel plugged in (power
 2. Turn the wheel fully left, centre, fully right; press each pedal fully; press every button and both paddles:
    `ps5-wheel.txt` gives the angle's sign and range, each pedal's rest and full values, the button bits. Fix the
    angle's sign or source in `wheel_apply` if they differ from shadPS4's.
-3. Force feedback: create `/data/vivr/ps5-fg-wheel-ffb-test`; four autocentre tries 2 s apart, each logged - which
-   one (if any) makes the wheel centre. None: try raw USB output through `/dev/ugen` (hid-lg4ff's 7-byte commands).
+3. Force feedback: `/data/vivr/ps5-fg-wheel-ffb-test`. 2026-12-06: the four guesses (type 0 / 1, 7 / 16 bytes) were
+   all refused with 0x80920104 ([INFERENCE] invalid report ID), nothing sent; the owner finds the G29's power-up
+   spring too stiff. c112j probes type 0..255, report ID 0..255 in front, then lengths, and logs each run of results
+   (`ffb probe:` lines; `TAKEN` = sent). Nothing taken: raw USB through `/dev/ugen` (hid-lg4ff's 7-byte commands).
 4. Drive a car, a bike and a boat; a helicopter still takes the flight stick.
 5. Both plugged in (c112f): `ps5-hotas.txt`'s `special port: user ... index ...` lines show which slot the second
    device took (the foreground user's index 1, or index 0 of the user picked at its PS button); the menu shows
