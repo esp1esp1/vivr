@@ -147,6 +147,7 @@ enum
     IT_WHDEAD,    /* where its smallest turn starts on the stick %: /data/vivr/ps5-fg-wheel-deadzone (wheel.inc) */
     IT_PERIPH,    /* -> the peripherals page (MD_PERIPH_PAGE): the wheel's rows */
     IT_WHPUSH,    /* force push to start ON / OFF: /data/vivr/ps5-fg-wheel-push-start-off (wheel.inc g_eng_push) */
+    IT_WHWIN,     /* windows on L3 OFF / ON, unstable: /data/vivr/ps5-fg-wheel-windows (wheel.inc g_win_on) */
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -392,9 +393,11 @@ static const md_item MD_IT[IT_COUNT] = {
      "How hard a steering wheel pulls back to centre.\nOFF: it turns freely. Applies at once."},
     {"◌", "Wheel dead zone", 7, {"OFF", "5%", "10%", "15%", "20%", "25%", "30%", "OTHER"},
      "Small wheel turns start this far along the stick,\npast GTA's own dead zone. OFF: as the wheel reads."},
-    {"☸", "Peripherals", 0, {}, "The steering wheel's rumble, centring spring, dead\nzone and push to start."},
+    {"☸", "Peripherals", 0, {}, "The steering wheel's rumble, centring spring, dead\nzone, push to start and windows."},
     {"⚡", "Force push to start", 2, {"ON", "OFF"},
      "An engine turned off with the wheel's R2 button stays\noff until R2: the gas can't restart it. At once."},
+    {"▤", "Windows (unstable)", 2, {"OFF", "ON"},
+     "L3 rolls the windows down / up. Unstable: the game\ncrashed after it twice, cause unknown. At once."},
 };
 /* the help of the rows whose values differ most: one a value */
 static const char *const MD_MODE_HELP[6] = {
@@ -592,7 +595,7 @@ static void md_build_pages(const md_state &s)
     static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRSIZE, IT_VRWIDE, IT_VRTURN, IT_VRHEAD, IT_VRMORE};
     /* Head dead zone stays OFF, on no page (its /data switch still works); Bike eye height is on VR settings */
     static const int RIDE[] = {IT_VRRAW, IT_VRFP, IT_VRMOVE, IT_VRTILT};
-    static const int PERIPH[] = {IT_WHRUMBLE, IT_WHSPRING, IT_WHDEAD, IT_WHPUSH};
+    static const int PERIPH[] = {IT_WHRUMBLE, IT_WHSPRING, IT_WHDEAD, IT_WHPUSH, IT_WHWIN};
     /* STATIONARY foveation: no eye tracking, so no gaze rows */
     int eyes[4], neyes = 0;
     eyes[neyes++] = IT_VRFOVEATE;

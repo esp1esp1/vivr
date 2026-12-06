@@ -65,6 +65,13 @@ static volatile uint64_t g_wheel_horn_t = 0;
 static void win_toggle(void); /* below, with the radio */
 static void eng_toggle(void);
 static void ad_toggle(void);
+/* the windows on L3 (win_toggle), only with WHEEL_WINDOWS_FLAG - the menu's Windows (unstable) (Peripherals, marked
+ * unstable; default OFF): the game crashed twice after a windows-down (owner 2026-12-06, c114b and c114h, SIGBUS, the
+ * cause not found). Auto Drive on the L2 button (ad_toggle), only with WHEEL_AUTODRIVE_FLAG, no menu row: its drive
+ * task left the car standing (0.0 m in 3 s, c114m) and the player unable to get out until the game was closed */
+#define WHEEL_WINDOWS_FLAG VIVR_DIR "ps5-fg-wheel-windows"
+#define WHEEL_AUTODRIVE_FLAG VIVR_DIR "ps5-fg-wheel-autodrive"
+static volatile bool g_win_on = false, g_ad_on = false; /* wheel_poll */
 /* the vehicle Auto Drive drives (ad_tick), 0 none: wheel_apply keeps the wheel's steering and pedals from the game
  * while it is the player's, until the driver takes over (AD_TAKE of the turn, or a pedal) or the waypoint is gone -
  * the wheel always sends a little steering, and GTA's drive task gives way to the player's input */
@@ -250,6 +257,8 @@ static void wheel_poll(void)
     g_wheel_dead = dz > 0.0f && dz <= 50.0f ? dz / 100.0f : 0.0f;
     g_eng_push = !sw_on(WHEEL_PUSH_OFF_FLAG);
     g_roof_on = sw_on(ROOF_PROBE_FLAG);
+    g_win_on = sw_on(WHEEL_WINDOWS_FLAG);
+    g_ad_on = sw_on(WHEEL_AUTODRIVE_FLAG);
     if (!g_eng_push)
         g_eng_off_veh = 0;
 }
@@ -310,11 +319,11 @@ static uint32_t wheel_keys(uint32_t wb, uint64_t now, int accel, int brake)
         radio_step(1);
     else if (rise & 0x400u)
         radio_step(-1);
-    if (rise & 0x2u)
+    if ((rise & 0x2u) && g_win_on)
         win_toggle();
     if ((rise & 0x200u) && accel == 0)
         eng_toggle();
-    if ((rise & 0x100u) && brake == 0)
+    if ((rise & 0x100u) && brake == 0 && g_ad_on)
         ad_toggle();
     return out;
 }
