@@ -74,23 +74,23 @@ To uninstall, delete `/data/vivr/`.
    - Without this bit the headset library refuses the game (`sceHmd2Initialize` returns `0x8a72001f`). A system
      database refresh can undo the bit; it was lost once after a kstuff reinstall. If the VR log says *the game is NOT
      a PS VR2 app*, send `vr-enable.elf` again.
-2. **Optional: copy `Lossless.dll`** to `/data/vivr/ps5-lsfg/Lossless.dll` over FTP, for LSFG on the TV. The VR patches,
-   the VR render resolution included, need no XML: the payload applies them itself at a VR launch (see
-   [VR patches](#vr-patches)). Your own XML patches go in `/data/vivr/ps5-fg-patches/` and are switched on in the menu's
-   Game patches > Your XML patches. That page also lists the PS Patch System's own file: entries switched on there
-   show **ON - PS PATCH** (read-only, live each time the menu opens; change them in the PS Patch System, which writes
-   them), the rest can be switched on here.
-3. **Send `ps5-vi-vr-auto.elf`** once per console boot (or put it in your payload manager's autoload). It stays
+2. **Send `ps5-vi-vr-auto.elf`** once per console boot (or put it in your payload manager's autoload). It stays
    resident and arms every game launch. Its log is `/data/vivr/ps5-fg-auto.txt`. Nothing else needs copying: the
    switch files are written by the menu, and every setting has a default.
-4. **Switch VR on in the menu.** Start the game, open the menu (hold the touchpad for 0.6 s, or L1 + R1 + touchpad;
+3. **Switch VR on in the menu.** Start the game, open the menu (hold the touchpad for 0.6 s, or L1 + R1 + touchpad;
    the first time it opens on the disclaimer: Cross accepts it), go to Game patches > VR headset and press Cross for
    ON. Then close the game.
-5. **Start the game with the headset on.** Frame generation loads when you reach the game world, and the headset
+4. **Start the game with the headset on.** Frame generation loads when you reach the game world, and the headset
    switches to the game. For head tracking, open the menu in the headset and set VR 3D & head > Head turns camera ON.
 
-Or by hand, instead of step 4: create the file `/data/vivr/ps5-fg-vr` containing `auto`, and for head tracking
+Or by hand, instead of step 3: create the file `/data/vivr/ps5-fg-vr` containing `auto`, and for head tracking
 `/data/vivr/ps5-fg-vr-head` containing `1`. The menu writes the same two files.
+
+The VR patches, the VR render resolution included, need no XML: the payload applies them itself at a VR launch (see
+[VR patches](#vr-patches)). Your own XML patches go in `/data/vivr/ps5-fg-patches/` and are switched on in the menu's
+Game patches > Your XML patches. That page also lists the PS Patch System's own file: entries switched on there show
+**ON - PS PATCH** (read-only, live each time the menu opens; change them in the PS Patch System, which writes them),
+the rest can be switched on here.
 
 ## VR patches
 
