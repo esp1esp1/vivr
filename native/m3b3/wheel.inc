@@ -26,6 +26,21 @@
 #define WHEEL_CLASS 6
 #define WHEEL_RANGE_DEFAULT 360.0f
 extern "C" int32_t scePadDeviceClassGetExtendedInformation(int32_t handle, void *info);
+/* force feedback: the kernel pad driver's output permission (scePadSetProcessPrivilege -> -1 in GTA's process). The
+ * module asks for it while the launcher holds this process's authid and capabilities at the debugger's
+ * (native/auto/wheel_ffb.inc): this writes "want", the launcher raises them and writes "go", scePadSetProcessPrivilege
+ * runs here, and "want" goes when the call is over, which is the launcher's sign to put them back. While
+ * /data/vivr/ps5-fg-wheel-ffb-test is there (its text the spring's strength in %, empty = 25, 0 = autocentre off)
+ * the command is sent again at each strength change and every 30 s. Log /data/vivr/ps5-wheel-ffb.txt */
+#define WHEEL_FFB_FLAG VIVR_DIR "ps5-fg-wheel-ffb-test"
+#define WHEEL_FFB_LOG VIVR_DIR "ps5-wheel-ffb.txt"
+#define WHEEL_FFB_WANT VIVR_DIR "ps5-fg-wheel-ffb-want"
+#define WHEEL_FFB_GO VIVR_DIR "ps5-fg-wheel-ffb-go"
+#define WHEEL_FFB_WAIT_NS 2500000000ull /* without a "go" by then: given up (the launcher puts the authid back after 4 s) */
+#define WHEEL_FFB_RETRY_NS 10000000000ull
+#define WHEEL_FFB_RESEND_NS 30000000000ull
+extern "C" int32_t scePadOutputReport(int32_t handle, int32_t type, uint8_t *report, int32_t length);
+extern "C" int32_t scePadSetProcessPrivilege(int32_t privilege);
 
 struct wheel_snap
 {
@@ -128,6 +143,106 @@ static void wheel_poll(void)
     const int rn = sw_text(WHEEL_RANGE_FLAG, t, sizeof(t));
     const float r = rn > 0 ? strtof(t, nullptr) : WHEEL_RANGE_DEFAULT;
     g_wheel_range = r >= 90.0f && r <= 1080.0f ? r : WHEEL_RANGE_DEFAULT;
+}
+static bool wheel_ffb_exists(const char *path)
+{
+    struct stat st;
+    return stat(path, &st) == 0;
+}
+/* the switch's text: the strength in % (a leading number, none = 25, at most 100) */
+static unsigned wheel_ffb_pct(void)
+{
+    char t[16] = {};
+    const int fd = open(WHEEL_FFB_FLAG, O_RDONLY);
+    if (fd < 0)
+        return 25;
+    const ssize_t n = read(fd, t, sizeof(t) - 1);
+    close(fd);
+    if (n <= 0 || t[0] < '0' || t[0] > '9')
+        return 25;
+    const unsigned long v = strtoul(t, nullptr, 10);
+    return v > 100 ? 100u : (unsigned)v;
+}
+/* one 7-byte command with each report type 0x30..0x4f (libScePad's own selector, not a report ID): the result of each */
+static void wheel_ffb_send(int32_t h, const uint8_t cmd[7], const char *what)
+{
+    uint8_t r[64];
+    memset(r, 0, sizeof(r));
+    memcpy(r, cmd, 7);
+    int taken = 0;
+    for (int32_t t = 0x30; t < 0x50; t++)
+    {
+        const int32_t a = scePadOutputReport(h, t, r, 7);
+        taken += a >= 0;
+        flog(WHEEL_FFB_LOG, "%s type %#x: 7 bytes -> %#x\n", what, (unsigned)t, (unsigned)a);
+    }
+    flog(WHEEL_FFB_LOG, "%s %02x %02x %02x %02x %02x: taken by %d of the 32 types\n", what, cmd[0], cmd[1], cmd[2],
+         cmd[3], cmd[4], taken);
+}
+/* hid-lg4ff lg4ff_set_autocenter_default: the spring at pct %, or autocentre off at 0 */
+static void wheel_ffb_autocentre(int32_t h, unsigned pct)
+{
+    if (!pct)
+    {
+        static const uint8_t OFF[7] = {0xf5};
+        wheel_ffb_send(h, OFF, "autocentre off");
+        return;
+    }
+    const uint32_t mag = 65535u * pct / 100u;
+    uint32_t a = mag <= 0xaaaau ? 0x0cu * mag : 0x0cu * 0xaaaau + 0x06u * (mag - 0xaaaau);
+    const uint32_t b = mag <= 0xaaaau ? 0x80u * mag : 0x80u * 0xaaaau + 0xffu * (mag - 0xaaaau);
+    a >>= 1; /* not a MOMO wheel */
+    const uint8_t set[7] = {0xfe, 0x0d, (uint8_t)(a / 0xaaaau), (uint8_t)(a / 0xaaaau), (uint8_t)(b / 0xaaaau), 0, 0};
+    static const uint8_t ACT[7] = {0x14};
+    wheel_ffb_send(h, set, "autocentre set");
+    wheel_ffb_send(h, ACT, "autocentre on");
+}
+/* hotas.inc's reader thread, each loop: h the wheel's handle (-1 = none connected) */
+static void wheel_ffb(int32_t h)
+{
+    static bool s_granted = false;
+    static unsigned s_sent = 1000; /* the strength last sent, 1000 = none */
+    static uint64_t s_last = 0, s_next = 0;
+    if (!wheel_ffb_exists(WHEEL_FFB_FLAG))
+    {
+        s_sent = 1000;
+        return;
+    }
+    const unsigned pct = wheel_ffb_pct();
+    const uint64_t now = tsc();
+    if (s_granted)
+    {
+        if (pct != s_sent || TSC_NS(s_last, now) >= WHEEL_FFB_RESEND_NS)
+        {
+            wheel_ffb_autocentre(h, pct);
+            s_sent = pct, s_last = now;
+        }
+        return;
+    }
+    if (now < s_next)
+        return;
+    s_next = now + NS_TO_TSC(WHEEL_FFB_RETRY_NS);
+    (void)unlink(WHEEL_FFB_GO); /* one left by an earlier try */
+    if (!wheel_ffb_exists(WHEEL_FFB_WANT))
+    {
+        const int fd = open(WHEEL_FFB_WANT, O_WRONLY | O_CREAT | O_TRUNC, 0777);
+        if (fd >= 0)
+            close(fd);
+    }
+    const uint64_t until = now + NS_TO_TSC(WHEEL_FFB_WAIT_NS);
+    while (!wheel_ffb_exists(WHEEL_FFB_GO) && tsc() < until)
+        usleep(50000);
+    const bool go = wheel_ffb_exists(WHEEL_FFB_GO);
+    const int32_t pr = go ? scePadSetProcessPrivilege(1) : -2;
+    flog(WHEEL_FFB_LOG, "wheel %d: %s; scePadSetProcessPrivilege(1) -> %#x\n", (int)h,
+         go ? "the launcher raised this process's authid (\"go\" seen)" : "no \"go\" from the launcher in 2.5 s",
+         (unsigned)pr);
+    if (go)
+        wheel_ffb_autocentre(h, pct);
+    (void)unlink(WHEEL_FFB_GO);
+    (void)unlink(WHEEL_FFB_WANT); /* the launcher puts the authid back now */
+    if (pr == 0)
+        s_granted = true, s_sent = pct, s_last = tsc();
 }
 /* a pedal 0 .. 255 (the game's pad thread): its rest is the first value seen after a connection, its full travel
  * the farthest from it seen since - either way round - and nothing until it has been pressed past a quarter of its
