@@ -232,8 +232,8 @@ Switches with no menu row: `ps5-fg-wheel-range` (degrees lock to lock, default `
 
 ### More settings
 
-A few options have no menu row: comfort third person for scripted moments (`ps5-fg-vr-comfort-3p`), 6DoF movement
-(`ps5-fg-vr-6dof`) and the headset's 120 Hz mode (`ps5-fg-vr-hz`). Every settings file, the VR patches applied at a
+A few options have no menu row: comfort third person for scripted moments (on by default; `ps5-fg-vr-comfort-3p-off`
+turns it off), 6DoF movement (`ps5-fg-vr-6dof`) and the headset's 120 Hz mode (`ps5-fg-vr-hz`). Every settings file, the VR patches applied at a
 VR launch and the full graphics table per console and preset are in [docs/SETTINGS.md](docs/SETTINGS.md).
 
 ### Your own XML patches

@@ -255,9 +255,11 @@ static float g_vr_yw_sent = 0.0f; /* the yaw the look input sends this frame (st
  * turn nobody asked for - and 3 frames above the threshold in first person on foot switch the view to third the way
  * the "First person" patch does (controller +0x98 = mode 0, +0x9c = 2), once first person on foot has held for 3 s.
  * 2.5 s of calm ends it (back with R3 + D-pad right); leaving that
- * controller (a vehicle) or switching by hand hands it back. Mode 6 and aim off only (AIM: not
- * measured). The flag's text: the threshold in degrees/s (empty: VR_COMFORT_DEFAULT). Live */
+ * controller (a vehicle) or switching by hand hands it back. Measured with aim OFF, SMOOTH and GUN, not in AIM (the
+ * look input carries no frame there, vr_look_hook). On by default since v0.2.0 (owner 2026-12-06: a fresh install had it off); VR_COMFORT_OFF_FLAG turns it
+ * off. VR_COMFORT_FLAG's text: the threshold in degrees/s (no file or empty: VR_COMFORT_DEFAULT). Live */
 #define VR_COMFORT_FLAG VIVR_DIR "ps5-fg-vr-comfort-3p"
+#define VR_COMFORT_OFF_FLAG VIVR_DIR "ps5-fg-vr-comfort-3p-off"
 #define VR_COMFORT_DEFAULT 150.0f
 static volatile float g_vr_comfort_thr = 0.0f; /* radians/s; 0 = off */
 /* getting out of a car: first person this long after Triangle in the seat, then third for the rest of the exit (owner
@@ -2373,7 +2375,7 @@ static bool vr_ped_ragdoll(void)
         return false;
     return *(volatile uint64_t *)(uintptr_t)(comp + 0xb0) == body;
 }
-/* COMFORT (VR_COMFORT_FLAG): f = the game's own camera frame (rows right, forward, up of x y z w) */
+/* COMFORT (no VR_COMFORT_OFF_FLAG): f = the game's own camera frame (rows right, forward, up of x y z w) */
 static void vr_cf_measure(const float *f)
 {
     const uint32_t now = *(volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
@@ -4370,7 +4372,7 @@ static void vr_timing_log(void)
         s_sum = sum;
     }
     if (g_vr_comfort_thr > 0.0f)
-    { /* VR_COMFORT_FLAG, since the last line (read across threads: a frame's skew at most) */
+    { /* comfort on (VR_COMFORT_OFF_FLAG absent), since the last line (read across threads: a frame's skew at most) */
         const float peak = g_vr_cf_peak;
         const uint32_t n = g_vr_cf_n, hot = g_vr_cf_hot;
         g_vr_cf_peak = 0.0f;
@@ -5587,9 +5589,9 @@ static bool vr_poll_flag(void)
     g_vr_pitch_hold = sw_on(VR_PITCH_HOLD_OFF_FLAG) ? 0.0f
                       : sw_on(VR_PITCH_HOLD_FLAG) ? vr_read_number(VR_PITCH_HOLD_FLAG, 1.0f, 0.1f, 1.0f)
                                                    : 1.0f;
-    g_vr_comfort_thr = sw_on(VR_COMFORT_FLAG)
-                           ? vr_read_number(VR_COMFORT_FLAG, VR_COMFORT_DEFAULT, 30.0f, 2000.0f) * 0.017453293f
-                           : 0.0f;
+    g_vr_comfort_thr = sw_on(VR_COMFORT_OFF_FLAG)
+                           ? 0.0f
+                           : vr_read_number(VR_COMFORT_FLAG, VR_COMFORT_DEFAULT, 30.0f, 2000.0f) * 0.017453293f;
     g_vr_car_exit_delay = vr_read_number(VR_CAR_EXIT_DELAY_FLAG, VR_CAR_EXIT_DELAY_DEFAULT, 0.0f, 4.0f);
     g_vr_6dof = sw_on(VR_6DOF_FLAG) ? vr_read_number(VR_6DOF_FLAG, 1.0f, 0.1f, 3.0f) : 0.0f;
     {
