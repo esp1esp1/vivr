@@ -241,7 +241,7 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   of you, with a green **VR** mark in its header. Its main page has the **VR picture** page (dark-area lift, HDR white,
   edge fade, eye resolution, HUD in view, UI in front), the **VR 3D & head** page (3D strength, nearest depth, gaps, screen size,
   Wide 3rd person, Stick turns, head tracking, and **More head & ride**: head in generated frames, First-person start,
-  Run direction, Tilt stereo, Wheel rumble, Wheel spring), the **VR eyes** page (foveation, its type: eye tracked or stationary, the gaze ring and its height), the **VR aim** page
+  Run direction, Tilt stereo, Wheel rumble, Wheel spring, Wheel dead zone), the **VR eyes** page (foveation, its type: eye tracked or stationary, the gaze ring and its height), the **VR aim** page
   (aim follows head: AIM = mode 2, GUN = mode 6, aim zoom, aim field of view, the aiming eye, aim pull-back, phone
   distance and scope view), **VR settings**
   (what this launch was, First person, Prone, Bike eye height, Clear picture, Exposure, Heat haze) and **VR graphics**
@@ -272,45 +272,77 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
 - **Recenter:** L1 + R1 + △, or holding Options for 0.6 s, makes the way you face now straight ahead (head tracking),
   with a short "View recentred" note in the headset. Hidden from the game too. With VR on, the game sees Options only
   when you let go before 0.6 s (a tap still pauses, a fraction of a second later).
-- **Flight stick:** a PS4 / PS5 flight stick (tested: Thrustmaster T.Flight Hotas 4, plugged in by USB, its PS button
-  pressed once and your user picked) flies helicopters and planes; GTA itself does not support one. In an aircraft:
-  the stick = the left stick (pitch and roll; GTA's invert setting applies), the twist = yaw (□ / ○), the throttle
-  lever = a plane's throttle (R2; fully back is idle) or a helicopter's climb / descend (forward / back of the middle,
-  the middle hovers), the rocker to the left = a plane's brake (L2), the trigger = shoot (R1), the hat = looking around
-  (right stick); its other buttons are passed on. Pressing the stick down (L3) recenters the VR view, as L1 + R1 + △,
-  anywhere (in an aircraft the game does not get that L3). The DualSense keeps working alongside. Outside an aircraft
-  the flight stick does nothing else. While one is connected the menu shows **HOTAS DETECTED** at the top right, with its USB product
-  name under it (e.g. "T.Flight Hotas"). `/data/vivr/ps5-fg-hotas-off` switches it off; `/data/vivr/ps5-fg-hotas` logs its data
-  to `/data/vivr/ps5-hotas.txt` while the file is there.
-- **Driving wheel (experimental; G29 read, driving untested):** a PS4 / PS5 steering wheel (written for the Logitech
-  G29 / G923, PlayStation versions; plugged in by USB with its power brick, its PS button pressed once and your user
-  picked), read on the flight stick's port as a steering wheel. Seated in a car, bike or boat (not an aircraft): the
-  wheel steers (the left stick's left / right; `/data/vivr/ps5-fg-wheel-range` = the turn lock to lock that gives full
-  steering, degrees, default `360`), the accelerator = R2, the brake = L2 (each pedal calibrates itself: press it
-  fully once after connecting), the wheel's buttons are passed on. On foot it does nothing. The DualSense keeps working.
-  GTA sends no force feedback, so the launcher sets a G29's centring spring itself over USB: 20 % by default (lighter
-  than the stiff spring it powers up with), `/data/vivr/ps5-fg-wheel-spring` = the strength in % (`0` = off, at most
-  `100`; the stiffness comes in steps: 10 % = level 0, 20 % = 1, 25 % = 2, 35 % = 3), applied within 2 s and again every 30 s.
-  Tested with the G29's switch on **PS4**; on PS5 the same command goes out untested. The wheel also **rumbles with
-  GTA's controller haptics**: the module passes the DualSense's haptics stream to the launcher, which plays it as a
-  buzz on the wheel's motor; `/data/vivr/ps5-fg-wheel-rumble` = its strength in % (`0` = off, default `30`), live (menu:
-  More head & ride > Wheel rumble; Wheel spring sets `ps5-fg-wheel-spring` the same way; **Wheel dead zone** sets
-  `ps5-fg-wheel-deadzone`, where the smallest turn starts on the stick in % - it gets small turns past GTA's own stick
-  dead zone; default OFF). Both only while you sit in a
-  car (not an aircraft): on foot the wheel goes limp and stays still. On a G29 the **red dial**
-  sets the rumble too (clockwise / anticlockwise step through the menu's values) and **+ / -** step the spring; the
-  RPM lights show a new level for 2 s (one light per 20 %). In a car, **pressing the dial** is the horn and **R3**
-  cycles the headlights (a Circle tap); R3's look-behind is held back. The **paddles** change the radio station
-  directly, no radio strip (right = next, left = previous; works, console 2026-12-05): the module writes the station
-  into the car radio's request entry, which GTA retunes to - only with the radio on and the station playing found in
-  the wheel's list; each click's result is logged to `ps5-wheel.txt`. `/data/vivr/ps5-fg-veh-snap` (a probe): the wheel's L3 in a car saves the vehicle's
-  memory to `ps5-veh-N.bin`. **D-pad up** on the wheel recentres the view (anywhere; in a car the game does not see
-  it). Log
-  `/data/vivr/ps5-wheel-usb.txt`. The wheel and a flight stick can
-  be plugged in together (two USB ports; which slot the console gives the second one is read each start:
-  `ps5-hotas.txt` lists each): the flight stick flies aircraft, the wheel drives the rest. While one is connected the
-  menu shows **WHEEL DETECTED** where HOTAS DETECTED goes (both: **HOTAS AND WHEEL**). `/data/vivr/ps5-fg-wheel-off`
-  switches it off; `/data/vivr/ps5-fg-wheel` logs its data to `/data/vivr/ps5-wheel.txt` while the file is there.
+
+## Peripherals
+
+Both are plugged in by USB, their PS button pressed once and your user picked; the DualSense keeps working alongside.
+They can be connected together (two USB ports; which slot the console gives the second one is read each start,
+`ps5-hotas.txt` lists each): the flight stick flies aircraft, the wheel drives the rest. While one is connected the
+menu shows **HOTAS DETECTED** / **WHEEL DETECTED** at the top right (both: **HOTAS AND WHEEL**), with the USB product
+name under it.
+
+### Flight stick
+
+A PS4 / PS5 flight stick (tested: Thrustmaster T.Flight Hotas 4) flies helicopters and planes; GTA itself does not
+support one. In an aircraft: the stick = the left stick (pitch and roll; GTA's invert setting applies), the twist = yaw
+(□ / ○), the throttle lever = a plane's throttle (R2; fully back is idle) or a helicopter's climb / descend (forward /
+back of the middle, the middle hovers), the rocker to the left = a plane's brake (L2), the trigger = shoot (R1), the
+hat = looking around (right stick); its other buttons are passed on. Pressing the stick down (L3) recenters the VR
+view, as L1 + R1 + △, anywhere (in an aircraft the game does not get that L3). Outside an aircraft it does nothing
+else. `/data/vivr/ps5-fg-hotas-off` switches it off; `/data/vivr/ps5-fg-hotas` logs its data to
+`/data/vivr/ps5-hotas.txt` while the file is there.
+
+### Driving wheel
+
+A PS4 / PS5 steering wheel (written for and tested with the Logitech G29, PlayStation version, its switch on **PS4**,
+with its power brick; a G923 should work the same, untested), read on the flight stick's port. It drives cars,
+bikes and boats (not aircraft). On foot GTA sees none of it and the wheel goes limp (no spring, no rumble); only the
+rows marked *anywhere* below work there.
+
+| Wheel | Does | When |
+|---|---|---|
+| Wheel | Steers (the left stick's left / right) | in a vehicle |
+| Accelerator pedal | Accelerate (R2) | in a vehicle |
+| Brake pedal | Brake / reverse (L2) | in a vehicle |
+| Clutch pedal, shifter | Nothing | |
+| ✕ | Handbrake (GTA's ✕) | in a vehicle |
+| ○ | Headlights tap / duck hold (GTA's ○) | in a vehicle |
+| □ | Door kick (GTA's □) | in a vehicle |
+| △ | Get out (GTA's △) | in a vehicle |
+| D-pad left / right | Turn signals; hold left = radio and car menu (GTA's) | in a vehicle |
+| D-pad down | Camera heights (GTA's) | in a vehicle |
+| **D-pad up** | **Recentre the VR view** (GTA does not see it: no phone from the wheel) | anywhere |
+| **R3** | **Headlights** (a ○ tap; GTA's look-behind is not on the wheel) | in a vehicle |
+| L3 | Horn (GTA's L3) | in a vehicle |
+| **Red dial press** | **Horn** (L3, about 0.35 s a press) | in a vehicle |
+| **Red dial turn** | **Rumble strength** up / down: OFF, 10, 20, 30, 50, 75, 100 % | anywhere |
+| **+ / −** | **Spring strength** up / down: OFF, 10, 20, 25, 35, 50, 100 % | anywhere |
+| **Right / left paddle** | **Radio station** next / previous, directly (no radio strip; the radio must be on) | in a vehicle |
+| L2 / R2 buttons | Nothing (the pedals are L2 / R2) | |
+| Options | Pause (GTA's) | in a vehicle |
+| PS | The console's | |
+
+A change of rumble or spring shows on the RPM lights for 2 s (one light per 20 %). The paddles and L1 / R1: GTA
+never gets the paddles as L1 / R1 (in a car those draw the sidearm and shoot); the module writes the station into the
+car radio's request entry, which GTA retunes to, only with the radio on and the station playing found in the radio
+strip's list (each click's result: `ps5-wheel.txt`).
+
+Settings (menu: More head & ride; files in `/data/vivr/`, all live):
+
+| Row | File | Values |
+|---|---|---|
+| Wheel rumble | `ps5-fg-wheel-rumble` | %, `0` = off, default `30`: GTA's controller haptics (road, crashes) as a buzz on the wheel's motor |
+| Wheel spring | `ps5-fg-wheel-spring` | %, `0` = off, at most `100`, default `20` (lighter than the stiff spring a G29 powers up with; it comes in steps: 10 % = level 0, 20 % = 1, 25 % = 2, 35 % = 3) |
+| Wheel dead zone | `ps5-fg-wheel-deadzone` | %, default `0`: where the smallest turn starts on the stick, to get small turns past GTA's own stick dead zone |
+| (no row) | `ps5-fg-wheel-range` | degrees lock to lock for full steering, 90 .. 1080, default `360` |
+
+Each pedal calibrates itself: press it fully once after connecting. GTA sends no force feedback, so the launcher
+drives the spring and the rumble over USB itself (log `/data/vivr/ps5-wheel-usb.txt`). If you push the DualSense's
+left stick past about 30 % while the wheel is connected, the pad's own steering wins (the hotwiring minigame).
+`/data/vivr/ps5-fg-wheel-off` switches the wheel off; `/data/vivr/ps5-fg-wheel` logs its data to
+`/data/vivr/ps5-wheel.txt`; `/data/vivr/ps5-fg-radio-log` logs the radio's state to `/data/vivr/ps5-radio.txt`;
+`/data/vivr/ps5-fg-veh-snap` (a probe) makes the wheel's L3 save the vehicle's memory to `ps5-veh-N.bin` instead of
+reaching GTA.
 
 ## Logs
 
