@@ -54,7 +54,7 @@ static bool wheel_take(int32_t h, const uint8_t *d, const uint8_t *c, int32_t pr
 {
     static bool s_was = false;
     static uint32_t s_lines = 0;
-    static uint8_t s_last[0x28];
+    static uint8_t s_last[0x10 + 0x20 + 0x40];
     const bool wheel = !g_wheel_off && d[0x4c] && prc == 0 && c[4] && c[0] == WHEEL_CLASS;
     if (wheel != s_was)
     {
@@ -93,12 +93,15 @@ static bool wheel_take(int32_t h, const uint8_t *d, const uint8_t *c, int32_t pr
     const uint32_t n = g_wheel_seq + 1u;
     g_wheel_s[n & 1u] = s;
     __atomic_store_n(&g_wheel_seq, n, __ATOMIC_RELEASE);
-    /* the probe: the pad data's first 16 bytes and the device-class data, on each change */
+    /* the probe: on each change, the pad data's first 16 bytes, its extension-unit and device-unique data (+0x58 ..
+     * +0x78, shadPS4 OrbisPadData; past the timestamp at +0x50) and the device-class data's first 0x40 bytes - the red
+     * dial and + / - were not in the first 16 / 0x18 (c112f; owner 2026-12-05: "use the red dial to increase rumble") */
     if (d[0x4c] && !(prc == 0 && c[0] == 8) && s_lines < 6000u && sw_on(WHEEL_LOG_FLAG))
     {
-        uint8_t now[0x28];
+        uint8_t now[0x10 + 0x20 + 0x40];
         memcpy(now, d, 0x10);
-        memcpy(now + 0x10, c, 0x18);
+        memcpy(now + 0x10, d + 0x58, 0x20);
+        memcpy(now + 0x30, c, 0x40);
         if (memcmp(now, s_last, sizeof(now)) != 0)
         {
             memcpy(s_last, now, sizeof(now));
@@ -108,12 +111,13 @@ static bool wheel_take(int32_t h, const uint8_t *d, const uint8_t *c, int32_t pr
             memcpy(w, c + 0x0c, 12);
             uint32_t bt;
             memcpy(&bt, d, 4);
-            char dh[0x10 * 2 + 1], ch[0x18 * 2 + 1];
+            char dh[0x10 * 2 + 3], eh[0x20 * 2 + 3], ch[0x40 * 2 + 3];
             hotas_hex(dh, sizeof(dh), d, 0x10);
-            hotas_hex(ch, sizeof(ch), c, 0x18);
+            hotas_hex(eh, sizeof(eh), d + 0x58, 0x20);
+            hotas_hex(ch, sizeof(ch), c, 0x40);
             flog(WHEEL_LOG, "parse %#x class %d valid %u | buttons %08x angle %.1f raw %5u accel %5u brake %5u clutch %5u "
-                 "hand %5u gear %u | pad %s | class data %s\n", (unsigned)prc, (int)c[0], c[4], bt, (double)ang, w[0],
-                 w[1], w[2], w[3], w[4], c[0x16], dh, ch);
+                 "hand %5u gear %u | pad %s | pad+58 %s | class data %s\n", (unsigned)prc, (int)c[0], c[4], bt,
+                 (double)ang, w[0], w[1], w[2], w[3], w[4], c[0x16], dh, eh, ch);
             s_lines++;
         }
     }
