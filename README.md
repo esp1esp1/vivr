@@ -116,6 +116,45 @@ row. OFF writes `/data/vivr/ps5-fg-patch-<id>-off` for each patch of the group, 
 | Volumetrics | **LOW** = volumetric fog, clouds and light shafts at their lowest quality (`vol-low`); **NORMAL** = the game's own (`/data/vivr/ps5-fg-patch-vol-low-off`). AUTO: LOW at a base PS5's VR launch, NORMAL on a PS5 Pro | from HSgod's ps5-fpsunlocker-gta6 |
 | GPU headroom | no ray-traced shadows (`rtshadows-off`), low BVH (`bvh-low`; not with PSSR on a PS5 Pro, where the Preset's BVH row decides: BALANCED keeps 2), shadow maps 1280 (`shadows-1280`), half-size reflections (`reflections-half`). AUTO: in at a base PS5's VR launch, **out on a PS5 Pro**: no measurable effect there, at a quiet spot or at the beach club, since the PS5 preset already leaves out most of what they cut (`docs/vr-tests.md`); ON puts them in on a Pro too. One of them can be left out by removing its switch (`/data/vivr/ps5-fg-patch-reflections-half-on` for full-size reflections under ON): the row (and First person, Clear picture, Exposure the same way) then shows **MIXED** and keeps the switches until a value is picked | from HSgod's ps5-fpsunlocker-gta6 |
 
+### VR graphics: what each console and preset gets
+
+The defaults at a VR launch (a flat launch keeps the game's own Graphics menu). Nested settings have no row of their
+own: they come with the row above them.
+
+| Setting | Base PS5 | Pro PERFORMANCE | Pro BALANCED (default) | Pro QUALITY |
+|---|---|---|---|---|
+| **Preset** | no presets | PERFORMANCE | BALANCED | QUALITY |
+| ↳ the game's own graphics preset (nested) | the base PS5's | PS5 preset (`ps5-preset`) | PS5 preset | the game's Pro preset |
+| **Upscaler** | TAA (no PSSR) | PSSR | PSSR | PSSR |
+| **Render resolution** | AUTO = 1116p | 35 % (1344×756) | 45 % (1728×972) | 52 % (1984×1116) |
+| **Pro settings** ↳ Pro graphics tier (nested) | - | OFF | OFF | ON |
+| ↳ RT sun shadows (nested) | none | OFF | OFF | PRO (tier 2) |
+| ↳ RT detail = BVH quality (nested) | 0 (GPU headroom's `bvh-low`) | BASE (2) | BASE (2) | PRO (3) |
+| ↳ GI, ray-traced local shadows (nested, come with the tier) | off | off | off | on |
+| ↳ sun shadow map (nested) | 1280 (GPU headroom) | 2048 | 2048 | 1536 (the Pro's) |
+| **Draw distance** | FULL | FULL | FULL | FULL |
+| **Volumetrics** | AUTO = LOW | AUTO = NORMAL | AUTO = NORMAL | AUTO = NORMAL |
+| **GPU headroom** | AUTO = in | AUTO = out | AUTO = out | AUTO = out |
+| ↳ no RT shadows (nested) | in | out | out | out |
+| ↳ low BVH (nested) | in (BVH 0) | out | out | out |
+| ↳ shadow maps 1280 (nested) | in | out | out | out (the tier's own map wins) |
+| ↳ half-size reflections (nested) | in (128) | out (256) | out (256) | out |
+| **Heat haze** | AUTO | AUTO | AUTO | AUTO |
+| **Clear picture** ↳ no vignette, no dark edges, no depth of field, motion blur fully off, no camera-cut blink (nested) | all in | all in | all in | all in |
+| **Exposure** ↳ eyes adapt in 0.2 s, no stealth exposure (nested) | both in | both in | both in | both in |
+
+- A preset sets five rows: Upscaler, the PSSR scale, Pro graphics tier, RT sun shadows, RT detail. PERFORMANCE and
+  BALANCED differ only in render resolution; QUALITY patches nothing and leaves the game on its own Pro preset at 52 %.
+  Changing one of the five makes the Preset row **CUSTOM**. Draw distance, Volumetrics, GPU headroom and Heat haze keep
+  their own values under every preset.
+- With PSSR on a Pro, GPU headroom ON still leaves BVH to the RT detail row (`bvh-low` only lowers it with TAA or on a
+  base PS5).
+- The game's Pro tier sets nine fields together; RT sun shadows, the sun shadow map, BVH, GI and RT local shadows are
+  the known ones. [INFERENCE] QUALITY's reflection map and volumetrics are the game's own levels (not read).
+- Measured: RT sun PRO (tier 2) ~10-12.6 ms of GPU time a frame at the beach club; tier 1 with 75 % draw distance
+  ~3.3 ms; the GPU headroom group no measurable difference on a Pro. BVH 3, full-size reflections and the 1280 sun map
+  on their own: not measured.
+
 Without the headset plugged in, the game launches flat: frame generation and the menu's pages are the TV's, as with VR
 off, and VR leaves the headset libraries alone until the loader sees a PS VR2 on USB (`/data/vivr/ps5-fg-vr-hmd`), so the
 system's "you need PlayStation VR2" screen stays away. Plugging the headset in after the game started still starts VR,
