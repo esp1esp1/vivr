@@ -1,4 +1,5 @@
 <p align="center"><img src="docs/vivr-logo.png" alt="VIVR" width="520"></p>
+<p align="center"><a href="#known-issues"><img src="https://img.shields.io/badge/status-experimental-e8590c" alt="Status: experimental"></a></p>
 
 # VIVR — VR for VI
 
