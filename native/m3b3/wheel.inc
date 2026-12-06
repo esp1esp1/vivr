@@ -70,9 +70,26 @@ static void ad_toggle(void);
  * the wheel always sends a little steering, and GTA's drive task gives way to the player's input */
 static volatile uint64_t g_ad_veh = 0;
 #define AD_TAKE 0.15f                  /* of the steering's half range: the driver takes over */
-#define AD_WP_ACTIVE_VA 0xae76cb9ull /* the map waypoint (0x4BCD4F0 writes it): a byte, 1 = set; X / Y floats */
-#define AD_WP_X_VA 0xae76ca8ull
-#define AD_WP_Y_VA 0xae76cacull
+/* the map waypoint (live reads 2026-12-06, ps5debug: set on the map, cleared, set elsewhere): a table of three
+ * 0x30-byte records in .bss (reset by 0x3E5468B); a record's +0xC / +0x10 the waypoint's X / Y (no height), +0x18 its
+ * state, 0 = set, 3 = none. The map's waypoint was in the first both times; the first set one is taken. Not
+ * 0xAE76CA8 (agent's static find: GTA's script waypoint store, never written by the map) */
+#define AD_WP_TABLE_VA 0xaf92958ull
+#define AD_WP_RECORDS 3u
+static bool ad_waypoint(float *x, float *y)
+{
+    for (uint32_t k = 0; k < AD_WP_RECORDS; k++)
+    {
+        const uintptr_t r = (uintptr_t)(GAME_BASE + AD_WP_TABLE_VA + k * 0x30u);
+        const float wx = *(volatile float *)(r + 0xc), wy = *(volatile float *)(r + 0x10);
+        if (*(volatile uint32_t *)(r + 0x18) == 0u && (wx != 0.0f || wy != 0.0f))
+        {
+            *x = wx, *y = wy;
+            return true;
+        }
+    }
+    return false;
+}
 static void ad_note(unsigned code);
 /* the vehicle whose engine the R2 button turned off (eng_tick), 0 none: wheel_apply keeps the accelerator from the
  * game while it is the player's - GTA started the engine again on the accelerator despite disableAutoStart (owner
@@ -345,7 +362,7 @@ static void wheel_apply(uint8_t *d, uint64_t now)
     {
         if (fabsf(ang) > AD_TAKE * 0.5f * g_wheel_range || r2 > 16 || l2 > 16)
             g_ad_veh = 0, ad_note(4);
-        else if (*(volatile uint8_t *)(uintptr_t)(GAME_BASE + AD_WP_ACTIVE_VA) != 1u)
+        else if (float wx, wy; !ad_waypoint(&wx, &wy))
             g_ad_veh = 0, ad_note(5);
         else
             drive = false;
@@ -843,7 +860,7 @@ static void eng_note_log(void)
 }
 /* Auto Drive (owner 2026-12-06: the L2 button drives to the map waypoint, no Cinematic Mode; approved the calls): the
  * button posts a request; the script thread (ad_tick, from menu.inc fly_tick with PLAYER_PED_ID's result) reads the
- * waypoint (AD_WP_*: one store for the map, Quick Navigation and scripts; no height) and gives the player the
+ * waypoint (ad_waypoint: the map's, set on the map or with Quick Navigation; no height) and gives the player the
  * game's drive-to-coordinate task as the Leonida Menu's "Auto-drive to waypoint" does: _0x407CAB016DDD0CFF (ped,
  * AD_SPEED; the cruise speed [inference]), then _0x5D642A687E7D4A9E (ped, the waypoint at the car's height, AD_SPEED,
  * -1, 0 ...; it builds the task 0x7147CC0 and gives it to the ped, docs: local autodrive-re.md). Stopping is the
@@ -907,7 +924,8 @@ static void ad_tick(const void *ped16)
         ad_note(1);
         return;
     }
-    if (*(volatile uint8_t *)(uintptr_t)(GAME_BASE + AD_WP_ACTIVE_VA) != 1u)
+    float wx = 0.0f, wy = 0.0f;
+    if (!ad_waypoint(&wx, &wy))
     {
         ad_note(2);
         return;
@@ -917,8 +935,8 @@ static void ad_tick(const void *ped16)
     *(float *)(a + 0x10) = AD_SPEED;
     ad_native(AD_SPEED_VA, a, 4);
     memset(a + 0x10, 0, sizeof(a) - 0x10);
-    *(float *)(a + 0x10) = *(volatile float *)(uintptr_t)(GAME_BASE + AD_WP_X_VA);
-    *(float *)(a + 0x14) = *(volatile float *)(uintptr_t)(GAME_BASE + AD_WP_Y_VA);
+    *(float *)(a + 0x10) = wx;
+    *(float *)(a + 0x14) = wy;
     *(float *)(a + 0x18) = *(volatile float *)(uintptr_t)(v + 0x78); /* the car's height: the waypoint has none */
     *(float *)(a + 0x20) = AD_SPEED;
     *(int32_t *)(a + 0x28) = -1;
