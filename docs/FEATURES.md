@@ -43,7 +43,7 @@ been tested on one console.
 - **Head tracking.** Turning your head turns the game's camera (menu: VR 3D & head > Head turns camera). The PS VR2's
   own reprojection keeps head turns smooth between frames.
 - **6DoF.** With head tracking on, leaning, crouching and stepping move the game's camera as far as you move, from
-  your last recentre (switch file `ps5-fg-vr-6dof`, no menu row; scale adjustable).
+  your last recentre (on by default; switch file `ps5-fg-vr-6dof-off`, no menu row; scale adjustable).
 - **Recenter.** Make the way you face "straight ahead" with L1 + R1 + Triangle or by holding Options for 0.6 s; a
   short "View recentred" note shows in the headset.
 - **Eye-tracked foveated sharpening.** The eye images are sharpened in a circle that follows where you look and made
@@ -72,7 +72,7 @@ been tested on one console.
 - **Aiming without the tunnel.** Aiming down the sights keeps your view as it is instead of the game's narrow zoom; an
   optional zoom magnifies the picture in the same window (menu: VR aim > Aim zoom, its amount: VR aim > Aim field
   of view).
-- **Scope view.** A scope's view is shown flat and magnified in front of you, or at true size (menu: VR aim >
+- **Scope view.** A scope's view can be shown flat and magnified in front of you; off by default (true size) (menu: VR aim >
   Scope view). Tried on the console and "fine for now."
 - **Run direction.** With head-aim GUN, run where your body faces or where you look (menu: VR 3D & head > More head &
   ride > Run direction).
@@ -320,10 +320,10 @@ files. At a VR launch a recommended set goes in automatically, and you keep your
 
 Every setting is a file in `/data/vivr/` holding one value; the menu writes the same files. A few of the switches by
 name: `ps5-fg-vr-off` (VR off), `ps5-fg-vr-head-off` (head tracking off), `ps5-fg-vr-head-aim` / `-head-aim-3p` (how aiming
-follows the head), `ps5-fg-vr-6dof`, `ps5-fg-vr-ipd` (3D strength), `ps5-fg-vr-foveate` (foveation),
+follows the head), `ps5-fg-vr-6dof-off`, `ps5-fg-vr-ipd` (3D strength), `ps5-fg-vr-foveate` (foveation),
 `ps5-fg-vr-gaze` (eye-tracking ring), `ps5-fg-vr-hud-off` / `-hud-pull` (HUD in view), `ps5-fg-vr-res` (VR render
 resolution / PSSR scale), `ps5-fg-vr-pro-tier` / `-rt-sun` / `-bvh` (Pro settings, PS5 Pro), `ps5-fg-vr-bike-raise`,
-`ps5-fg-vr-aim-eye` / `-aim-back` / `-aim-fov` / `-scope-off`, `ps5-fg-vr-min-fov` (Wide 3rd person), `ps5-fg-vr-turn`
+`ps5-fg-vr-aim-eye` / `-aim-back` / `-aim-fov` / `ps5-fg-vr-scope`, `ps5-fg-vr-min-fov` (Wide 3rd person), `ps5-fg-vr-turn`
 (Stick turns), `ps5-fg-vr-haze` (Heat haze), `ps5-fg-vr-hz` (headset refresh), `ps5-fg-patch-res-*` / `-lod-*`
 (resolution and draw distance), `ps5-fg-hotas` / `-hotas-off` (flight stick), and `ps5-fg-wheel-*` (the steering
 wheel: rumble, spring, dead zone, range, push to start, windows). Every setting is in [SETTINGS.md](SETTINGS.md).

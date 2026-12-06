@@ -852,7 +852,7 @@ static const struct
 } MVR_ON[] = {{IT_VRFILTER, VR_BILINEAR_FLAG}, {IT_VRGAPS, VR_FILL_MIRROR_FLAG}, {IT_VRHEAD, VR_HEAD_OFF_FLAG},
               {IT_VRRAW, VR_HEAD_RAW_FLAG},     {IT_VRGAZE, VR_GAZE_FLAG},
               {IT_VRMOVE, VR_MOVE_HEAD_FLAG}, {IT_VRTILT, VR_TILT_OFF_FLAG}, {IT_VRFP, VR_FP_START_OFF_FLAG},
-              {IT_VRSCOPE, VR_SCOPE_OFF_FLAG}, {IT_VRPROTIER, VIVR_DIR "ps5-fg-vr-pro-tier"},
+              {IT_VRSCOPE, VR_SCOPE_FLAG}, {IT_VRPROTIER, VIVR_DIR "ps5-fg-vr-pro-tier"},
               {IT_VRUIDEPTH, VR_UI_DEPTH_OFF_FLAG},
               {IT_VRFOVTYPE, VR_FOVEATE_FIXED_FLAG}, {IT_WHPUSH, WHEEL_PUSH_OFF_FLAG},
               {IT_WHWIN, WHEEL_WINDOWS_FLAG}};
@@ -861,9 +861,9 @@ static const char *const MVR_HUD[4] = {nullptr, nullptr, "0.7", "0.85"};
 /* Aim follows head: VR_HEAD_AIM_FLAG "0" = OFF, "2" (or empty) = AIM, "6" = GUN (vr.inc vr_look_hook), absent (or "7")
  * = SMOOTH (vr.inc VR_AIM_LATE, the default) */
 static const char *const MVR_AIM[4] = {"0", "2", "6", nullptr};
-/* Aim in 3rd person: VR_HEAD_AIM_3P_FLAG absent = SAME (as Aim follows head), "0" = OFF, "2" = AIM, "6" = GUN,
- * "7" = SMOOTH */
-static const char *const MVR_AIM3[5] = {nullptr, "0", "2", "6", "7"};
+/* Aim in 3rd person: VR_HEAD_AIM_3P_FLAG "same" = SAME (as Aim follows head), absent (or "0") = OFF (the default),
+ * "2" = AIM, "6" = GUN, "7" = SMOOTH */
+static const char *const MVR_AIM3[5] = {"same", nullptr, "2", "6", "7"};
 /* Aiming eye: VR_AIM_EYE_FLAG absent = RIGHT, "left" = LEFT, "both" = BOTH (vr.inc: off) */
 static const char *const MVR_AIMEYE[3] = {nullptr, "left", "both"};
 /* Screen size: VR_FLAG's text while VR is on ("auto" and a scale of the game's field of view) */
@@ -1001,8 +1001,8 @@ static void mvr_read(void)
                        : !strcmp(h, "6")                ? 2
                                                         : 4;
     const int a3 = sw_text(VR_HEAD_AIM_3P_FLAG, h, sizeof(h));
-    g_ival[IT_VRAIM3] = a3 < 0                          ? 0
-                        : a3 == 0 || !strcmp(h, "0")    ? 1
+    g_ival[IT_VRAIM3] = a3 > 0 && !strncmp(h, "same", 4) ? 0
+                        : a3 <= 0 || !strcmp(h, "0")    ? 1
                         : !strcmp(h, "2")               ? 2
                         : !strcmp(h, "6")               ? 3
                         : !strcmp(h, "7")               ? 4

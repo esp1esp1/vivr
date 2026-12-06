@@ -64,8 +64,9 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_CAP_FLAG VIVR_DIR "ps5-fg-vr-cap" /* the largest disparity, eye px, live */
 /* in scale-1 eye px: nearer than k / cap shows at that one depth. 64 flattened a scooter's handlebars and the arms
  * into one cutout (everything nearer than ~0.7 m at the 74 degree vehicle FOV, console 2026-12-05); 128 gave them
- * depth (flat only nearer than ~0.35 m); with 160 "128 seemed ok too", and more costs strain and wider fill bands */
-#define VR_CAP_DEFAULT 128.0f
+ * depth (flat only nearer than ~0.35 m); with 160 "128 seemed ok too", and more costs strain and wider fill bands.
+ * 160 is the default since v0.2.0 (owner 2026-12-06: his own setting) */
+#define VR_CAP_DEFAULT 160.0f
 #define VR_STEADY_FLAG VIVR_DIR "ps5-fg-vr-steady" /* this frame's share of the steadied stereo depth, live */
 #define VR_STEADY_DEFAULT 0.05f /* console 2026-12-05: 0.25 -> 0.1 -> 0.05 each calmed thin lines, motion fine */
 #define VR_HOLD_FLAG VIVR_DIR "ps5-fg-vr-hold" /* frames a thin line's stereo depth is held when the raster misses it, live */
@@ -111,8 +112,9 @@ static volatile float g_vr_aim_back = VR_AIM_BACK_DEFAULT * 0.01f; /* metres */
  * wrapper leaves that as the game has it while aiming, patches/make_xml.py fov_vr70, same threshold), the picture is
  * flat and the window keeps VR_SCOPE_SCALE of the unzoomed size (VR_VA_FOV_UNZOOMED), so the scope's view is magnified
  * in front of you. 15: GTA's own first-person aiming zooms to ~21 (console 2026-12-11) and must stay out; a scope's
- * own value is not measured yet (the `scope:` line). VR_SCOPE_OFF_FLAG present = off (true size, small). Live */
-#define VR_SCOPE_OFF_FLAG VIVR_DIR "ps5-fg-vr-scope-off"
+ * own value is not measured yet (the `scope:` line). VR_SCOPE_FLAG present = on; absent = off (true size, small: the
+ * default since v0.2.0, owner 2026-12-06). Live */
+#define VR_SCOPE_FLAG VIVR_DIR "ps5-fg-vr-scope"
 #define VR_SCOPE_FOV_DEG 15.0f
 #define VR_SCOPE_SCALE 0.8f
 static volatile bool g_vr_scope = true;
@@ -1858,7 +1860,7 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
     __atomic_store_n(&g_vr_aim_seq, n, __ATOMIC_RELEASE);
 }
 
-/* VR_6DOF_FLAG: the drawn camera moves with the head - its position since the last recentre (the tracker's metres,
+/* 6DoF (on unless VR_6DOF_OFF_FLAG; owner 2026-12-06: the default since v0.2.0): the drawn camera moves with the head - its position since the last recentre (the tracker's metres,
  * x right, y up, z back) turned into the head's own axes, which the drawn frame's rows are (right, forward, up), and
  * added to the frame's position (+0x30; GTA's units are metres) times the flag's scale, as far as the head goes (the
  * 0.5 m cap is gone: owner 2026-12-11, it "locked" the view past it). Like the
@@ -1867,9 +1869,10 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
  * The held position is the render pose's, so Hmd2 corrects the rest.
  * The camera moves where the aim hook turns it, at the publisher (vr_6dof_publish), and the published frame with its
  * copies: moved only in the camera function, NPCs' hair stayed with the view (console 2026-12-10: on with it) */
-#define VR_6DOF_FLAG VIVR_DIR "ps5-fg-vr-6dof"
+#define VR_6DOF_FLAG VIVR_DIR "ps5-fg-vr-6dof" /* its text: the scale (no file or empty: 1) */
+#define VR_6DOF_OFF_FLAG VIVR_DIR "ps5-fg-vr-6dof-off"
 #define VR_6DOF_DEAD 0.01f
-static volatile float g_vr_6dof = 0.0f;     /* the scale, 0 = off */
+static volatile float g_vr_6dof = 0.0f;     /* the scale, 0 = off (the flag poll sets it) */
 static float g_vr_6dof_ref[3];             /* the head's position at the last recentre (the tracker's metres) */
 static float g_vr_6dof_hold[3];            /* the held position (the dead zone's centre), the render pose's */
 static bool g_vr_6dof_moved = false;       /* the camera's copies hold our offset (vr_cam_move_copies) */
@@ -3230,7 +3233,7 @@ static bool vr_record_begin(uint64_t seq)
      * (the upscaler's input +0x48, FSR2's vertical field of view, radians; 16:9) */
     float tw = g_vr_tan;
     float vfov = g_fg_block_vfov;
-    /* a scope in first person (VR_SCOPE_OFF_FLAG): its narrow field of view magnified in a window of the unzoomed size,
+    /* a scope in first person (VR_SCOPE_FLAG): its narrow field of view magnified in a window of the unzoomed size,
      * flat (pc.k below) */
     /* the unzoomed size: the FOV patch writes 0 there while aiming (the view state 0), so the last one before it */
     static float s_unzoomed = 0.0f;
@@ -5593,7 +5596,7 @@ static bool vr_poll_flag(void)
                            ? 0.0f
                            : vr_read_number(VR_COMFORT_FLAG, VR_COMFORT_DEFAULT, 30.0f, 2000.0f) * 0.017453293f;
     g_vr_car_exit_delay = vr_read_number(VR_CAR_EXIT_DELAY_FLAG, VR_CAR_EXIT_DELAY_DEFAULT, 0.0f, 4.0f);
-    g_vr_6dof = sw_on(VR_6DOF_FLAG) ? vr_read_number(VR_6DOF_FLAG, 1.0f, 0.1f, 3.0f) : 0.0f;
+    g_vr_6dof = sw_on(VR_6DOF_OFF_FLAG) ? 0.0f : vr_read_number(VR_6DOF_FLAG, 1.0f, 0.1f, 3.0f);
     {
         const int m = (int)(vr_read_number(VR_6DOF_PHONE_FLAG, 1.0f, 0.0f, 4.0f) + 0.5f); /* absent: 1 */
         if (m != g_vr_6dof_phone)
@@ -5633,15 +5636,17 @@ static bool vr_poll_flag(void)
         }
     }
     g_vr_aim_back = vr_read_number(VR_AIM_BACK_FLAG, VR_AIM_BACK_DEFAULT, 0.0f, 40.0f) * 0.01f;
-    g_vr_scope = !sw_on(VR_SCOPE_OFF_FLAG);
-    { /* the aim mode of the view now: third person's own (VR_HEAD_AIM_3P_FLAG) when set, else VR_HEAD_AIM_FLAG */
+    g_vr_scope = sw_on(VR_SCOPE_FLAG);
+    { /* the aim mode of the view now: in third person VR_HEAD_AIM_3P_FLAG's - absent = OFF (owner 2026-12-06: the
+       * default since v0.2.0), "same" = VR_HEAD_AIM_FLAG's; in first person VR_HEAD_AIM_FLAG's */
         const bool third = !g_vr_view_fp; /* vr_record_begin's view: aiming in first person stays first person */
         char t3[SW_TEXT_MAX];
         const int n3 = third ? sw_text(VR_HEAD_AIM_3P_FLAG, t3, sizeof(t3)) : -1;
+        const bool own = third && !(n3 > 0 && strncmp(t3, "same", 4) == 0);
         bool want = false;
         int mode = 2;
-        if (n3 >= 0)
-        {
+        if (own)
+        { /* absent or empty = OFF */
             const int m = n3 > 0 ? (int)(strtof(t3, nullptr) + 0.5f) : 0;
             want = m >= 1 && m <= VR_AIM_MODE_MAX;
             mode = want ? m : 2;
@@ -5658,7 +5663,7 @@ static bool vr_poll_flag(void)
         {
             s_said = want ? mode : 0;
             flog(VR_LOG, "head tracking: %s view - aim mode %d%s\n", third ? "third-person" : "first-person", s_said,
-                 n3 >= 0 ? " (its own, VR_HEAD_AIM_3P_FLAG)" : "");
+                 own ? " (its own, VR_HEAD_AIM_3P_FLAG)" : "");
         }
         /* GUN (mode 6: the head drives the game's own look input) not in a vehicle: slow there (owner 2026-12-10 "bad
          * performance especially when I get in a vehicle"). AIM instead while seated, GUN again on foot */

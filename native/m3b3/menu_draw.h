@@ -106,7 +106,7 @@ enum
     IT_VRFP,     /* start in first person (vr.inc vr_fp_tick) */
     IT_VRAIMEYE,  /* the eye that sees the sights while L2 is held in first person: vr.inc VR_AIM_EYE_FLAG */
     IT_VRAIMBACK, /* the camera pulled back while aiming in first person: vr.inc VR_AIM_BACK_FLAG */
-    IT_VRSCOPE,   /* a scope flat and magnified: not vr.inc VR_SCOPE_OFF_FLAG */
+    IT_VRSCOPE,   /* a scope flat and magnified: vr.inc VR_SCOPE_FLAG */
     IT_VRAIMFOV,  /* the field of view at least while aiming in first person: vr.inc VR_AIM_FOV_FLAG */
     IT_VRHZ, /* the headset's refresh: on the main page while VR is on */
     IT_SPAWN,    /* -> the spawn vehicle page (menu.inc spawn_*) */
@@ -306,7 +306,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"↻", "Aim follows head", 4, {"OFF", "AIM", "GUN", "SMOOTH", "OTHER"},
      "AIM: shots follow your head. SMOOTH: the same, the view\nturned late as OFF. GUN: head turns the game. At once."},
     {"↻", "Aim in 3rd person", 5, {"SAME", "OFF", "AIM", "GUN", "SMOOTH", "OTHER"},
-     "SAME: as Aim follows head. OFF: your head turns only\nthe picture, as plain head tracking. At once."},
+     "SAME: as Aim follows head. OFF (default): head turns\nonly the picture, as plain head tracking. At once."},
     {"▣", "Aim zoom", 2, {"OFF", "ON"},
      "OFF: aiming keeps your view, no zoom. ON: zooms in\nto the Aim field of view, same window. At once."},
     {"⇥", "Run direction", 2, {"BODY", "HEAD"},
@@ -319,7 +319,7 @@ static const md_item MD_IT[IT_COUNT] = {
      "Holding L2 in first person, that eye sees the game's\npicture as drawn: sights line up. BOTH: off. At once."},
     {"⇤", "Aim pull-back", 5, {"OFF", "10 CM", "15 CM", "20 CM", "25 CM", "OTHER"},
      "Holding L2 in first person, the camera eases back:\nthe sights sit further from your eye. At once."},
-    {"⊕", "Scope view", 2, {"ON", "OFF"},
+    {"⊕", "Scope view", 2, {"OFF", "ON"},
      "ON: a scope's view is flat and magnified in front of\nyou. OFF: true size (small). At once."},
     {"◐", "Aim field of view", 5, {"30°", "40°", "50°", "60°", "70°", "OTHER"},
      "With Aim zoom ON, aiming narrows the view to this:\nthe zoom (game: ~21°). At once."},
