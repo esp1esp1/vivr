@@ -215,6 +215,7 @@ static bool hotas_scan(hotas_slot *sl, int &n)
 static bool wheel_take(int32_t h, const uint8_t *d, const uint8_t *c, int32_t prc);
 static bool wheel_wanted(void);
 static void vib_hap_send(void); /* vib.inc: the game's controller haptics to the launcher (the wheel's rumble) */
+static void radio_probe(void);  /* wheel.inc: the radio's state, read (/data/vivr/ps5-fg-radio-log) */
 static void *hotas_thread(void *)
 {
     hotas_slot sl[HOTAS_SLOTS];
@@ -322,6 +323,7 @@ static void *hotas_thread(void *)
         }
         if (wheel)
             vib_hap_send();
+        radio_probe();
         usleep(valid || wheel ? HOTAS_READ_US : 1000000u);
     }
     return nullptr;

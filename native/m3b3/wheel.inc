@@ -335,3 +335,156 @@ static void wheel_apply(uint8_t *d, uint64_t now)
         b |= 0x100u;
     memcpy(d, &b, 4);
 }
+/* the radio probe (owner 2026-12-05: can the station change without the radio strip?), /data/vivr/ps5-fg-radio-log ->
+ * /data/vivr/ps5-radio.txt. Read only, from the hotas reader thread (hotas_thread), 4 times a second; every address
+ * checked mapped and readable first (sceKernelQueryMemoryProtection, dcbprobe.inc). Fields from VI-Patch (vipatch.c,
+ * radio/custom/radiocustom.c, live-confirmed there on 01.002.001): the radio object [eboot+0xDCEC6C0] - +0x40 the
+ * station list (its first +0x964 entries the wheel's), +0x840 the list's length, +0xF68 the station playing, +0xF90 the
+ * playing emitter, +0xF98 the player's vehicle (0 on foot), byte +0x1008 the radio on; the vehicle's radio emitter in
+ * the hash map at +0xFA8 (bucket count) / +0xFB0 (buckets of 0x110: 16 control bytes, 16 {key, emitter}), key
+ * [[[eboot+0xDCDBCB0]+0x20]+0x60] - its +0x1C0 station, +0x1D0 next station, +0x200 on / off request, byte +0x3D7 on.
+ * Logs the wheel's stations once, then a line on each change (with both objects' bytes around those fields) and every
+ * 10 s; the paddles' steps (wheel_radio) are counted in each line */
+#define RADIO_LOG_FLAG VIVR_DIR "ps5-fg-radio-log"
+#define RADIO_LOG VIVR_DIR "ps5-radio.txt"
+#define RADIO_OBJ_VA 0xdcec6c0ull
+#define RADIO_PED_VA 0xdcdbcb0ull
+static bool rp_rd(uint64_t p, void *out, size_t n)
+{
+    if (!sceKernelQueryMemoryProtection || p < 0x10000ull || p >= 0x0000800000000000ull || !n || n > 0x1000)
+        return false;
+    void *s = nullptr, *e = nullptr;
+    uint32_t prot = 0;
+    if (sceKernelQueryMemoryProtection((void *)(uintptr_t)p, &s, &e, &prot) != 0 || !(prot & 1u) ||
+        p < (uint64_t)(uintptr_t)s || p + n > (uint64_t)(uintptr_t)e)
+        return false;
+    memcpy(out, (const void *)(uintptr_t)p, n);
+    return true;
+}
+static uint64_t rp_q(uint64_t p)
+{
+    uint64_t v = 0;
+    return rp_rd(p, &v, 8) ? v : 0;
+}
+static uint64_t rp_emitter(uint64_t ro)
+{
+    const uint64_t g = rp_q(GAME_BASE + RADIO_PED_VA), v = g ? rp_q(g + 0x20) : 0, key = v ? rp_q(v + 0x60) : 0;
+    uint32_t n = 0;
+    const uint64_t tb = rp_q(ro + 0xfb0);
+    if (!key || !rp_rd(ro + 0xfa8, &n, 4) || !n || !tb || (n & (n - 1u)) || n > 4096u)
+        return 0;
+    const uint32_t h = (uint32_t)key, mask = n - 1u;
+    const uint8_t want = h & 0x7fu;
+    uint8_t bk[0x110];
+    for (uint32_t step = 0, b = (h >> 7) & mask; step < n; step++, b = (b + 1u) & mask)
+    {
+        if (!rp_rd(tb + (uint64_t)b * 0x110u, bk, sizeof(bk)))
+            return 0;
+        bool empty = false;
+        for (int s = 0; s < 16; s++)
+        {
+            if (bk[s] & 0x80u)
+                empty = true;
+            uint64_t k, e;
+            memcpy(&k, bk + 0x10 + s * 16, 8);
+            memcpy(&e, bk + 0x18 + s * 16, 8);
+            if (bk[s] == want && k == key)
+                return e;
+        }
+        if (empty)
+            return 0;
+    }
+    return 0;
+}
+static int rp_index(const uint64_t *st, uint32_t n, uint64_t p)
+{
+    for (uint32_t i = 0; i < n; i++)
+        if (p && st[i] == p)
+            return (int)i;
+    return -1;
+}
+static void radio_probe(void)
+{
+    if (!sw_on(RADIO_LOG_FLAG))
+        return;
+    static uint64_t s_t = 0, s_t0 = 0, s_beat = 0, s_list0 = 0;
+    static uint32_t s_lines = 0, s_wheel = 0;
+    static uint64_t s_key[10];
+    const uint64_t now = tsc();
+    if ((s_t && TSC_NS(s_t, now) < 250000000ull) || s_lines > 20000u)
+        return;
+    s_t = now;
+    if (!s_t0)
+        s_t0 = now;
+    const unsigned ms = (unsigned)(TSC_NS(s_t0, now) / 1000000ull);
+    const uint64_t ro = rp_q(GAME_BASE + RADIO_OBJ_VA);
+    uint32_t wheel = 0, count = 0, x970 = 0;
+    uint64_t st[64];
+    if (!ro || !rp_rd(ro + 0x964, &wheel, 4) || !rp_rd(ro + 0x840, &count, 4) || wheel < 2u || wheel > 64u ||
+        !rp_rd(ro + 0x40, st, wheel * 8u))
+    {
+        if (!s_beat || TSC_NS(s_beat, now) > 10000000000ull)
+            s_beat = now, s_lines++, flog(RADIO_LOG, "%7u ms: radio object %llx: no station list\n", ms, (unsigned long long)ro);
+        return;
+    }
+    (void)rp_rd(ro + 0x970, &x970, 4);
+    if (wheel != s_wheel || st[0] != s_list0)
+    { /* the wheel's stations: pointer, u16 at +8 (VI-Patch's station id), the first 0x20 bytes */
+        s_wheel = wheel, s_list0 = st[0];
+        flog(RADIO_LOG, "%7u ms: radio object %llx, %u stations, %u in the wheel:\n", ms, (unsigned long long)ro, count,
+             wheel);
+        for (uint32_t i = 0; i < wheel; i++)
+        {
+            uint8_t a[0x20] = {};
+            char hx[0x20 * 2 + 3]; /* hotas_hex keeps 3 spare */
+            const bool ok = rp_rd(st[i], a, sizeof(a));
+            hotas_hex(hx, sizeof(hx), a, sizeof(a));
+            uint16_t id;
+            memcpy(&id, a + 8, 2);
+            flog(RADIO_LOG, "  [%2u] %llx id %5u | %s\n", i, (unsigned long long)st[i], ok ? id : 0u, ok ? hx : "-");
+            s_lines++;
+        }
+    }
+    uint64_t veh = 0, cur = 0, f90 = 0, est = 0, enx = 0;
+    uint8_t on = 0, eon = 0;
+    uint32_t ereq = 0;
+    (void)rp_rd(ro + 0xf98, &veh, 8);
+    (void)rp_rd(ro + 0xf68, &cur, 8);
+    (void)rp_rd(ro + 0xf90, &f90, 8);
+    (void)rp_rd(ro + 0x1008, &on, 1);
+    const uint64_t em = rp_emitter(ro);
+    if (em)
+    {
+        (void)rp_rd(em + 0x1c0, &est, 8);
+        (void)rp_rd(em + 0x1d0, &enx, 8);
+        (void)rp_rd(em + 0x200, &ereq, 4);
+        (void)rp_rd(em + 0x3d7, &eon, 1);
+    }
+    const uint8_t flag = *(volatile uint8_t *)(uintptr_t)(GAME_BASE + WHEEL_RADIO_FLAG_VA);
+    const uint32_t taps = g_wheel_radio_note >> 16;
+    const uint64_t key[10] = {veh, cur, f90, on, em, est, enx, ereq, eon, (uint64_t)(flag & 4u) << 32 | taps};
+    const bool changed = memcmp(key, s_key, sizeof(key)) != 0;
+    if (!changed && s_beat && TSC_NS(s_beat, now) < 10000000000ull)
+        return;
+    memcpy(s_key, key, sizeof(key));
+    s_beat = now;
+    flog(RADIO_LOG,
+         "%7u ms: %s | vehicle %llx | playing %llx [%d] on %u emitter %llx | emitter %llx: station %llx [%d] next %llx "
+         "[%d] request %u on %u | +0x970 %u | strip flag %u | paddle steps %u\n",
+         ms, changed ? "change" : "same  ", (unsigned long long)veh, (unsigned long long)cur, rp_index(st, wheel, cur), on,
+         (unsigned long long)f90, (unsigned long long)em, (unsigned long long)est, rp_index(st, wheel, est),
+         (unsigned long long)enx, rp_index(st, wheel, enx), ereq, eon, x970, (flag >> 2) & 1u, taps);
+    s_lines++;
+    if (changed)
+    { /* the bytes around the fields: radio object +0xF40..+0x1020, the emitter +0x1A0..+0x220 and +0x3C0..+0x3E0 */
+        uint8_t a[0xe0];
+        char hx[0xe0 * 2 + 3];
+        if (rp_rd(ro + 0xf40, a, sizeof(a)))
+            hotas_hex(hx, sizeof(hx), a, sizeof(a)), flog(RADIO_LOG, "    object +f40: %s\n", hx);
+        if (em && rp_rd(em + 0x1a0, a, 0x80))
+            hotas_hex(hx, sizeof(hx), a, 0x80), flog(RADIO_LOG, "    emitter +1a0: %s\n", hx);
+        if (em && rp_rd(em + 0x3c0, a, 0x20))
+            hotas_hex(hx, sizeof(hx), a, 0x20), flog(RADIO_LOG, "    emitter +3c0: %s\n", hx);
+        s_lines += 3;
+    }
+}
