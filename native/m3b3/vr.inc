@@ -70,7 +70,7 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_STEADY_DEFAULT 0.05f /* console 2026-12-05: 0.25 -> 0.1 -> 0.05 each calmed thin lines, motion fine */
 #define VR_HOLD_FLAG VIVR_DIR "ps5-fg-vr-hold" /* frames a thin line's stereo depth is held when the raster misses it, live */
 #define VR_HOLD_DEFAULT 3u
-#define VR_FILL_BLUR_FLAG VIVR_DIR "ps5-fg-vr-fill-blur" /* exists: holes beside near objects blur the background (else mirror it), live */
+#define VR_FILL_MIRROR_FLAG VIVR_DIR "ps5-fg-vr-fill-mirror" /* exists: holes beside near objects mirror the background (else blur it: the default since v0.2.0, owner 2026-12-06), live */
 #define VR_GRAB_FLAG VIVR_DIR "ps5-fg-vr-grab"
 #define VR_SETTLE_US UINT64_C(2000000) /* least time from EnableVrMode to the first flip: the link retrains ~1 s */
 #define VR_LOG VIVR_DIR "ps5-vr.txt"
@@ -490,7 +490,7 @@ static volatile float g_vr_edge_fade = VR_EDGE_FADE_DEFAULT;
 static volatile float g_vr_cap = VR_CAP_DEFAULT;
 static volatile float g_vr_steady = VR_STEADY_DEFAULT; /* VR_STEADY_FLAG (mvfg.comp PASS 1); 1 = off */
 static volatile uint32_t g_vr_hold = VR_HOLD_DEFAULT;  /* VR_HOLD_FLAG (mvfg.comp PASS 1); 0 = off */
-static volatile bool g_vr_fill_mirror = true;          /* not VR_FILL_BLUR_FLAG: vrstereo.comp flags bit 3 */
+static volatile bool g_vr_fill_mirror = false;         /* VR_FILL_MIRROR_FLAG: vrstereo.comp flags bit 3 */
 static volatile bool g_vr_fovea_show = false;          /* VR_FOVEATE_SHOW_FLAG: vrstereo.comp flags bit 7 */
 static volatile bool g_vr_tilt = true;                 /* not VR_TILT_OFF_FLAG: the baseline follows the head's roll */
 static volatile bool g_vr_fp_start = true;              /* not VR_FP_START_OFF_FLAG: vr_fp_tick presses into first person */
@@ -5517,7 +5517,7 @@ static bool vr_poll_flag(void)
         g_vr_hold = hv;
         flog(VR_LOG, "stereo: a thin line's depth held through %u missed frames%s\n", (unsigned)hv, hv ? "" : " (off)");
     }
-    const bool mirror = !sw_on(VR_FILL_BLUR_FLAG);
+    const bool mirror = sw_on(VR_FILL_MIRROR_FLAG);
     if (mirror != g_vr_fill_mirror)
     {
         g_vr_fill_mirror = mirror;
