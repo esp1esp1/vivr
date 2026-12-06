@@ -15,7 +15,7 @@ been tested on one console.
 - **Frame generation everywhere** — the headset gets a smooth 90 Hz from the game's 30 fps; on the TV it makes
   40 → 120 fps or 30 → 60 fps.
 - **Head tracking and 6DoF** — turn your head to aim the camera, and lean, crouch or step to move it.
-- **Eye-tracked foveated rendering** — the PS VR2's gaze tracker keeps the centre sharp and saves GPU time.
+- **Eye-tracked foveated sharpening** — the PS VR2's gaze tracker keeps the centre sharp and saves GPU time.
 - **First person, your way** — head-aimed shooting, comfort third-person for scripted moments, and a pile of
   fine-tuning options.
 - **Fly like Superman** — a free-flight mode that moves you where you look *(experimental)*.
@@ -46,8 +46,9 @@ been tested on one console.
   your last recentre (switch file `ps5-fg-vr-6dof`, no menu row; scale adjustable).
 - **Recenter.** Make the way you face "straight ahead" with L1 + R1 + Triangle or by holding Options for 0.6 s; a
   short "View recentred" note shows in the headset.
-- **Eye-tracked foveated rendering.** A sharp circle follows where you look and the periphery is drawn
-  cheaper, saving GPU time; with no eyes tracked the circle sits in the middle, so it needs no calibration. On by
+- **Eye-tracked foveated sharpening.** The eye images are sharpened in a circle that follows where you look and made
+  more cheaply outside it (no sharpening, softer filtering), saving GPU time; the game itself still renders the full
+  picture. With no eyes tracked the circle sits in the middle, so it needs no calibration. On by
   default at 10° (menu: VR eyes > Foveation). In owner A/B tests foveation was smoother than off in 4 of 4
   pairs. Options: Off, 5°, 10°, 15°, 20°.
 - **HUD handling.** The minimap and compass are held flat at screen depth. The minimap, bars, money, notifications

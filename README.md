@@ -3,7 +3,7 @@
 # VIVR — VR for VI
 
 **VR for VI puts the game in your PlayStation VR2 headset:** stereo 3D at 90 Hz, head tracking, eye-tracked
-foveated rendering and a full in-game menu, on a jailbroken PS5 Pro or PS5 running firmware 13.60. It also adds
+foveated sharpening and a full in-game menu, on a jailbroken PS5 Pro or PS5 running firmware 13.60. It also adds
 frame generation on the TV, flight stick and steering wheel support, vehicle spawning and a set of built-in graphics
 patches.
 
@@ -37,8 +37,9 @@ launch it in VR (VR switched on and a PS VR2 connected) or flat on the TV.
   nearest depth and screen size are adjustable.
 - **Head tracking and 6DoF.** Your head turns the game's camera; optionally leaning, crouching and stepping move it.
   The headset's own reprojection keeps head turns smooth between frames.
-- **Eye-tracked foveation.** A sharp circle follows where you look and the periphery is drawn cheaper, saving GPU
-  time. With no eyes tracked the circle stays in the middle, so no calibration is needed.
+- **Eye-tracked foveated sharpening.** The eye images are sharpened in a circle that follows where you look; outside
+  it they are made more cheaply (no sharpening, softer filtering), saving GPU time. The game itself still renders the
+  full picture. With no eyes tracked the circle stays in the middle, so no calibration is needed.
 - **First person built for VR.** A first-person toggle with a wide VR field of view, aiming that follows your head, a
   dominant aiming eye so sights line up, a magnified scope view, and comfort options for scripted moments.
 - **The HUD where you can see it.** The minimap, bars, money, notifications and phone are drawn again nearer the
