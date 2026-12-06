@@ -103,7 +103,7 @@
 <rect x="24" y="562" width="300" height="70" rx="8" fill="#ffe8cc" stroke="#e8590c" stroke-width="2"/>
 <rect x="24" y="562" width="6" height="70" rx="3" fill="#e8590c"/>
 <text x="42" y="581" font-size="15" font-weight="700" fill="#2b2f36">L3</text>
-<text x="42" y="601" font-size="15" font-weight="400" fill="#e8590c">Windows up / down (in progress)</text>
+<text x="42" y="601" font-size="15" font-weight="400" fill="#e8590c">Windows all down / up</text>
 <polyline points="324,597 342,597 486,458" fill="none" stroke="#6b7178" stroke-width="1.4"/>
 <circle cx="486" cy="458" r="3.5" fill="#6b7178"/>
 <rect x="24" y="650" width="300" height="70" rx="8" fill="#ffe8cc" stroke="#e8590c" stroke-width="2"/>

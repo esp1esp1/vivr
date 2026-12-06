@@ -317,7 +317,7 @@ rows marked *anywhere* below work there.
 | D-pad down | Objective and vehicle info (fuel, engine); hold = Quick Navigation (GTA's) | in a vehicle |
 | **D-pad up** | **Recentre the VR view** (GTA does not see it: GTA's phone / hold to talk to locals stay on the DualSense) | anywhere |
 | **R3** | **Headlights** (a ○ tap; GTA's R3 - tap to yell, hold to look behind - is not on the wheel) | in a vehicle |
-| **L3** | **Windows** up / down - in progress: the module flips the flag GTA records the windows in, the glass does not move yet (GTA's L3 horn is on the dial press) | in a vehicle |
+| **L3** | **Windows** all down / up, with GTA's own roll (the car menu's); the headset shows which. The first test decides which way is down | in a vehicle |
 | **Red dial press** | **Horn**, or nitrous in a car that has it (GTA's L3, about 0.35 s a press) | in a vehicle |
 | **Red dial turn** | **Rumble strength** up / down: OFF, 10, 20, 30, 50, 75, 100 % | anywhere |
 | **+ / −** | **Eye height for this ride** up / down by 2 cm, in first person, from the menu's Car / Bike eye height; the headset shows the height. Nothing is saved: getting out goes back to the menu's height | in a vehicle |
