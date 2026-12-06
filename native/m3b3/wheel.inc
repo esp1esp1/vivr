@@ -639,6 +639,20 @@ static void radio_name_poll(void)
          "found %u times (vtable %llx, want %llx)\n",
          g_rn_to, g_rn_key, cnt, dstride, g_rn_live, g_rn_maps, g_rn_hits,
          (unsigned long long)(g_rn_vt ? g_rn_vt - GAME_BASE : 0), (unsigned long long)TEXT_OBJ_VTABLE_VA);
+    /* the first live descriptors' chain as read (each read checked: 0 = unreadable), to see where it breaks */
+    for (uint32_t i = 0, shown = 0; i < cnt && cnt <= 0x100000u && shown < 4u; i++)
+    {
+        uint8_t bits = 0;
+        if (!rp_rd(live + (i >> 3), &bits, 1) || !(bits & (1u << (i & 7u))))
+            continue;
+        uint64_t d[2] = {};
+        const bool dok = rp_rd(descb + (uint64_t)i * dstride, d, 16);
+        const uint64_t map = d[0] ? rp_q(d[0]) : 0, m[2] = {map ? rp_q(map) : 0, map ? rp_q(map + 8) : 0};
+        flog(WHEEL_LOG, "wheel:   descriptor %u (%s): %llx %llx -> [%llx] %llx -> %llx %llx\n", i, dok ? "read" : "unreadable",
+             (unsigned long long)d[0], (unsigned long long)d[1], (unsigned long long)d[0], (unsigned long long)map,
+             (unsigned long long)m[0], (unsigned long long)m[1]);
+        shown++;
+    }
     char t[24];
     snprintf(t, sizeof(t), "station %u", g_rn_to + 1u);
     radio_name_publish(t);
@@ -684,12 +698,14 @@ static void radio_note_log(void)
  * VIVR_DIR ps5-veh-N.bin (N from 1 each game; unreadable pages zero), before and after rolling the windows with the
  * car menu, to find the window state (windows-re: the VehicleGlass pool, the vehicle's components). L3 then does not
  * reach the game (the dial's press is the horn). Read only, the hotas reader thread. Layout:
- *   0x00000 header: "VSNP2", then u64 V (HOTAS_VA_VEHICLE), E (the radio's vehicle, [RADIO_OBJ_VA]+0xF98), u32 E+0x9C
+ *   0x00000 header: "VSNP3", then u64 V (HOTAS_VA_VEHICLE), E (the radio's vehicle, [RADIO_OBJ_VA]+0xF98), u32 E+0x9C
  *           handle, u32 the record's stride (u16s); at 0x40 u64 glass pool, base, u32 stride, count; at 0x100 the record
- *           (u16 a component type, 0xFFFF none); at 0x200 per type t < 64: u64 the element's address, u64 its size
+ *           (u16 a component type, 0xFFFF none); at 0x200 per type t < 64: u64 the element's address, u32 its size, u32
+ *           where in this file its bytes start (0: none)
  *   0x01000 V's first 16 KiB      0x05000 E's first 16 KiB
  *   0x09000 the glass pool's per-element words (count u32)      0x0A000 its elements (count * stride, 32 KiB at most)
- *   0x12000 + t * 0x400: component t's element (its first 1 KiB) */
+ *   0x12000 the components' elements whole (16 KiB each at most, 0x10-aligned, VEH_SNAP_SIZE in all) */
+#define VEH_SNAP_SIZE 0x2a000u
 #define VEH_GLASS_POOL_VA 0xd51bf08ull /* VehicleGlassComponentEntity's pool: 0x3C7FF30 stores it (0xF0 x 0x80) */
 static void veh_snapshot(void)
 {
@@ -706,7 +722,7 @@ static void veh_snapshot(void)
     const int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0777);
     if (fd < 0)
         return;
-    static uint8_t buf[0x22000]; /* the hotas reader thread alone */
+    static uint8_t buf[VEH_SNAP_SIZE]; /* the hotas reader thread alone */
     memset(buf, 0, sizeof(buf));
     unsigned ok = 0, comps = 0;
     auto grab = [&](uint64_t at, uint32_t off, uint32_t len) {
@@ -721,7 +737,7 @@ static void veh_snapshot(void)
     const uint64_t tab = rp_q(GAME_BASE + RADIO_HANDLE_TAB_VA), pool = rp_q(GAME_BASE + RADIO_HANDLE_POOL_VA);
     const uint64_t gp = rp_q(GAME_BASE + VEH_GLASS_POOL_VA), gbase = gp ? rp_q(gp) : 0;
     const uint32_t gstride = gp ? rp_d(gp + 8) : 0u, gcount = gp ? rp_d(gp + 0xc) : 0u;
-    memcpy(buf, "VSNP2", 5);
+    memcpy(buf, "VSNP3", 5);
     memcpy(buf + 8, &v, 8);
     memcpy(buf + 0x10, &e, 8);
     memcpy(buf + 0x18, &h, 4);
@@ -736,6 +752,7 @@ static void veh_snapshot(void)
         grab(rp_q(gp + 0x20), 0x9000u, gcount * 4u);
     if (gbase && gstride && gcount && (uint64_t)gstride * gcount <= 0x8000u)
         grab(gbase, 0xa000u, gstride * gcount);
+    uint32_t at_file = 0x12000u;
     if (h && tab && pool && stride && stride <= 0x80u && rp_rd(tab + (uint64_t)(h & 0x1ffffu) * stride * 2u, buf + 0x100,
                                                                 stride * 2u))
         for (uint32_t t = 0; t < stride && t < 64u; t++)
@@ -745,10 +762,15 @@ static void veh_snapshot(void)
             const uint64_t cb = slot != 0xffffu ? rp_q(pool + t * 0x10u) : 0, cs = cb ? rp_q(pool + t * 0x10u + 8u) : 0;
             if (!cs || cs > 0x100000u)
                 continue;
-            const uint64_t at = cb + (uint64_t)slot * cs, len = cs < 0x400u ? cs : 0x400u;
+            const uint64_t at = cb + (uint64_t)slot * cs;
+            const uint32_t len = cs < 0x4000u ? (uint32_t)cs : 0x4000u, size = (uint32_t)cs;
             memcpy(buf + 0x200 + t * 16u, &at, 8);
-            memcpy(buf + 0x208 + t * 16u, &cs, 8);
-            grab(at, 0x12000u + t * 0x400u, (uint32_t)len);
+            memcpy(buf + 0x208 + t * 16u, &size, 4);
+            if (at_file + len > VEH_SNAP_SIZE)
+                continue; /* no room: its address and size only */
+            memcpy(buf + 0x20c + t * 16u, &at_file, 4);
+            grab(at, at_file, len);
+            at_file += (len + 0xfu) & ~0xfu;
             comps++;
         }
     (void)!write(fd, buf, sizeof(buf));
