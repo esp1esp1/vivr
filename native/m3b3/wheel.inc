@@ -439,11 +439,15 @@ static int rp_index(const uint64_t *st, uint32_t n, uint64_t p)
     return -1;
 }
 /* a paddle (wheel_keys, the game's main thread - the audio update's too, so no race): the next / previous wheel
- * station into the car's emitter +0x1D0, only with the radio on, the station playing found in the wheel's list and
- * the field writable. The step goes from the station asked for when that is a wheel station (quick clicks), else the
- * one playing. The result for radio_note_log (no file writes on the game's thread): count << 24 | code << 16 | from
- * << 8 | to; code 0 written, 1 no station list, 2 no emitter, 3 the radio off, 4 the station playing not in the
- * wheel, 5 not writable, 6 = 2 with the vehicle's audio object overriding its getter. Bit 23: next */
+ * station. The audio update copies +0x1D0 each frame from the first entry of the emitter's request list ([+0x298],
+ * count +0x294; entries of 0x18 bytes laid out as +0x1D0: {station, stamp, source, priority, flags}; 0xE42426) - a
+ * write to +0x1D0 alone was undone within 250 ms (console 2026-12-05, c113o). So the station goes into that entry
+ * (and +0x1D0), only with the radio on, the station playing found in the wheel's list, the entry asking for the same
+ * station +0x1D0 holds (it is the one the game copies) and both writable. The step goes from the station asked for
+ * (quick clicks). The result for radio_note_log (no file writes on the game's thread): count << 24 | next << 23 |
+ * code << 16 | from << 8 | to; code 0 written, 1 no station list, 2 no emitter, 3 the radio off, 4 the station
+ * playing not in the wheel, 5 not writable, 6 = 2 with the vehicle's audio object overriding its getter, 7 no
+ * request entry, 8 the entry asks for another station than +0x1D0 */
 static volatile uint32_t g_radio_note = 0;
 static void radio_step(int dir)
 {
@@ -461,20 +465,26 @@ static void radio_step(int dir)
         code = 3;
     else
     {
-        const int cur = rp_index(st, wheel, rp_q(em + 0x1c0)), req = rp_index(st, wheel, rp_q(em + 0x1d0));
+        const uint64_t asked = rp_q(em + 0x1d0), rec = rp_d(em + 0x294) ? rp_q(em + 0x298) : 0;
+        const int cur = rp_index(st, wheel, rp_q(em + 0x1c0)), req = rp_index(st, wheel, asked);
         if (cur < 0)
             code = 4;
-        else if (!rp_ok(em + 0x1d0, 8, 3u))
+        else if (!rec)
+            code = 7;
+        else if (rp_q(rec) != asked)
+            code = 8;
+        else if (!rp_ok(em + 0x1d0, 8, 3u) || !rp_ok(rec, 8, 3u))
             code = 5;
         else
         {
             from = req >= 0 ? req : cur;
             to = (from + dir + (int)wheel) % (int)wheel;
+            *(volatile uint64_t *)(uintptr_t)rec = st[to];
             *(volatile uint64_t *)(uintptr_t)(em + 0x1d0) = st[to];
         }
     }
-    g_radio_note = ((g_radio_note >> 24) + 1u) << 24 | (uint32_t)code << 16 | (uint32_t)(from & 0xff) << 8 |
-                   (uint32_t)(to & 0xff) | (dir > 0 ? 0x80000000u >> 8 : 0u); /* bit 23: next */
+    g_radio_note = ((g_radio_note >> 24) + 1u) << 24 | (dir > 0 ? 1u << 23 : 0u) | (uint32_t)code << 16 |
+                   (uint32_t)(from & 0xff) << 8 | (uint32_t)(to & 0xff);
 }
 /* the hotas reader thread: the paddles' results into the wheel's log */
 static void radio_note_log(void)
@@ -484,12 +494,18 @@ static void radio_note_log(void)
     if (note == s_note)
         return;
     s_note = note;
-    static const char *const WHY[] = {"written",           "no station list", "no emitter",
-                                      "radio off",         "the station playing is not a wheel station",
-                                      "field not writable", "no emitter (its audio object overrides the getter)"};
+    static const char *const WHY[] = {"written",
+                                      "no station list",
+                                      "no emitter",
+                                      "radio off",
+                                      "the station playing is not a wheel station",
+                                      "field not writable",
+                                      "no emitter (its audio object overrides the getter)",
+                                      "no request entry",
+                                      "the request entry asks for another station"};
     const unsigned code = (note >> 16) & 0x7fu;
     flog(WHEEL_LOG, "wheel: paddle -> radio %s: station [%u] -> [%u]: %s\n", note & 0x800000u ? "next" : "previous",
-         (note >> 8) & 0xffu, note & 0xffu, code < 7 ? WHY[code] : "?");
+         (note >> 8) & 0xffu, note & 0xffu, code < 9 ? WHY[code] : "?");
 }
 /* the window probe (owner 2026-12-05): with /data/vivr/ps5-fg-veh-snap, the wheel's L3 in a vehicle writes the
  * vehicle object's first 16 KiB to /data/vivr/ps5-veh-N.bin (N from 1 each game; unreadable pages zero) - before and
