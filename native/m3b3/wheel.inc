@@ -352,8 +352,9 @@ static void wheel_apply(uint8_t *d, uint64_t now)
      * hotwiring minigame turns it while seated, and a wheel at rest is a few degrees off centre (owner 2026-12-05) */
     const int px = (int)d[4] - 128, py = (int)d[5] - 128;
     const int r2 = wheel_pedal(0, s.accel), l2 = wheel_pedal(1, s.brake);
-    /* Auto Drive driving: the wheel's steering and pedals stay out until the driver takes over or the waypoint is
-     * gone (arrived, or removed) */
+    /* Auto Drive: from the L2 press (ad_toggle) the game gets no driver input - stick centred, no triggers, the
+     * wheel's or the DualSense's: GTA drops its drive task on driver input (the Leonida Menu's "Hands off R2 / L2 and
+     * the stick, try again"). Until the driver takes over with the wheel or the waypoint is gone (arrived, removed) */
     bool drive = true;
     const uint64_t ad = g_ad_veh;
     if (ad && ad != veh)
@@ -373,6 +374,12 @@ static void wheel_apply(uint8_t *d, uint64_t now)
         d[9] = (uint8_t)r2;
     if (drive && l2 > d[8])
         d[8] = (uint8_t)l2;
+    if (!drive)
+    {
+        d[4] = d[5] = 128;
+        d[8] = d[9] = 0;
+        b &= ~0x300u;
+    }
     if (g_eng_off_veh == veh)
     { /* the engine off by R2: no accelerator, the wheel's nor the DualSense's (it would start the engine) */
         d[9] = 0;
@@ -892,6 +899,13 @@ static void ad_toggle(void)
         ad_note(3);
         return;
     }
+    float wx, wy;
+    if (!ad_waypoint(&wx, &wy))
+    {
+        ad_note(2);
+        return;
+    }
+    g_ad_veh = v; /* hands off from now: the drive task starts at the next script tick */
     g_ad_req_veh = v;
     __atomic_store_n(&g_ad_req, g_ad_req + 1u, __ATOMIC_RELEASE);
 }
@@ -919,14 +933,17 @@ static void ad_tick(const void *ped16)
         return;
     s_req = req;
     const uint64_t v = g_ad_req_veh;
-    if (!v || v != *(volatile uint64_t *)(uintptr_t)(GAME_BASE + HOTAS_VA_VEHICLE))
+    if (!v || v != *(volatile uint64_t *)(uintptr_t)(GAME_BASE + HOTAS_VA_VEHICLE) || g_ad_veh != v)
     {
+        if (g_ad_veh == v)
+            g_ad_veh = 0;
         ad_note(1);
         return;
     }
     float wx = 0.0f, wy = 0.0f;
     if (!ad_waypoint(&wx, &wy))
     {
+        g_ad_veh = 0;
         ad_note(2);
         return;
     }
@@ -939,15 +956,38 @@ static void ad_tick(const void *ped16)
     *(float *)(a + 0x14) = wy;
     *(float *)(a + 0x18) = *(volatile float *)(uintptr_t)(v + 0x78); /* the car's height: the waypoint has none */
     *(float *)(a + 0x20) = AD_SPEED;
-    *(int32_t *)(a + 0x28) = -1;
+    *(int64_t *)(a + 0x28) = -1; /* all 8 bytes, as the Leonida Menu writes it */
     ad_native(AD_DRIVE_VA, a, 10);
-    g_ad_veh = v;
     ad_note(0);
 }
-/* the hotas reader thread: Auto Drive's result into the wheel's log */
+/* the hotas reader thread: Auto Drive's result into the wheel's log; after a start, how far the car went in its
+ * first AD_MOVED_NS (the drive task taken or not) */
+#define AD_MOVED_NS 3000000000ull
+static void ad_car_xy(uint64_t v, float *xy)
+{ /* the entity's position: a 32 m map cell (int16 at +0x7c / +0x7e) and the float within it (+0x70 / +0x74) */
+    uint8_t p[16] = {};
+    rp_rd(v + 0x70, p, sizeof(p));
+    float fx, fy;
+    int16_t cx, cy;
+    memcpy(&fx, p, 4), memcpy(&fy, p + 4, 4), memcpy(&cx, p + 0xc, 2), memcpy(&cy, p + 0xe, 2);
+    xy[0] = (float)cx * 32.0f + fx, xy[1] = (float)cy * 32.0f + fy;
+}
 static void ad_note_log(void)
 {
     static uint32_t s_done = 0;
+    static uint64_t s_t0 = 0, s_veh = 0;
+    static float s_xy[2];
+    if (s_t0 && TSC_NS(s_t0, tsc()) >= AD_MOVED_NS)
+    {
+        s_t0 = 0;
+        if (s_veh == g_ad_veh && s_veh == *(volatile uint64_t *)(uintptr_t)(GAME_BASE + HOTAS_VA_VEHICLE))
+        {
+            float xy[2];
+            ad_car_xy(s_veh, xy);
+            flog(WHEEL_LOG, "wheel: Auto Drive: the car moved %.1f m in its first 3 s\n",
+                 (double)hypotf(xy[0] - s_xy[0], xy[1] - s_xy[1]));
+        }
+    }
     const uint32_t done = g_ad_done;
     if (done == s_done)
         return;
@@ -956,6 +996,9 @@ static void ad_note_log(void)
                                       "off (L2)", "taken over", "waypoint gone (arrived)"};
     const unsigned code = (done >> 12) & 0xfu;
     flog(WHEEL_LOG, "wheel: L2 -> Auto Drive: %s\n", code < 6 ? WHY[code] : "?");
+    const uint64_t v = g_ad_veh;
+    if (code == 0 && v)
+        s_veh = v, s_t0 = tsc(), ad_car_xy(v, s_xy);
 }
 /* the convertible roof probe (owner 2026-12-06: approved; read only - nothing written to the game): with
  * ROOF_PROBE_FLAG, in a car, the script thread (roof_tick, from menu.inc fly_tick) every ROOF_MS of game time looks
