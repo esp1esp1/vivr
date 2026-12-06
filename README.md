@@ -299,7 +299,8 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   sets the rumble too (clockwise / anticlockwise step through the menu's values) and **+ / -** step the spring; the
   RPM lights show a new level for 2 s (one light per 20 %). In a car, **pressing the dial** is the horn and **R3**
   cycles the headlights (a Circle tap); R3's look-behind and the **paddles** (L1 / R1: sidearm, shooting) are held
-  back - the paddles have no job yet (playing the radio strip's L1 / R1 for them did not change the station). Log
+  back - the paddles have no job yet (playing the radio strip's L1 / R1 for them did not change the station).
+  **D-pad up** on the wheel recentres the view (anywhere; in a car the game does not see it). Log
   `/data/vivr/ps5-wheel-usb.txt`. The wheel and a flight stick can
   be plugged in together (two USB ports; which slot the console gives the second one is read each start:
   `ps5-hotas.txt` lists each): the flight stick flies aircraft, the wheel drives the rest. While one is connected the

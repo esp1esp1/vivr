@@ -145,6 +145,15 @@ static bool wheel_take(int32_t h, const uint8_t *d, const uint8_t *c, int32_t pr
         s.gear = c[0x16];
         s.t = tsc();
         wheel_dial(d[0x77]);
+#if G6_VR
+        /* D-pad up (0x10) recentres the view, on foot too (owner 2026-12-05): the flight stick's L3 request
+         * (hotas.inc g_hotas_recenter_w, vr.inc); in a car the game does not see it (wheel_keys WHEEL_HELD_BACK) */
+        static bool s_up = false;
+        const bool up = (s.buttons & 0x10u) != 0;
+        if (up && !s_up)
+            __atomic_add_fetch(&g_hotas_recenter_w, 1u, __ATOMIC_RELEASE);
+        s_up = up;
+#endif
     }
     const uint32_t n = g_wheel_seq + 1u;
     g_wheel_s[n & 1u] = s;
@@ -219,7 +228,7 @@ static int wheel_pedal(int i, uint16_t v)
  * opened it but never changed the station (console 2026-12-05, ps5-radio.txt). The game's pad thread only */
 #define WHEEL_HORN_NS 350000000ull
 #define WHEEL_TAP_NS 120000000ull
-#define WHEEL_HELD_BACK (0xc00u | 0x4u) /* the paddles, R3 */
+#define WHEEL_HELD_BACK (0xc00u | 0x4u | 0x10u) /* the paddles, R3, D-pad up (the view's recentre: wheel_take) */
 static uint32_t wheel_keys(uint32_t wb, uint64_t now)
 {
     static uint32_t s_prev = 0;
