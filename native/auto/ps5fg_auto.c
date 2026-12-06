@@ -302,7 +302,7 @@ static void nap(unsigned s) {
 }
 
 #include "../one/sensors.inc" /* the stats overlay's readings (shared with the one payload, ps5fg.c) */
-#include "wheel_ffb.inc" /* a wheel's centring spring: a window with the game's authid raised, for the module's privilege call */
+#include "wheel_ffb.inc" /* a wheel's centring spring: a window with the game's authid raised, for the module's scePadSetProcessPrivilege call */
 
 /* the readings, once a second while the overlay is on and the game runs */
 static void *sensors_thread(void *arg) {

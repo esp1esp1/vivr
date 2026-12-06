@@ -13,9 +13,8 @@
  * that is not an aircraft (wheel_apply; aircraft are the flight stick's): the angle as the left stick's X, the
  * accelerator as R2, the brake as L2, its buttons passed on. The DualSense keeps working.
  * Force feedback: GTA sends none; a G29 keeps its own stiff centring spring from power-up (console 2026-12-06), as
- * nothing replaces it. GTA's process cannot send one: the kernel pad driver refuses it output reports (libScePad's
- * scePadOutputReport -> 0x80920101 / 0x80920104, scePadSetProcessPrivilege -> -1). The launcher tries from its own
- * process (native/auto/wheel_ffb.inc).
+ * nothing replaces it. GTA's process cannot send one: libScePad refuses it output reports for the wheel's handle
+ * (scePadOutputReport -> 0x80920101) and scePadSetProcessPrivilege -> -1 there. Open: TODO.md, driving wheel step 3.
  * /data/vivr/ps5-fg-wheel-off: no wheel. /data/vivr/ps5-fg-wheel: its data logged (changes only) to
  * /data/vivr/ps5-wheel.txt while the file is there. /data/vivr/ps5-fg-wheel-range: how far the wheel turns, lock to
  * lock, for full steering (degrees, 90 .. 1080, default 360) ---- */
@@ -26,10 +25,11 @@
 #define WHEEL_CLASS 6
 #define WHEEL_RANGE_DEFAULT 360.0f
 extern "C" int32_t scePadDeviceClassGetExtendedInformation(int32_t handle, void *info);
-/* force feedback: the kernel pad driver's output permission (scePadSetProcessPrivilege -> -1 in GTA's process). The
- * module asks for it while the launcher holds this process's authid and capabilities at the debugger's
- * (native/auto/wheel_ffb.inc): this writes "want", the launcher raises them and writes "go", scePadSetProcessPrivilege
- * runs here, and "want" goes when the call is over, which is the launcher's sign to put them back. While
+/* force feedback (open - TODO.md, driving wheel step 3): the spring's command from inside the game. In GTA's process
+ * scePadSetProcessPrivilege -> -1; asked while the launcher holds this process's authid and capabilities at the
+ * debugger's it is granted (native/auto/wheel_ffb.inc): this writes "want", the launcher raises them and writes "go",
+ * scePadSetProcessPrivilege runs here, and "want" goes when the call is over, which is the launcher's sign to put them
+ * back. The reports are refused after it all the same (libScePad's own check on the handle's entry). While
  * /data/vivr/ps5-fg-wheel-ffb-test is there (its text the spring's strength in %, empty = 25, 0 = autocentre off)
  * the command is sent again at each strength change and every 30 s. Log /data/vivr/ps5-wheel-ffb.txt */
 #define WHEEL_FFB_FLAG VIVR_DIR "ps5-fg-wheel-ffb-test"
@@ -197,19 +197,19 @@ static void wheel_ffb_autocentre(int32_t h, unsigned pct)
     wheel_ffb_send(h, set, "autocentre set");
     wheel_ffb_send(h, ACT, "autocentre on");
 }
-/* libScePad 13.60, read from its code in GTA's process 2026-12-06 (dump ~/opt/g6/notes/libScePad-13.60-text.bin): the
- * 0x80920101 of scePadOutputReport (text +0xba66) is its own check before any driver call - the handle's slot must
- * have +0x10 in {0, 2, 16} and +0x20 non-zero. Console 2026-12-06: with the game's authid at the debugger's the
- * privilege is granted (scePadSetProcessPrivilege -> 0) and the reports sent in that window are refused all the same
- * (c112q, c112r), so this check, not the driver's permission, is what fails for the wheel's handle. Its fields were not
- * read: a diagnostic that took &scePadOutputReport for the library's function read from a wrong address and crashed
- * the game (c112s) - the module's import is not the function's address in libScePad; the slot needs the library's
- * base another way. */
+/* libScePad 13.60 in the running game, 2026-12-06 (the live code; the export scePadOutputReport is a 12-byte forwarder
+ * to the body): the 0x80920101 of scePadOutputReport is its own check before any driver call - the handle's entry,
+ * found in its table (the wheel's special-port handle IS there), must have +0x10 in {0, 2, 16} and +0x20 non-zero. With
+ * the game's authid at the debugger's the ask is granted (scePadSetProcessPrivilege -> 0) and the reports sent in that
+ * window are refused all the same (c112q, c112r), so this check, not the driver, is what stops the wheel. Which of the
+ * two fields fails was not read: a diagnostic that took &scePadOutputReport for the library's function read from a wrong
+ * address and crashed the game (c112s) - the module's import is not the function's address in libScePad. Also open: the
+ * live code's type range is 0x50..0x12f and every send so far used 0x30..0x4f. */
 /* hotas.inc's reader thread, each loop: h the wheel's handle (-1 = none connected) */
 static void wheel_ffb(int32_t h)
 {
     static unsigned s_sent = 1000; /* the strength last sent, 1000 = none */
-    static bool s_ok = false; /* the last send's window: the privilege granted */
+    static bool s_ok = false; /* the last send's window: the ask granted */
     static uint64_t s_last = 0, s_next = 0;
     if (!wheel_ffb_exists(WHEEL_FFB_FLAG))
     {

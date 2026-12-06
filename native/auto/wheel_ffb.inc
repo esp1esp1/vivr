@@ -1,12 +1,13 @@
-/* wheel_ffb.inc - the wheel's centring spring, the privilege asked for in the game's own process (owner 2026-12-06: the
- * G29 "still feels tight"). GTA sends no force feedback, so a G29 keeps its stiff power-up spring. The kernel pad
- * driver keeps a per-process "may send output reports" permission (byte 0x89 of its 0xC0184852 query); in GTA's process
- * scePadSetProcessPrivilege (ioctl 0x80044807) is refused (-1). Starting libScePad in this launcher instead never
- * worked: its start-up hung here (c112n, c112p: the launcher then can't be ended without a reboot) or killed it
- * (c112o). So the call stays in the game (the module's wheel.inc, from its reader thread) and this launcher only opens
- * a window for it: when the module writes "want", the game's authid and capabilities go to the debugger's (the same
- * change raise_rights makes here), "go" tells the module, and once "want" is gone - the call is over - or 4 s have
- * passed, the game's own are put back. Nothing here calls a system library. Log /data/vivr/ps5-wheel-ffb.txt. */
+/* wheel_ffb.inc - the wheel's centring spring: a window for the game to ask the pad driver to accept its output reports
+ * (owner 2026-12-06: the G29 "still feels tight"). GTA sends no force feedback, so a G29 keeps its stiff power-up
+ * spring. In GTA's process scePadSetProcessPrivilege (ioctl 0x80044807) is refused (-1). Starting libScePad in this
+ * launcher instead never worked: its start-up hung here (c112n, c112p: the launcher then can't be ended without a
+ * reboot) or killed it (c112o). So the call stays in the game (the module's wheel.inc, from its reader thread) and this
+ * launcher only opens a window for it: when the module writes "want", the game's authid and capabilities go to the
+ * debugger's (the same change raise_rights makes here), "go" tells the module, and once "want" is gone - the call is
+ * over - or 4 s have passed, the game's own are put back. Nothing here calls a system library. The ask is granted in
+ * that window and the reports are still refused: libScePad's own check on the wheel's handle stops them (TODO.md,
+ * driving wheel step 3). Log /data/vivr/ps5-wheel-ffb.txt. */
 #include <sys/stat.h>
 #include "../vivr_dir.h"
 

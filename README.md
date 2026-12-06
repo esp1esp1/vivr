@@ -290,11 +290,11 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   fully once after connecting), the wheel's buttons are passed on. On foot it does nothing. The DualSense keeps working.
   GTA sends no force feedback; a G29 keeps its own stiff centring spring from power-up (nothing replaces it), so it pulls
   back to centre as a car's wheel does. `/data/vivr/ps5-fg-wheel-ffb-test` (the spring's strength in %, `0` = off) is an
-  experiment that does not work yet: with it there, every 30 s the game's identity is raised for a moment and the pad
-  privilege is asked for in the game, and the command is still refused (libScePad's own check on the wheel's handle;
-  TODO.md, driving wheel step 3; log `/data/vivr/ps5-wheel-ffb.txt`). The wheel and a flight stick can be plugged in
-  together (two USB ports; which slot the console gives the second one is read each start: `ps5-hotas.txt` lists each):
-  the flight stick flies aircraft, the wheel drives the rest. While one is connected the
+  experiment that does not work yet: with it there, every 30 s the game's identity is raised for a moment so the game
+  can ask the pad driver to accept its output reports, and the command is still refused (libScePad's own check on the
+  wheel's handle; TODO.md, driving wheel step 3; log `/data/vivr/ps5-wheel-ffb.txt`). The wheel and a flight stick can
+  be plugged in together (two USB ports; which slot the console gives the second one is read each start:
+  `ps5-hotas.txt` lists each): the flight stick flies aircraft, the wheel drives the rest. While one is connected the
   menu shows **WHEEL DETECTED** where HOTAS DETECTED goes (both: **HOTAS AND WHEEL**). `/data/vivr/ps5-fg-wheel-off`
   switches it off; `/data/vivr/ps5-fg-wheel` logs its data to `/data/vivr/ps5-wheel.txt` while the file is there.
 
