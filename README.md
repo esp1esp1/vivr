@@ -83,8 +83,9 @@ To uninstall, delete `/data/vivr/`.
 4. **Start the game with the headset on.** Frame generation loads when you reach the game world, and the headset
    switches to the game. For head tracking, open the menu in the headset and set VR 3D & head > Head turns camera ON.
 
-Or by hand, instead of step 3: create the file `/data/vivr/ps5-fg-vr` containing `auto`, and for head tracking
-`/data/vivr/ps5-fg-vr-head` containing `1`. The menu writes the same two files.
+Or by hand, instead of step 3: create the file `/data/vivr/ps5-fg-vr` containing `auto` (the picture at the game's
+field of view; an empty file gives a fixed size), and for head tracking an empty file `/data/vivr/ps5-fg-vr-head`
+(only its presence counts). The menu writes the same two files.
 
 The VR patches, the VR render resolution included, need no XML: the payload applies them itself at a VR launch (see
 [VR patches](#vr-patches)). Your own XML patches go in `/data/vivr/ps5-fg-patches/` and are switched on in the menu's
