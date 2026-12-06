@@ -139,7 +139,7 @@ been tested on one console.
 - **Draw distance.** Full, 75 % or 50 % — lower draws simpler far models for less CPU and GPU time (50 % shows
   pop-in) (menu: Graphics / VR graphics > Draw distance).
 - **GPU headroom.** A set of cuts (RT shadows off, low BVH, smaller shadow maps, half-size reflections) for more
-  headroom. AUTO leaves them out on a PS5 Pro (no measurable effect there) and in on a base PS5 (menu: VR graphics >
+  headroom and a cleaner distant picture. AUTO puts them in, on a PS5 Pro too, except under the Pro graphics tier (QUALITY) (menu: VR graphics >
   GPU headroom); on a PS5 Pro with PSSR the BVH is RT detail's either way. Reset to defaults returns the VR graphics
   page to BALANCED.
 - **What a base PS5 gets** *(untested on a base PS5).* The VR graphics page drops the Pro-only rows and shows Render

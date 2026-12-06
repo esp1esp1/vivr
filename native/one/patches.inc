@@ -5,8 +5,8 @@
  *   (one of the two), res-1368 | res-1344 | res-1296 | res-1116 | res-1080 | res-720 (one at a time; none = the game's 1440p - a
  *   flat launch's, a VR launch has its own: gp_vr_res), rt-sun (a PS5 Pro, without pro-mode; a VR launch has its own:
  *   gp_vr_pro); the VR set (GP_VR_SET: first person, the clear-picture, prone and GPU headroom patches) on by themselves
- *   at a VR launch only, unless /data/vivr/ps5-fg-patch-<id>-off (a PS5 Pro leaves the GPU headroom ones out unless
- *   /data/vivr/ps5-fg-patch-<id>-on: gp_vr_pro_out); closefix and script-tick (Fly like Superman's script tick) are on
+ *   at a VR launch only, unless /data/vivr/ps5-fg-patch-<id>-off (a PS5 Pro leaves vol-low out, and the GPU headroom
+ *   ones under the Pro graphics tier, unless /data/vivr/ps5-fg-patch-<id>-on: gp_vr_pro_out); closefix and script-tick (Fly like Superman's script tick) are on
  *   unless /data/vivr/ps5-fg-patch-<id>-off (no menu rows).
  * Then the players' own XML patches (user_patches.inc), in the same stop.
  * m2inj calls one_patch_game (M2INJ_PATCH) once for a new game process, before anything else - before the game check,
@@ -197,8 +197,8 @@ static void gp_list_presets(void) {
  * without the headset that plays as it always did). At a VR launch (gp_vr_launch: /data/vivr/ps5-fg-vr there AND the PS VR2
  * connected) each is on by itself, unless /data/vivr/ps5-fg-patch-<id>-off (the menu's VR patches page); its own switch
  * (/data/vivr/ps5-fg-patch-<id>) still puts it in at every launch. One the PS Patch System has an entry switched on over (any
- * line of it) is left to that entry: the player's choice, written after us. A PS5 Pro leaves the GPU headroom ones out
- * by default (gp_vr_pro_out). */
+ * line of it) is left to that entry: the player's choice, written after us. A PS5 Pro leaves some out by default
+ * (gp_vr_pro_out). */
 static const char *const GP_VR_SET[] = {"fp-toggle",   "fp-fov-vr",     "vignette-off",  "darkedges-off", "dof-off",
                                         "noblur-full", "blink-off",     "exposure-fast", "stealth-expo-off", "prone",
                                         "vol-low",     "rtshadows-off", "bvh-low",       "shadows-1280",  "reflections-half"};
@@ -208,16 +208,21 @@ static int gp_in_vr_set(const char *id) {
             return 1;
     return 0;
 }
-/* the VR set's GPU headroom patches, which a PS5 Pro leaves out of a VR launch unless /data/vivr/ps5-fg-patch-<id>-on
- * (the menu's GPU headroom ON): over four launches they made no measurable difference to the head-turn hitches there
- * (owner 2026-12-04, docs/vr-tests.md, a quiet spot at PSSR 52 %), nor at the beach club with the PS5 preset in
- * (2026-12-05, PSSR 52 %: 48 % of frames late without, 65 % with - within the club's run-to-run swing). What they cut,
- * the PS5 preset mostly has already (the Pro's ray-traced sun and local shadows, GI, BVH 3), and "No RT shadows" does
- * not touch the Pro preset's RT sun or local shadows (VR-DESIGN.md, the PS5 Pro look). A base PS5, or a console not
- * known, keeps them in */
+#define GP_VR_PRO_TIER_FLAG VIVR_DIR "ps5-fg-vr-pro-tier"
+/* the VR set's patches a PS5 Pro leaves out of a VR launch unless /data/vivr/ps5-fg-patch-<id>-on (the menu's ON):
+ * vol-low always (Volumetrics AUTO = NORMAL), and the GPU headroom ones under the Pro graphics tier (QUALITY, the
+ * game's own Pro preset). With the PS5 preset (PERFORMANCE, BALANCED) they go in, as on a base PS5 (owner 2026-12-06:
+ * a fresh install's picture looked softer and more aliased in the distance than his, which had them ON; over four
+ * launches they had made no measurable difference to the head-turn hitches, docs/vr-tests.md). A base PS5, or a
+ * console not known, keeps them all in */
 static int gp_vr_pro_out(const char *id, int model) {
-    static const char *const HEADROOM[] = {"vol-low", "rtshadows-off", "bvh-low", "shadows-1280", "reflections-half"};
+    static const char *const HEADROOM[] = {"rtshadows-off", "bvh-low", "shadows-1280", "reflections-half"};
     if (model != GP_MODEL_PRO)
+        return 0;
+    if (strcmp(id, "vol-low") == 0)
+        return 1;
+    struct stat st;
+    if (stat(GP_VR_PRO_TIER_FLAG, &st) != 0)
         return 0;
     for (size_t k = 0; k < sizeof(HEADROOM) / sizeof(HEADROOM[0]); k++)
         if (strcmp(HEADROOM[k], id) == 0)
@@ -374,7 +379,6 @@ static int gp_vr_res(int model, char *id, size_t cap, int say) {
  * No source sets the Pro's fields apart (one tier read picks all nine: patches/make_xml.py), so each row patches its
  * readers. The menu's QUALITY (all three at the Pro's) is the game's own Pro preset, nothing patched; BALANCED and
  * PERFORMANCE (none) the PS5 preset alone */
-#define GP_VR_PRO_TIER_FLAG VIVR_DIR "ps5-fg-vr-pro-tier"
 #define GP_VR_RT_SUN_FLAG VIVR_DIR "ps5-fg-vr-rt-sun"
 #define GP_VR_BVH_FLAG VIVR_DIR "ps5-fg-vr-bvh"
 struct gp_vr_pro {

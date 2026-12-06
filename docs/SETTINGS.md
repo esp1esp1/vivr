@@ -13,8 +13,8 @@ log (`/data/vivr/ps5-fg-loader.txt`) has a `launch:` line saying VR or flat and 
 
 In the headset, the menu's **VR graphics** page (Preset, Upscaler, Render resolution, Pro settings, draw distance,
 Volumetrics, GPU headroom, Reset to defaults) and **VR settings** page (what this launch was, First person, Prone, Bike
-eye height, Clear picture, Exposure, Heat haze) set the VR set's groups to AUTO (on at a VR launch; Volumetrics' LOW and
-GPU headroom: off on a PS5 Pro, on on a base PS5) or OFF, from the next launch; Volumetrics (NORMAL / LOW) and GPU
+Clear picture, Exposure, Heat haze) set the VR set's groups to AUTO (on at a VR launch; Volumetrics' LOW: off on a PS5
+Pro, on on a base PS5; GPU headroom: off only under the Pro graphics tier) or OFF, from the next launch; Volumetrics (NORMAL / LOW) and GPU
 headroom also have ON. Without the headset, Game patches > VR settings has the same rows, VR graphics behind its own
 row. OFF writes `/data/vivr/ps5-fg-patch-<id>-off` for each patch of the group, ON `/data/vivr/ps5-fg-patch-<id>-on`;
 `/data/vivr/ps5-fg-patch-<id>` switches one on at every launch.
@@ -29,7 +29,7 @@ row. OFF writes `/data/vivr/ps5-fg-patch-<id>-off` for each patch of the group, 
 | Exposure | bright and dark scenes adjust in ~0.2 s instead of ~1.5 s (`exposure-fast`); crouching no longer applies the game's stealth exposure (`SPOTMETER_stealth`: darker by day, brighter at night) (`stealth-expo-off`) | nayr |
 | Prone | stand still and double-tap Circle to lie down, again to get up (`prone`) | nayr |
 | Volumetrics | **LOW** = volumetric fog, clouds and light shafts at their lowest quality (`vol-low`); **NORMAL** = the game's own (`/data/vivr/ps5-fg-patch-vol-low-off`). AUTO: LOW at a base PS5's VR launch, NORMAL on a PS5 Pro | from HSgod's PS5 FPS unlocker |
-| GPU headroom | no ray-traced shadows (`rtshadows-off`), low BVH (`bvh-low`; not with PSSR on a PS5 Pro, where the RT detail row decides), shadow maps 1280 (`shadows-1280`), half-size reflections (`reflections-half`). AUTO: in at a base PS5's VR launch, **out on a PS5 Pro**: no measurable effect there, at a quiet spot or at the beach club, since the PS5 preset already leaves out most of what they cut (`docs/vr-tests.md`); ON puts them in on a Pro too. One of them can be left out by removing its switch (`/data/vivr/ps5-fg-patch-reflections-half-on` for full-size reflections under ON): the row (and First person, Clear picture, Exposure the same way) then shows **MIXED** and keeps the switches until a value is picked | from HSgod's PS5 FPS unlocker |
+| GPU headroom | no ray-traced shadows (`rtshadows-off`), low BVH (`bvh-low`; not with PSSR on a PS5 Pro, where the RT detail row decides), shadow maps 1280 (`shadows-1280`), half-size reflections (`reflections-half`). AUTO: in at a VR launch, also on a PS5 Pro with the PS5 preset (PERFORMANCE, BALANCED: a cleaner distant picture than without them, owner 2026-12-06); **out under the Pro graphics tier** (QUALITY); ON puts them in there too. One of them can be left out by removing its switch (`/data/vivr/ps5-fg-patch-reflections-half-on` for full-size reflections under ON): the row (and First person, Clear picture, Exposure the same way) then shows **MIXED** and keeps the switches until a value is picked | from HSgod's PS5 FPS unlocker |
 
 ## VR graphics: what each console and preset gets
 
@@ -46,14 +46,14 @@ own: they come with the row above them.
 | ↳ RT sun shadows (nested) | none | OFF | OFF | PRO (tier 2) |
 | ↳ RT detail = BVH quality (nested) | 0 (GPU headroom's `bvh-low`) | LOW (0) | LOW (0) | PRO (3) |
 | ↳ GI, ray-traced local shadows (nested, come with the tier) | off | off | off | on |
-| ↳ sun shadow map (nested) | 1280 (GPU headroom) | 2048 | 2048 | 1536 (the Pro's) |
+| ↳ sun shadow map (nested) | 1280 (GPU headroom) | 1280 (GPU headroom) | 1280 (GPU headroom) | 1536 (the Pro's) |
 | **Draw distance** | FULL | FULL | FULL | FULL |
 | **Volumetrics** | AUTO = LOW | AUTO = NORMAL | AUTO = NORMAL | AUTO = NORMAL |
-| **GPU headroom** | AUTO = in | AUTO = out | AUTO = out | AUTO = out |
-| ↳ no RT shadows (nested) | in | out | out | out |
+| **GPU headroom** | AUTO = in | AUTO = in | AUTO = in | AUTO = out |
+| ↳ no RT shadows (nested) | in | in | in | out |
 | ↳ low BVH (nested) | in (BVH 0) | RT detail's | RT detail's | RT detail's |
-| ↳ shadow maps 1280 (nested) | in | out | out | out (the tier's own map wins) |
-| ↳ half-size reflections (nested) | in (128) | out (256) | out (256) | out |
+| ↳ shadow maps 1280 (nested) | in | in | in | out (the tier's own map wins) |
+| ↳ half-size reflections (nested) | in (128) | in (128) | in (128) | out |
 | **Heat haze** | AUTO | AUTO | AUTO | AUTO |
 | **Clear picture** ↳ no vignette, no dark edges, no depth of field, motion blur fully off, no camera-cut blink (nested) | all in | all in | all in | all in |
 | **Exposure** ↳ eyes adapt in 0.2 s, no stealth exposure (nested) | both in | both in | both in | both in |
@@ -67,7 +67,8 @@ own: they come with the row above them.
 - The game's Pro tier sets nine fields together; RT sun shadows, the sun shadow map, BVH, GI and RT local shadows are
   the known ones. [INFERENCE] QUALITY's reflection map and volumetrics are the game's own levels (not read).
 - Measured: RT sun PRO (tier 2) ~10-12.6 ms of GPU time a frame at the beach club; tier 1 with 75 % draw distance
-  ~3.3 ms; the GPU headroom group no measurable difference on a Pro. BVH 3, full-size reflections and the 1280 sun map
+  ~3.3 ms; the GPU headroom group no measurable difference to head-turn hitches on a Pro (in by default with the PS5
+  preset since v0.2.0, for the distant picture). BVH 3, full-size reflections and the 1280 sun map
   on their own: not measured.
 
 Without the headset plugged in, the game launches flat: frame generation and the menu's pages are the TV's, as with VR

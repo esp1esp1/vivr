@@ -350,7 +350,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"⇥", "Prone", 2, {"AUTO", "OFF"},
      "Stand still and double-tap Circle to lie down; again\nto get up. Applies at the next VR launch."},
     {"▦", "GPU headroom", 3, {"AUTO", "OFF", "ON", "MIXED"},
-     "Lowers RT shadows, shadow maps and reflections; BVH\ntoo without PSSR. AUTO: Pro off, base on. Next launch."},
+     "Lowers RT shadows, shadow maps and reflections; BVH\ntoo without PSSR. AUTO: on, off at QUALITY. Next launch."},
     {"▦", "Upscaler", 2, {"TAA", "PSSR"},
      "TAA: the game's own upscaling. PSSR (Pro default): AI\nupscaling, live sizes. A change: at the next launch."},
     {"▦", "Render resolution", 8, {"AUTO", "1440P", "1368P", "1344P", "1296P", "1116P", "1080P", "720P", "OTHER"},
