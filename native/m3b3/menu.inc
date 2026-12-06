@@ -831,6 +831,9 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRPHAZE, VIVR_DIR "ps5-fg-vr-haze", 0.0f, 3, {0.0f, 1.0f, 2.0f}},
     /* Pro settings (native/one/patches.inc gp_vr_pro): ray-traced sun shadows OFF (no switch) / LOW "1" / PRO "2" */
     {IT_VRRTSUN, VIVR_DIR "ps5-fg-vr-rt-sun", 0.0f, 3, {0.0f, 1.0f, 2.0f}},
+    /* the steering wheel, set by the launcher (native/auto/wheel_usb.inc): no switch = its defaults, 30 % / 20 % */
+    {IT_WHRUMBLE, VIVR_DIR "ps5-fg-wheel-rumble", 30.0f, 7, {0.0f, 10.0f, 20.0f, 30.0f, 50.0f, 75.0f, 100.0f}},
+    {IT_WHSPRING, VIVR_DIR "ps5-fg-wheel-spring", 20.0f, 7, {0.0f, 10.0f, 20.0f, 25.0f, 35.0f, 50.0f, 100.0f}},
 };
 /* the on / off rows: the switch there = value 1 */
 static const struct

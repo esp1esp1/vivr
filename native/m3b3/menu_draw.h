@@ -141,6 +141,8 @@ enum
     IT_DISCOK,    /* its accept row: /data/vivr/ps5-fg-disclaimer-ok */
     IT_VRPHONE,   /* the view eased back while the phone is out: vr.inc VR_PHONE_BACK_FLAG */
     IT_VRAIMPG,   /* -> the VR aim page (MD_AIM_PAGE) */
+    IT_WHRUMBLE,  /* the steering wheel's rumble %: /data/vivr/ps5-fg-wheel-rumble (native/auto/wheel_usb.inc) */
+    IT_WHSPRING,  /* its centring spring %: /data/vivr/ps5-fg-wheel-spring (the same) */
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -284,7 +286,7 @@ static const md_item MD_IT[IT_COUNT] = {
      "Generated frames follow the head's turn too:\nsmoother turns, more edge artifacts. At once."},
     {"⇥", "Bike eye height", 5, {"OFF", "+10 CM", "+20 CM", "+30 CM", "+40 CM", "OTHER"},
      "Your eyes raised on motorbikes, scooters and bicycles\n(first person sits low there). Applies at once."},
-    {"☰", "More head & ride", 0, {}, "Head in generated frames, first-person start, run\ndirection and tilt stereo."},
+    {"☰", "More head & ride", 0, {}, "Head in generated frames, first-person start, run\ndirection, tilt stereo, the wheel's rumble and spring."},
     {"◉", "VR eyes", 0, {}, "Foveation and its type (eye tracked or the middle),\nthe eye tracker's gaze ring and its height."},
     {"◈", "Foveation", 5, {"OFF", "5°", "10°", "15°", "20°", "OTHER"},
      "Full sharpness this far around where you look (the\nmiddle if untracked); cheaper beyond. Applies at once."},
@@ -377,6 +379,10 @@ static const md_item MD_IT[IT_COUNT] = {
     {"⇤", "Phone distance", 5, {"OFF", "5 CM", "10 CM", "15 CM", "20 CM", "OTHER"},
      "With the phone out in first person, the view eases\nback: the phone sits further from you. At once."},
     {"◎", "VR aim", 0, {}, "Aiming with your head, aim zoom, aim field of view,\naiming eye, pull-back, phone distance, scopes."},
+    {"≋", "Wheel rumble", 7, {"OFF", "10%", "20%", "30%", "50%", "75%", "100%", "OTHER"},
+     "A steering wheel buzzes with the game's controller\nhaptics (road, crashes). Applies within 2 s."},
+    {"⊙", "Wheel spring", 7, {"OFF", "10%", "20%", "25%", "35%", "50%", "100%", "OTHER"},
+     "How hard a steering wheel pulls back to centre.\nOFF: it turns freely. Applies within 2 s."},
 };
 /* the help of the rows whose values differ most: one a value */
 static const char *const MD_MODE_HELP[6] = {
@@ -569,7 +575,7 @@ static void md_build_pages(const md_state &s)
     /* eight rows at most (MD_MAX_ITEMS): the rest of the head's on page 9 */
     static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRSIZE, IT_VRWIDE, IT_VRTURN, IT_VRHEAD, IT_VRMORE};
     /* Head dead zone stays OFF, on no page (its /data switch still works); Bike eye height is on VR settings */
-    static const int RIDE[] = {IT_VRRAW, IT_VRFP, IT_VRMOVE, IT_VRTILT};
+    static const int RIDE[] = {IT_VRRAW, IT_VRFP, IT_VRMOVE, IT_VRTILT, IT_WHRUMBLE, IT_WHSPRING};
     /* STATIONARY foveation: no eye tracking, so no gaze rows */
     int eyes[4], neyes = 0;
     eyes[neyes++] = IT_VRFOVEATE;

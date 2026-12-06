@@ -241,7 +241,7 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   of you, with a green **VR** mark in its header. Its main page has the **VR picture** page (dark-area lift, HDR white,
   edge fade, eye resolution, HUD in view, UI in front), the **VR 3D & head** page (3D strength, nearest depth, gaps, screen size,
   Wide 3rd person, Stick turns, head tracking, and **More head & ride**: head in generated frames, First-person start,
-  Run direction, Tilt stereo), the **VR eyes** page (foveation, its type: eye tracked or stationary, the gaze ring and its height), the **VR aim** page
+  Run direction, Tilt stereo, Wheel rumble, Wheel spring), the **VR eyes** page (foveation, its type: eye tracked or stationary, the gaze ring and its height), the **VR aim** page
   (aim follows head: AIM = mode 2, GUN = mode 6, aim zoom, aim field of view, the aiming eye, aim pull-back, phone
   distance and scope view), **VR settings**
   (what this launch was, First person, Prone, Bike eye height, Clear picture, Exposure, Heat haze) and **VR graphics**
@@ -293,7 +293,8 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   `100`; the stiffness comes in steps: 10 % = level 0, 20 % = 1, 25 % = 2, 35 % = 3), applied within 2 s and again every 30 s.
   Tested with the G29's switch on **PS4**; on PS5 the same command goes out untested. The wheel also **rumbles with
   GTA's controller haptics**: the module passes the DualSense's haptics stream to the launcher, which plays it as a
-  buzz on the wheel's motor; `/data/vivr/ps5-fg-wheel-rumble` = its strength in % (`0` = off, default `30`), live. Log
+  buzz on the wheel's motor; `/data/vivr/ps5-fg-wheel-rumble` = its strength in % (`0` = off, default `30`), live (menu:
+  More head & ride > Wheel rumble; Wheel spring sets `ps5-fg-wheel-spring` the same way). Log
   `/data/vivr/ps5-wheel-usb.txt`. The wheel and a flight stick can
   be plugged in together (two USB ports; which slot the console gives the second one is read each start:
   `ps5-hotas.txt` lists each): the flight stick flies aircraft, the wheel drives the rest. While one is connected the
