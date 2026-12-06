@@ -832,6 +832,7 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRPHAZE, VIVR_DIR "ps5-fg-vr-haze", 0.0f, 3, {0.0f, 1.0f, 2.0f}},
     /* Pro settings (native/one/patches.inc gp_vr_pro): ray-traced sun shadows OFF (no switch) / LOW "1" / PRO "2" */
     {IT_VRRTSUN, VIVR_DIR "ps5-fg-vr-rt-sun", 0.0f, 3, {0.0f, 1.0f, 2.0f}},
+    {IT_VRBVH, VIVR_DIR "ps5-fg-vr-bvh", 0.0f, 3, {0.0f, 2.0f, 3.0f}},
     /* the steering wheel, set by the launcher (native/auto/wheel_usb.inc): no switch = its defaults, 30 % / 20 % */
     {IT_WHRUMBLE, WHEEL_RUMBLE_FLAG, 30.0f, 7, {0.0f, 10.0f, 20.0f, 30.0f, 50.0f, 75.0f, 100.0f}},
     {IT_WHSPRING, WHEEL_SPRING_FLAG, 20.0f, 7, {0.0f, 10.0f, 20.0f, 25.0f, 35.0f, 50.0f, 100.0f}},
@@ -846,7 +847,7 @@ static const struct
               {IT_VRRAW, VR_HEAD_RAW_FLAG},     {IT_VRGAZE, VR_GAZE_FLAG},
               {IT_VRMOVE, VR_MOVE_HEAD_FLAG}, {IT_VRTILT, VR_TILT_OFF_FLAG}, {IT_VRFP, VR_FP_START_OFF_FLAG},
               {IT_VRSCOPE, VR_SCOPE_OFF_FLAG}, {IT_VRPROTIER, VIVR_DIR "ps5-fg-vr-pro-tier"},
-              {IT_VRBVH, VIVR_DIR "ps5-fg-vr-bvh-pro"}, {IT_VRUIDEPTH, VR_UI_DEPTH_OFF_FLAG},
+              {IT_VRUIDEPTH, VR_UI_DEPTH_OFF_FLAG},
               {IT_VRFOVTYPE, VR_FOVEATE_FIXED_FLAG}, {IT_WHPUSH, WHEEL_PUSH_OFF_FLAG}};
 /* HUD in view: OFF = VR_HUD_OFF_FLAG; NEAR / MID / EDGE = VR_HUD_PULL_FLAG absent (0.55) / "0.7" / "0.85" */
 static const char *const MVR_HUD[4] = {nullptr, nullptr, "0.7", "0.85"};
@@ -896,11 +897,12 @@ static void mvr_upscaler_picked(int v)
     }
 }
 /* the VR graphics page's presets (a PS5 Pro): PSSR (the PSSR row's value), the Pro graphics tier, ray-traced sun
- * shadows, BVH. QUALITY (the Pro's in all three) is the game's own Pro preset; the others the PS5 preset alone */
+ * shadows, BVH (the RT detail row: 0 LOW, 1 BASE, 2 PRO). QUALITY (the Pro's in all) is the game's own Pro preset; the
+ * others the PS5 preset with BVH LOW (owner 2026-12-06: "i want bvh turned down again", after BASE on 12-06) */
 static const struct
 {
     int pssr, tier, sun, bvh;
-} MVR_GPRESETS[3] = {{0 /* 35 % */, 0, 0, 0}, {2 /* 45 % */, 0, 0, 0}, {3 /* 52 % */, 1, 2, 1}};
+} MVR_GPRESETS[3] = {{0 /* 35 % */, 0, 0, 0}, {2 /* 45 % */, 0, 0, 0}, {3 /* 52 % */, 1, 2, 2}};
 /* the preset the rows make, 3 (CUSTOM) when none: a row changed by itself makes it CUSTOM, and only its own setting
  * changes */
 static int mvr_gpreset(void)

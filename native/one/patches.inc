@@ -339,14 +339,15 @@ static int gp_vr_res(int model, char *id, size_t cap, int say) {
  *                                   shadows, BVH 3, ray-traced sun at tier 2, ...), no PS5 preset;
  *   /data/vivr/ps5-fg-vr-rt-sun     "1" = ray-traced sun shadows at tier 1 (rt-sun), "2" = the Pro's tier 2 (rt-sun-pro
  *                                   on the PS5 preset); none = off (rt-sun-off under the Pro tier);
- *   /data/vivr/ps5-fg-vr-bvh-pro    present = BVH quality 3 (bvh-pro on the PS5 preset); none = 2 (bvh-base under the
- *                                   Pro tier).
+ *   /data/vivr/ps5-fg-vr-bvh        the BVH quality: "2" (bvh-base under the Pro tier; the PS5 preset's own), "3"
+ *                                   (bvh-pro on the PS5 preset; the Pro tier's own); none = 0, LOW (bvh-low, the
+ *                                   presets BALANCED and PERFORMANCE: owner 2026-12-06).
  * No source sets the Pro's fields apart (one tier read picks all nine: patches/make_xml.py), so each row patches its
  * readers. The menu's QUALITY (all three at the Pro's) is the game's own Pro preset, nothing patched; BALANCED and
  * PERFORMANCE (none) the PS5 preset alone */
 #define GP_VR_PRO_TIER_FLAG VIVR_DIR "ps5-fg-vr-pro-tier"
 #define GP_VR_RT_SUN_FLAG VIVR_DIR "ps5-fg-vr-rt-sun"
-#define GP_VR_BVH_FLAG VIVR_DIR "ps5-fg-vr-bvh-pro"
+#define GP_VR_BVH_FLAG VIVR_DIR "ps5-fg-vr-bvh"
 struct gp_vr_pro {
     int tier, sun, bvh;
 };
@@ -354,7 +355,12 @@ static struct gp_vr_pro gp_vr_pro_read(void) {
     struct gp_vr_pro p = {0, 0, 0};
     struct stat st;
     p.tier = stat(GP_VR_PRO_TIER_FLAG, &st) == 0;
-    p.bvh = stat(GP_VR_BVH_FLAG, &st) == 0;
+    FILE *b = fopen(GP_VR_BVH_FLAG, "r");
+    if (b) {
+        if (fscanf(b, "%d", &p.bvh) != 1 || (p.bvh != 2 && p.bvh != 3))
+            p.bvh = 0;
+        fclose(b);
+    }
     FILE *f = fopen(GP_VR_RT_SUN_FLAG, "r");
     if (f) {
         if (fscanf(f, "%d", &p.sun) != 1 || p.sun < 0 || p.sun > 2)
@@ -372,19 +378,18 @@ static int gp_vr_pro_want(const char *id, int vp, struct gp_vr_pro p) {
     if (strcmp(id, "rt-sun-off") == 0)
         return vp && p.tier && p.sun == 0;
     if (strcmp(id, "bvh-pro") == 0)
-        return vp && !p.tier && p.bvh;
+        return vp && !p.tier && p.bvh == 3;
     if (strcmp(id, "bvh-base") == 0)
-        return vp && p.tier && !p.bvh;
+        return vp && p.tier && p.bvh == 2;
     return 0;
 }
 static int gp_is_vr_pro(const char *id) {
     return strcmp(id, "rt-sun-pro") == 0 || strcmp(id, "rt-sun-off") == 0 || strcmp(id, "bvh-pro") == 0 ||
            strcmp(id, "bvh-base") == 0;
 }
-/* a GPU headroom patch on a site the Pro settings decide (the same bytes): BVH quality always - the presets' own, 2
- * on BALANCED and PERFORMANCE (the PS5 preset's), 3 with BVH PRO (owner 2026-12-06: "lets make BVH 2 for balanced
- * mode by default"; GPU headroom ON had taken it to 0) - the sun shadow map with the ray-traced sun at the Pro's
- * tier or under the Pro tier */
+/* a GPU headroom patch on a site the Pro settings decide (the same bytes): BVH quality always - bvh-low is the RT
+ * detail row's LOW (0; the default of BALANCED and PERFORMANCE), 2 / 3 its BASE / PRO - and the sun shadow map with
+ * the ray-traced sun at the Pro's tier or under the Pro tier */
 static int gp_vr_pro_owns(const char *id, int vp, struct gp_vr_pro p) {
     if (!vp)
         return 0;
@@ -440,7 +445,8 @@ int one_patch_game(int pid) {
     if (vp && !said)
         out("game patches: VR launch: Pro settings - graphics tier %s, ray-traced sun shadows %s, BVH quality %s\n",
             vpro.tier ? "PRO (the game's Pro preset, no PS5 preset)" : "base (the PS5 preset)",
-            vpro.sun == 2 ? "PRO (tier 2)" : vpro.sun == 1 ? "LOW (tier 1)" : "off", vpro.bvh ? "PRO (3)" : "base (2)");
+            vpro.sun == 2 ? "PRO (tier 2)" : vpro.sun == 1 ? "LOW (tier 1)" : "off",
+            vpro.bvh == 3 ? "PRO (3)" : vpro.bvh == 2 ? "base (2)" : "LOW (0)");
     for (int i = 0; i < GP_COUNT; i++) {
         const char *id = GP_PATCHES[i].id;
         want[i] = gp_on(id);
@@ -551,15 +557,17 @@ int one_patch_game(int pid) {
                     pro ? "pro mode is on (its preset has ray-traced sun shadows of its own)" : "this is not a PS5 Pro");
             want[i] = 0;
         }
-        /* a GPU headroom patch on a site the Pro settings decide (gp_vr_pro_owns): theirs, whatever its switches */
+        /* a GPU headroom patch on a site the Pro settings decide (gp_vr_pro_owns): theirs, whatever its switches -
+         * bvh-low is in exactly when the RT detail row is LOW */
         const int owned = gp_vr_pro_owns(id, vp, vpro);
         if (owned) {
+            const int pick = strcmp(id, "bvh-low") == 0 && vpro.bvh == 0;
             char onf[40];
             snprintf(onf, sizeof(onf), "%s-on", id);
-            if (!said && (want[i] || gp_on(onf)))
+            if (!said && !pick && (want[i] || gp_on(onf)))
                 out("game patches: VR launch: \"%s\" left out - the VR graphics page's Pro settings set the same "
                     "setting\n", GP_PATCHES[i].name);
-            want[i] = 0;
+            want[i] = pick;
         }
         /* the VR set (GP_VR_SET): at a VR launch on by itself - unless switched off for VR, or the PS Patch System has
          * an entry of the player's on over it */

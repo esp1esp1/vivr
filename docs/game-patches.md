@@ -306,11 +306,12 @@ sun shadow map quality is settings `+0xc64` (read once by the settings apply 0x4
   the PS5 preset.
 - `rt-sun-off` = `rt_sun_tier(0)` + `sun_map(2)` (the base 2048 map): the VR graphics page's RT sun shadows OFF under
   the Pro graphics tier.
-- `bvh-pro` = `bvh(3)`, `bvh-base` = `bvh(2)`: the VR graphics page's RT detail PRO / BASE (one line at 0x437444f).
+- `bvh-pro` = `bvh(3)`, `bvh-base` = `bvh(2)`: the VR graphics page's RT detail PRO / BASE (one line at 0x437444f);
+  its LOW is `bvh-low` (0, the default of BALANCED and PERFORMANCE since c114i).
 - `sun_map(q)` is one line at 0x4374417 — the same site as `shadows-1280`; `bvh(q)` shares 0x437444f with `bvh-low`.
   The VR-launch logic leaves a GPU-headroom patch out where a Pro row owns the same site (`gp_vr_pro_owns`, 987c6d2):
-  BVH always (c112g: BALANCED / PERFORMANCE keep the PS5 preset's 2, BVH PRO 3; GPU headroom ON had taken it to
-  0), the sun shadow map with RT sun PRO or under the Pro tier.
+  BVH always (`bvh-low` goes in exactly when RT detail is LOW, whatever its switches), the sun shadow map with RT sun
+  PRO or under the Pro tier.
 - No cave. The VR rows are applied by the payload at a VR launch with PSSR live, deciding `ps5-preset` too
   (`gp_vr_pro_*`, `native/one/patches.inc`). Risk: ~10 ms/frame at tier 2 in busy views; Pro only; experimental.
 

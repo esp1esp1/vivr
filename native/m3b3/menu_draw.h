@@ -133,7 +133,7 @@ enum
     IT_VRPROSET,  /* -> the Pro settings page (12): a PS5 Pro, with PSSR */
     IT_VRPROTIER, /* Pro settings: the game's Pro preset, /data/vivr/ps5-fg-vr-pro-tier (native/one/patches.inc gp_vr_pro) */
     IT_VRRTSUN,   /* ray-traced sun shadows OFF / LOW / PRO: /data/vivr/ps5-fg-vr-rt-sun "1" / "2" */
-    IT_VRBVH,     /* BVH quality BASE / PRO: /data/vivr/ps5-fg-vr-bvh-pro */
+    IT_VRBVH,     /* BVH quality LOW / BASE / PRO (0 / 2 / 3): /data/vivr/ps5-fg-vr-bvh (none = 0) */
     IT_VRGRESET,  /* VR graphics: Reset to defaults (menu.inc mvr_graphics_reset) */
     IT_VRPVOL,    /* volumetrics AUTO / NORMAL / LOW: the VR set's vol-low, out of GPU headroom (menu.inc VRP_GROUPS) */
     IT_DISC1,     /* the disclaimer page (13): shown at the menu's first opening until accepted (menu.inc) */
@@ -369,8 +369,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "ON: the game's own Pro preset (GI, RT local shadows\nand more); the rows below still apply. Next launch."},
     {"☀", "RT sun shadows", 3, {"OFF", "LOW", "PRO"},
      "Ray-traced sun shadows. GPU time in busy places: LOW\nabout 3 ms a frame, PRO (the Pro's) 10. Next launch."},
-    {"▦", "RT detail", 2, {"BASE", "PRO"},
-     "The ray-tracing geometry's detail (BVH): PRO is the\nPro's, for its ray-traced shadows. Next launch."},
+    {"▦", "RT detail", 3, {"LOW", "BASE", "PRO", "OTHER"},
+     "The ray-tracing geometry's detail (BVH): LOW is the\nleast GPU time, PRO the Pro's. Next launch."},
     {"↻", "Reset to defaults", 0, {},
      "Cross: back to BALANCED (PSSR 45%, no Pro settings),\nfull draw distance, volumetrics and headroom AUTO."},
     {"▦", "Volumetrics", 3, {"AUTO", "NORMAL", "LOW"},
@@ -415,8 +415,8 @@ static const char *const MD_HUD_HELP[4] = {
     "As DETECT, but the HUD rectangles are generated with\nthe rest instead of taken from the real frame.",
     "ALWAYS with generated HUD rectangles (set in /data).\nLeft / right picks one of the three."};
 static const char *const MD_VRGPRESET_HELP[4] = {
-    "PSSR 35% on the PS5's preset: the most GPU time to\nspare. Applies at the next launch.",
-    "PSSR 45% on the PS5's preset, the default: detail\nand smooth frames. Applies at the next launch.",
+    "PSSR 35% on the PS5's preset, low RT detail: the most\nGPU time to spare. Applies at the next launch.",
+    "PSSR 45% on the PS5's preset, low RT detail, the\ndefault: detail and smooth frames. Next launch.",
     "PSSR 52% with the PS5 Pro's own graphics, ray tracing\nincluded: busy places can stutter. Next launch.",
     "Your own mix of Render resolution and Pro settings.\nLeft / right picks a preset."};
 
