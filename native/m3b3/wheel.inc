@@ -605,9 +605,12 @@ static void radio_note_log(void)
 }
 /* the windows (owner 2026-12-05; the user approved calling GTA's roll 2026-12-06): the wheel's L3 rolls the four side
  * windows down, the next press up (per vehicle; a new vehicle starts with down), with GTA's own roll of one window,
- * WIN_ROLL_VA (vehicle, 0, window, up) for windows 0..3 (bones 0x53..0x56 by the table at 0x9E50CE0, the doors'
- * windows: 0x9E5541C): it resolves component 15, sets the window's target - up 0.0, down -1.0 - and GTA animates it.
- * Up = 0.0: console 2026-12-06, c114b. A window goes in only with its flag at component 15 +0x4CC + 0x5E - bone at 1:
+ * WIN_ROLL_VA (vehicle, mode, window, 0) for windows 0..3 (bones 0x53..0x56 by the table at 0x9E50CE0, the doors'
+ * windows: 0x9E5541C), as GTA's two window natives call it: roll down (handler 0x6D93530) mode 0, roll up (0x6D921C0)
+ * mode 1. The mode picks the window's target (0x1A36530: +0xF4 = 1.0 open for mode 0's 0x1A35FE0, 0.0 closed for mode
+ * 1's 0x1A36AC0); the last argument is the speed (0 -> -1.0: GTA's default; else 0.0 = no speed - c114d's "up" with
+ * mode 0 rolled nothing, console 2026-12-06). GTA animates it. A window goes in only with its flag at component 15
+ * +0x4CC + 0x5E - bone at 1:
  * the setter (0x1A35FE0) rolls only then; otherwise it reworks the skeleton and can remove the glass (its op 7 and a
  * damage event, as the smash). The call runs on the script thread - win_tick, from menu.inc fly_tick (the loader's
  * script tick) - under the natives' lock, as GTA's window natives do: c114b called GTA's roll of all windows
@@ -667,8 +670,8 @@ static void win_tick(void)
             for (uint32_t w = 0; w < 4u; w++)
                 if (*(volatile uint8_t *)(uintptr_t)(c15 + 0x4cc + 0x5e - (0x53 + w)) == 1u)
                 {
-                    ((void (*)(uint64_t, uint32_t, uint32_t, uint32_t))(uintptr_t)(GAME_BASE + WIN_ROLL_VA))(v, 0u, w,
-                                                                                                            up);
+                    ((void (*)(uint64_t, uint32_t, uint32_t, uint32_t))(uintptr_t)(GAME_BASE + WIN_ROLL_VA))(v, up, w,
+                                                                                                            0u);
                     rolled |= 1u << w;
                 }
         ((void (*)(void *))(uintptr_t)(GAME_BASE + WIN_UNLOCK_VA))(lk);
