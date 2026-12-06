@@ -1,4 +1,4 @@
-<p align="center"><a href="https://buymeacoffee.com/thenayr"><img src="https://img.shields.io/badge/Buy_me_a_coffee-thenayr-ffdd00?logo=buymeacoffee&logoColor=000" alt="Buy me a coffee"></a></p>
+<p align="center"><a href="https://buymeacoffee.com/thenayr"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy me a coffee" height="48"></a></p>
 <p align="center"><img src="docs/vivr-logo.png" alt="VIVR" width="520"></p>
 <p align="center">
   <a href="https://github.com/thenayr/vivr/releases/latest"><img src="https://img.shields.io/github/v/release/thenayr/vivr?include_prereleases&sort=semver&label=release&color=d63fb5" alt="Latest release"></a>
@@ -311,7 +311,7 @@ it at [AGENTS.md](AGENTS.md).
 
 ## Support
 
-VIVR is free and made in spare time. If you enjoy it, you can buy me a coffee:
+**VIVR is free and will always be free.** It is made in spare time; if you enjoy it, you can buy me a coffee:
 
 <a href="https://buymeacoffee.com/thenayr"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy me a coffee" height="48"></a>
 
