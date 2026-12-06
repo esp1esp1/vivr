@@ -1,6 +1,6 @@
 #version 450
 // mvfg_classic.comp - the VR generator: the motion-vector generator as it ran in the PSVR2 build before the port onto
-// upstream v0.5 (thenayr/ps5-mvfg b712854, 2026-12-05). In VR it keeps the headset at 90 of 90 frames where upstream's
+// upstream v0.5 (b712854, 2026-12-05). In VR it keeps the headset at 90 of 90 frames where upstream's
 // generator (mvfg.comp, #92's) tips busy views over the GPU budget (console 2026-12-06: 91 flips a second, GPU wait
 // 8.2 ms a block, against 36-45 and ~29 ms). mvfg.inc records it while VR is wanted (/data/ps5-fg-vr-gen92: #92's).
 // Same resources and descriptor sets as mvfg.comp; its own push constants (mvfg.inc fg_push_c). gen_mvfg_spv_h.sh.

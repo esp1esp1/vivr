@@ -179,5 +179,4 @@ Log lines are written as sentences on purpose: grep them for the quoted text abo
   towards v0.9 (live render size #157, refresh checks #166, FSR3 work, exact UI masks, one ELF for both consoles);
   merge upstream releases, not its work in progress, and re-check the two traps above when you do: our fixes overlap
   #157 and #166.
-- `thenayr/ps5-mvfg` (the fork) only held PR #26's branch; it is not where work happens. All work goes to this repo.
 - Keep VR-only changes out of anything sent upstream unless the owner wants them sent.
