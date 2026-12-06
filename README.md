@@ -4,6 +4,7 @@
   <a href="#known-issues"><img src="https://img.shields.io/badge/status-experimental-e8590c" alt="Status: experimental"></a>
   <a href="#requirements"><img src="https://img.shields.io/badge/PS5_Pro-supported-2ea043" alt="PS5 Pro: supported"></a>
   <a href="#requirements"><img src="https://img.shields.io/badge/base_PS5-experimental-e8590c" alt="base PS5: experimental"></a>
+  <a href="https://buymeacoffee.com/thenayr"><img src="https://img.shields.io/badge/Buy_me_a_coffee-thenayr-ffdd00?logo=buymeacoffee&logoColor=000" alt="Buy me a coffee"></a>
 </p>
 
 # VIVR — VR for VI
@@ -28,6 +29,7 @@ patches.
 - [Logs](#logs)
 - [Uninstall](#uninstall)
 - [Building from source](#building-from-source)
+- [Support](#support)
 - [Credits and license](#credits-and-license)
 
 ## What it is
@@ -306,6 +308,12 @@ All in `/data/vivr/`. Include them when you report a problem.
 
 [VR-DESIGN.md](VR-DESIGN.md) has the VR design and the measurements behind it. Working with an AI coding agent? Point
 it at [AGENTS.md](AGENTS.md).
+
+## Support
+
+VIVR is free and made in spare time. If you enjoy it, you can buy me a coffee:
+
+<a href="https://buymeacoffee.com/thenayr"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy me a coffee" height="48"></a>
 
 ## Credits and license
 
