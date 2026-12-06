@@ -172,8 +172,9 @@ a station without a name shows as "station N".
 ### Connecting peripherals
 
 Plug the flight stick or wheel in by USB, press its PS button once and pick your user; the DualSense keeps working
-alongside. Both can be connected at once: the flight stick flies aircraft and the wheel drives the rest. The menu
-shows **HOTAS DETECTED** / **WHEEL DETECTED** at the top right, with the device's name.
+alongside. **One at a time:** the console gives each user one slot for a flight stick or wheel, so with both plugged
+in, the one whose PS button you pressed last is the one read. The menu shows **HOTAS DETECTED** / **WHEEL DETECTED**
+at the top right, with the device's name.
 
 ## Customization
 

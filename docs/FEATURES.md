@@ -217,8 +217,9 @@ files. At a VR launch a recommended set goes in automatically, and you keep your
 ## Steering wheel (Logitech G29)
 
 - A **Logitech G29** (PlayStation version, its switch on PS4, with its power brick) drives cars, bikes and boats.
-  It plugs into the same USB port as the flight stick. A G923 should work the same *(untested)*. The DualSense keeps
-  working alongside it. Every control is on one diagram: `docs/g29-controls.svg`.
+  A G923 should work the same *(untested)*. The DualSense keeps working alongside it. The wheel and the flight stick
+  work one at a time: the one whose PS button you pressed last is read. Every control is on one diagram:
+  `docs/g29-controls.svg`.
 - **Steering and pedals.** The wheel steers and the accelerator and brake pedals drive; each pedal calibrates itself
   (press it fully once). The steering range (360° lock to lock by default) and a dead zone that gets small turns past
   the game's own are adjustable.

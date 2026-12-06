@@ -7,6 +7,14 @@ Run the whole new-user flow once, from a clean `/data/vivr/`, following the READ
 with the headset, Head turns camera ON. Note every step the README gets wrong or leaves out (notifications, waits,
 what the headset shows first) and fix the README. Keep a copy of the current `/data/vivr/` to restore after.
 
+## Flight stick and wheel together: the second-user test (owner, the next session)
+
+Console 2026-12-06 (`ps5-hotas.txt`): with both on USB, the foreground user's special port index 0 carries whichever
+device's PS button was pressed last; index 1 answers `0x809b0003` (not connected), and no other user was logged in.
+Test: log a second user in, press the second device's PS button and pick that user. `hotas_scan` already opens index 0
+of every logged-in user, so both should read. Works: the README gets the second-user route. Not: reading the second
+device straight off USB (as `native/auto/wheel_usb.inc` talks to the G29) is the fallback, after the release.
+
 ## Status 2026-12-05 (night) and the owner's list for 2026-12-06
 
 On the console: c111c (2026-12-06). Volumetrics NORMAL (`ps5-fg-patch-vol-low-off`; owner 2026-12-06: keep NORMAL with
