@@ -603,46 +603,37 @@ static void radio_note_log(void)
     __atomic_add_fetch(&g_radio_name_seq, 1u, __ATOMIC_RELEASE);
     flog(WHEEL_LOG, "wheel: radio [%u] text key %08x -> %s\n", to, key, g_radio_name);
 }
-/* the windows (owner 2026-12-05; the user approved calling GTA's roll 2026-12-06): component 15 of the player's
- * vehicle - its +0x9C handle -> the entity record ([RADIO_HANDLE_TAB_VA] + (index * [RADIO_HANDLE_STRIDE_VA] + 15) * 2:
- * a u16 slot) -> the pool pair at [RADIO_HANDLE_POOL_VA] + 15 * 0x10 {base, element size 0x560} - holds at +0x4CB 1
- * with the windows up, 0 down (c113x snapshots: the menu's roll; only the state the game sends to other players,
- * writing it moves no glass: c113z). The wheel's L3 rolls every window the other way with GTA's own roll of all
- * windows, WIN_ROLL_ALL_VA (vehicle, 0, up): its native "roll down windows" (handler 0x6D94AE0) passes (vehicle, 0, 0),
- * GTA's window command (0x4D111EE) passes up as a byte; up 0 -> each window's target -1.0, else 0.0, then GTA animates
- * them (static RE 2026-12-06; which of the two is down: from the byte afterwards). Not the 0xCC9674C536710C5C "roll"
- * pair: those queue a window smash. The game's pad thread (the vehicle update's). The result for win_note_log: count
- * << 8 | code << 1 | up asked; code 0 asked, 1 not in a vehicle (or an aircraft) / no handle, 2 no component 15, 3 its
- * size not 0x560, 4 the byte not 0 / 1 */
-#define WIN_COMP 15u
-#define WIN_COMP_SIZE 0x560u
-#define WIN_UP_OFF 0x4cbu
-#define WIN_ROLL_ALL_VA 0x1a35e00ull
+/* the windows (owner 2026-12-05; the user approved calling GTA's roll 2026-12-06): the wheel's L3 rolls the four side
+ * windows down, the next press up (per vehicle; a new vehicle starts with down), with GTA's own roll of one window,
+ * WIN_ROLL_VA (vehicle, 0, window, up) for windows 0..3 (bones 0x53..0x56 by the table at 0x9E50CE0, the doors'
+ * windows: 0x9E5541C): it resolves component 15, sets the window's target - up 0.0, down -1.0 - and GTA animates it;
+ * a window the vehicle does not have is skipped by its present flags (component 15 +0x4CC + 0x5E - bone). Up = 0.0:
+ * console 2026-12-06, c114b. Not GTA's roll of all windows (0x1A35E00): it moved only the driver's window (c114b, it
+ * goes by seat), and its state byte (component 15 +0x4CB) did not follow, so the direction is ours. Not the
+ * 0xCC9674C536710C5C pair either: those queue a window smash. The game's pad thread (the vehicle update's). The
+ * result for win_note_log: count << 8 | code << 1 | up; code 0 asked, 1 not in a vehicle (or an aircraft) / no handle */
+#define WIN_ROLL_VA 0x1a344b0ull
 static volatile uint32_t g_win_note = 0;
 static void win_toggle(void)
 {
+    static uint64_t s_veh = 0;
+    static uint32_t s_up = 1;
     unsigned code = 0;
-    uint8_t up = 0;
     const uint64_t v = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + HOTAS_VA_VEHICLE);
-    const uint32_t h = v && hotas_kind(v) == 0 ? rp_d(v + 0x9c) : 0u, stride = rp_d(GAME_BASE + RADIO_HANDLE_STRIDE_VA);
-    const uint64_t tab = rp_q(GAME_BASE + RADIO_HANDLE_TAB_VA), pool = rp_q(GAME_BASE + RADIO_HANDLE_POOL_VA);
-    uint16_t slot = 0xffffu;
-    uint64_t base = 0, size = 0;
-    if ((h & 0x3e0000u) != 0x40000u || !stride || stride > 0x80u)
+    const uint32_t h = v && hotas_kind(v) == 0 ? rp_d(v + 0x9c) : 0u;
+    if ((h & 0x3e0000u) != 0x40000u)
         code = 1;
-    else if (!tab || !pool || !rp_rd(tab + ((uint64_t)(h & 0x1ffffu) * stride + WIN_COMP) * 2u, &slot, 2) ||
-             slot == 0xffffu || !(base = rp_q(pool + WIN_COMP * 0x10u)))
-        code = 2;
-    else if ((size = rp_q(pool + WIN_COMP * 0x10u + 8u)) != WIN_COMP_SIZE)
-        code = 3;
-    else if (!rp_rd(base + (uint64_t)slot * size + WIN_UP_OFF, &up, 1) || up > 1u)
-        code = 4;
     else
     {
-        up ^= 1u;
-        ((void (*)(uint64_t, uint32_t, uint32_t))(uintptr_t)(GAME_BASE + WIN_ROLL_ALL_VA))(v, 0u, up);
+        if (v != s_veh)
+            s_veh = v, s_up = 1;
+        s_up ^= 1u;
+        void (*const roll)(uint64_t, uint32_t, uint32_t, uint32_t) =
+            (void (*)(uint64_t, uint32_t, uint32_t, uint32_t))(uintptr_t)(GAME_BASE + WIN_ROLL_VA);
+        for (uint32_t w = 0; w < 4u; w++)
+            roll(v, 0u, w, s_up);
     }
-    g_win_note = ((g_win_note >> 8) + 1u) << 8 | code << 1 | up;
+    g_win_note = ((g_win_note >> 8) + 1u) << 8 | code << 1 | (code ? 0u : s_up);
 }
 /* the hotas reader thread: a window flip's result into the wheel's log */
 static void win_note_log(void)
@@ -652,10 +643,9 @@ static void win_note_log(void)
     if (note == s_note)
         return;
     s_note = note;
-    static const char *const WHY[] = {"asked", "not in a vehicle", "no component 15", "component 15's size is not 0x560",
-                                      "the byte is not 0 / 1"};
+    static const char *const WHY[] = {"asked", "not in a vehicle"};
     const unsigned code = (note >> 1) & 0x7fu;
-    flog(WHEEL_LOG, "wheel: L3 -> windows %s: %s\n", note & 1u ? "up" : "down", code < 5 ? WHY[code] : "?");
+    flog(WHEEL_LOG, "wheel: L3 -> windows %s: %s\n", note & 1u ? "up" : "down", code < 2 ? WHY[code] : "?");
 }
 /* the radio probe, /data/vivr/ps5-fg-radio-log -> /data/vivr/ps5-radio.txt (read only, the hotas reader thread, 4
  * times a second): the wheel's stations once, then a line on each change and every 10 s. "strip flag": GTA's
