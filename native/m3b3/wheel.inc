@@ -66,7 +66,11 @@ static void win_toggle(void); /* below, with the radio */
 static void eng_toggle(void);
 /* the vehicle whose engine the R2 button turned off (eng_tick), 0 none: wheel_apply keeps the accelerator from the
  * game while it is the player's - GTA started the engine again on the accelerator despite disableAutoStart (owner
- * 2026-12-06, c114f; its flag, component 18 +0x10 bit 7, was set as by its own native) */
+ * 2026-12-06, c114f; its flag, component 18 +0x10 bit 7, was set as by its own native). Only with g_eng_push: the
+ * menu's Force push to start (Peripherals; ON = WHEEL_PUSH_OFF_FLAG absent; OFF: an R2 off is GTA's, the gas starts
+ * it again) */
+#define WHEEL_PUSH_OFF_FLAG VIVR_DIR "ps5-fg-wheel-push-start-off"
+static volatile bool g_eng_push = true; /* wheel_poll */
 static volatile uint64_t g_eng_off_veh = 0;
 struct wheel_steps
 {
@@ -214,6 +218,9 @@ static void wheel_poll(void)
     const int dn = sw_text(WHEEL_DEAD_FLAG, t, sizeof(t));
     const float dz = dn > 0 ? strtof(t, nullptr) : 0.0f;
     g_wheel_dead = dz > 0.0f && dz <= 50.0f ? dz / 100.0f : 0.0f;
+    g_eng_push = !sw_on(WHEEL_PUSH_OFF_FLAG);
+    if (!g_eng_push)
+        g_eng_off_veh = 0;
 }
 /* a pedal 0 .. 255 (the game's pad thread): its rest is the first value seen after a connection, its full travel
  * the farthest from it seen since - either way round - and nothing until it has been pressed past a quarter of its
@@ -782,8 +789,8 @@ static void eng_tick(void)
             was = *(volatile uint32_t *)(uintptr_t)(c18 + 0x1e4) != 0u;
             on = !was;
             ((void (*)(uint64_t, uint32_t, uint32_t, uint32_t, float))(uintptr_t)(GAME_BASE + ENG_SET_VA))(
-                v, on, 0u, on ? 0u : 1u, -1.0f);
-            g_eng_off_veh = on ? 0u : v;
+                v, on, 0u, !on && g_eng_push ? 1u : 0u, -1.0f);
+            g_eng_off_veh = !on && g_eng_push ? v : 0u;
         }
         ((void (*)(void *))(uintptr_t)(GAME_BASE + WIN_UNLOCK_VA))(lk);
     }

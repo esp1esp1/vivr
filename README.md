@@ -247,7 +247,7 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   distance and scope view), **VR settings**
   (what this launch was, First person, Prone, Bike eye height, Car eye height, Clear picture, Exposure, Heat haze), **VR graphics**
   (Preset, Upscaler and Render resolution for VR, Pro settings, draw distance, Volumetrics, GPU headroom, Reset to
-  defaults) and **Peripherals** (Wheel rumble, Wheel spring, Wheel dead zone; without the headset it is on the Game
+  defaults) and **Peripherals** (Wheel rumble, Wheel spring, Wheel dead zone, Force push to start; without the headset it is on the Game
   patches page). They write the files above. Preset, Mode and Tuning are hidden in VR: their 40 -> 120 frame rate and
   generator settings are not for the headset; so is the Game patches page for now (its files still work).
   Sharpening (HIGH), filtering (SHARP), lens matching (1.3), the head dead zone (off) and the headset refresh (90 Hz)
@@ -322,7 +322,7 @@ rows marked *anywhere* below work there.
 | **Red dial turn** | **Rumble strength** up / down: OFF, 10, 20, 30, 50, 75, 100 % | anywhere |
 | **+ / −** | **Eye height for this ride** up / down by 2 cm, in first person, from the menu's Car / Bike eye height; the headset shows the height. Nothing is saved: getting out goes back to the menu's height | in a vehicle |
 | **Right / left paddle** | **Radio station** next / previous, directly (no radio strip; the radio must be on); the headset shows "Radio: NAME" for 2 s from `/data/vivr/ps5-radio-names.txt` (lines `KEY name`, KEY the station's text key in hex as `ps5-wheel.txt` logs it, or `#N name` for place N on the radio wheel; GTA's own text is not readable), "station N" for a station in neither | in a vehicle |
-| **R2 button** | **Engine** off / on: GTA's own engine switch (its SET_VEHICLE_ENGINE_ON); off stays off until R2 - the accelerator (pedal and DualSense R2) is kept from the game meanwhile, as GTA would start the engine on it - and on uses the starter; the headset shows which | in a vehicle |
+| **R2 button** | **Engine** off / on: GTA's own engine switch (its SET_VEHICLE_ENGINE_ON), on with the starter; the headset shows which. With **Force push to start** (Peripherals, default ON) an engine off by R2 stays off until R2 - the accelerator (pedal and DualSense R2) is kept from the game meanwhile, as GTA would start the engine on it; OFF: the gas starts it again | in a vehicle |
 | L2 button | Nothing (the pedals are L2 / R2) | |
 | Options | Pause (GTA's) | in a vehicle |
 | PS | The console's | |
@@ -339,6 +339,7 @@ Settings (menu: Peripherals; files in `/data/vivr/`, all live):
 | Wheel rumble | `ps5-fg-wheel-rumble` | %, `0` = off, default `30`: GTA's controller haptics (road, crashes) as a buzz on the wheel's motor |
 | Wheel spring | `ps5-fg-wheel-spring` | %, `0` = off, at most `100`, default `20` (lighter than the stiff spring a G29 powers up with; it comes in steps: 10 % = level 0, 20 % = 1, 25 % = 2, 35 % = 3) |
 | Wheel dead zone | `ps5-fg-wheel-deadzone` | %, default `0`: where the smallest turn starts on the stick, to get small turns past GTA's own stick dead zone |
+| Force push to start | `ps5-fg-wheel-push-start-off` | present = OFF; default ON: an engine turned off with the R2 button stays off until R2 (the accelerator is held back) |
 | (no row) | `ps5-fg-wheel-range` | degrees lock to lock for full steering, 90 .. 1080, default `360` |
 
 Each pedal calibrates itself: press it fully once after connecting. GTA sends no force feedback, so the launcher
