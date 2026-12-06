@@ -64,6 +64,8 @@ static bool wheel_wanted(void)
 static volatile uint64_t g_wheel_horn_t = 0;
 #define VEH_SNAP_FLAG VIVR_DIR "ps5-fg-veh-snap"
 static volatile bool g_veh_snap_on = false; /* the window probe: L3 snapshots the vehicle (veh_snapshot) */
+/* the last snapshot's number, 0x80000000 | the press count when not in a vehicle: vr.inc vr_say_poll shows it */
+static volatile uint32_t g_veh_snap_note = 0;
 static void veh_snapshot(void);
 struct wheel_steps
 {
@@ -540,6 +542,7 @@ static void veh_snapshot(void)
     if (!v)
     {
         flog(WHEEL_LOG, "wheel: L3 -> vehicle snapshot: not in a vehicle\n");
+        g_veh_snap_note = 0x80000000u | ((g_veh_snap_note + 1u) & 0xffffu);
         return;
     }
     char path[64];
@@ -594,6 +597,7 @@ static void veh_snapshot(void)
         }
     (void)!write(fd, buf, sizeof(buf));
     close(fd);
+    g_veh_snap_note = s_n;
     flog(WHEEL_LOG,
          "wheel: L3 -> vehicle snapshot %u: %s - V %llx, E %llx (handle %x), %u components, glass pool %llx (%u x %#x), "
          "%u pages read\n",

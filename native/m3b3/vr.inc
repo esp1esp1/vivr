@@ -5116,6 +5116,21 @@ static void vr_say_poll(void)
         if (!g_vr_say_from_file)
             vr_say_show("View recentred", 1500000000ull);
     }
+    { /* the wheel's L3 window probe (wheel.inc veh_snapshot): each press confirmed in the headset */
+        static uint32_t s_snap = 0;
+        const uint32_t sn = g_veh_snap_note;
+        if (sn != s_snap)
+        {
+            s_snap = sn;
+            char t[48];
+            if (sn & 0x80000000u)
+                snprintf(t, sizeof(t), "Snapshot: not in a vehicle");
+            else
+                snprintf(t, sizeof(t), "Snapshot %u saved", sn);
+            if (!g_vr_say_from_file)
+                vr_say_show(t, 1500000000ull);
+        }
+    }
     if (!vr_seated()) /* out of the vehicle: the next ride starts from its default */
         g_vr_ride_veh = 0;
     { /* the wheel's + / - (vr_seat_step): the height for 1.5 s */
