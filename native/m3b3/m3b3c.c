@@ -879,13 +879,26 @@ dyn_done:
     }
 #endif
 
-    /* ---- permissions: whole-region RWX (data writable AND executable, for the driver's globals) ---- */
+    /* ---- permissions: whole-region RWX (data writable AND executable, for the driver's globals) ----
+     * Console 2026-12-05 20:30: it returned -1 once (the same boot loaded the module fine twice before) and module_start
+     * then faulted fetching its first instruction (SIGSEGV, "user read instruction, protection violation" at
+     * region+0x499f0) - the game crashed on load. kernel_mprotect walks the game's vm map through kernel reads and
+     * writes, which can fail transiently: retried, and without RWX the module is not started (the game runs on). */
     {
-        const int mp = kernel_mprotect(pid, (intptr_t)ldbase, total_size, PROT_READ | PROT_WRITE | PROT_EXEC);
-        out("  mprotect whole region %#lx..%#lx RWX -> %d\n", (unsigned long)ldbase,
-            (unsigned long)(ldbase + total_size), mp);
-        if (mp != 0)
-            out("  WARNING: whole-region mprotect failed\n");
+        int mp = -1;
+        for (int attempt = 1; attempt <= 5; attempt++) {
+            mp = kernel_mprotect(pid, (intptr_t)ldbase, total_size, PROT_READ | PROT_WRITE | PROT_EXEC);
+            out("  mprotect whole region %#lx..%#lx RWX -> %d (attempt %d)\n", (unsigned long)ldbase,
+                (unsigned long)(ldbase + total_size), mp, attempt);
+            if (mp == 0)
+                break;
+            sleep_ms(200);
+        }
+        if (mp != 0) {
+            out("ABORT: the module's region could not be made executable - not starting it (the game runs on "
+                "without frame generation; launch it again)\n");
+            goto restore;
+        }
     }
 
 #if RUN_ENTRY
