@@ -64,6 +64,10 @@ static bool wheel_wanted(void)
 static volatile uint64_t g_wheel_horn_t = 0;
 static void win_toggle(void); /* below, with the radio */
 static void eng_toggle(void);
+/* the vehicle whose engine the R2 button turned off (eng_tick), 0 none: wheel_apply keeps the accelerator from the
+ * game while it is the player's - GTA started the engine again on the accelerator despite disableAutoStart (owner
+ * 2026-12-06, c114f; its flag, component 18 +0x10 bit 7, was set as by its own native) */
+static volatile uint64_t g_eng_off_veh = 0;
 struct wheel_steps
 {
     const char *path, *name;
@@ -313,7 +317,12 @@ static void wheel_apply(uint8_t *d, uint64_t now)
         d[9] = (uint8_t)r2;
     if (l2 > d[8])
         d[8] = (uint8_t)l2;
-    if (d[9] > 16)
+    if (g_eng_off_veh == veh)
+    { /* the engine off by R2: no accelerator, the wheel's nor the DualSense's (it would start the engine) */
+        d[9] = 0;
+        b &= ~0x200u;
+    }
+    else if (d[9] > 16)
         b |= 0x200u;
     b |= wheel_keys(s.buttons, now, r2);
     if (d[8] > 16)
@@ -725,9 +734,32 @@ static void eng_toggle(void)
     g_eng_req_veh = v;
     __atomic_store_n(&g_eng_req, g_eng_req + 1u, __ATOMIC_RELEASE);
 }
-/* the script thread (menu.inc fly_tick, many times a frame): a posted R2 request, once */
+/* the script thread (menu.inc fly_tick, many times a frame): a posted R2 request, once; and while the accelerator is
+ * held back (g_eng_off_veh), every ENG_WATCH_MS of game time: the engine running again by other means (GTA's car menu,
+ * a cutscene) - after it was seen stopped: its running flag stays up a moment after off (c114f: two "off, was
+ * running" in a row) - ends the hold */
+#define ENG_VA_TIME_MS 0xe799610ull /* game time, ms (menu.inc FLY_VA_TIME_MS) */
+#define ENG_WATCH_MS 250u
 static void eng_tick(void)
 {
+    static uint64_t s_watch = 0;
+    static uint32_t s_watch_ms = 0;
+    static bool s_seen_off = false;
+    const uint64_t off = g_eng_off_veh;
+    if (off != s_watch)
+        s_watch = off, s_seen_off = false;
+    const uint32_t ms = *(volatile uint32_t *)(uintptr_t)(GAME_BASE + ENG_VA_TIME_MS);
+    if (off && off == *(volatile uint64_t *)(uintptr_t)(GAME_BASE + HOTAS_VA_VEHICLE) && ms - s_watch_ms >= ENG_WATCH_MS)
+    {
+        s_watch_ms = ms;
+        const uint64_t c18 = ((uint64_t (*)(uint32_t))(uintptr_t)(GAME_BASE + ENG_COMP18_VA))(
+            *(volatile uint32_t *)(uintptr_t)(off + 0x9c));
+        const bool running = c18 && *(volatile uint32_t *)(uintptr_t)(c18 + 0x1e4) != 0u;
+        if (!running)
+            s_seen_off = true;
+        else if (s_seen_off)
+            g_eng_off_veh = 0, s_watch = 0;
+    }
     static uint32_t s_req = 0;
     const uint32_t req = __atomic_load_n(&g_eng_req, __ATOMIC_ACQUIRE);
     if (req == s_req)
@@ -751,6 +783,7 @@ static void eng_tick(void)
             on = !was;
             ((void (*)(uint64_t, uint32_t, uint32_t, uint32_t, float))(uintptr_t)(GAME_BASE + ENG_SET_VA))(
                 v, on, 0u, on ? 0u : 1u, -1.0f);
+            g_eng_off_veh = on ? 0u : v;
         }
         ((void (*)(void *))(uintptr_t)(GAME_BASE + WIN_UNLOCK_VA))(lk);
     }
