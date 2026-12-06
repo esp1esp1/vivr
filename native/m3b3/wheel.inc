@@ -81,6 +81,9 @@ static void ad_note(unsigned code);
  * it again) */
 #define WHEEL_PUSH_OFF_FLAG VIVR_DIR "ps5-fg-wheel-push-start-off"
 static volatile bool g_eng_push = true; /* wheel_poll */
+/* the roof probe's switch (roof_tick), read by wheel_poll */
+#define ROOF_PROBE_FLAG VIVR_DIR "ps5-fg-roof-probe"
+static volatile bool g_roof_on = false;
 static volatile uint64_t g_eng_off_veh = 0;
 struct wheel_steps
 {
@@ -229,6 +232,7 @@ static void wheel_poll(void)
     const float dz = dn > 0 ? strtof(t, nullptr) : 0.0f;
     g_wheel_dead = dz > 0.0f && dz <= 50.0f ? dz / 100.0f : 0.0f;
     g_eng_push = !sw_on(WHEEL_PUSH_OFF_FLAG);
+    g_roof_on = sw_on(ROOF_PROBE_FLAG);
     if (!g_eng_push)
         g_eng_off_veh = 0;
 }
@@ -935,6 +939,84 @@ static void ad_note_log(void)
     const unsigned code = (done >> 12) & 0xfu;
     flog(WHEEL_LOG, "wheel: L2 -> Auto Drive: %s\n", code < 6 ? WHY[code] : "?");
 }
+/* the convertible roof probe (owner 2026-12-06: approved; read only - nothing written to the game): with
+ * ROOF_PROBE_FLAG, in a car, the script thread (roof_tick, from menu.inc fly_tick) every ROOF_MS of game time looks
+ * up two components by the car's handle under the natives' lock, as GTA's natives do: component 16 (0x65B8C0; an
+ * articulated part - +0xE4 positions, +0xE8 target, +0xEC aux, +0x8C progress, +0xD4 / +0xDC bounds; natives
+ * 0x5480F51BCA4DD119 / 0xAD1695F626AD9EE8 / 0x6EAD60F401AD0CBB) and component 26 (0xDA9CF0; +0x14 count, +0x40 a
+ * state). The hotas reader thread logs each change to ROOF_LOG: the in-game Roof action lowering / raising the roof
+ * shows which one is the roof (local convertible-roof.md) */
+#define ROOF_C16_VA 0x65b8c0ull
+#define ROOF_C26_VA 0xda9cf0ull
+#define ROOF_MS 250u
+#define ROOF_LOG VIVR_DIR "ps5-roof.txt"
+struct roof_snap
+{
+    uint64_t veh;
+    uint32_t has16, has26;
+    int32_t count, target, aux, c26n, c26s;
+    float prog, lo, hi;
+};
+static roof_snap g_roof_s[2];
+static volatile uint32_t g_roof_seq = 0;
+static void roof_tick(void)
+{
+    static uint32_t s_ms = 0;
+    if (!g_roof_on)
+        return;
+    const uint32_t ms = *(volatile uint32_t *)(uintptr_t)(GAME_BASE + ENG_VA_TIME_MS);
+    if (ms - s_ms < ROOF_MS)
+        return;
+    s_ms = ms;
+    const uint64_t v = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + HOTAS_VA_VEHICLE);
+    if (!v || hotas_kind(v) != 0 || (rp_d(v + 0x9c) & 0x3e0000u) != 0x40000u)
+        return;
+    roof_snap r = {};
+    r.veh = v;
+    void *const lk = (void *)(uintptr_t)(GAME_BASE + WIN_LOCK_OBJ_VA);
+    ((void (*)(void *))(uintptr_t)(GAME_BASE + WIN_LOCK_VA))(lk);
+    const uint32_t h = *(volatile uint32_t *)(uintptr_t)(v + 0x9c);
+    const uint64_t c16 = ((uint64_t (*)(uint32_t))(uintptr_t)(GAME_BASE + ROOF_C16_VA))(h);
+    const uint64_t c26 = ((uint64_t (*)(uint32_t))(uintptr_t)(GAME_BASE + ROOF_C26_VA))(h);
+    if (c16)
+    {
+        r.has16 = 1;
+        r.count = *(volatile int32_t *)(uintptr_t)(c16 + 0xe4);
+        r.target = *(volatile int32_t *)(uintptr_t)(c16 + 0xe8);
+        r.aux = *(volatile int32_t *)(uintptr_t)(c16 + 0xec);
+        r.prog = *(volatile float *)(uintptr_t)(c16 + 0x8c);
+        r.lo = *(volatile float *)(uintptr_t)(c16 + 0xd4);
+        r.hi = *(volatile float *)(uintptr_t)(c16 + 0xdc);
+    }
+    if (c26)
+    {
+        r.has26 = 1;
+        r.c26n = *(volatile int32_t *)(uintptr_t)(c26 + 0x14);
+        r.c26s = *(volatile int32_t *)(uintptr_t)(c26 + 0x40);
+    }
+    ((void (*)(void *))(uintptr_t)(GAME_BASE + WIN_UNLOCK_VA))(lk);
+    const uint32_t n = g_roof_seq + 1u;
+    g_roof_s[n & 1u] = r;
+    __atomic_store_n(&g_roof_seq, n, __ATOMIC_RELEASE);
+}
+/* the hotas reader thread: a line on each change */
+static void roof_note_log(void)
+{
+    static uint32_t s_seq = 0;
+    static roof_snap s_last = {};
+    const uint32_t n = __atomic_load_n(&g_roof_seq, __ATOMIC_ACQUIRE);
+    if (n == s_seq)
+        return;
+    s_seq = n;
+    const roof_snap r = g_roof_s[n & 1u];
+    if (memcmp(&r, &s_last, sizeof(r)) == 0)
+        return;
+    s_last = r;
+    flog(ROOF_LOG,
+         "roof: car %llx c16 %u count %d target %d aux %d prog %.4f lo %.4f hi %.4f | c26 %u count %d state %d\n",
+         (unsigned long long)r.veh, r.has16, r.count, r.target, r.aux, (double)r.prog, (double)r.lo, (double)r.hi,
+         r.has26, r.c26n, r.c26s);
+}
 /* the radio probe, /data/vivr/ps5-fg-radio-log -> /data/vivr/ps5-radio.txt (read only, the hotas reader thread, 4
  * times a second): the wheel's stations once, then a line on each change and every 10 s. "strip flag": GTA's
  * slow-time flag (byte 0xadb71ac bit 2; up for the radio strip, the weapon wheel, slow motion) */
@@ -947,6 +1029,7 @@ static void radio_probe(void)
     win_note_log();
     eng_note_log();
     ad_note_log();
+    roof_note_log();
     if (!sw_on(RADIO_LOG_FLAG))
         return;
     static uint64_t s_t = 0, s_t0 = 0, s_beat = 0, s_list0 = 0;

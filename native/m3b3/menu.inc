@@ -1555,6 +1555,7 @@ static void fly_tick(fly_nctx *ctx)
     win_tick(); /* wheel.inc: the wheel's L3 window roll, R2 engine and L2 Auto Drive, on this thread */
     eng_tick();
     ad_tick(ctx ? ctx->ret : nullptr);
+    roof_tick(); /* wheel.inc: the read-only convertible roof probe, with its switch */
     const bool on = g_fly_on;
     const int protect = g_fly_protect;
     const bool clip = on && g_fly_mode == 2;
