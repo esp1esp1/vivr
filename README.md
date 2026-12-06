@@ -296,10 +296,10 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   buzz on the wheel's motor; `/data/vivr/ps5-fg-wheel-rumble` = its strength in % (`0` = off, default `30`), live (menu:
   More head & ride > Wheel rumble; Wheel spring sets `ps5-fg-wheel-spring` the same way). Both only while you sit in a
   car (not an aircraft): on foot the wheel goes limp and stays still. On a G29 the **red dial**
-  sets the rumble too (clockwise / anticlockwise step through the menu's values, a press switches it off and back on)
-  and **+ / -** step the spring; the RPM lights show a new level for 2 s (one light per 20 %). The **paddles** change
-  the radio station (right = next, left = previous): each click holds D-pad left until GTA's radio strip opens, taps
-  R1 / L1 in it and lets go 0.6 s after the last click; they no longer reach the game as L1 / R1. Log
+  sets the rumble too (clockwise / anticlockwise step through the menu's values) and **+ / -** step the spring; the
+  RPM lights show a new level for 2 s (one light per 20 %). In a car, **pressing the dial** is the horn and **R3**
+  cycles the headlights (a Circle tap); R3's look-behind and the **paddles** (L1 / R1: sidearm, shooting) are held
+  back - the paddles have no job yet (playing the radio strip's L1 / R1 for them did not change the station). Log
   `/data/vivr/ps5-wheel-usb.txt`. The wheel and a flight stick can
   be plugged in together (two USB ports; which slot the console gives the second one is read each start:
   `ps5-hotas.txt` lists each): the flight stick flies aircraft, the wheel drives the rest. While one is connected the

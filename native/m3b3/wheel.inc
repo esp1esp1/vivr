@@ -50,14 +50,13 @@ static bool wheel_wanted(void)
 }
 /* the red dial and + / - (console 2026-12-05, c113g: the pad data's device-unique data, its last byte d[0x77] - 0x04
  * clockwise, 0x02 anticlockwise, 0x01 pressed, + 0x10, - 0x08; each dial click a short pulse, so a quick turn can fall
- * between reads). The dial steps the rumble (/data/vivr/ps5-fg-wheel-rumble) up / down, a press switches it off and
- * back to where it was; + / - step the spring (/data/vivr/ps5-fg-wheel-spring). The menu rows' values; the default
- * (no switch) 30 % / 20 %, the launcher's. The launcher shows a new level on the RPM lights (native/auto/wheel_usb.inc) */
+ * between reads). The dial steps the rumble (/data/vivr/ps5-fg-wheel-rumble) up / down, + / - the spring
+ * (/data/vivr/ps5-fg-wheel-spring): the menu rows' values; the default (no switch) 30 % / 20 %, the launcher's, which
+ * shows a new level on the RPM lights (native/auto/wheel_usb.inc). A press of the dial is the horn (wheel_keys) */
 #define WHEEL_RUMBLE_FLAG VIVR_DIR "ps5-fg-wheel-rumble"
 #define WHEEL_SPRING_FLAG VIVR_DIR "ps5-fg-wheel-spring"
-/* the last step played, for wheel_take's log (no file writes on the game's thread): count << 16 | next << 15 | strip
- * seen << 14 | ms held before it (capped) */
-static volatile uint32_t g_wheel_radio_note = 0;
+/* the dial's press last seen (tsc; the hotas reader thread writes it, the game's pad read uses it) */
+static volatile uint64_t g_wheel_horn_t = 0;
 struct wheel_steps
 {
     const char *path, *name;
@@ -66,8 +65,8 @@ struct wheel_steps
 };
 static const wheel_steps WHEEL_RUMBLE = {WHEEL_RUMBLE_FLAG, "rumble", {0, 10, 20, 30, 50, 75, 100}, 3};
 static const wheel_steps WHEEL_SPRING = {WHEEL_SPRING_FLAG, "spring", {0, 10, 20, 25, 35, 50, 100}, 2};
-/* a strength one step up (dir 1), down (-1), or off / back (0: back = *back, the step it was switched off at) */
-static void wheel_step(const wheel_steps &w, int dir, int *back, const char *why)
+/* a strength one step up (dir 1) or down (-1) */
+static void wheel_step(const wheel_steps &w, int dir, const char *why)
 {
     char t[SW_TEXT_MAX];
     const int n = sw_text(w.path, t, sizeof(t));
@@ -75,15 +74,8 @@ static void wheel_step(const wheel_steps &w, int dir, int *back, const char *why
     int i = 0; /* the first step at or above the strength now */
     while (i < 6 && w.v[i] < cur - 0.5f)
         i++;
-    int j;
-    if (dir > 0)
-        j = w.v[i] > cur + 0.5f ? i : i < 6 ? i + 1 : 6; /* between two steps: up to the next one */
-    else if (dir < 0)
-        j = i > 0 ? i - 1 : 0;
-    else if (i > 0)
-        *back = i, j = 0;
-    else
-        j = *back > 0 ? *back : w.dflt;
+    const int j = dir > 0 ? (w.v[i] > cur + 0.5f ? i : i < 6 ? i + 1 : 6) /* between two steps: up to the next one */
+                          : (i > 0 ? i - 1 : 0);
     if (j == w.dflt)
         sw_set(w.path, false);
     else
@@ -97,28 +89,18 @@ static void wheel_step(const wheel_steps &w, int dir, int *back, const char *why
 static void wheel_dial(uint8_t b)
 {
     static uint8_t s_prev = 0;
-    static int s_back = -1;
     const uint8_t rise = (uint8_t)(b & ~s_prev);
     s_prev = b;
+    if (b & 0x01u)
+        g_wheel_horn_t = tsc();
     if (rise & 0x04u)
-        wheel_step(WHEEL_RUMBLE, 1, &s_back, "red dial clockwise");
+        wheel_step(WHEEL_RUMBLE, 1, "red dial clockwise");
     else if (rise & 0x02u)
-        wheel_step(WHEEL_RUMBLE, -1, &s_back, "red dial anticlockwise");
-    else if (rise & 0x01u)
-        wheel_step(WHEEL_RUMBLE, 0, &s_back, "red dial pressed");
-    int unused = -1;
+        wheel_step(WHEEL_RUMBLE, -1, "red dial anticlockwise");
     if (rise & 0x10u)
-        wheel_step(WHEEL_SPRING, 1, &unused, "+");
+        wheel_step(WHEEL_SPRING, 1, "+");
     else if (rise & 0x08u)
-        wheel_step(WHEEL_SPRING, -1, &unused, "-");
-    static uint32_t s_note = 0;
-    const uint32_t note = g_wheel_radio_note;
-    if (note != s_note)
-    {
-        s_note = note;
-        flog(WHEEL_LOG, "wheel: paddle -> radio %s (strip %s after %u ms)\n", note & 0x8000u ? "next" : "previous",
-             note & 0x4000u ? "up" : "assumed", note & 0x3fffu);
-    }
+        wheel_step(WHEEL_SPRING, -1, "-");
 }
 /* each read of the special port (hotas.inc hotas_thread): d the pad data, c its device-class data, prc the parse's
  * result. Publishes a steering wheel's state; logs (WHEEL_LOG_FLAG) any special device that is not a flight stick.
@@ -230,69 +212,30 @@ static int wheel_pedal(int i, uint16_t v)
     const int32_t x = off * 255 / span;
     return x < 6 ? 0 : x > 255 ? 255 : x;
 }
-/* the paddles change the radio station (owner 2026-12-05: "swap radio stations with the back paddles"). A G29 has no
- * L1 / R1 on its face: its paddles report as L1 (0x400, left) and R1 (0x800, right), which in a car would draw the
- * sidearm and shoot. GTA VI has no direct station button: holding D-pad left opens the radio strip, L1 / R1 step through
- * it (leonidahub.org GTA 6 car controls, 2026-11-25; VI-Patch vipatch.c: "the wheel's own L1 / R1 change station" -
- * its other ways, writing the wheel's event queue or the emitter's next station, write game memory). So each paddle
- * click queues a step and this plays it: D-pad left (0x80) held until the strip is up - GTA's slow-time flag (byte
- * 0xadb71ac bit 2; VI-Patch: also up for the weapon wheel and slow-motion abilities, so only a rise after D-pad left
- * went down counts) or WHEEL_RADIO_OPEN_NS at most - then R1 (right paddle, next) or L1 (left, previous)
- * WHEEL_RADIO_TAP_NS down and as long up per step, D-pad left let go WHEEL_RADIO_IDLE_NS after the last. The game's pad
- * thread only */
-#define WHEEL_RADIO_FLAG_VA 0xadb71acull
-#define WHEEL_RADIO_OPEN_NS 800000000ull
-#define WHEEL_RADIO_TAP_NS 100000000ull
-#define WHEEL_RADIO_IDLE_NS 600000000ull
-static uint32_t wheel_radio(uint32_t wb, uint64_t now)
+/* the wheel's own buttons for car controls with no button of their own on a G29 (owner 2026-12-05): the dial's press
+ * = the horn (L3 0x2 while pressed, at least WHEEL_HORN_NS: the press is a short pulse), R3 (0x4) = the headlights (a
+ * Circle 0x2000 tap, GTA VI's lights button in a car; R3 itself, look behind, is held back). The paddles (L1 0x400 /
+ * R1 0x800 - in a car they would draw the sidearm and shoot) are held back: playing the radio strip's L1 / R1 for them
+ * opened it but never changed the station (console 2026-12-05, ps5-radio.txt). The game's pad thread only */
+#define WHEEL_HORN_NS 350000000ull
+#define WHEEL_TAP_NS 120000000ull
+#define WHEEL_HELD_BACK (0xc00u | 0x4u) /* the paddles, R3 */
+static uint32_t wheel_keys(uint32_t wb, uint64_t now)
 {
     static uint32_t s_prev = 0;
-    static int s_steps = 0;         /* queued: + next, - previous */
-    static uint64_t s_held = 0;     /* when D-pad left went down, 0 = up */
-    static bool s_flag0 = false;    /* the slow-time flag was up already then */
-    static uint64_t s_tap = 0;      /* when the current tap went down, 0 = none */
-    static uint64_t s_last = 0;     /* when the last tap ended */
-    static uint32_t s_tap_bit = 0;
-    const uint32_t rise = wb & ~s_prev & 0xc00u;
+    static uint64_t s_lights = 0; /* the Circle tap's start, 0 = none */
+    const uint32_t rise = wb & ~s_prev;
     s_prev = wb;
-    if (rise & 0x800u)
-        s_steps++;
-    if (rise & 0x400u)
-        s_steps--;
-    if (!s_steps && !s_held)
-        return 0;
-    const bool flag = (*(volatile uint8_t *)(uintptr_t)(GAME_BASE + WHEEL_RADIO_FLAG_VA) & 4u) != 0u;
-    if (!s_held)
-        s_held = now, s_last = now, s_flag0 = flag;
-    else if (!flag)
-        s_flag0 = false; /* down since: its next rise is the strip */
-    uint32_t out = 0x80u; /* D-pad left */
-    if (s_tap)
-    {
-        if (TSC_NS(s_tap, now) < WHEEL_RADIO_TAP_NS)
-            out |= s_tap_bit;
-        else if (TSC_NS(s_tap, now) >= 2 * WHEEL_RADIO_TAP_NS)
-            s_tap = 0, s_last = now; /* down and up done */
-    }
-    else if (s_steps)
-    {
-        const bool timed_out = TSC_NS(s_held, now) >= WHEEL_RADIO_OPEN_NS;
-        if ((flag && !s_flag0) || timed_out)
-        {
-            s_tap_bit = s_steps > 0 ? 0x800u : 0x400u;
-            s_steps += s_steps > 0 ? -1 : 1;
-            s_tap = now;
-            out |= s_tap_bit;
-            const uint64_t ms = TSC_NS(s_held, now) / 1000000ull;
-            g_wheel_radio_note = ((g_wheel_radio_note >> 16) + 1u) << 16 | (s_tap_bit == 0x800u ? 1u << 15 : 0u) |
-                                 (flag && !s_flag0 ? 1u << 14 : 0u) | (uint32_t)(ms > 0x3fff ? 0x3fff : ms);
-        }
-    }
-    else if (TSC_NS(s_last, now) >= WHEEL_RADIO_IDLE_NS)
-    {
-        s_held = 0;
-        return 0; /* let go: the station picked */
-    }
+    uint32_t out = 0;
+    const uint64_t horn = g_wheel_horn_t;
+    if (horn && TSC_NS(horn, now) < WHEEL_HORN_NS)
+        out |= 0x2u;
+    if (rise & 0x4u)
+        s_lights = now;
+    if (s_lights && TSC_NS(s_lights, now) < WHEEL_TAP_NS)
+        out |= 0x2000u;
+    else
+        s_lights = 0;
     return out;
 }
 /* the game's pad read (menu_pad_hook, not masked): the wheel into the DualSense's data, seated in a vehicle that is
@@ -313,11 +256,11 @@ static void wheel_apply(uint8_t *d, uint64_t now)
         return; /* on foot: nothing; an aircraft: the flight stick's */
     uint32_t b;
     memcpy(&b, d, 4);
-    /* not L2 / R2 (the pedals' below), L1 / R1 (the paddles: wheel_radio) nor bit 31, "intercepted": set on every G29
+    /* not L2 / R2 (the pedals' below), the held-back buttons (wheel_keys) nor bit 31, "intercepted": set on every G29
      * report after its PS button was pressed (console 2026-12-06); in the DualSense's data it would make the game drop
      * the pad's input */
-    b |= s.buttons & ~(0x300u | 0xc00u | 0x80000000u);
-    b |= wheel_radio(s.buttons, now);
+    b |= s.buttons & ~(0x300u | WHEEL_HELD_BACK | 0x80000000u);
+    b |= wheel_keys(s.buttons, now);
     /* the angle: the float, or (none there) the raw position over the wheel's full rotation */
     float ang = s.angle;
     if (!(ang == ang) || fabsf(ang) > 1800.0f || (ang == 0.0f && (s.raw < 32000u || s.raw > 33536u)))
@@ -348,7 +291,8 @@ static void wheel_apply(uint8_t *d, uint64_t now)
  * the hash map at +0xFA8 (bucket count) / +0xFB0 (buckets of 0x110: 16 control bytes, 16 {key, emitter}), key
  * [[[eboot+0xDCDBCB0]+0x20]+0x60] - its +0x1C0 station, +0x1D0 next station, +0x200 on / off request, byte +0x3D7 on.
  * Logs the wheel's stations once, then a line on each change (with both objects' bytes around those fields) and every
- * 10 s; the paddles' steps (wheel_radio) are counted in each line */
+ * 10 s. "strip flag": GTA's slow-time flag (byte 0xadb71ac bit 2; up for the radio strip, the weapon wheel, slow motion) */
+#define RADIO_SLOWTIME_VA 0xadb71acull
 #define RADIO_LOG_FLAG VIVR_DIR "ps5-fg-radio-log"
 #define RADIO_LOG VIVR_DIR "ps5-radio.txt"
 #define RADIO_OBJ_VA 0xdcec6c0ull
@@ -464,9 +408,8 @@ static void radio_probe(void)
         (void)rp_rd(em + 0x200, &ereq, 4);
         (void)rp_rd(em + 0x3d7, &eon, 1);
     }
-    const uint8_t flag = *(volatile uint8_t *)(uintptr_t)(GAME_BASE + WHEEL_RADIO_FLAG_VA);
-    const uint32_t taps = g_wheel_radio_note >> 16;
-    const uint64_t key[10] = {veh, cur, f90, on, em, est, enx, ereq, eon, (uint64_t)(flag & 4u) << 32 | taps};
+    const uint8_t flag = *(volatile uint8_t *)(uintptr_t)(GAME_BASE + RADIO_SLOWTIME_VA);
+    const uint64_t key[10] = {veh, cur, f90, on, em, est, enx, ereq, eon, (uint64_t)(flag & 4u)};
     const bool changed = memcmp(key, s_key, sizeof(key)) != 0;
     if (!changed && s_beat && TSC_NS(s_beat, now) < 10000000000ull)
         return;
@@ -474,10 +417,10 @@ static void radio_probe(void)
     s_beat = now;
     flog(RADIO_LOG,
          "%7u ms: %s | vehicle %llx | playing %llx [%d] on %u emitter %llx | emitter %llx: station %llx [%d] next %llx "
-         "[%d] request %u on %u | +0x970 %u | strip flag %u | paddle steps %u\n",
+         "[%d] request %u on %u | +0x970 %u | strip flag %u\n",
          ms, changed ? "change" : "same  ", (unsigned long long)veh, (unsigned long long)cur, rp_index(st, wheel, cur), on,
          (unsigned long long)f90, (unsigned long long)em, (unsigned long long)est, rp_index(st, wheel, est),
-         (unsigned long long)enx, rp_index(st, wheel, enx), ereq, eon, x970, (flag >> 2) & 1u, taps);
+         (unsigned long long)enx, rp_index(st, wheel, enx), ereq, eon, x970, (flag >> 2) & 1u);
     s_lines++;
     if (changed)
     { /* the bytes around the fields: radio object +0xF40..+0x1020, the emitter +0x1A0..+0x220 and +0x3C0..+0x3E0 */
