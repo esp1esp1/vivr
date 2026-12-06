@@ -251,7 +251,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"◈", "Your XML patches", 0, {},
      "Your own patches in the PS Patch System's XML format,\nfrom " VIVR_DIR "ps5-fg-patches/ or its xml_prospero folder."},
     {"◉", "VR headset", 2, {"OFF", "ON"},
-     "GTA VI in the PS VR2 headset, this menu too.\nCross turns it on or off (left / right do not)."},
+     "The game in your PS VR2. Cross switches it on / off;\nafter ON, restart the game with the headset on."},
     {"◈", "VR picture", 0, {}, "Dark areas, HDR white, the edge fade, the eye\nresolution and the HUD in view."},
     {"▦", "VR 3D & head", 0, {}, "3D strength, the nearest depth, gaps beside near\nthings, the screen's size and head tracking."},
     {"◈", "Sharpening", 4, {"OFF", "LOW", "MED", "HIGH", "OTHER"},
@@ -392,7 +392,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"⊙", "Wheel spring", 7, {"OFF", "10%", "20%", "25%", "35%", "50%", "100%", "OTHER"},
      "How hard a steering wheel pulls back to centre.\nOFF: it turns freely. Applies at once."},
     {"◌", "Wheel dead zone", 7, {"OFF", "5%", "10%", "15%", "20%", "25%", "30%", "OTHER"},
-     "Small wheel turns start this far along the stick,\npast GTA's own dead zone. OFF: as the wheel reads."},
+     "Small wheel turns start this far along the stick,\npast the game's own dead zone. OFF: as the wheel reads."},
     {"☸", "Peripherals", 0, {}, "The steering wheel's rumble, centring spring, dead\nzone, push to start and windows."},
     {"⚡", "Force push to start", 2, {"ON", "OFF"},
      "An engine turned off with the wheel's R2 button stays\noff until R2: the gas can't restart it. At once."},
@@ -506,7 +506,14 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
  * its own generator and picture; a preset's or Mode's 40 -> 120 is not for it) */
 static void md_build_pages(const md_state &s)
 {
+    /* off the headset, a VR build's main page opens on the VR switch (owner 2026-12-06, the first-install test: a new
+     * player could not find it under Game patches); Color & contrast makes the room - on no page, its switches and
+     * the presets' colour still work */
+#if G6_VR
+    static const int MAIN[] = {IT_VR, IT_PRESET, IT_MODE, IT_GEN, IT_RCAS, IT_TUNING, IT_PATCHES, IT_SPAWN};
+#else
     static const int MAIN[] = {IT_PRESET, IT_MODE, IT_GEN, IT_RCAS, IT_COLOR, IT_TUNING, IT_PATCHES, IT_SPAWN};
+#endif
     const int gen = s.v[IT_GEN];
     int tuning[MD_MAX_ITEMS], n = 0;
     tuning[n++] = IT_HUD;
@@ -547,10 +554,7 @@ static void md_build_pages(const md_state &s)
         patches[np++] = IT_GFX;
         patches[np++] = IT_XML;
         if (G6_VR)
-        {
-            patches[np++] = IT_VR;
             patches[np++] = IT_VRPATCHES;
-        }
         patches[np++] = IT_PERIPH; /* off the headset: on game patches (the main page is full) */
         vrs[nvrs++] = IT_VRGFX; /* off the headset: to set them before a VR launch (or after one failed) */
     }

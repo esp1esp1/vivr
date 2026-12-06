@@ -2270,7 +2270,7 @@ static void menu_input(uint32_t b, uint64_t now)
         else if (id == IT_VRPROSET && go)
             go_to(12, 0);
         else if (id == IT_DISCOK && (pressed & MB_CROSS))
-        { /* accepted: not shown again */
+        { /* accepted: not shown again; off the headset the main page's first row is VR headset (md_build_pages) */
             flag_set("disclaimer-ok", true);
             go_to(0, 0);
         }

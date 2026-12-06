@@ -86,7 +86,7 @@ repo root, with the BUILD.md environment exported:
 ## Install and operate
 
 README "Install" is the procedure: `vr-enable.elf` once → send `ps5-vi-vr-auto.elf` each boot (or autoload it) →
-in the game's menu, Game patches > VR headset ON (writes `/data/vivr/ps5-fg-vr` containing `auto`) → restart the
+in the game's menu, VR headset ON (the main page's first row off the headset; writes `/data/vivr/ps5-fg-vr` containing `auto`) → restart the
 game with the headset connected.
 Payloads go to the console's ELF loader, typically `nc -w 3 <PS5_IP> 9021 < file.elf`, or through a payload manager.
 

@@ -355,7 +355,7 @@ int main(void) {
     printf("ps5-fg-auto: resident. Launch the game whenever you like; frame generation comes on by itself.\n"
            "Log: %s\n", LOG_PATH);
     fflush(stdout);
-    notify("Frame generation: automatic mode on.\nLaunch the game whenever you like.");
+    notify("VIVR is running.\nStart the game whenever you like.");
     /* the disclaimer (README), until it is accepted in the in-game menu (owner 2026-12-05: "disclaimer on first launch") */
     if (!exists(VIVR_DIR "ps5-fg-disclaimer-ok"))
         notify("VIVR is an unofficial fan mod, not affiliated with Rockstar Games, Take-Two or Sony.\n"

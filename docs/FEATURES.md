@@ -181,7 +181,7 @@ files. At a VR launch a recommended set goes in automatically, and you keep your
 
 - **Open and close** by holding the touchpad for 0.6 s (no L1, so it does not draw your gun), or L1 + R1 + touchpad.
   In the headset it shows as a neon panel floating in front of you, with a green **VR** mark in its header.
-- **Pages.** Main (presets, generator, sharpness, colour, tuning, game patches, spawn), Tuning, Game patches,
+- **Pages.** Main (VR headset, presets, generator, sharpness, tuning, game patches, spawn), Tuning, Game patches,
   Graphics, your XML patches, and — in VR — VR picture, VR 3D & head, VR eyes, VR aim, VR settings, VR graphics, Pro
   settings. In VR the main page becomes the VR rows; the TV-only frame-rate and generator rows are hidden *(the
   presets and Pro-settings rows in the headset were not yet confirmed on the console at the time of writing)*.
@@ -281,7 +281,7 @@ files. At a VR launch a recommended set goes in automatically, and you keep your
 - Optional: your own `Lossless.dll` (Lossless Scaling 3.2.2.0), only for the LSFG generator on the TV. VR and the
   default generator need none — it is never included here.
 - Setup: two files. Mark the game as a PS VR2 app once (`vr-enable.elf`), send the auto launcher
-  (`ps5-vi-vr-auto.elf`), switch VR on in the in-game menu (Game patches > VR headset), and restart the game with the
+  (`ps5-vi-vr-auto.elf`), switch VR on in the in-game menu (VR headset, the main page's first row), and restart the game with the
   headset on. **For VR, turn the console's HDR off** — the headset can't show HDR, and HDR on costs the
   picture sharpness and GPU time. Leave the game's 40 FPS / 60 FPS and 120 Hz-forced patches off in VR.
 

@@ -99,8 +99,9 @@ lives in `/data/vivr/`.
 2. **Send `ps5-vi-vr-auto.elf`** once per console boot, or put it in your payload manager's autoload. It stays
    resident and arms every game launch. Nothing else needs copying: the menu writes the settings, and every setting
    has a default.
-3. **Switch VR on in the menu.** Start the game, open the menu (hold the touchpad for 0.6 s), accept the disclaimer
-   the first time, then go to Game patches > VR headset and press Cross for ON. Close the game.
+3. **Switch VR on in the menu.** Start the game. About 5 s after you reach the game world the menu opens by itself on
+   the disclaimer: accept it with Cross. The menu's first row is **VR headset**: press Cross for ON, then close the
+   game. (Later, hold the touchpad for 0.6 s to open the menu.)
 4. **Start the game with the headset on.** Frame generation loads when you reach the game world and the headset
    switches to the game. For head tracking, open the menu in the headset and set VR 3D & head > Head turns camera ON.
 
@@ -203,10 +204,10 @@ front of you as a panel with a green **VR** mark. Most rows apply at once; graph
 | **Peripherals** | Wheel rumble, Wheel spring, Wheel dead zone, Force push to start, Windows (unstable) |
 | **Spawn vehicles** | Fly like Superman (OFF / ON / NO CLIP), Helicopters, Planes, Cars, Motorcycles |
 
-Without the headset the main page has the TV's rows (Preset, Mode, Generator, Sharpness, Color & contrast, Tuning,
-Game patches, Spawn vehicles). Game patches holds the overlay, motion blur, skip intro logos, Graphics (the TV's
-render resolution and draw distance), your own XML patches, the VR headset switch, VR settings (with VR graphics
-inside, to set them before a VR launch) and Peripherals.
+Without the headset the main page has the TV's rows (VR headset, Preset, Mode, Generator, Sharpness, Tuning, Game
+patches, Spawn vehicles). Game patches holds the overlay, motion blur, skip intro logos, Graphics (the TV's render
+resolution and draw distance), your own XML patches, VR settings (with VR graphics inside, to set them before a VR
+launch) and Peripherals.
 
 ### Graphics presets (PS5 Pro)
 
@@ -289,7 +290,7 @@ All in `/data/vivr/`. Include them when you report a problem.
 
 ## Uninstall
 
-- **VR off:** Game patches > VR headset OFF, or delete `/data/vivr/ps5-fg-vr`. Frame generation on the TV keeps
+- **VR off:** VR headset OFF on the menu's main page (without the headset), or delete `/data/vivr/ps5-fg-vr`. Frame generation on the TV keeps
   working.
 - **Clear the PS VR2 bit:** create `/data/vivr/ps5-vi-vr/vr-disable`, then send `vr-enable.elf` again. The database
   backup it made is in `/data/vivr/ps5-vi-vr/`.
