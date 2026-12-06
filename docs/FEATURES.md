@@ -1,7 +1,7 @@
-# ps5-vi-vr — Feature Highlights
+# VIVR — Feature Highlights
 
-**GTA VI in the PlayStation VR2 headset, in stereo 3D, at 90 Hz — plus frame generation and a box of extras for the
-TV.** ps5-vi-vr is an unofficial mod for Grand Theft Auto VI (PPSA38500, version 01.002.001) on a jailbroken PS5 Pro
+**VR for VI: the game in the PlayStation VR2 headset, in stereo 3D, at 90 Hz — plus frame generation and a box of
+extras for the TV.** VIVR is an unofficial mod for the game (PPSA38500, version 01.002.001) on a jailbroken PS5 Pro
 or PS5 running firmware 13.60. It builds on the ps5-mvfg frame-generation project and adds PS VR2 output, head
 tracking, a full in-game menu, built-in graphics patches, vehicle spawning and more. You need a jailbroken console on
 13.60, an ELF loader, your own copy of the game, and — for the VR part — a PS VR2. The VR side is experimental and has
@@ -11,7 +11,7 @@ been tested on one console.
 
 ## Headline features
 
-- **GTA VI in the PS VR2** — the game in stereo 3D, running at 90 Hz *(experimental)*.
+- **VR for VI in the PS VR2** — the game in stereo 3D, running at 90 Hz *(experimental)*.
 - **Frame generation everywhere** — the headset gets a smooth 90 Hz from the game's 30 fps; on the TV it makes
   40 → 120 fps or 30 → 60 fps.
 - **Head tracking and 6DoF** — turn your head to aim the camera, and lean, crouch or step to move it.
@@ -20,7 +20,7 @@ been tested on one console.
   fine-tuning options.
 - **Fly like Superman** — a free-flight mode that moves you where you look *(experimental)*.
 - **Spawn vehicles on demand** — helicopters, planes, cars and motorcycles, made right next to you.
-- **Flight stick (HOTAS) support** — fly aircraft with a real stick, something GTA itself does not offer.
+- **Flight stick (HOTAS) support** — fly aircraft with a real stick, something the game itself does not offer.
 - **Steering wheel support** — drive with a Logitech G29 (PS4 / PS5): wheel, pedals, rumble, a centring spring, and
   its buttons for the engine, radio stations, headlights, horn and more.
 - **A neon in-game menu** — every setting on a pad, shown on the TV or floating in the headset.
@@ -43,7 +43,7 @@ been tested on one console.
 - **Head tracking.** Turning your head turns the game's camera (menu: VR 3D & head > Head turns camera). The PS VR2's
   own reprojection keeps head turns smooth between frames.
 - **6DoF.** With head tracking on, leaning, crouching and stepping move the game's camera as far as you move, from
-  your last recentre (menu row via More head & ride; scale adjustable).
+  your last recentre (switch file `ps5-fg-vr-6dof`, no menu row; scale adjustable).
 - **Recenter.** Make the way you face "straight ahead" with L1 + R1 + Triangle or by holding Options for 0.6 s; a
   short "View recentred" note shows in the headset.
 - **Eye-tracked foveated rendering.** A sharp circle follows where you look and the periphery is drawn
@@ -68,7 +68,7 @@ been tested on one console.
   phone stays in your hand as you lean, and the view eases back a little so the phone is not at your nose (menu: VR
   aim > Phone distance, OFF to 20 cm). While you lean with the phone out, nearby NPCs' hair can drift off their heads
   *(known)*.
-- **Aiming without the tunnel.** Aiming down the sights keeps your view as it is instead of GTA's narrow zoom; an
+- **Aiming without the tunnel.** Aiming down the sights keeps your view as it is instead of the game's narrow zoom; an
   optional zoom magnifies the picture in the same window (menu: VR aim > Aim zoom, its amount: VR aim > Aim field
   of view).
 - **Scope view.** A scope's view is shown flat and magnified in front of you, or at true size (menu: VR aim >
@@ -79,7 +79,7 @@ been tested on one console.
   third person and returns to first person when you are back in control. Tilt stereo can keep the 3D level when you
   tilt your head (menu: Tilt stereo). A camera head dead zone and an idle hold keep the view steady when you stand
   still.
-- **Vehicles.** First-person eye height is raised on motorbikes, scooters and bicycles, where GTA's camera sits low
+- **Vehicles.** First-person eye height is raised on motorbikes, scooters and bicycles, where the game's camera sits low
   (menu: VR settings > Bike eye height). The view's minimum field of view can be widened for third person and cut
   scenes so they fill the headset (menu: VR 3D & head > Wide 3rd person).
 - **Stick turns.** Choose how right-stick camera turns reach the generated frames: interpolated (FRAMEGEN), or turned
@@ -159,7 +159,7 @@ files. At a VR launch a recommended set goes in automatically, and you keep your
   picture (credit nayr).
 - **Prone** — stand still and double-tap Circle to lie down, again to get up (credit nayr).
 - **Heat haze** control — keep the game's heat-wave distortion on, off, or automatic (credit nayr).
-- **Volumetrics low** and the **GPU headroom** cuts (from HSgod's ps5-fpsunlocker-gta6).
+- **Volumetrics low** and the **GPU headroom** cuts (from HSgod's PS5 FPS unlocker).
 - **Render-resolution and draw-distance** patches (ZiZc3 and HSgod).
 - **Skip intro logos** — skips the startup logo movie (ZiZc3's patch; menu: Game patches > Skip intro logos).
 - **Script tick** — the hook that lets Fly like Superman run (on by default).
@@ -205,7 +205,7 @@ files. At a VR launch a recommended set goes in automatically, and you keep your
 ## Flight stick (HOTAS)
 
 - A PS4 / PS5 flight stick (tested: Thrustmaster T.Flight Hotas 4, by USB) flies helicopters and planes — something
-  GTA itself does not support. The DualSense keeps working alongside it.
+  the game itself does not support. The DualSense keeps working alongside it.
 - In an aircraft: the stick is pitch and roll, the twist is yaw, the throttle lever is a plane's throttle or a
   helicopter's climb/descend, the rocker is a plane's brake, the trigger shoots, and the hat looks around. Pressing
   the stick down (L3) recenters the VR view, anywhere.
@@ -221,18 +221,18 @@ files. At a VR launch a recommended set goes in automatically, and you keep your
   working alongside it. Every control is on one diagram: `docs/g29-controls.svg`.
 - **Steering and pedals.** The wheel steers and the accelerator and brake pedals drive; each pedal calibrates itself
   (press it fully once). The steering range (360° lock to lock by default) and a dead zone that gets small turns past
-  GTA's own are adjustable.
-- **Force feedback.** GTA sends none, so the launcher drives the wheel itself: the game's controller rumble (road,
+  the game's own are adjustable.
+- **Force feedback.** The game sends none, so the launcher drives the wheel itself: the game's controller rumble (road,
   crashes) as a buzz in the wheel, and a centring spring, each adjustable (menu: Peripherals; the red dial turns the
   rumble up and down). A change shows on the wheel's RPM lights.
 - **The wheel's buttons**, for car controls a G29 has no button for:
-  - **R2 button — engine off / on** with GTA's own engine switch. With **Force push to start** (on by default) an
+  - **R2 button — engine off / on** with the game's own engine switch. With **Force push to start** (on by default) an
     engine you turned off stays off until you press R2 again; the gas can't restart it.
   - **Paddles — radio station** next / previous, directly, without the radio wheel; the headset shows the station's
     name.
   - **R3 — headlights**, the **dial's press — horn** (or nitrous), **+ / − — eye height** for this ride in first
     person, **D-pad up — recentre** the VR view.
-  - ✕ handbrake, ○ lights / duck, □ door kick, △ get out, and the D-pad's turn signals and menus work as in GTA.
+  - ✕ handbrake, ○ lights / duck, □ door kick, △ get out, and the D-pad's turn signals and menus work as in the game.
   - **L3 — windows** all down / up *(unstable, off by default)*: the game crashed twice after a windows-down, cause
     not found (menu: Peripherals > Windows (unstable)).
 - The headset shows each button's result (engine, radio station, windows, eye height).
@@ -302,9 +302,9 @@ files. At a VR launch a recommended set goes in automatically, and you keep your
 
 ## Disclaimer
 
-- **Unofficial.** ps5-vi-vr is an unofficial fan project. It is not affiliated with, endorsed by or sponsored by
+- **Unofficial.** VIVR is an unofficial fan project. It is not affiliated with, endorsed by or sponsored by
   Rockstar Games, Take-Two Interactive, Sony Interactive Entertainment, or any of their subsidiaries or associated
-  entities. Grand Theft Auto, Grand Theft Auto VI, PlayStation, PS5 and PS VR2 are trademarks of their owners, and
+  entities. All game titles, PlayStation, PS5 and PS VR2 are trademarks of their owners, and
   all rights to the game and its content belong to them. This mod ships no game files or assets: its patches are
   short byte changes, checked against the original bytes, made in memory to your own copy of the game.
 - **At your own risk.** Running it needs a jailbroken console and patches the game while it runs. That can crash the
@@ -325,4 +325,4 @@ resolution / PSSR scale), `ps5-fg-vr-pro-tier` / `-rt-sun` / `-bvh` (Pro setting
 `ps5-fg-vr-aim-eye` / `-aim-back` / `-aim-fov` / `-scope-off`, `ps5-fg-vr-min-fov` (Wide 3rd person), `ps5-fg-vr-turn`
 (Stick turns), `ps5-fg-vr-haze` (Heat haze), `ps5-fg-vr-hz` (headset refresh), `ps5-fg-patch-res-*` / `-lod-*`
 (resolution and draw distance), `ps5-fg-hotas` / `-hotas-off` (flight stick), and `ps5-fg-wheel-*` (the steering
-wheel: rumble, spring, dead zone, range, push to start, windows). The full table is in the project README.
+wheel: rumble, spring, dead zone, range, push to start, windows). Every setting is in [SETTINGS.md](SETTINGS.md).
