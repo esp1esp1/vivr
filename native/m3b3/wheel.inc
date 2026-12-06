@@ -226,7 +226,9 @@ static void wheel_apply(uint8_t *d, uint64_t now)
         return; /* on foot: nothing; an aircraft: the flight stick's */
     uint32_t b;
     memcpy(&b, d, 4);
-    b |= s.buttons & ~0x300u;
+    /* not L2 / R2 (the pedals' below) nor bit 31, "intercepted": set on every G29 report after its PS button was
+     * pressed (console 2026-12-06); in the DualSense's data it would make the game drop the pad's input */
+    b |= s.buttons & ~(0x300u | 0x80000000u);
     /* the angle: the float, or (none there) the raw position over the wheel's full rotation */
     float ang = s.angle;
     if (!(ang == ang) || fabsf(ang) > 1800.0f || (ang == 0.0f && (s.raw < 32000u || s.raw > 33536u)))

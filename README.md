@@ -282,14 +282,15 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   the flight stick does nothing else. While one is connected the menu shows **HOTAS DETECTED** at the top right, with its USB product
   name under it (e.g. "T.Flight Hotas"). `/data/vivr/ps5-fg-hotas-off` switches it off; `/data/vivr/ps5-fg-hotas` logs its data
   to `/data/vivr/ps5-hotas.txt` while the file is there.
-- **Driving wheel (experimental, not yet tried on a console):** a PS4 / PS5 steering wheel (written for the Logitech
+- **Driving wheel (experimental; G29 read, driving untested):** a PS4 / PS5 steering wheel (written for the Logitech
   G29 / G923, PlayStation versions; plugged in by USB with its power brick, its PS button pressed once and your user
   picked), read on the flight stick's port as a steering wheel. Seated in a car, bike or boat (not an aircraft): the
   wheel steers (the left stick's left / right; `/data/vivr/ps5-fg-wheel-range` = the turn lock to lock that gives full
   steering, degrees, default `360`), the accelerator = R2, the brake = L2 (each pedal calibrates itself: press it
   fully once after connecting), the wheel's buttons are passed on. On foot it does nothing. The DualSense keeps working.
-  GTA sends no force feedback, so the wheel has no centring spring; `/data/vivr/ps5-fg-wheel-ffb-test` (its text a
-  strength in %, default 25) tries to switch the wheel's own autocentre on and logs each try. The wheel and a flight
+  GTA sends no force feedback; a G29 keeps its own centring spring from power-up (nothing replaces it), so it pulls
+  back to centre as a car's wheel does. `/data/vivr/ps5-fg-wheel-ffb-test` (its text a strength in %, default 25) tries
+  to set the wheel's autocentre and logs each try. The wheel and a flight
   stick can be plugged in together (two USB ports; which slot the console gives the second one is read each start:
   `ps5-hotas.txt` lists each): the flight stick flies aircraft, the wheel drives the rest. While one is connected the
   menu shows **WHEEL DETECTED** where HOTAS DETECTED goes (both: **HOTAS AND WHEEL**). `/data/vivr/ps5-fg-wheel-off`
