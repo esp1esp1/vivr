@@ -73,11 +73,15 @@ into the DualSense in any vehicle but aircraft. With the wheel plugged in (power
      granted (0) only while the launcher raised the game's authid to the debugger's, and the reports still refused
      (c112q..t, removed in c113). Starting libScePad in the launcher hung or killed it (c112n..p).
 
-   **Open.** The PS5 switch position (output report 2, 47 bytes): whether 0x30 + command works there. Effects beyond the
-   spring (constant force from the car's speed / road) would need GTA's vehicle state; not planned.
-4. Drive a car, a bike and a boat; a helicopter still takes the flight stick. Owner 2026-12-06: "driving mostly
+   **Open.** The PS5 switch position (output report 2, 47 bytes): whether 0x30 + command works there.
+4. Rumble (c113e): GTA's own controller rumble (scePadSetVibration) fires only for gunfire (c113a: 13 pulses of 50,
+   nothing while riding or crashing); its driving feel is the DualSense haptics, an audio port (sceAudioOut2 port
+   0x60002, type 6: c113b/c). `native/m3b3/vib.inc` sends that stream's loudest sample per ~4 ms over UDP to the
+   launcher, which plays it as a ~33 Hz constant-force buzz (`ps5-fg-wheel-rumble`, default 30 %). Tuning (strength,
+   buzz rate, whether the haptics' constant engine hum should come through) waits on the owner's feel.
+5. Drive a car, a bike and a boat; a helicopter still takes the flight stick. Owner 2026-12-06: "driving mostly
    works" (the brake pedal, L2, held reverses).
-5. Both plugged in (c112f): `ps5-hotas.txt`'s `special port: user ... index ...` lines show which slot the second
+6. Both plugged in (c112f): `ps5-hotas.txt`'s `special port: user ... index ...` lines show which slot the second
    device took (the foreground user's index 1, or index 0 of the user picked at its PS button); the menu shows
    HOTAS AND WHEEL. If neither slot answers, the second device's user / slot is the lead.
 

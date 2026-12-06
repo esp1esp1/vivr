@@ -14,8 +14,15 @@
  * 25 % -> 2, 35 % -> 3. With the switch on PS5 the wheel declares a DualSense-like output report (id 2, 47 bytes);
  * the same packet goes out there, untested.
  * /data/vivr/ps5-fg-wheel-spring: the strength in % (0 = off, at most 100; no file = 20). Sent when the wheel is found,
- * at each change and every 30 s. /data/vivr/ps5-fg-wheel-off leaves the wheel alone. Log /data/vivr/ps5-wheel-usb.txt */
+ * at each change and every 30 s. /data/vivr/ps5-fg-wheel-off leaves the wheel alone. Log /data/vivr/ps5-wheel-usb.txt
+ * THE RUMBLE (c113e): GTA drives the DualSense's haptics as audio; the module sends that stream's loudest sample per
+ * ~4 ms here over UDP 127.0.0.1:WUSB_HAP_PORT (native/m3b3/vib.inc vib_hap_send). An envelope of it (instant attack, a
+ * 60 ms release: WUSB_DECAY a step) times ps5-fg-wheel-rumble's % (0 = off, no file = WUSB_RUMBLE_DEFAULT) is played as a
+ * constant force that flips direction every WUSB_FLIP_MS (lg4ff_play FF_CONSTANT: 11 08 x 80, x = 0x80 +- force;
+ * 13 = stop), on top of the spring. */
 #include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
 #include <dev/usb/usb.h>
 #include <dev/usb/usb_ioctl.h>
 #include <dev/usb/usbdi.h>
@@ -30,6 +37,13 @@
 #define WUSB_PREFIX 0x30    /* byte 0 of every command packet */
 #define WUSB_TIMEOUT_MS 200
 #define WUSB_RESEND_S 30
+#define WUSB_RUMBLE_FLAG VIVR_DIR "ps5-fg-wheel-rumble"
+#define WUSB_RUMBLE_DEFAULT 30u
+#define WUSB_HAP_PORT 47291  /* native/m3b3/vib.inc VIB_HAP_PORT */
+#define WUSB_TICK_US 5000u   /* the loop's step */
+#define WUSB_FLIP_MS 15u     /* the force's direction flips: a ~33 Hz buzz */
+#define WUSB_DECAY 0.92      /* the envelope's fall a step: exp(-5 ms / 60 ms) */
+#define WUSB_STALE_MS 200u   /* no haptics for this long (the game closed, the menu paused it): the motor stops */
 
 static void wusb_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void wusb_log(const char *fmt, ...) {
@@ -243,53 +257,150 @@ static int wusb_spring(unsigned pct) {
     const int r = wusb_send(set);
     return r ? r : wusb_send(ON);
 }
-/* the strength: ps5-fg-wheel-spring's leading number (at most 100), else the default */
-static unsigned wusb_pct(void) {
+/* a strength switch's leading number (at most 100), else dflt */
+static unsigned wusb_flag_pct(const char *path, unsigned dflt) {
     char t[16] = {0};
-    FILE *f = fopen(WUSB_SPRING_FLAG, "r");
+    FILE *f = fopen(path, "r");
     if (!f)
-        return WUSB_SPRING_DEFAULT;
+        return dflt;
     const size_t n = fread(t, 1, sizeof(t) - 1, f);
     fclose(f);
     if (!n || t[0] < '0' || t[0] > '9')
-        return WUSB_SPRING_DEFAULT;
+        return dflt;
     const unsigned long v = strtoul(t, NULL, 10);
     return v > 100 ? 100 : (unsigned)v;
 }
+static uint64_t wusb_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+/* the module's haptics packets: a non-blocking UDP socket on 127.0.0.1:WUSB_HAP_PORT (-1 = none) */
+static int wusb_hap_socket(void) {
+    const int s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s < 0) {
+        wusb_log("rumble: socket error %d\n", errno);
+        return -1;
+    }
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.sin_len = sizeof(a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons(WUSB_HAP_PORT);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(s, (const struct sockaddr *)&a, sizeof(a)) != 0) {
+        wusb_log("rumble: bind 127.0.0.1:%d error %d\n", WUSB_HAP_PORT, errno);
+        close(s);
+        return -1;
+    }
+    (void)fcntl(s, F_SETFL, O_NONBLOCK);
+    wusb_log("rumble: listening on UDP 127.0.0.1:%d\n", WUSB_HAP_PORT);
+    return s;
+}
+/* the constant force: 0x80 = none (slot 1 stopped), else 0x80 +- the force */
+static int wusb_force(uint8_t x) {
+    if (x == 0x80) {
+        static const uint8_t STOP[7] = {0x13};
+        return wusb_send(STOP);
+    }
+    const uint8_t play[7] = {0x11, 0x08, x, 0x80, 0, 0, 0};
+    return wusb_send(play);
+}
+/* every 2 s: the off switch, the wheel still there or found, the spring; 1 = the wheel is ready for commands */
+static int wusb_housekeep(unsigned *sent, time_t *last) {
+    struct stat st;
+    if (stat(WUSB_OFF_FLAG, &st) == 0) {
+        wusb_close();
+        *sent = 1000;
+        return 0;
+    }
+    if (g_wusb.fd >= 0) { /* still there? */
+        struct usb_device_descriptor dd;
+        if (ioctl(g_wusb.fd, USB_GET_DEVICE_DESC, &dd) != 0) {
+            wusb_log("wheel: %s gone\n", g_wusb.path);
+            wusb_close();
+            *sent = 1000;
+        }
+    }
+    if (g_wusb.fd < 0) {
+        if (wusb_find() != 0)
+            return 0;
+        wusb_describe();
+        wusb_fs_open();
+    }
+    const unsigned pct = wusb_flag_pct(WUSB_SPRING_FLAG, WUSB_SPRING_DEFAULT);
+    const time_t now = time(NULL);
+    if (pct != *sent || now - *last >= WUSB_RESEND_S) {
+        const int r = wusb_spring(pct);
+        if (pct != *sent || r)
+            wusb_log("spring %u %%: %s %d\n", pct, r ? "error" : "set", r);
+        *sent = pct, *last = now; /* a failed send is retried with the next 30 s resend */
+    }
+    return g_wusb.fs_ok;
+}
 static void *wheel_usb_thread(void *arg) {
     (void)arg;
-    unsigned sent = 1000; /* the strength last sent to this connection, 1000 = none */
+    unsigned sent = 1000; /* the spring strength last sent to this connection, 1000 = none */
     time_t last = 0;
+    int ready = 0;
+    unsigned rumble = WUSB_RUMBLE_DEFAULT;
+    const int hs = wusb_hap_socket();
+    const double decay = WUSB_DECAY;
+    double env = 0.0;
+    uint64_t house = 0, flip = 0, heard = 0, stats_t = 0;
+    uint8_t played = 0x80; /* the force the wheel has */
+    int dir = 1;
+    unsigned pkts = 0, sends = 0, errs = 0, peak_milli = 0;
     for (;;) {
-        sleep(2);
-        struct stat st;
-        if (stat(WUSB_OFF_FLAG, &st) == 0) {
-            wusb_close();
-            sent = 1000;
-            continue;
+        usleep(WUSB_TICK_US);
+        const uint64_t now = wusb_ms();
+        if (now - house >= 2000) {
+            house = now;
+            ready = wusb_housekeep(&sent, &last);
+            rumble = wusb_flag_pct(WUSB_RUMBLE_FLAG, WUSB_RUMBLE_DEFAULT);
+            if (!ready)
+                played = 0x80; /* a new connection starts with no force */
         }
-        if (g_wusb.fd >= 0) { /* still there? */
-            struct usb_device_descriptor dd;
-            if (ioctl(g_wusb.fd, USB_GET_DEVICE_DESC, &dd) != 0) {
-                wusb_log("wheel: %s gone\n", g_wusb.path);
-                wusb_close();
-                sent = 1000;
+        uint32_t p[4];
+        double peak = 0.0;
+        while (hs >= 0 && recv(hs, p, sizeof(p), 0) == (ssize_t)sizeof(p))
+            if (p[0] == 0x50414856u) { /* "VHAP" */
+                const double v = p[2] / 1000.0;
+                if (v > peak)
+                    peak = v;
+                if (p[2] > peak_milli)
+                    peak_milli = p[2];
+                heard = now, pkts++;
             }
-        }
-        if (g_wusb.fd < 0) {
-            if (wusb_find() != 0)
-                continue;
-            wusb_describe();
-            wusb_fs_open();
-        }
-        const unsigned pct = wusb_pct();
-        const time_t now = time(NULL);
-        if (pct == sent && now - last < WUSB_RESEND_S)
+        env = peak > env * decay ? peak : env * decay;
+        if (now - heard > WUSB_STALE_MS)
+            env = 0.0;
+        if (!ready)
             continue;
-        const int r = wusb_spring(pct);
-        if (pct != sent || r)
-            wusb_log("spring %u %%: %s %d\n", pct, r ? "error" : "set", r);
-        sent = pct, last = now; /* a failed send is retried with the next 30 s resend */
+        const double amp = env * rumble / 100.0;
+        const int force = (int)((amp > 1.0 ? 1.0 : amp) * 127.0 + 0.5);
+        uint8_t want = played; /* a half wave holds until its flip */
+        if (force < 3)
+            want = 0x80;
+        else if (now >= flip || played == 0x80) {
+            flip = now + WUSB_FLIP_MS;
+            dir = -dir;
+            want = (uint8_t)(0x80 + dir * force);
+        }
+        if (want != played) {
+            const int r = wusb_force(want);
+            sends++;
+            if (r == 0)
+                played = want;
+            else if (errs++ < 5)
+                wusb_log("rumble: force %#04x error %d\n", want, r);
+        }
+        if (now - stats_t >= 10000) { /* a line every 10 s while the game sends */
+            if (pkts)
+                wusb_log("rumble %u %%: %u packets, loudest %.3f, %u commands, %u errors\n", rumble, pkts,
+                         peak_milli / 1000.0, sends, errs);
+            stats_t = now, pkts = sends = peak_milli = 0;
+        }
     }
     return NULL;
 }

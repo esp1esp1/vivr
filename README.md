@@ -291,7 +291,9 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   GTA sends no force feedback, so the launcher sets a G29's centring spring itself over USB: 20 % by default (lighter
   than the stiff spring it powers up with), `/data/vivr/ps5-fg-wheel-spring` = the strength in % (`0` = off, at most
   `100`; the stiffness comes in steps: 10 % = level 0, 20 % = 1, 25 % = 2, 35 % = 3), applied within 2 s and again every 30 s.
-  Tested with the G29's switch on **PS4**; on PS5 the same command goes out untested. Log
+  Tested with the G29's switch on **PS4**; on PS5 the same command goes out untested. The wheel also **rumbles with
+  GTA's controller haptics**: the module passes the DualSense's haptics stream to the launcher, which plays it as a
+  buzz on the wheel's motor; `/data/vivr/ps5-fg-wheel-rumble` = its strength in % (`0` = off, default `30`), live. Log
   `/data/vivr/ps5-wheel-usb.txt`. The wheel and a flight stick can
   be plugged in together (two USB ports; which slot the console gives the second one is read each start:
   `ps5-hotas.txt` lists each): the flight stick flies aircraft, the wheel drives the rest. While one is connected the
@@ -309,7 +311,7 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
 | `/data/vivr/ps5-fg-auto.txt` | the auto launcher |
 | `/data/vivr/ps5-hotas.txt` | the flight stick: found / connected, its USB devices and name, the vehicle class on each change |
 | `/data/vivr/ps5-wheel.txt` | the driving wheel: connected, its full rotation; with `ps5-fg-wheel`, every change of its data (also for any other special-port device that is not a flight stick) |
-| `/data/vivr/ps5-wheel-usb.txt` | the driving wheel's centring spring (the launcher): the wheel found on USB, its switch position, each strength set |
+| `/data/vivr/ps5-wheel-usb.txt` | the driving wheel's centring spring and rumble (the launcher): the wheel found on USB, its switch position, each strength set, every 10 s while GTA sends haptics the packets, the loudest and the commands sent |
 | `/data/vivr/ps5-fg-vr-room/` | not a log: a copy of the PS VR2 room setup (`/system_data/priv/vrtracker2/nobackup`: the tracker's map and boundary), refreshed by the loader at each start when it changed. Nothing writes it back yet |
 
 ## Known issues

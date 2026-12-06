@@ -20,9 +20,17 @@
  * void *value; size_t size} (port, list, count). AnyPS5 (boykopovar, libSceAudioOut AudioOut2PadMix.hpp /
  * AudioOut2Port.cpp): port type 3 the controller speaker, 6 the controller vibration (haptics), attribute 0 a value
  * of 8 bytes holding the grain's PCM buffer pointer. So 0x60002 is the haptics port, type in the handle's high half.
- * c113c samples the buffers of the bed ports (bit 31 clear: types 0 / 3 / 6): the first 512 bytes as floats (peak,
- * RMS; "bad" when a value is not a sample, so the stream is 16-bit) and as 16-bit (peak); per port and half second
- * into the log, with its first 32 non-zero bytes once (the format). Only PortSetAttributes is hooked of the audio. ---- */
+ * c113c sampled the buffers of the bed ports (bit 31 clear: types 0 / 3 / 6), console 2026-12-05 20:49, a few minutes
+ * of driving and crashing: the haptics port's samples are floats (no "bad" values), silent in the menus and the
+ * loading, then peaks up to 1.0 and RMS 0.1-0.8 the whole time on the road; the speaker port stays silent.
+ * THE WHEEL'S RUMBLE (c113e): the haptics port's loudest sample of each grain (its buffer's first 128 floats) is kept
+ * (g_hap_peak_milli, the largest since the last send) and sent to the launcher over UDP on 127.0.0.1:VIB_HAP_PORT
+ * by the flight stick's reader thread (hotas.inc, every HOTAS_READ_US while a steering wheel reads): {"VHAP", seq,
+ * peak x1000, grains}. The launcher turns it into the G29's vibration (native/auto/wheel_usb.inc). The
+ * PortSetAttributes hook is always in; the rumble / trigger hooks and the probe's figures only with the log switch.
+ * ---- */
+#include <sys/socket.h>
+#include <netinet/in.h>
 #define VIB_GOT (GAME_BASE + 0xa3ea7a8ull)  /* scePadSetVibration */
 #define TRIG_GOT (GAME_BASE + 0xa3ea7a0ull) /* scePadSetTriggerEffect */
 #define VIB_LOG_FLAG VIVR_DIR "ps5-fg-vib-log"
@@ -30,6 +38,7 @@
 #define VIB_RING 1024
 #define AO2_GOT_SETATTR (GAME_BASE + 0xa3ea540ull) /* sceAudioOut2PortSetAttributes */
 #define AO_SLOTS 4
+#define VIB_HAP_PORT 47291 /* the launcher's (native/auto/wheel_usb.inc WUSB_HAP_PORT) */
 typedef int32_t (*vib_fn)(int32_t handle, const void *param);
 typedef int32_t (*ao2_setattr_fn)(uint32_t port, const void *attrs, uint32_t num);
 
@@ -111,6 +120,24 @@ struct ao_port
 };
 static ao_port g_ao[AO_SLOTS] = {{0xffffffffu}, {0xffffffffu}, {0xffffffffu}, {0xffffffffu}};
 static uint64_t g_ao2_setattr_orig = 0;
+static volatile bool g_ao_probe = false; /* the log switch (vib_poll): the bed ports' figures */
+static uint32_t g_hap_peak_milli = 0;    /* the haptics port's loudest sample since the last send, x1000 */
+static uint32_t g_hap_grains = 0;        /* its buffers since the last send */
+/* a haptics buffer's loudest sample (its first 128 floats; 0 when they are not samples) */
+static float hap_peak(const float *pf)
+{
+    float m = 0.0f;
+    for (int i = 0; i < 128; i++)
+    {
+        const float v = pf[i];
+        if (!(v > -64.0f && v < 64.0f))
+            return 0.0f;
+        const float a = v < 0.0f ? -v : v;
+        if (a > m)
+            m = a;
+    }
+    return m;
+}
 /* the game's audio thread only (one writer); the worker reads and resets without a lock: rough figures are enough */
 static void ao_sample(ao_port &s, const void *buf)
 {
@@ -158,51 +185,89 @@ static int32_t ao2_setattr_hook(uint32_t port, const void *attrs, uint32_t num)
 {
     if (!(port & 0x80000000u) && attrs && num && num <= 16)
     {
-        ao_port *s = nullptr;
-        for (int i = 0; i < AO_SLOTS && !s; i++)
-            if (g_ao[i].handle == port)
-                s = &g_ao[i];
-        for (int i = 0; i < AO_SLOTS && !s; i++)
-            if (g_ao[i].handle == 0xffffffffu)
-                g_ao[i].handle = port, s = &g_ao[i];
-        if (s)
+        const ao2_attr *a = (const ao2_attr *)attrs;
+        const void *buf = nullptr;
+        uint32_t ids = 0;
+        for (uint32_t k = 0; k < num; k++)
         {
-            s->sets++;
-            const ao2_attr *a = (const ao2_attr *)attrs;
-            for (uint32_t k = 0; k < num; k++)
+            if (a[k].id < 32)
+                ids |= 1u << a[k].id;
+            if (a[k].id == 0 && a[k].size == 8 && a[k].value)
+                buf = *(const void *const *)a[k].value;
+        }
+        if (buf && (port >> 16) == 6)
+        {
+            const uint32_t m = (uint32_t)(hap_peak((const float *)buf) * 1000.0f);
+            uint32_t cur = __atomic_load_n(&g_hap_peak_milli, __ATOMIC_RELAXED);
+            while (m > cur &&
+                   !__atomic_compare_exchange_n(&g_hap_peak_milli, &cur, m, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
             {
-                if (a[k].id < 32)
-                    s->ids_seen |= 1u << a[k].id;
-                if (a[k].id == 0 && a[k].size == 8 && a[k].value)
-                {
-                    const void *buf = *(const void *const *)a[k].value;
-                    if (buf)
-                        ao_sample(*s, buf);
-                }
+            }
+            __atomic_fetch_add(&g_hap_grains, 1u, __ATOMIC_RELAXED);
+        }
+        if (g_ao_probe)
+        {
+            ao_port *s = nullptr;
+            for (int i = 0; i < AO_SLOTS && !s; i++)
+                if (g_ao[i].handle == port)
+                    s = &g_ao[i];
+            for (int i = 0; i < AO_SLOTS && !s; i++)
+                if (g_ao[i].handle == 0xffffffffu)
+                    g_ao[i].handle = port, s = &g_ao[i];
+            if (s)
+            {
+                s->sets++;
+                s->ids_seen |= ids;
+                if (buf)
+                    ao_sample(*s, buf);
             }
         }
     }
     return ((ao2_setattr_fn)(uintptr_t)g_ao2_setattr_orig)(port, attrs, num);
 }
-/* the GOT slots to the hooks (menu.inc's install, after the pad hook: the same .got page), only with the switch there;
- * a slot that does not hold a library address is left alone */
+/* the flight stick's reader thread (hotas.inc), while a steering wheel reads: the haptics since the last call to the
+ * launcher (its wheel thread drives the G29's motor from it); a lost packet only costs one 4 ms step */
+static void vib_hap_send(void)
+{
+    static int s_fd = -2;
+    static uint32_t s_seq = 0;
+    if (s_fd == -2)
+    {
+        s_fd = socket(AF_INET, SOCK_DGRAM, 0);
+        flog(VIVR_DIR "ps5-worker.txt", "wheel rumble: haptics to the launcher on UDP 127.0.0.1:%d (socket %d)\n",
+             VIB_HAP_PORT, s_fd);
+    }
+    if (s_fd < 0)
+        return;
+    const uint32_t p[4] = {0x50414856u /* "VHAP" */, ++s_seq, __atomic_exchange_n(&g_hap_peak_milli, 0u, __ATOMIC_RELAXED),
+                           __atomic_exchange_n(&g_hap_grains, 0u, __ATOMIC_RELAXED)};
+    struct sockaddr_in to;
+    memset(&to, 0, sizeof(to));
+    to.sin_len = sizeof(to);
+    to.sin_family = AF_INET;
+    to.sin_port = htons(VIB_HAP_PORT);
+    to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    (void)sendto(s_fd, p, sizeof(p), MSG_DONTWAIT, (const struct sockaddr *)&to, sizeof(to));
+}
+/* the GOT slots to the hooks (menu.inc's install, after the pad hook: the same .got page): PortSetAttributes always,
+ * the rumble and the trigger effects only with the log switch; a slot that does not hold a library address is left
+ * alone */
 static void vib_install(void)
 {
-    if (!sw_on(VIB_LOG_FLAG))
-    {
-        g_vib_hook_rc = 16;
-        flog(VIVR_DIR "ps5-worker.txt", "vibration: no hooks (no %s at the start)\n", VIB_LOG_FLAG);
-        return;
-    }
+    const bool logging = sw_on(VIB_LOG_FLAG);
     const uint64_t v = *(volatile uint64_t *)(uintptr_t)VIB_GOT, t = *(volatile uint64_t *)(uintptr_t)TRIG_GOT;
-    const bool v_ok = v && !(v >= GAME_BASE && v < GAME_BASE + 0xe7c8000ull);
-    const bool t_ok = t && !(t >= GAME_BASE && t < GAME_BASE + 0xe7c8000ull);
-    if (!v_ok && !t_ok)
+    const uint64_t page = VIB_GOT & ~0x3fffull; /* TRIG_GOT and AO2_GOT_SETATTR share it */
+    const uint64_t cur = *(volatile uint64_t *)(uintptr_t)AO2_GOT_SETATTR;
+    const bool v_ok = logging && v && !(v >= GAME_BASE && v < GAME_BASE + 0xe7c8000ull);
+    const bool t_ok = logging && t && !(t >= GAME_BASE && t < GAME_BASE + 0xe7c8000ull);
+    const bool a_ok =
+        (AO2_GOT_SETATTR & ~0x3fffull) == page && cur && !(cur >= GAME_BASE && cur < GAME_BASE + 0xe7c8000ull);
+    if (!v_ok && !t_ok && !a_ok)
     {
         g_vib_hook_rc = 1;
+        flog(VIVR_DIR "ps5-worker.txt", "vibration: no hooks (no library addresses in the slots)\n");
         return;
     }
-    const uint64_t page = VIB_GOT & ~0x3fffull; /* TRIG_GOT and the four audio slots share it */
     if (mprotect((void *)(uintptr_t)page, 0x4000, 0x3) != 0)
     {
         g_vib_hook_rc = 2;
@@ -219,9 +284,6 @@ static void vib_install(void)
         g_trig_orig = t;
         *(volatile uint64_t *)(uintptr_t)TRIG_GOT = (uint64_t)(uintptr_t)&trig_hook;
     }
-    const uint64_t cur = *(volatile uint64_t *)(uintptr_t)AO2_GOT_SETATTR;
-    const bool a_ok =
-        (AO2_GOT_SETATTR & ~0x3fffull) == page && cur && !(cur >= GAME_BASE && cur < GAME_BASE + 0xe7c8000ull);
     if (a_ok)
     {
         g_ao2_setattr_orig = cur;
@@ -230,15 +292,16 @@ static void vib_install(void)
     mprotect((void *)(uintptr_t)page, 0x4000, 0x1);
     g_vib_hook_rc = (v_ok ? 0 : 4) | (t_ok ? 0 : 8);
     flog(VIVR_DIR "ps5-worker.txt",
-         "vibration: scePadSetVibration %s (%#llx), scePadSetTriggerEffect %s (%#llx), sceAudioOut2PortSetAttributes %s\n",
-         v_ok ? "hooked" : "NOT hooked", (unsigned long long)v, t_ok ? "hooked" : "NOT hooked", (unsigned long long)t,
-         a_ok ? "hooked" : "NOT hooked");
+         "vibration: scePadSetVibration %s, scePadSetTriggerEffect %s, sceAudioOut2PortSetAttributes %s\n",
+         v_ok ? "hooked" : logging ? "NOT hooked" : "not hooked (no log switch)",
+         t_ok ? "hooked" : logging ? "NOT hooked" : "not hooked (no log switch)", a_ok ? "hooked" : "NOT hooked");
 }
 /* the worker, twice a second: the ring's new events and the call counts, while the switch is there */
 static void vib_poll(void)
 {
     const uint32_t head = __atomic_load_n(&g_vib_head, __ATOMIC_ACQUIRE);
-    if (!sw_on(VIB_LOG_FLAG))
+    g_ao_probe = sw_on(VIB_LOG_FLAG);
+    if (!g_ao_probe)
     {
         g_vib_tail = head;
         for (int i = 0; i < AO_SLOTS; i++)
