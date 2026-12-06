@@ -71,8 +71,19 @@ into the DualSense in any vehicle but aircraft. With the wheel plugged in (power
    signal(pid: 96, ..., signo: 0xa0020101)`), both under the debugger authid; c112p put the launcher's own identity
    back (authid `0x480000001000000e`, its saved capabilities) for both start-up calls: `scePadInit` never returned
    either. So the identity is not the cause, and in both hangs the stuck thread made the launcher unkillable (kills
-   answer ok, the process stays; cleared by a reboot). The permission's answer was never reached. Left: setting the
-   driver's per-process permission for GTA's process from the kernel side (no library call in the launcher).
+   answer ok, the process stays; cleared by a reboot). The permission's answer was never reached.
+   c112q/c112r: no library call in the launcher. The module asks (`ps5-fg-wheel-ffb-want`), the launcher puts the
+   game's authid and capabilities at the debugger's for the call and back after it (native/auto/wheel_ffb.inc; 50-100 ms
+   windows, verified in the log), and the module calls scePadSetProcessPrivilege in the game (wheel.inc `wheel_ffb`).
+   Result: the privilege is GRANTED there (-> 0), and scePadOutputReport is refused all the same, 0x80920101 for every
+   type 0x30..0x4f, sent after the window (c112q) or inside it (c112r). So the driver's permission is not what refuses.
+   libScePad's code says why: 0x80920101 is its own check at scePadOutputReport text +0xba66, before the driver's ioctl
+   - the handle's slot must have +0x10 in {0, 2, 16} and +0x20 non-zero (the lookup at +0xbaa8; a global at text
+   +0x14570 from the function's entry points at the base, the slot pointers at base +0x5b0 + i * 8). Next: read the
+   wheel's slot from outside the game (ps5debug, the library's base from its module list) to see which of the two fails.
+   c112s, a diagnostic inside the game that took `&scePadOutputReport` for the function's address, read from a wrong
+   address and crashed GTA 2.5 min into a launch (the console's crash report, coredump PPSA38500_1796525188); removed.
+   The module's import is not the library's function address.
 4. Drive a car, a bike and a boat; a helicopter still takes the flight stick. Owner 2026-12-06: "driving mostly
    works" (the brake pedal, L2, held reverses).
 5. Both plugged in (c112f): `ps5-hotas.txt`'s `special port: user ... index ...` lines show which slot the second
