@@ -294,7 +294,9 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   Tested with the G29's switch on **PS4**; on PS5 the same command goes out untested. The wheel also **rumbles with
   GTA's controller haptics**: the module passes the DualSense's haptics stream to the launcher, which plays it as a
   buzz on the wheel's motor; `/data/vivr/ps5-fg-wheel-rumble` = its strength in % (`0` = off, default `30`), live (menu:
-  More head & ride > Wheel rumble; Wheel spring sets `ps5-fg-wheel-spring` the same way). Both only while you sit in a
+  More head & ride > Wheel rumble; Wheel spring sets `ps5-fg-wheel-spring` the same way; **Wheel dead zone** sets
+  `ps5-fg-wheel-deadzone`, where the smallest turn starts on the stick in % - it gets small turns past GTA's own stick
+  dead zone; default OFF). Both only while you sit in a
   car (not an aircraft): on foot the wheel goes limp and stays still. On a G29 the **red dial**
   sets the rumble too (clockwise / anticlockwise step through the menu's values) and **+ / -** step the spring; the
   RPM lights show a new level for 2 s (one light per 20 %). In a car, **pressing the dial** is the horn and **R3**

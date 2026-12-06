@@ -834,6 +834,7 @@ static const mvr_num MVR_NUM[] = {
     /* the steering wheel, set by the launcher (native/auto/wheel_usb.inc): no switch = its defaults, 30 % / 20 % */
     {IT_WHRUMBLE, WHEEL_RUMBLE_FLAG, 30.0f, 7, {0.0f, 10.0f, 20.0f, 30.0f, 50.0f, 75.0f, 100.0f}},
     {IT_WHSPRING, WHEEL_SPRING_FLAG, 20.0f, 7, {0.0f, 10.0f, 20.0f, 25.0f, 35.0f, 50.0f, 100.0f}},
+    {IT_WHDEAD, WHEEL_DEAD_FLAG, 0.0f, 7, {0.0f, 5.0f, 10.0f, 15.0f, 20.0f, 25.0f, 30.0f}},
 };
 /* the on / off rows: the switch there = value 1 */
 static const struct

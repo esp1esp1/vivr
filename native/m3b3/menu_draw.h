@@ -143,6 +143,7 @@ enum
     IT_VRAIMPG,   /* -> the VR aim page (MD_AIM_PAGE) */
     IT_WHRUMBLE,  /* the steering wheel's rumble %: /data/vivr/ps5-fg-wheel-rumble (native/auto/wheel_usb.inc) */
     IT_WHSPRING,  /* its centring spring %: /data/vivr/ps5-fg-wheel-spring (the same) */
+    IT_WHDEAD,    /* where its smallest turn starts on the stick %: /data/vivr/ps5-fg-wheel-deadzone (wheel.inc) */
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -380,9 +381,11 @@ static const md_item MD_IT[IT_COUNT] = {
      "With the phone out in first person, the view eases\nback: the phone sits further from you. At once."},
     {"◎", "VR aim", 0, {}, "Aiming with your head, aim zoom, aim field of view,\naiming eye, pull-back, phone distance, scopes."},
     {"≋", "Wheel rumble", 7, {"OFF", "10%", "20%", "30%", "50%", "75%", "100%", "OTHER"},
-     "A steering wheel buzzes with the game's controller\nhaptics (road, crashes). Applies within 2 s."},
+     "A steering wheel buzzes with the game's controller\nhaptics (road, crashes). Applies at once."},
     {"⊙", "Wheel spring", 7, {"OFF", "10%", "20%", "25%", "35%", "50%", "100%", "OTHER"},
-     "How hard a steering wheel pulls back to centre.\nOFF: it turns freely. Applies within 2 s."},
+     "How hard a steering wheel pulls back to centre.\nOFF: it turns freely. Applies at once."},
+    {"◌", "Wheel dead zone", 7, {"OFF", "5%", "10%", "15%", "20%", "25%", "30%", "OTHER"},
+     "Small wheel turns start this far along the stick,\npast GTA's own dead zone. OFF: as the wheel reads."},
 };
 /* the help of the rows whose values differ most: one a value */
 static const char *const MD_MODE_HELP[6] = {
@@ -575,7 +578,7 @@ static void md_build_pages(const md_state &s)
     /* eight rows at most (MD_MAX_ITEMS): the rest of the head's on page 9 */
     static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRSIZE, IT_VRWIDE, IT_VRTURN, IT_VRHEAD, IT_VRMORE};
     /* Head dead zone stays OFF, on no page (its /data switch still works); Bike eye height is on VR settings */
-    static const int RIDE[] = {IT_VRRAW, IT_VRFP, IT_VRMOVE, IT_VRTILT, IT_WHRUMBLE, IT_WHSPRING};
+    static const int RIDE[] = {IT_VRRAW, IT_VRFP, IT_VRMOVE, IT_VRTILT, IT_WHRUMBLE, IT_WHSPRING, IT_WHDEAD};
     /* STATIONARY foveation: no eye tracking, so no gaze rows */
     int eyes[4], neyes = 0;
     eyes[neyes++] = IT_VRFOVEATE;

@@ -17,12 +17,15 @@
  * refuses it output reports for the wheel's handle (scePadOutputReport -> 0x80920101; TODO.md, driving wheel step 3).
  * /data/vivr/ps5-fg-wheel-off: no wheel. /data/vivr/ps5-fg-wheel: its data logged (changes only) to
  * /data/vivr/ps5-wheel.txt while the file is there. /data/vivr/ps5-fg-wheel-range: how far the wheel turns, lock to
- * lock, for full steering (degrees, 90 .. 1080, default 360) ---- */
+ * lock, for full steering (degrees, 90 .. 1080, default 360). /data/vivr/ps5-fg-wheel-deadzone: where the smallest
+ * turn starts on the stick, % of its travel (0 .. 50, default 0; owner 2026-12-05: small turns did nothing - GTA's
+ * own stick dead zone), the rest of the turn scaled into what is left ---- */
 #define WHEEL_OFF_FLAG VIVR_DIR "ps5-fg-wheel-off"
 #define WHEEL_LOG_FLAG VIVR_DIR "ps5-fg-wheel"
 #define WHEEL_PAD_STICK 40 /* the DualSense's left stick this far from centre (of 128) keeps its X (wheel_apply) */
 #define WHEEL_LOG VIVR_DIR "ps5-wheel.txt"
 #define WHEEL_RANGE_FLAG VIVR_DIR "ps5-fg-wheel-range"
+#define WHEEL_DEAD_FLAG VIVR_DIR "ps5-fg-wheel-deadzone"
 #define WHEEL_CLASS 6
 #define WHEEL_RANGE_DEFAULT 360.0f
 extern "C" int32_t scePadDeviceClassGetExtendedInformation(int32_t handle, void *info);
@@ -41,6 +44,7 @@ static volatile uint32_t g_wheel_gen = 0;  /* + 1 at each connection: the pedals
 static volatile bool g_wheel_off = false;
 static volatile bool g_wheel_present = false; /* a wheel connected, its data valid (the menu's WHEEL chip) */
 static volatile float g_wheel_range = WHEEL_RANGE_DEFAULT;
+static volatile float g_wheel_dead = 0.0f; /* 0 .. 0.5 of the stick's travel (wheel_poll) */
 static volatile uint32_t g_wheel_max_deg = 0; /* its full rotation (extended information), 0 = not known */
 
 /* hotas.inc's reader thread runs while either is wanted */
@@ -205,6 +209,9 @@ static void wheel_poll(void)
     const int rn = sw_text(WHEEL_RANGE_FLAG, t, sizeof(t));
     const float r = rn > 0 ? strtof(t, nullptr) : WHEEL_RANGE_DEFAULT;
     g_wheel_range = r >= 90.0f && r <= 1080.0f ? r : WHEEL_RANGE_DEFAULT;
+    const int dn = sw_text(WHEEL_DEAD_FLAG, t, sizeof(t));
+    const float dz = dn > 0 ? strtof(t, nullptr) : 0.0f;
+    g_wheel_dead = dz > 0.0f && dz <= 50.0f ? dz / 100.0f : 0.0f;
 }
 /* a pedal 0 .. 255 (the game's pad thread): its rest is the first value seen after a connection, its full travel
  * the farthest from it seen since - either way round - and nothing until it has been pressed past a quarter of its
@@ -289,7 +296,10 @@ static void wheel_apply(uint8_t *d, uint64_t now)
     float ang = s.angle;
     if (!(ang == ang) || fabsf(ang) > 1800.0f || (ang == 0.0f && (s.raw < 32000u || s.raw > 33536u)))
         ang = ((float)s.raw - 32768.0f) / 32768.0f * 0.5f * (float)(g_wheel_max_deg ? g_wheel_max_deg : 900u);
-    const float u = fmaxf(-1.0f, fminf(1.0f, ang / (0.5f * g_wheel_range)));
+    float u = fmaxf(-1.0f, fminf(1.0f, ang / (0.5f * g_wheel_range)));
+    const float dead = g_wheel_dead; /* the smallest turn starts there, the rest scaled into what is left */
+    if (dead > 0.0f)
+        u = copysignf(dead + (1.0f - dead) * fabsf(u), u);
     /* the DualSense's left stick pushed (beyond WHEEL_PAD_STICK of 128, any direction): its own X stays - the
      * hotwiring minigame turns it while seated, and a wheel at rest is a few degrees off centre (owner 2026-12-05) */
     const int px = (int)d[4] - 128, py = (int)d[5] - 128;
