@@ -1,14 +1,13 @@
 # TODO
 
-## Before the v0.2.0 release: a fresh install on the owner's PS5 (owner 2026-12-06: the next session)
+## v0.2.0: released 2026-12-06 (`vr-v0.2.0` at `b6c57f1`, c114v; the repo public)
 
-The release: tag `vr-v0.2.0`, title **"Roam, fly and drive | step into Leonida for the first time"** (owner
-2026-12-06). The repo is still private: make it public first, or the README's release badge shows "repo not found".
-
-Run the whole new-user flow once, from a clean `/data/vivr/`, following the README's Install section word for word:
-`vr-enable.elf`, the auto launcher, the first start with the headset on (VR and head tracking by default, the
-disclaimer in the headset). Note every step the README gets wrong or leaves out (notifications, waits,
-what the headset shows first) and fix the README. Keep a copy of the current `/data/vivr/` to restore after.
+The fresh-install test (2026-12-06, `/data/vivr` from scratch, the owner's old one in `~/ps5-backups/vivr-2026-12-06`):
+`vr-enable.elf`, the launcher, a first start with the headset (c114r): VR, head tracking on, the disclaimer in the
+headset - as the README says. Its findings became c114q-c114v (VR on by default, the PS VR2 app check at launch, Pro
+headroom with the PS5 preset, blur, comfort, 6DoF, Nearest depth 160, Aim in 3rd person OFF, scope view off).
+Not run yet: a start with the headset off (expect `launch: flat - VR is on, but no PS VR2 is connected` and the TV
+main page with VR headset ON first), and one launch on c114v to see its defaults in the loader and VR logs.
 
 ## Flight stick and wheel together: the second-user test (owner, the next session)
 
