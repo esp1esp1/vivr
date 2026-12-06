@@ -589,4 +589,14 @@ static void radio_probe(void)
          (unsigned long long)est, rp_index(st, wheel, est), (unsigned long long)enx, rp_index(st, wheel, enx), eseq, ereq,
          estate, eon, (flag >> 2) & 1u);
     s_lines++;
+    if (changed && em)
+    { /* the request slots the audio update picks +0x1D0 from (0xE423C2..: +0x298, +0x400, +0x420, +0x4C8, +0x4E8,
+       * +0x578 - {station, sequence, priority, flags}, the highest priority wins, every frame: a write to +0x1D0 alone
+       * is undone, console 2026-12-05): +0x1C0 .. +0x600 */
+        uint8_t a[0x80];
+        char hx[0x80 * 2 + 3];
+        for (uint32_t o = 0x1c0; o < 0x600; o += 0x80)
+            if (rp_rd(em + o, a, sizeof(a)))
+                hotas_hex(hx, sizeof(hx), a, sizeof(a)), flog(RADIO_LOG, "    emitter +%03x: %s\n", o, hx), s_lines++;
+    }
 }
