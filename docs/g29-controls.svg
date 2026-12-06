@@ -85,12 +85,14 @@
 <rect x="24" y="278" width="300" height="90" rx="8" fill="#ffffff" stroke="#8a8f98" stroke-width="1.3"/>
 <text x="36" y="297" font-size="15" font-weight="700" fill="#2b2f36">D-pad left / right</text>
 <text x="36" y="317" font-size="15" font-weight="400" fill="#2b2f36">Turn signals;</text>
-<text x="36" y="337" font-size="15" font-weight="400" fill="#2b2f36">hold left = radio &amp; car menu</text>
+<text x="36" y="337" font-size="15" font-weight="400" fill="#2b2f36">hold left = radio &amp; car menu;</text>
+<text x="36" y="357" font-size="15" font-weight="400" fill="#2b2f36">hold right = partner menu</text>
 <polyline points="324,323 342,323 513,358" fill="none" stroke="#6b7178" stroke-width="1.4"/>
 <circle cx="513" cy="358" r="3.5" fill="#6b7178"/>
 <rect x="24" y="386" width="300" height="70" rx="8" fill="#ffffff" stroke="#8a8f98" stroke-width="1.3"/>
 <text x="36" y="405" font-size="15" font-weight="700" fill="#2b2f36">D-pad down  ↓</text>
-<text x="36" y="425" font-size="15" font-weight="400" fill="#2b2f36">Camera heights</text>
+<text x="36" y="425" font-size="15" font-weight="400" fill="#2b2f36">Objective / vehicle info;</text>
+<text x="36" y="445" font-size="15" font-weight="400" fill="#2b2f36">hold = Quick Navigation</text>
 <polyline points="324,421 342,421 538,383" fill="none" stroke="#6b7178" stroke-width="1.4"/>
 <circle cx="538" cy="383" r="3.5" fill="#6b7178"/>
 <rect x="24" y="474" width="300" height="70" rx="8" fill="#ffffff" stroke="#8a8f98" stroke-width="1.3"/>
@@ -138,7 +140,7 @@
 <rect x="936" y="514" width="300" height="90" rx="8" fill="#ffe8cc" stroke="#e8590c" stroke-width="2"/>
 <rect x="936" y="514" width="6" height="90" rx="3" fill="#e8590c"/>
 <text x="954" y="533" font-size="15" font-weight="700" fill="#2b2f36">Red dial</text>
-<text x="954" y="553" font-size="15" font-weight="400" fill="#e8590c">Press: horn</text>
+<text x="954" y="553" font-size="15" font-weight="400" fill="#e8590c">Press: horn (nitrous in some cars)</text>
 <text x="954" y="573" font-size="15" font-weight="400" fill="#e8590c">Turn: rumble strength (anywhere)</text>
 <polyline points="936,559 918,559 729,506" fill="none" stroke="#6b7178" stroke-width="1.4"/>
 <circle cx="729" cy="506" r="3.5" fill="#6b7178"/>
