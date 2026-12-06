@@ -163,20 +163,35 @@ static unsigned wheel_ffb_pct(void)
     const unsigned long v = strtoul(t, nullptr, 10);
     return v > 100 ? 100u : (unsigned)v;
 }
-/* one 7-byte command with each report type 0x30..0x4f (libScePad's own selector, not a report ID): the result of each */
+/* one 7-byte command swept across report types 0x00..0x13f (libScePad's own selector, not a report ID), each result code
+ * logged as the ranges that share one: this shows where the type floor / ceiling is (the live code's range check takes
+ * 0x50..0x12f) and whether the handle check (0x80920101) runs before the type-range check (0x80920104) - if every type
+ * gives 0x80920101 the handle's entry is the sole blocker and the type is irrelevant. */
 static void wheel_ffb_send(int32_t h, const uint8_t cmd[7], const char *what)
 {
     uint8_t r[64];
     memset(r, 0, sizeof(r));
     memcpy(r, cmd, 7);
     int taken = 0;
-    for (int32_t t = 0x30; t < 0x50; t++)
+    int32_t run_from = 0, prev = 0;
+    bool have = false;
+    for (int32_t t = 0; t <= 0x140; t++)
     {
-        const int32_t a = scePadOutputReport(h, t, r, 7);
-        taken += a >= 0;
-        flog(WHEEL_FFB_LOG, "%s type %#x: 7 bytes -> %#x\n", what, (unsigned)t, (unsigned)a);
+        int32_t a = 0;
+        if (t < 0x140)
+        {
+            a = scePadOutputReport(h, t, r, 7);
+            taken += a >= 0;
+        }
+        if (!have) { run_from = t; prev = a; have = true; continue; }
+        if (t == 0x140 || a != prev)
+        {
+            flog(WHEEL_FFB_LOG, "%s types %#x..%#x -> %#x\n", what, (unsigned)run_from, (unsigned)(t - 1), (unsigned)prev);
+            run_from = t;
+            prev = a;
+        }
     }
-    flog(WHEEL_FFB_LOG, "%s %02x %02x %02x %02x %02x: taken by %d of the 32 types\n", what, cmd[0], cmd[1], cmd[2],
+    flog(WHEEL_FFB_LOG, "%s %02x %02x %02x %02x %02x: taken by %d of 0x140 types\n", what, cmd[0], cmd[1], cmd[2],
          cmd[3], cmd[4], taken);
 }
 /* hid-lg4ff lg4ff_set_autocenter_default: the spring at pct %, or autocentre off at 0 */

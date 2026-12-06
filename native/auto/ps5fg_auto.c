@@ -303,6 +303,7 @@ static void nap(unsigned s) {
 
 #include "../one/sensors.inc" /* the stats overlay's readings (shared with the one payload, ps5fg.c) */
 #include "wheel_ffb.inc" /* a wheel's centring spring: a window with the game's authid raised, for the module's scePadSetProcessPrivilege call */
+#include "wheel_usb.inc" /* a Logitech wheel's centring spring over USB through usbfs, as OmniPad-PS5 talks to USB pads */
 
 /* the readings, once a second while the overlay is on and the game runs */
 static void *sensors_thread(void *arg) {
@@ -347,6 +348,11 @@ int main(void) {
     {
         pthread_t th;
         if (pthread_create(&th, NULL, wheel_ffb_thread, NULL) == 0) /* the wheel's spring (wheel_ffb.inc) */
+            pthread_detach(th);
+    }
+    {
+        pthread_t th;
+        if (pthread_create(&th, NULL, wheel_usb_thread, NULL) == 0) /* the wheel's spring over USB (wheel_usb.inc) */
             pthread_detach(th);
     }
     logf_("resident (payload %zu bytes embedded)\n", (size_t)(g_payload_end - g_payload));
