@@ -1,5 +1,12 @@
 # TODO
 
+## Before the v0.2.0 release: a fresh install on the owner's PS5 (owner 2026-12-06: the next session)
+
+Run the whole new-user flow once, from a clean `/data/vivr/`, following the README's Install section word for word:
+`vr-enable.elf`, the auto launcher, the first menu open with the disclaimer, Game patches > VR headset ON, the restart
+with the headset, Head turns camera ON. Note every step the README gets wrong or leaves out (notifications, waits,
+what the headset shows first) and fix the README. Keep a copy of the current `/data/vivr/` to restore after.
+
 ## Status 2026-12-05 (night) and the owner's list for 2026-12-06
 
 On the console: c111c (2026-12-06). Volumetrics NORMAL (`ps5-fg-patch-vol-low-off`; owner 2026-12-06: keep NORMAL with

@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1260 1260" width="1260" height="1260" font-family="Helvetica, Arial, sans-serif">
 <rect width="1260" height="1260" fill="#ffffff"/>
-<text x="630.0" y="46" text-anchor="middle" font-size="27" font-weight="700" fill="#2b2f36">Logitech G29 (PlayStation) — controls in the GTA VI VR mod</text>
-<text x="630.0" y="74" text-anchor="middle" font-size="15.5" fill="#6b7178">In a vehicle unless marked “anywhere”.  <tspan fill="#e8590c" font-weight="700">Orange = mod-specific</tspan>; grey boxes = GTA’s own pass-through.</text>
+<text x="630.0" y="46" text-anchor="middle" font-size="27" font-weight="700" fill="#2b2f36">Logitech G29 (PlayStation) — controls in VIVR</text>
+<text x="630.0" y="74" text-anchor="middle" font-size="15.5" fill="#6b7178">In a vehicle unless marked “anywhere”.  <tspan fill="#e8590c" font-weight="700">Orange = VIVR’s own</tspan>; grey boxes = the game’s own controls, passed on.</text>
 <g stroke="#6b7178" stroke-width="2">
 <rect x="602" y="430" width="56" height="212" fill="#9aa0a8"/>
 <rect x="418" y="404" width="100" height="52" fill="#9aa0a8"/>

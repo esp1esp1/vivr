@@ -26,7 +26,7 @@ Runtime pieces, in the order they run:
 4. `vr-enable.elf` (`native/vr-enable/`): one-time tool that marks the game as a PS VR2 app in the system's app
    database. Without it Hmd2 refuses the game with `0x8a72001f`.
 
-Settings are files in `/data/vivr/` (`ps5-fg-*`, table in README "Settings"); the menu writes the same files.
+Settings are files in `/data/vivr/` (`ps5-fg-*`, every one in `docs/SETTINGS.md`); the menu writes the same files.
 
 ## Safety rules (the console is someone's real machine)
 
@@ -79,9 +79,10 @@ repo root, with the BUILD.md environment exported:
 
 ## Install and operate
 
-README "Install" is the procedure: `vr-enable.elf` once → `/data/vivr/ps5-fg-vr` containing `auto` → send
-`ps5-vi-vr-auto.elf` each boot (or autoload it) → start the game with the headset connected. Payloads go to the
-console's ELF loader, typically `nc -w 3 <PS5_IP> 9021 < file.elf`, or through a payload manager.
+README "Install" is the procedure: `vr-enable.elf` once → send `ps5-vi-vr-auto.elf` each boot (or autoload it) →
+in the game's menu, Game patches > VR headset ON (writes `/data/vivr/ps5-fg-vr` containing `auto`) → restart the
+game with the headset connected.
+Payloads go to the console's ELF loader, typically `nc -w 3 <PS5_IP> 9021 < file.elf`, or through a payload manager.
 
 - **VR launch vs flat launch:** VR needs `/data/vivr/ps5-fg-vr` AND a PS VR2 on USB when the game starts. Without the headset
   the game launches flat: TV frame generation and the normal menu, no VR patches. Plugging the headset in mid-game
