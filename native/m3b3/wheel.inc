@@ -520,17 +520,22 @@ static void radio_step(int dir)
 #define RADIO_NAME_RETRY_NS 2000000000ull
 static char g_radio_name[64];                  /* the hotas reader thread writes it, then g_radio_name_seq */
 static volatile uint32_t g_radio_name_seq = 0; /* vr.inc shows g_radio_name on each change */
+/* a scan's counts for the log when a name is not found: live descriptors, their maps, KEY found, its object's vtable */
+static uint32_t g_rn_live = 0, g_rn_maps = 0, g_rn_hits = 0;
+static uint64_t g_rn_vt = 0;
 /* KEY in live descriptor idx's map: its text object's string, 0 none */
 static uint64_t text_in_desc(uint64_t descb, uint32_t dstride, uint64_t live, uint32_t idx, uint32_t key)
 {
     uint8_t bits = 0;
     if (!rp_rd(live + (idx >> 3), &bits, 1) || !(bits & (1u << (idx & 7u))))
         return 0;
+    g_rn_live++;
     const uint64_t tbl = rp_q(descb + (uint64_t)idx * dstride), map = tbl ? rp_q(tbl) : 0;
     const uint32_t cap = map ? rp_d(map) : 0u;
     const uint64_t groups = cap && !(cap & (cap - 1u)) && cap <= 0x100000u ? rp_q(map + 8) : 0;
     if (!groups)
         return 0;
+    g_rn_maps++;
     const uint32_t mask = cap - 1u;
     const uint8_t h2 = key & 0x7fu;
     uint32_t g = (key >> 7) & mask;
@@ -547,7 +552,11 @@ static uint64_t text_in_desc(uint64_t descb, uint32_t dstride, uint64_t live, ui
             uint64_t obj;
             memcpy(&k, grp + 0x10u + s * 0x10u, 4);
             memcpy(&obj, grp + 0x18u + s * 0x10u, 8);
-            if (grp[s] == h2 && k == key && obj && rp_q(obj) == GAME_BASE + TEXT_OBJ_VTABLE_VA)
+            if (grp[s] != h2 || k != key || !obj)
+                continue;
+            g_rn_hits++;
+            g_rn_vt = rp_q(obj);
+            if (g_rn_vt == GAME_BASE + TEXT_OBJ_VTABLE_VA)
                 return rp_q(obj + 8);
         }
         if (empty)
@@ -590,8 +599,13 @@ static void radio_name_poll(void)
     uint64_t s = 0;
     if (cnt && cnt <= 0x100000u && dstride && descb && live)
     {
-        if (!g_rn_idx && g_rn_hint < cnt) /* the descriptor that held the last name first */
-            s = text_in_desc(descb, dstride, live, g_rn_hint, g_rn_key);
+        if (!g_rn_idx)
+        {
+            g_rn_live = g_rn_maps = g_rn_hits = 0;
+            g_rn_vt = 0;
+            if (g_rn_hint < cnt) /* the descriptor that held the last name first */
+                s = text_in_desc(descb, dstride, live, g_rn_hint, g_rn_key);
+        }
         for (uint32_t end = g_rn_idx + RADIO_NAME_BATCH; !s && g_rn_idx < cnt && g_rn_idx < end; g_rn_idx++)
             if ((s = text_in_desc(descb, dstride, live, g_rn_idx, g_rn_key)) != 0)
                 g_rn_hint = g_rn_idx;
@@ -620,6 +634,11 @@ static void radio_name_poll(void)
         g_rn_idx = 0; /* not resident yet: the game may load it with the station */
         return;
     }
+    flog(WHEEL_LOG,
+         "wheel: radio [%u] text key %08x not found: %u descriptors (stride %#x), the last scan %u live, %u maps, key "
+         "found %u times (vtable %llx, want %llx)\n",
+         g_rn_to, g_rn_key, cnt, dstride, g_rn_live, g_rn_maps, g_rn_hits,
+         (unsigned long long)(g_rn_vt ? g_rn_vt - GAME_BASE : 0), (unsigned long long)TEXT_OBJ_VTABLE_VA);
     char t[24];
     snprintf(t, sizeof(t), "station %u", g_rn_to + 1u);
     radio_name_publish(t);
