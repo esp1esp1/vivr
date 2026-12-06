@@ -186,6 +186,7 @@ if [ "$G6_MVFG" = 1 ]; then
   cp "$M3/post_spv.h" /tmp/post_spv.h
 fi
 cp "$M3/padhook.inc" /tmp/padhook.inc     # remote camera control for unattended testing (final-1160)
+cp "$M3/vib.inc" /tmp/vib.inc             # the game's controller rumble / trigger effects, read (c113a)
 cp "$M3/mvfg_spv.h" /tmp/mvfg_spv.h       # its passes (gen_mvfg_spv_h.sh from mvfg.comp)
 cp "$M3/mvfg_classic_spv.h" /tmp/mvfg_classic_spv.h # the VR generator's passes (the same script, mvfg_classic.comp)
 cp "$M3/mvview.inc" /tmp/mvview.inc       # the motion-vector view (included only with G6_MVVIEW=1)

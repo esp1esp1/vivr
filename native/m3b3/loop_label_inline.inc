@@ -473,6 +473,7 @@ static inline void blk_stage(blk_kind) {}
 #include "vr.inc" /* the picture in the PSVR2 headset (VR-DESIGN.md), switched live by /data/vivr/ps5-fg-vr */
 #endif
 #include "padhook.inc" /* remote camera control for unattended testing (/data/vivr/ps5-fg-pad.txt) */
+#include "vib.inc" /* the game's controller rumble and trigger effects, read (/data/vivr/ps5-fg-vib-log) */
 
 static int64_t vo_pending(int32_t handle)
 {

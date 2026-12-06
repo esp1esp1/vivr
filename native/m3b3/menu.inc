@@ -3020,6 +3020,7 @@ static void menu_install(void)
             g_menu_hook_rc = 0;
         }
     }
+    vib_install(); /* vib.inc: scePadSetVibration / scePadSetTriggerEffect, on the same .got page */
     if (g_menu_hook_rc == 0)
     {
         pthread_attr_t attr;
@@ -3045,6 +3046,7 @@ static void menu_poll(void)
     const bool open = g_menu_open;
     wheel_poll(); /* wheel.inc: its switches (before hotas_poll, which starts the reader they share) */
     hotas_poll(); /* hotas.inc: the flight stick's reader thread, its off switch */
+    vib_poll(); /* vib.inc: the rumble the game asked for, logged while ps5-fg-vib-log is there */
     if (!g_menu_pad_logged && g_menu_install_t && TSC_NS(g_menu_install_t, tsc()) > 20000000000ull)
     {
         g_menu_pad_logged = true; /* one line after 20 s: is the game reading the pad through us? */
