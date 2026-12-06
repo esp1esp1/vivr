@@ -64,14 +64,15 @@ into the DualSense in any vehicle but aircraft. With the wheel plugged in (power
    0x80920104 is its own type range check (only 0x30..0x4f pass; the type is a selector, the report goes bare, at
    most 64 bytes); 0x80920101 is byte 0x89 of the kernel pad driver's 0xC0184852 query - a per-process output
    permission that scePadSetProcessPrivilege (ioctl 0x80044807) asks for and the driver refuses GTA (-1); the send
-   itself is ioctl 0x80184845. No app attribute is read. c112n/c112o: the launcher (debugger authid, all caps) loads
-   libSceUserService and libScePad itself (native/auto/wheel_ffb.inc, log `ps5-wheel-ffb.txt`) to ask for the
-   permission for its own process. FAILED before any pad call (console 2026-12-06, no game running): in c112n
-   `sceUserServiceInitialize(NULL)` never returned, and the stuck thread made the launcher unkillable (20 kill rounds;
-   cleared by a reboot); in c112o, with the pad first, `scePadInit` killed the launcher 2 s after start (kernel log
-   `mDBG: Sending signal(pid: 96, ..., signo: 0xa0020101)`). So the permission's answer was never reached. Not tried:
-   the payload's own authid while the libraries start (the debugger authid is the suspect for both, [INFERENCE]), or
-   setting the driver's per-process permission byte for GTA's process from the kernel side.
+   itself is ioctl 0x80184845. No app attribute is read. c112n..c112p: the launcher loads libSceUserService and
+   libScePad itself (native/auto/wheel_ffb.inc, log `ps5-wheel-ffb.txt`) to ask for the permission for its own
+   process. FAILED before any pad call (console 2026-12-06, no game running): in c112n `sceUserServiceInitialize(NULL)`
+   never returned and in c112o `scePadInit` killed the launcher 2 s after start (kernel log `mDBG: Sending
+   signal(pid: 96, ..., signo: 0xa0020101)`), both under the debugger authid; c112p put the launcher's own identity
+   back (authid `0x480000001000000e`, its saved capabilities) for both start-up calls: `scePadInit` never returned
+   either. So the identity is not the cause, and in both hangs the stuck thread made the launcher unkillable (kills
+   answer ok, the process stays; cleared by a reboot). The permission's answer was never reached. Left: setting the
+   driver's per-process permission for GTA's process from the kernel side (no library call in the launcher).
 4. Drive a car, a bike and a boat; a helicopter still takes the flight stick. Owner 2026-12-06: "driving mostly
    works" (the brake pedal, L2, held reverses).
 5. Both plugged in (c112f): `ps5-hotas.txt`'s `special port: user ... index ...` lines show which slot the second

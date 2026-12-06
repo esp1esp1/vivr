@@ -290,9 +290,10 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   fully once after connecting), the wheel's buttons are passed on. On foot it does nothing. The DualSense keeps working.
   GTA sends no force feedback; a G29 keeps its own stiff centring spring from power-up (nothing replaces it), so it pulls
   back to centre as a car's wheel does. `/data/vivr/ps5-fg-wheel-ffb-test` is a failed experiment: **don't set it** -
-  the launcher's pad library start-up hangs (needs a reboot) or crashes the launcher, so frame generation is no longer
-  re-armed after a game closes (TODO.md, driving wheel step 3; log `/data/vivr/ps5-wheel-ffb.txt`). The wheel and a flight
-  stick can be plugged in together (two USB ports; which slot the console gives the second one is read each start:
+  the pad or user library's start-up in the launcher hangs (the launcher then can't be ended without a reboot) or
+  crashes the launcher, so frame generation is no longer re-armed after a game closes (TODO.md, driving wheel step 3;
+  log `/data/vivr/ps5-wheel-ffb.txt`). The wheel and a flight stick can be plugged in together (two USB ports; which
+  slot the console gives the second one is read each start: `ps5-hotas.txt` lists each): the flight stick flies
   `ps5-hotas.txt` lists each): the flight stick flies aircraft, the wheel drives the rest. While one is connected the
   menu shows **WHEEL DETECTED** where HOTAS DETECTED goes (both: **HOTAS AND WHEEL**). `/data/vivr/ps5-fg-wheel-off`
   switches it off; `/data/vivr/ps5-fg-wheel` logs its data to `/data/vivr/ps5-wheel.txt` while the file is there.
