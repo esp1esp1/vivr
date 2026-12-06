@@ -499,8 +499,9 @@ static void radio_step(int dir)
  * own text is not readable: its text store's descriptors hold no table until a game call loads one (c113x, console
  * 2026-12-06: 2347 live, each {0, id}), so the names come from RADIO_NAMES, lines "KEY name" - KEY the station's text
  * key in hex: the station -> its asset [+0x368] -> name hash [+8] -> the radio object's UI table ([+8], u16 count
- * +0x10, 0x18-byte entries {name hash, text key, icon key ..}). A key not in the file: "station N" and the key in the
- * log, to add it. Read on each change (the hotas reader thread; a small file) */
+ * +0x10, 0x18-byte entries {name hash, text key, icon key ..}) - or "#N name", N the station's place on the wheel from
+ * 1, for a station whose key has no line. Neither: "station N". The wheel's keys are logged once a game (the first
+ * change), to turn places into keys. Read on each change (the hotas reader thread; a small file) */
 #define RADIO_NAMES VIVR_DIR "ps5-radio-names.txt"
 static char g_radio_name[64];                  /* the hotas reader thread writes it, then g_radio_name_seq */
 static volatile uint32_t g_radio_name_seq = 0; /* vr.inc shows g_radio_name on each change */
@@ -520,39 +521,46 @@ static uint32_t radio_text_key(uint64_t ro, uint64_t station)
     }
     return 0;
 }
-/* KEY's name from RADIO_NAMES into out; false: none */
-static bool radio_name_of(uint32_t key, char *out, size_t n)
+/* the name for KEY (or, no line for it, wheel place POS from 1) from RADIO_NAMES into out; false: none */
+static bool radio_name_of(uint32_t key, uint32_t pos, char *out, size_t n)
 {
     static char text[4096];
-    const int fd = key ? open(RADIO_NAMES, O_RDONLY) : -1;
+    const int fd = open(RADIO_NAMES, O_RDONLY);
     if (fd < 0)
         return false;
     const ssize_t got = read(fd, text, sizeof(text) - 1u);
     close(fd);
     text[got > 0 ? got : 0] = 0;
+    const char *by_pos = nullptr;
     for (char *line = text; line && *line;)
     {
         char *next = strchr(line, '\n');
         if (next)
             *next++ = 0;
-        char *end = nullptr;
-        const unsigned long k = strtoul(line, &end, 16);
-        if (end != line && k == key)
+        const bool place = *line == '#';
+        char *const from = line + (place ? 1 : 0), *end = nullptr;
+        const unsigned long k = strtoul(from, &end, place ? 10 : 16);
+        if (end != from && (place ? k == pos : key && k == key))
         {
             while (*end == ' ' || *end == '\t')
                 end++;
             size_t len = strlen(end);
             while (len && (end[len - 1] == '\r' || end[len - 1] == ' '))
                 end[--len] = 0;
-            if (len)
+            if (len && !place)
             {
                 snprintf(out, n, "%s", end);
                 return true;
             }
+            if (len)
+                by_pos = end;
         }
         line = next;
     }
-    return false;
+    if (!by_pos)
+        return false;
+    snprintf(out, n, "%s", by_pos);
+    return true;
 }
 /* the hotas reader thread: the paddles' results into the wheel's log, a written one's name to the headset */
 static void radio_note_log(void)
@@ -578,9 +586,18 @@ static void radio_note_log(void)
     const uint32_t to = note & 0xffu;
     if (!ro || to >= 64u)
         return;
+    static bool s_keys = false; /* the wheel's keys, once a game */
+    if (!s_keys)
+    {
+        s_keys = true;
+        const uint32_t wheel = rp_d(ro + 0x964);
+        for (uint32_t i = 0; i < wheel && i < 64u; i++)
+            flog(WHEEL_LOG, "wheel: radio place %u text key %08x\n", i + 1u,
+                 radio_text_key(ro, rp_q(ro + 0x40 + i * 8u)));
+    }
     const uint32_t key = radio_text_key(ro, rp_q(ro + 0x40 + to * 8u));
     char name[48];
-    if (!radio_name_of(key, name, sizeof(name)))
+    if (!radio_name_of(key, to + 1u, name, sizeof(name)))
         snprintf(name, sizeof(name), "station %u", to + 1u);
     snprintf(g_radio_name, sizeof(g_radio_name), "Radio: %s", name);
     __atomic_add_fetch(&g_radio_name_seq, 1u, __ATOMIC_RELEASE);

@@ -301,6 +301,8 @@ with its power brick; a G923 should work the same, untested), read on the flight
 bikes and boats (not aircraft). On foot GTA sees none of it and the wheel goes limp (no spring, no rumble); only the
 rows marked *anywhere* below work there.
 
+![Logitech G29 controls in the mod](docs/g29-controls.svg)
+
 | Wheel | Does | When |
 |---|---|---|
 | Wheel | Steers (the left stick's left / right) | in a vehicle |
@@ -315,11 +317,11 @@ rows marked *anywhere* below work there.
 | D-pad down | Camera heights (GTA's) | in a vehicle |
 | **D-pad up** | **Recentre the VR view** (GTA does not see it: no phone from the wheel) | anywhere |
 | **R3** | **Headlights** (a ○ tap; GTA's look-behind is not on the wheel) | in a vehicle |
-| **L3** | **Windows** up / down (experimental: the module flips the car's windows-up flag; the headset shows "Windows up / down"; GTA's L3 horn is on the dial press) | in a vehicle |
+| **L3** | **Windows** up / down - in progress: the module flips the flag GTA records the windows in, the glass does not move yet (GTA's L3 horn is on the dial press) | in a vehicle |
 | **Red dial press** | **Horn** (L3, about 0.35 s a press) | in a vehicle |
 | **Red dial turn** | **Rumble strength** up / down: OFF, 10, 20, 30, 50, 75, 100 % | anywhere |
 | **+ / −** | **Eye height for this ride** up / down by 2 cm, in first person, from the menu's Car / Bike eye height; the headset shows the height. Nothing is saved: getting out goes back to the menu's height | in a vehicle |
-| **Right / left paddle** | **Radio station** next / previous, directly (no radio strip; the radio must be on); the headset shows "Radio: NAME" for 2 s from `/data/vivr/ps5-radio-names.txt` (lines `KEY name`, KEY the station's text key in hex as `ps5-wheel.txt` logs it; GTA's own text is not readable), "station N" for a station not in it | in a vehicle |
+| **Right / left paddle** | **Radio station** next / previous, directly (no radio strip; the radio must be on); the headset shows "Radio: NAME" for 2 s from `/data/vivr/ps5-radio-names.txt` (lines `KEY name`, KEY the station's text key in hex as `ps5-wheel.txt` logs it, or `#N name` for place N on the radio wheel; GTA's own text is not readable), "station N" for a station in neither | in a vehicle |
 | L2 / R2 buttons | Nothing (the pedals are L2 / R2) | |
 | Options | Pause (GTA's) | in a vehicle |
 | PS | The console's | |
