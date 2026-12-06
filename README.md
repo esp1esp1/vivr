@@ -299,9 +299,9 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   sets the rumble too (clockwise / anticlockwise step through the menu's values) and **+ / -** step the spring; the
   RPM lights show a new level for 2 s (one light per 20 %). In a car, **pressing the dial** is the horn and **R3**
   cycles the headlights (a Circle tap); R3's look-behind is held back. The **paddles** change the radio station
-  directly (right = next, left = previous; experimental): the module sets the car radio's requested station, which
-  GTA retunes to - only with the radio on and the station playing found in the wheel's list; each click's result is
-  logged to `ps5-wheel.txt`. `/data/vivr/ps5-fg-veh-snap` (a probe): the wheel's L3 in a car saves the vehicle's
+  directly, no radio strip (right = next, left = previous; works, console 2026-12-05): the module writes the station
+  into the car radio's request entry, which GTA retunes to - only with the radio on and the station playing found in
+  the wheel's list; each click's result is logged to `ps5-wheel.txt`. `/data/vivr/ps5-fg-veh-snap` (a probe): the wheel's L3 in a car saves the vehicle's
   memory to `ps5-veh-N.bin`. **D-pad up** on the wheel recentres the view (anywhere; in a car the game does not see
   it). Log
   `/data/vivr/ps5-wheel-usb.txt`. The wheel and a flight stick can
