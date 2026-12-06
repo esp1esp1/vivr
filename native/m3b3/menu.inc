@@ -1550,6 +1550,7 @@ static void fly_tick(fly_nctx *ctx)
 {
     if (!g_fly_tick_seen)
         g_fly_tick_seen = true;
+    win_tick(); /* wheel.inc: the wheel's L3 window roll, on this thread */
     const bool on = g_fly_on;
     const int protect = g_fly_protect;
     const bool clip = on && g_fly_mode == 2;

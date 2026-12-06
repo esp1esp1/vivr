@@ -606,14 +606,23 @@ static void radio_note_log(void)
 /* the windows (owner 2026-12-05; the user approved calling GTA's roll 2026-12-06): the wheel's L3 rolls the four side
  * windows down, the next press up (per vehicle; a new vehicle starts with down), with GTA's own roll of one window,
  * WIN_ROLL_VA (vehicle, 0, window, up) for windows 0..3 (bones 0x53..0x56 by the table at 0x9E50CE0, the doors'
- * windows: 0x9E5541C): it resolves component 15, sets the window's target - up 0.0, down -1.0 - and GTA animates it;
- * a window the vehicle does not have is skipped by its present flags (component 15 +0x4CC + 0x5E - bone). Up = 0.0:
- * console 2026-12-06, c114b. Not GTA's roll of all windows (0x1A35E00): it moved only the driver's window (c114b, it
- * goes by seat), and its state byte (component 15 +0x4CB) did not follow, so the direction is ours. Not the
- * 0xCC9674C536710C5C pair either: those queue a window smash. The game's pad thread (the vehicle update's). The
- * result for win_note_log: count << 8 | code << 1 | up; code 0 asked, 1 not in a vehicle (or an aircraft) / no handle */
+ * windows: 0x9E5541C): it resolves component 15, sets the window's target - up 0.0, down -1.0 - and GTA animates it.
+ * Up = 0.0: console 2026-12-06, c114b. A window goes in only with its flag at component 15 +0x4CC + 0x5E - bone at 1:
+ * the setter (0x1A35FE0) rolls only then; otherwise it reworks the skeleton and can remove the glass (its op 7 and a
+ * damage event, as the smash). The call runs on the script thread - win_tick, from menu.inc fly_tick (the loader's
+ * script tick) - under the natives' lock, as GTA's window natives do: c114b called GTA's roll of all windows
+ * (0x1A35E00) from the pad thread and the game froze on its first "down" (owner 2026-12-06; no fault in the kernel
+ * log), as a native from the pad thread crashed the game in c34. L3 (the pad thread) only posts g_win_req. Not the
+ * 0xCC9674C536710C5C pair: those queue a window smash. g_win_note for the headset: count << 8 | code << 1 | up; code 0
+ * asked, 1 not in a vehicle (or an aircraft) / no handle. g_win_done for the log: count << 16 | code << 12 | the
+ * windows rolled (bits 0..3) << 4 | up; code 0 done, 1 another vehicle by then, 2 no component 15 */
 #define WIN_ROLL_VA 0x1a344b0ull
-static volatile uint32_t g_win_note = 0;
+#define WIN_COMP15_VA 0x11310ull /* component 15 for an entity handle (what WIN_ROLL_VA resolves it with) */
+#define WIN_LOCK_VA 0x1050ull    /* the natives' lock (menu.inc FLY_VA_LOCK / _UNLOCK / _LOCK_OBJ) */
+#define WIN_UNLOCK_VA 0x1000ull
+#define WIN_LOCK_OBJ_VA 0xe6b6f10ull
+static volatile uint32_t g_win_note = 0, g_win_req = 0, g_win_done = 0;
+static volatile uint64_t g_win_req_veh = 0;
 static void win_toggle(void)
 {
     static uint64_t s_veh = 0;
@@ -628,24 +637,65 @@ static void win_toggle(void)
         if (v != s_veh)
             s_veh = v, s_up = 1;
         s_up ^= 1u;
-        void (*const roll)(uint64_t, uint32_t, uint32_t, uint32_t) =
-            (void (*)(uint64_t, uint32_t, uint32_t, uint32_t))(uintptr_t)(GAME_BASE + WIN_ROLL_VA);
-        for (uint32_t w = 0; w < 4u; w++)
-            roll(v, 0u, w, s_up);
+        g_win_req_veh = v;
+        __atomic_store_n(&g_win_req, ((g_win_req >> 1) + 1u) << 1 | s_up, __ATOMIC_RELEASE);
     }
     g_win_note = ((g_win_note >> 8) + 1u) << 8 | code << 1 | (code ? 0u : s_up);
 }
-/* the hotas reader thread: a window flip's result into the wheel's log */
+/* the script thread (menu.inc fly_tick, many times a frame): a posted L3 request, once */
+static void win_tick(void)
+{
+    static uint32_t s_req = 0;
+    const uint32_t req = __atomic_load_n(&g_win_req, __ATOMIC_ACQUIRE);
+    if (req == s_req)
+        return;
+    s_req = req;
+    const uint32_t up = req & 1u;
+    const uint64_t v = g_win_req_veh;
+    unsigned code = 0, rolled = 0;
+    if (!v || v != *(volatile uint64_t *)(uintptr_t)(GAME_BASE + HOTAS_VA_VEHICLE))
+        code = 1;
+    else
+    {
+        void *const lk = (void *)(uintptr_t)(GAME_BASE + WIN_LOCK_OBJ_VA);
+        ((void (*)(void *))(uintptr_t)(GAME_BASE + WIN_LOCK_VA))(lk);
+        const uint64_t c15 = ((uint64_t (*)(uint32_t))(uintptr_t)(GAME_BASE + WIN_COMP15_VA))(
+            *(volatile uint32_t *)(uintptr_t)(v + 0x9c));
+        if (!c15)
+            code = 2;
+        else
+            for (uint32_t w = 0; w < 4u; w++)
+                if (*(volatile uint8_t *)(uintptr_t)(c15 + 0x4cc + 0x5e - (0x53 + w)) == 1u)
+                {
+                    ((void (*)(uint64_t, uint32_t, uint32_t, uint32_t))(uintptr_t)(GAME_BASE + WIN_ROLL_VA))(v, 0u, w,
+                                                                                                            up);
+                    rolled |= 1u << w;
+                }
+        ((void (*)(void *))(uintptr_t)(GAME_BASE + WIN_UNLOCK_VA))(lk);
+    }
+    g_win_done = ((g_win_done >> 16) + 1u) << 16 | code << 12 | rolled << 4 | up;
+}
+/* the hotas reader thread: L3 and the script thread's result into the wheel's log */
 static void win_note_log(void)
 {
-    static uint32_t s_note = 0;
-    const uint32_t note = g_win_note;
-    if (note == s_note)
-        return;
-    s_note = note;
-    static const char *const WHY[] = {"asked", "not in a vehicle"};
-    const unsigned code = (note >> 1) & 0x7fu;
-    flog(WHEEL_LOG, "wheel: L3 -> windows %s: %s\n", note & 1u ? "up" : "down", code < 2 ? WHY[code] : "?");
+    static uint32_t s_note = 0, s_done = 0;
+    const uint32_t note = g_win_note, done = g_win_done;
+    if (note != s_note)
+    {
+        s_note = note;
+        static const char *const WHY[] = {"asked", "not in a vehicle"};
+        const unsigned code = (note >> 1) & 0x7fu;
+        flog(WHEEL_LOG, "wheel: L3 -> windows %s: %s\n", note & 1u ? "up" : "down", code < 2 ? WHY[code] : "?");
+    }
+    if (done != s_done)
+    {
+        s_done = done;
+        static const char *const WHY[] = {"done", "another vehicle by then", "no component 15"};
+        const unsigned code = (done >> 12) & 0xfu;
+        flog(WHEEL_LOG, "wheel: script thread -> windows %s: %s, rolled FL %u FR %u RL %u RR %u\n",
+             done & 1u ? "up" : "down", code < 3 ? WHY[code] : "?", (done >> 4) & 1u, (done >> 5) & 1u,
+             (done >> 6) & 1u, (done >> 7) & 1u);
+    }
 }
 /* the radio probe, /data/vivr/ps5-fg-radio-log -> /data/vivr/ps5-radio.txt (read only, the hotas reader thread, 4
  * times a second): the wheel's stations once, then a line on each change and every 10 s. "strip flag": GTA's
