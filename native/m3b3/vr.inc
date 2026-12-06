@@ -5149,6 +5149,19 @@ static void vr_say_poll(void)
                 vr_say_show((en >> 12) & 0xfu ? "Engine: not here" : en & 1u ? "Engine on" : "Engine off", 1500000000ull);
         }
     }
+    { /* the wheel's L2 button (wheel.inc ad_note): Auto Drive for 1.5 s */
+        static uint32_t s_ad = 0;
+        const uint32_t an = g_ad_done;
+        if (an != s_ad)
+        {
+            s_ad = an;
+            static const char *const SAY[] = {"Auto Drive to waypoint", "Auto Drive: not here", "Auto Drive: no waypoint",
+                                              "Auto Drive off", "Auto Drive off: you drive", "Auto Drive: arrived"};
+            const unsigned code = (an >> 12) & 0xfu;
+            if (!g_vr_say_from_file && code < 6)
+                vr_say_show(SAY[code], 1500000000ull);
+        }
+    }
     if (!vr_seated()) /* out of the vehicle: the next ride starts from its default */
         g_vr_ride_veh = 0;
     { /* the wheel's + / - (vr_seat_step): the height for 1.5 s */

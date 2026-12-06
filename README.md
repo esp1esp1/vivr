@@ -323,7 +323,7 @@ rows marked *anywhere* below work there.
 | **+ / −** | **Eye height for this ride** up / down by 2 cm, in first person, from the menu's Car / Bike eye height; the headset shows the height. Nothing is saved: getting out goes back to the menu's height | in a vehicle |
 | **Right / left paddle** | **Radio station** next / previous, directly (no radio strip; the radio must be on); the headset shows "Radio: NAME" for 2 s from `/data/vivr/ps5-radio-names.txt` (lines `KEY name`, KEY the station's text key in hex as `ps5-wheel.txt` logs it, or `#N name` for place N on the radio wheel; GTA's own text is not readable), "station N" for a station in neither | in a vehicle |
 | **R2 button** | **Engine** off / on: GTA's own engine switch (its SET_VEHICLE_ENGINE_ON), on with the starter; the headset shows which. With **Force push to start** (Peripherals, default ON) an engine off by R2 stays off until R2 - the accelerator (pedal and DualSense R2) is kept from the game meanwhile, as GTA would start the engine on it; OFF: the gas starts it again | in a vehicle |
-| L2 button | Nothing (the pedals are L2 / R2) | |
+| **L2 button** | **Auto Drive** to the map waypoint (set on the map or with Quick Navigation), without Cinematic Mode: GTA's own drive-to-coordinate task, the Leonida Menu's call. While it drives the wheel's steering and pedals are kept from GTA; turning the wheel past 15 %, a pedal, or L2 again hands them back and ends it; it ends by itself when the waypoint goes (arrived). The headset shows "Auto Drive to waypoint", "no waypoint", "off", "arrived" | in a vehicle |
 | Options | Pause (GTA's) | in a vehicle |
 | PS | The console's | |
 

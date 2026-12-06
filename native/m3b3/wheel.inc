@@ -64,6 +64,16 @@ static bool wheel_wanted(void)
 static volatile uint64_t g_wheel_horn_t = 0;
 static void win_toggle(void); /* below, with the radio */
 static void eng_toggle(void);
+static void ad_toggle(void);
+/* the vehicle Auto Drive drives (ad_tick), 0 none: wheel_apply keeps the wheel's steering and pedals from the game
+ * while it is the player's, until the driver takes over (AD_TAKE of the turn, or a pedal) or the waypoint is gone -
+ * the wheel always sends a little steering, and GTA's drive task gives way to the player's input */
+static volatile uint64_t g_ad_veh = 0;
+#define AD_TAKE 0.15f                  /* of the steering's half range: the driver takes over */
+#define AD_WP_ACTIVE_VA 0xae76cb9ull /* the map waypoint (0x4BCD4F0 writes it): a byte, 1 = set; X / Y floats */
+#define AD_WP_X_VA 0xae76ca8ull
+#define AD_WP_Y_VA 0xae76cacull
+static void ad_note(unsigned code);
 /* the vehicle whose engine the R2 button turned off (eng_tick), 0 none: wheel_apply keeps the accelerator from the
  * game while it is the player's - GTA started the engine again on the accelerator despite disableAutoStart (owner
  * 2026-12-06, c114f; its flag, component 18 +0x10 bit 7, was set as by its own native). Only with g_eng_push: the
@@ -252,13 +262,14 @@ static int wheel_pedal(int i, uint16_t v)
  * R1 0x800 - in a car they would draw the sidearm and shoot) the radio station (radio_step: left previous, right
  * next; playing the radio strip's L1 / R1 instead opened it but never changed the station, console 2026-12-05), L3
  * (0x2; its horn is the dial's press) the windows (win_toggle), the R2 button (0x200; never passed on: R2 is the
- * accelerator's) the engine (eng_toggle), only with the accelerator at rest (accel 0): the pedal might set the same
- * bit [not seen; the report's L2 / R2 bits are kept from the game for the pedals]. The game's pad thread only */
+ * accelerator's) the engine (eng_toggle), only with the accelerator at rest (accel 0), and the L2 button (0x100; the
+ * brake's) Auto Drive (ad_toggle), only with the brake at rest: the pedals might set the same bits [not seen; the
+ * report's L2 / R2 bits are kept from the game for the pedals]. The game's pad thread only */
 #define WHEEL_HORN_NS 350000000ull
 #define WHEEL_TAP_NS 120000000ull
 #define WHEEL_HELD_BACK (0xc00u | 0x4u | 0x10u | 0x2u) /* the paddles, R3, D-pad up (the view's recentre), L3 */
 static void radio_step(int dir); /* below, with the radio probe */
-static uint32_t wheel_keys(uint32_t wb, uint64_t now, int accel)
+static uint32_t wheel_keys(uint32_t wb, uint64_t now, int accel, int brake)
 {
     static uint32_t s_prev = 0;
     static uint64_t s_lights = 0; /* the Circle tap's start, 0 = none */
@@ -282,6 +293,8 @@ static uint32_t wheel_keys(uint32_t wb, uint64_t now, int accel)
         win_toggle();
     if ((rise & 0x200u) && accel == 0)
         eng_toggle();
+    if ((rise & 0x100u) && brake == 0)
+        ad_toggle();
     return out;
 }
 /* the game's pad read (menu_pad_hook, not masked): the wheel into the DualSense's data, seated in a vehicle that is
@@ -317,12 +330,27 @@ static void wheel_apply(uint8_t *d, uint64_t now)
     /* the DualSense's left stick pushed (beyond WHEEL_PAD_STICK of 128, any direction): its own X stays - the
      * hotwiring minigame turns it while seated, and a wheel at rest is a few degrees off centre (owner 2026-12-05) */
     const int px = (int)d[4] - 128, py = (int)d[5] - 128;
-    if (fabsf(ang) > 1.0f && px * px + py * py <= WHEEL_PAD_STICK * WHEEL_PAD_STICK)
-        d[4] = (uint8_t)lrintf(128.0f + u * 127.0f);
     const int r2 = wheel_pedal(0, s.accel), l2 = wheel_pedal(1, s.brake);
-    if (r2 > d[9])
+    /* Auto Drive driving: the wheel's steering and pedals stay out until the driver takes over or the waypoint is
+     * gone (arrived, or removed) */
+    bool drive = true;
+    const uint64_t ad = g_ad_veh;
+    if (ad && ad != veh)
+        g_ad_veh = 0;
+    else if (ad)
+    {
+        if (fabsf(ang) > AD_TAKE * 0.5f * g_wheel_range || r2 > 16 || l2 > 16)
+            g_ad_veh = 0, ad_note(4);
+        else if (*(volatile uint8_t *)(uintptr_t)(GAME_BASE + AD_WP_ACTIVE_VA) != 1u)
+            g_ad_veh = 0, ad_note(5);
+        else
+            drive = false;
+    }
+    if (drive && fabsf(ang) > 1.0f && px * px + py * py <= WHEEL_PAD_STICK * WHEEL_PAD_STICK)
+        d[4] = (uint8_t)lrintf(128.0f + u * 127.0f);
+    if (drive && r2 > d[9])
         d[9] = (uint8_t)r2;
-    if (l2 > d[8])
+    if (drive && l2 > d[8])
         d[8] = (uint8_t)l2;
     if (g_eng_off_veh == veh)
     { /* the engine off by R2: no accelerator, the wheel's nor the DualSense's (it would start the engine) */
@@ -331,7 +359,7 @@ static void wheel_apply(uint8_t *d, uint64_t now)
     }
     else if (d[9] > 16)
         b |= 0x200u;
-    b |= wheel_keys(s.buttons, now, r2);
+    b |= wheel_keys(s.buttons, now, r2, l2);
     if (d[8] > 16)
         b |= 0x100u;
     memcpy(d, &b, 4);
@@ -809,6 +837,104 @@ static void eng_note_log(void)
     flog(WHEEL_LOG, "wheel: R2 -> engine %s (was %s): %s\n", done & 1u ? "on" : "off",
          done & 2u ? "running" : "off", code < 3 ? WHY[code] : "?");
 }
+/* Auto Drive (owner 2026-12-06: the L2 button drives to the map waypoint, no Cinematic Mode; approved the calls): the
+ * button posts a request; the script thread (ad_tick, from menu.inc fly_tick with PLAYER_PED_ID's result) reads the
+ * waypoint (AD_WP_*: one store for the map, Quick Navigation and scripts; no height) and gives the player the
+ * game's drive-to-coordinate task as the Leonida Menu's "Auto-drive to waypoint" does: _0x407CAB016DDD0CFF (ped,
+ * AD_SPEED; the cruise speed [inference]), then _0x5D642A687E7D4A9E (ped, the waypoint at the car's height, AD_SPEED,
+ * -1, 0 ...; it builds the task 0x7147CC0 and gives it to the ped, docs: local autodrive-re.md). Stopping is the
+ * driver's: the L2 button again, a turn past AD_TAKE or a pedal hands the controls back (wheel_apply), and the task
+ * gives way to them; CLEAR_PED_TASKS_IMMEDIATELY is not used - in GTA V it pulls the ped out of the car.
+ * g_ad_done: count << 16 | code << 12 - 0 started, 1 another vehicle by then, 2 no waypoint, 3 off (L2), 4 taken
+ * over, 5 waypoint gone (arrived) */
+#define AD_SPEED_VA 0x6b32640ull /* _0x407CAB016DDD0CFF's handler: ped (16 bytes), a float, an int */
+#define AD_DRIVE_VA 0x6d32350ull /* _0x5D642A687E7D4A9E's: ped, Vector3, float, int, int, byte, int, float */
+#define AD_SPEED 60.0f
+static volatile uint32_t g_ad_req = 0, g_ad_done = 0;
+static volatile uint64_t g_ad_req_veh = 0;
+static void ad_note(unsigned code)
+{
+    uint32_t o = __atomic_load_n(&g_ad_done, __ATOMIC_RELAXED);
+    while (!__atomic_compare_exchange_n(&g_ad_done, &o, ((o >> 16) + 1u) << 16 | code << 12, false, __ATOMIC_ACQ_REL,
+                                        __ATOMIC_RELAXED))
+    {
+    }
+}
+static void ad_toggle(void)
+{
+    const uint64_t v = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + HOTAS_VA_VEHICLE);
+    if (!v || hotas_kind(v) != 0 || (rp_d(v + 0x9c) & 0x3e0000u) != 0x40000u)
+        return;
+    if (g_ad_veh == v)
+    { /* driving: hand the controls back */
+        g_ad_veh = 0;
+        ad_note(3);
+        return;
+    }
+    g_ad_req_veh = v;
+    __atomic_store_n(&g_ad_req, g_ad_req + 1u, __ATOMIC_RELEASE);
+}
+struct ad_nctx
+{ /* the natives' context (menu.inc fly_nctx) */
+    void *args;
+    void *ret;
+    int32_t argc;
+    int32_t pad;
+    uint64_t more[6];
+};
+static void ad_native(uint64_t va, void *args, int32_t argc)
+{
+    alignas(16) uint8_t ret[32] = {};
+    ad_nctx c = {};
+    c.args = args, c.ret = ret, c.argc = argc;
+    ((void (*)(ad_nctx *))(uintptr_t)(GAME_BASE + va))(&c);
+}
+/* the script thread (menu.inc fly_tick; ped16: PLAYER_PED_ID's result, the player's ped): a posted request, once */
+static void ad_tick(const void *ped16)
+{
+    static uint32_t s_req = 0;
+    const uint32_t req = __atomic_load_n(&g_ad_req, __ATOMIC_ACQUIRE);
+    if (req == s_req || !ped16)
+        return;
+    s_req = req;
+    const uint64_t v = g_ad_req_veh;
+    if (!v || v != *(volatile uint64_t *)(uintptr_t)(GAME_BASE + HOTAS_VA_VEHICLE))
+    {
+        ad_note(1);
+        return;
+    }
+    if (*(volatile uint8_t *)(uintptr_t)(GAME_BASE + AD_WP_ACTIVE_VA) != 1u)
+    {
+        ad_note(2);
+        return;
+    }
+    alignas(16) uint8_t a[0x50] = {};
+    memcpy(a, ped16, 16);
+    *(float *)(a + 0x10) = AD_SPEED;
+    ad_native(AD_SPEED_VA, a, 4);
+    memset(a + 0x10, 0, sizeof(a) - 0x10);
+    *(float *)(a + 0x10) = *(volatile float *)(uintptr_t)(GAME_BASE + AD_WP_X_VA);
+    *(float *)(a + 0x14) = *(volatile float *)(uintptr_t)(GAME_BASE + AD_WP_Y_VA);
+    *(float *)(a + 0x18) = *(volatile float *)(uintptr_t)(v + 0x78); /* the car's height: the waypoint has none */
+    *(float *)(a + 0x20) = AD_SPEED;
+    *(int32_t *)(a + 0x28) = -1;
+    ad_native(AD_DRIVE_VA, a, 10);
+    g_ad_veh = v;
+    ad_note(0);
+}
+/* the hotas reader thread: Auto Drive's result into the wheel's log */
+static void ad_note_log(void)
+{
+    static uint32_t s_done = 0;
+    const uint32_t done = g_ad_done;
+    if (done == s_done)
+        return;
+    s_done = done;
+    static const char *const WHY[] = {"started to the waypoint", "another vehicle by then", "no waypoint",
+                                      "off (L2)", "taken over", "waypoint gone (arrived)"};
+    const unsigned code = (done >> 12) & 0xfu;
+    flog(WHEEL_LOG, "wheel: L2 -> Auto Drive: %s\n", code < 6 ? WHY[code] : "?");
+}
 /* the radio probe, /data/vivr/ps5-fg-radio-log -> /data/vivr/ps5-radio.txt (read only, the hotas reader thread, 4
  * times a second): the wheel's stations once, then a line on each change and every 10 s. "strip flag": GTA's
  * slow-time flag (byte 0xadb71ac bit 2; up for the radio strip, the weapon wheel, slow motion) */
@@ -820,6 +946,7 @@ static void radio_probe(void)
     radio_note_log();
     win_note_log();
     eng_note_log();
+    ad_note_log();
     if (!sw_on(RADIO_LOG_FLAG))
         return;
     static uint64_t s_t = 0, s_t0 = 0, s_beat = 0, s_list0 = 0;
