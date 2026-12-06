@@ -5139,6 +5139,16 @@ static void vr_say_poll(void)
                 vr_say_show(code ? "Windows: not here" : wn & 1u ? "Windows up" : "Windows down", 1500000000ull);
         }
     }
+    { /* the wheel's R2 button (wheel.inc eng_tick): the engine's new state for 1.5 s */
+        static uint32_t s_eng = 0;
+        const uint32_t en = g_eng_done;
+        if (en != s_eng)
+        {
+            s_eng = en;
+            if (!g_vr_say_from_file)
+                vr_say_show((en >> 12) & 0xfu ? "Engine: not here" : en & 1u ? "Engine on" : "Engine off", 1500000000ull);
+        }
+    }
     if (!vr_seated()) /* out of the vehicle: the next ride starts from its default */
         g_vr_ride_veh = 0;
     { /* the wheel's + / - (vr_seat_step): the height for 1.5 s */

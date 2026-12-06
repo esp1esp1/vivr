@@ -322,7 +322,8 @@ rows marked *anywhere* below work there.
 | **Red dial turn** | **Rumble strength** up / down: OFF, 10, 20, 30, 50, 75, 100 % | anywhere |
 | **+ / −** | **Eye height for this ride** up / down by 2 cm, in first person, from the menu's Car / Bike eye height; the headset shows the height. Nothing is saved: getting out goes back to the menu's height | in a vehicle |
 | **Right / left paddle** | **Radio station** next / previous, directly (no radio strip; the radio must be on); the headset shows "Radio: NAME" for 2 s from `/data/vivr/ps5-radio-names.txt` (lines `KEY name`, KEY the station's text key in hex as `ps5-wheel.txt` logs it, or `#N name` for place N on the radio wheel; GTA's own text is not readable), "station N" for a station in neither | in a vehicle |
-| L2 / R2 buttons | Nothing (the pedals are L2 / R2) | |
+| **R2 button** | **Engine** off / on: GTA's own engine switch (its SET_VEHICLE_ENGINE_ON); off stays off until R2 (the accelerator doesn't start it), on with the starter; the headset shows which | in a vehicle |
+| L2 button | Nothing (the pedals are L2 / R2) | |
 | Options | Pause (GTA's) | in a vehicle |
 | PS | The console's | |
 

@@ -63,6 +63,7 @@ static bool wheel_wanted(void)
 /* the dial's press last seen (tsc; the hotas reader thread writes it, the game's pad read uses it) */
 static volatile uint64_t g_wheel_horn_t = 0;
 static void win_toggle(void); /* below, with the radio */
+static void eng_toggle(void);
 struct wheel_steps
 {
     const char *path, *name;
@@ -239,12 +240,14 @@ static int wheel_pedal(int i, uint16_t v)
  * Circle 0x2000 tap, GTA VI's lights button in a car; R3 itself, look behind, is held back), the paddles (L1 0x400 /
  * R1 0x800 - in a car they would draw the sidearm and shoot) the radio station (radio_step: left previous, right
  * next; playing the radio strip's L1 / R1 instead opened it but never changed the station, console 2026-12-05), L3
- * (0x2; its horn is the dial's press) the windows (win_toggle). The game's pad thread only */
+ * (0x2; its horn is the dial's press) the windows (win_toggle), the R2 button (0x200; never passed on: R2 is the
+ * accelerator's) the engine (eng_toggle), only with the accelerator at rest (accel 0): the pedal might set the same
+ * bit [not seen; the report's L2 / R2 bits are kept from the game for the pedals]. The game's pad thread only */
 #define WHEEL_HORN_NS 350000000ull
 #define WHEEL_TAP_NS 120000000ull
 #define WHEEL_HELD_BACK (0xc00u | 0x4u | 0x10u | 0x2u) /* the paddles, R3, D-pad up (the view's recentre), L3 */
 static void radio_step(int dir); /* below, with the radio probe */
-static uint32_t wheel_keys(uint32_t wb, uint64_t now)
+static uint32_t wheel_keys(uint32_t wb, uint64_t now, int accel)
 {
     static uint32_t s_prev = 0;
     static uint64_t s_lights = 0; /* the Circle tap's start, 0 = none */
@@ -266,6 +269,8 @@ static uint32_t wheel_keys(uint32_t wb, uint64_t now)
         radio_step(-1);
     if (rise & 0x2u)
         win_toggle();
+    if ((rise & 0x200u) && accel == 0)
+        eng_toggle();
     return out;
 }
 /* the game's pad read (menu_pad_hook, not masked): the wheel into the DualSense's data, seated in a vehicle that is
@@ -290,7 +295,6 @@ static void wheel_apply(uint8_t *d, uint64_t now)
      * report after its PS button was pressed (console 2026-12-06); in the DualSense's data it would make the game drop
      * the pad's input */
     b |= s.buttons & ~(0x300u | WHEEL_HELD_BACK | 0x80000000u);
-    b |= wheel_keys(s.buttons, now);
     /* the angle: the float, or (none there) the raw position over the wheel's full rotation */
     float ang = s.angle;
     if (!(ang == ang) || fabsf(ang) > 1800.0f || (ang == 0.0f && (s.raw < 32000u || s.raw > 33536u)))
@@ -311,6 +315,7 @@ static void wheel_apply(uint8_t *d, uint64_t now)
         d[8] = (uint8_t)l2;
     if (d[9] > 16)
         b |= 0x200u;
+    b |= wheel_keys(s.buttons, now, r2);
     if (d[8] > 16)
         b |= 0x100u;
     memcpy(d, &b, 4);
@@ -700,6 +705,70 @@ static void win_note_log(void)
              (done >> 6) & 1u, (done >> 7) & 1u);
     }
 }
+/* the engine (owner 2026-12-06: the R2 button, approved calling GTA's engine function; off stays off until R2): the
+ * R2 button posts a request; the script thread (eng_tick, from menu.inc fly_tick, under the natives' lock as for the
+ * windows) reads the engine's running flag (component 18 +0x1E4, 1 running: c113 snapshots; component 18 by
+ * ENG_COMP18_VA) and calls GTA's engine on / off, ENG_SET_VA (vehicle, on, instantly, disableAutoStart; -1.0 in xmm0),
+ * as its SET_VEHICLE_ENGINE_ON native (handler 0x6D9ABF0, hash 0x3465D18749B305EB) does: on with the starter (not
+ * instantly), off with disableAutoStart (the accelerator does not start it again). g_eng_done for the log and the
+ * headset: count << 16 | code << 12 | was running << 1 | on; code 0 done, 1 another vehicle by then, 2 no component
+ * 18 */
+#define ENG_SET_VA 0x27fb7c0ull
+#define ENG_COMP18_VA 0x28bdb0ull
+static volatile uint32_t g_eng_req = 0, g_eng_done = 0;
+static volatile uint64_t g_eng_req_veh = 0;
+static void eng_toggle(void)
+{
+    const uint64_t v = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + HOTAS_VA_VEHICLE);
+    if (!v || hotas_kind(v) != 0 || (rp_d(v + 0x9c) & 0x3e0000u) != 0x40000u)
+        return;
+    g_eng_req_veh = v;
+    __atomic_store_n(&g_eng_req, g_eng_req + 1u, __ATOMIC_RELEASE);
+}
+/* the script thread (menu.inc fly_tick, many times a frame): a posted R2 request, once */
+static void eng_tick(void)
+{
+    static uint32_t s_req = 0;
+    const uint32_t req = __atomic_load_n(&g_eng_req, __ATOMIC_ACQUIRE);
+    if (req == s_req)
+        return;
+    s_req = req;
+    const uint64_t v = g_eng_req_veh;
+    unsigned code = 0, was = 0, on = 0;
+    if (!v || v != *(volatile uint64_t *)(uintptr_t)(GAME_BASE + HOTAS_VA_VEHICLE))
+        code = 1;
+    else
+    {
+        void *const lk = (void *)(uintptr_t)(GAME_BASE + WIN_LOCK_OBJ_VA);
+        ((void (*)(void *))(uintptr_t)(GAME_BASE + WIN_LOCK_VA))(lk);
+        const uint64_t c18 = ((uint64_t (*)(uint32_t))(uintptr_t)(GAME_BASE + ENG_COMP18_VA))(
+            *(volatile uint32_t *)(uintptr_t)(v + 0x9c));
+        if (!c18)
+            code = 2;
+        else
+        {
+            was = *(volatile uint32_t *)(uintptr_t)(c18 + 0x1e4) != 0u;
+            on = !was;
+            ((void (*)(uint64_t, uint32_t, uint32_t, uint32_t, float))(uintptr_t)(GAME_BASE + ENG_SET_VA))(
+                v, on, 0u, on ? 0u : 1u, -1.0f);
+        }
+        ((void (*)(void *))(uintptr_t)(GAME_BASE + WIN_UNLOCK_VA))(lk);
+    }
+    g_eng_done = ((g_eng_done >> 16) + 1u) << 16 | code << 12 | was << 1 | on;
+}
+/* the hotas reader thread: an engine request's result into the wheel's log */
+static void eng_note_log(void)
+{
+    static uint32_t s_done = 0;
+    const uint32_t done = g_eng_done;
+    if (done == s_done)
+        return;
+    s_done = done;
+    static const char *const WHY[] = {"done", "another vehicle by then", "no component 18"};
+    const unsigned code = (done >> 12) & 0xfu;
+    flog(WHEEL_LOG, "wheel: R2 -> engine %s (was %s): %s\n", done & 1u ? "on" : "off",
+         done & 2u ? "running" : "off", code < 3 ? WHY[code] : "?");
+}
 /* the radio probe, /data/vivr/ps5-fg-radio-log -> /data/vivr/ps5-radio.txt (read only, the hotas reader thread, 4
  * times a second): the wheel's stations once, then a line on each change and every 10 s. "strip flag": GTA's
  * slow-time flag (byte 0xadb71ac bit 2; up for the radio strip, the weapon wheel, slow motion) */
@@ -710,6 +779,7 @@ static void radio_probe(void)
 {
     radio_note_log();
     win_note_log();
+    eng_note_log();
     if (!sw_on(RADIO_LOG_FLAG))
         return;
     static uint64_t s_t = 0, s_t0 = 0, s_beat = 0, s_list0 = 0;
