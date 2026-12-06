@@ -2,6 +2,9 @@
 
 ## Before the v0.2.0 release: a fresh install on the owner's PS5 (owner 2026-12-06: the next session)
 
+The release: tag `vr-v0.2.0`, title **"Roam, fly and drive | step into Leonida for the first time"** (owner
+2026-12-06). The repo is still private: make it public first, or the README's release badge shows "repo not found".
+
 Run the whole new-user flow once, from a clean `/data/vivr/`, following the README's Install section word for word:
 `vr-enable.elf`, the auto launcher, the first menu open with the disclaimer, Game patches > VR headset ON, the restart
 with the headset, Head turns camera ON. Note every step the README gets wrong or leaves out (notifications, waits,

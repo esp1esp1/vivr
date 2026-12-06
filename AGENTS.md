@@ -69,6 +69,10 @@ repo root, with the BUILD.md environment exported:
 - The module build prints hundreds of warnings from third-party code; compare the count with the previous build rather
   than expecting zero.
 - Builds are not byte-reproducible: two builds of one commit have different checksums.
+- **Releases** (`thenayr/vivr`): bump `MD_VERSION` in `native/m3b3/menu_draw.h` (the menu's `V0.2.0`), build, then
+  `gh release create vr-vX.Y.Z` with a title, notes, `native/auto/ps5-vi-vr-auto.elf` and
+  `native/vr-enable/vr-enable.elf`. Tags are `vr-vX.Y.Z`; the README's release badge reads the newest one by semver
+  from GitHub (shields.io), so it needs no edit, but it shows only while the repo is public.
 - **Game patches** are generated, never hand-edited: change `patches/make_xml.py`, then
   `python3 patches/make_xml.py <decrypted eboot of 01.002.001> patches/PPSA38500.xml native/one/game_patches.h` and
   `bash native/one/tests/run_user_patches_test.sh`. Commit the regenerated `patches/PPSA38500.xml` and

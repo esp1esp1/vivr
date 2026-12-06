@@ -1,5 +1,8 @@
 <p align="center"><img src="docs/vivr-logo.png" alt="VIVR" width="520"></p>
-<p align="center"><a href="#known-issues"><img src="https://img.shields.io/badge/status-experimental-e8590c" alt="Status: experimental"></a></p>
+<p align="center">
+  <a href="https://github.com/thenayr/vivr/releases/latest"><img src="https://img.shields.io/github/v/release/thenayr/vivr?include_prereleases&sort=semver&label=release&color=d63fb5" alt="Latest release"></a>
+  <a href="#known-issues"><img src="https://img.shields.io/badge/status-experimental-e8590c" alt="Status: experimental"></a>
+</p>
 
 # VIVR — VR for VI
 
