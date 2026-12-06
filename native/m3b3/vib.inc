@@ -1,15 +1,17 @@
-/* ---- THE GAME'S CONTROLLER RUMBLE, read (owner 2026-12-06: "what will give us feedback or vibration in the wheel?").
+/* ---- THE GAME'S CONTROLLER RUMBLE, read (owner 2026-12-05: "what will give us feedback or vibration in the wheel?").
  * GTA sends a steering wheel no force feedback; whether it rumbles the DualSense through libScePad - and so whether
  * that rumble could be passed on to the wheel's motor (the launcher's USB route, native/auto/wheel_usb.inc) - is what
  * this measures. The eboot imports scePadSetVibration (NID yFVnOdGxvZY, GOT eboot+0xa3ea7a8: two motor strengths
  * 0..255, large at +0 and small at +1 of its parameter) and scePadSetTriggerEffect (2JgFB2n9oUM, GOT eboot+0xa3ea7a0:
  * the adaptive triggers; the parameter's byte 0 the trigger mask, L2 1 / R2 2), not scePadSetVibrationMode (NIDs from
  * claimore22/ps5rs libScePad.txt; GOT slots from the eboot's .rela.plt, the same way scePadReadState's 0xa3ea780 reads).
- * Both GOT slots point here (installed with menu.inc's pad hook): each call goes to the library unchanged; a change of
+ * Both GOT slots point here (installed with menu.inc's pad hook, only when /data/vivr/ps5-fg-vib-log is there at the
+ * game's start - the console went down as the game closed after the first session with them, cause unknown: without
+ * the switch the game runs as before them): each call goes to the library unchanged; a change of
  * the vibration's strengths or of the trigger parameter's first 32 bytes goes into a ring the worker writes out
  * (vib_poll, from menu_poll) while /data/vivr/ps5-fg-vib-log is there - to /data/vivr/ps5-vib.txt, with call counts.
  * Nothing is written from the game's thread.
- * Console 2026-12-06 (c113a, a motorcycle ridden and crashed, then a gun fired): scePadSetVibration ~40 calls a second,
+ * Console 2026-12-05 (c113a, a motorcycle ridden and crashed, then a gun fired): scePadSetVibration ~40 calls a second,
  * all 0 / 0 but 13 pulses of 50 (one of 75), 50-100 ms, all while shooting - none while riding or crashing. So the
  * driving feel goes to the DualSense another way: its haptics are an audio stream.
  * THE AUDIO PROBE (c113b, the same switch and log): GTA imports sceAudioOutOpen / Output (GOT eboot+0xa3ea508 /
@@ -232,10 +234,16 @@ static uint64_t ao2_setattr_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d,
     }
     return ((any6_fn)(uintptr_t)g_ao2_setattr_orig)(a, b, c, d, e, f);
 }
-/* the two GOT slots to the hooks (menu.inc's install, after the pad hook: the same .got page); a slot that does not hold
- * a library address is left alone */
+/* the GOT slots to the hooks (menu.inc's install, after the pad hook: the same .got page), only with the switch there;
+ * a slot that does not hold a library address is left alone */
 static void vib_install(void)
 {
+    if (!sw_on(VIB_LOG_FLAG))
+    {
+        g_vib_hook_rc = 16;
+        flog(VIVR_DIR "ps5-worker.txt", "vibration: no hooks (no %s at the start)\n", VIB_LOG_FLAG);
+        return;
+    }
     const uint64_t v = *(volatile uint64_t *)(uintptr_t)VIB_GOT, t = *(volatile uint64_t *)(uintptr_t)TRIG_GOT;
     const bool v_ok = v && !(v >= GAME_BASE && v < GAME_BASE + 0xe7c8000ull);
     const bool t_ok = t && !(t >= GAME_BASE && t < GAME_BASE + 0xe7c8000ull);
