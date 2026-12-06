@@ -47,6 +47,47 @@ static bool wheel_wanted(void)
 {
     return !g_wheel_off;
 }
+/* the red dial (console 2026-12-05, c113g: the pad data's device-unique data, its last byte d[0x77] - 0x04 clockwise,
+ * 0x02 anticlockwise, 0x01 pressed, + 0x10, - 0x08; each a short pulse, so a quick turn can fall between reads):
+ * clockwise / anticlockwise step the rumble (/data/vivr/ps5-fg-wheel-rumble, the menu's Wheel rumble values) up /
+ * down, a press switches it off and back to where it was. No switch = the launcher's default, 30 %. The launcher
+ * shows the new level on the wheel's RPM lights (native/auto/wheel_usb.inc) */
+#define WHEEL_RUMBLE_FLAG VIVR_DIR "ps5-fg-wheel-rumble"
+static void wheel_dial(uint8_t b)
+{
+    static uint8_t s_prev = 0;
+    static int s_back = -1; /* the step a press switched off */
+    const uint8_t rise = (uint8_t)(b & ~s_prev);
+    s_prev = b;
+    if (!(rise & 0x07u))
+        return;
+    static const float V[7] = {0.0f, 10.0f, 20.0f, 30.0f, 50.0f, 75.0f, 100.0f};
+    char t[SW_TEXT_MAX];
+    const int n = sw_text(WHEEL_RUMBLE_FLAG, t, sizeof(t));
+    const float cur = n > 0 ? strtof(t, nullptr) : 30.0f;
+    int i = 0; /* the first step at or above the strength now */
+    while (i < 6 && V[i] < cur - 0.5f)
+        i++;
+    int j = i;
+    if (rise & 0x04u)
+        j = V[i] > cur + 0.5f ? i : i < 6 ? i + 1 : 6; /* between two steps: up to the next one */
+    else if (rise & 0x02u)
+        j = i > 0 ? i - 1 : 0;
+    else if (i > 0)
+        s_back = i, j = 0;
+    else
+        j = s_back > 0 ? s_back : 3;
+    if (j == 3)
+        sw_set(WHEEL_RUMBLE_FLAG, false);
+    else
+    {
+        char v[8];
+        snprintf(v, sizeof(v), "%g", (double)V[j]);
+        sw_set_text(WHEEL_RUMBLE_FLAG, v);
+    }
+    flog(WHEEL_LOG, "wheel: red dial %s -> rumble %g %%\n",
+         rise & 0x04u ? "clockwise" : rise & 0x02u ? "anticlockwise" : "pressed", (double)V[j]);
+}
 /* each read of the special port (hotas.inc hotas_thread): d the pad data, c its device-class data, prc the parse's
  * result. Publishes a steering wheel's state; logs (WHEEL_LOG_FLAG) any special device that is not a flight stick.
  * true = a wheel (read at the fast rate) */
@@ -89,6 +130,7 @@ static bool wheel_take(int32_t h, const uint8_t *d, const uint8_t *c, int32_t pr
         memcpy(&s.hand, c + 0x14, 2);
         s.gear = c[0x16];
         s.t = tsc();
+        wheel_dial(d[0x77]);
     }
     const uint32_t n = g_wheel_seq + 1u;
     g_wheel_s[n & 1u] = s;

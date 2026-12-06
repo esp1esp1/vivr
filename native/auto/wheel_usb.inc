@@ -347,7 +347,8 @@ static void *wheel_usb_thread(void *arg) {
     const int hs = wusb_hap_socket();
     const double decay = WUSB_DECAY;
     double env = 0.0;
-    uint64_t house = 0, flip = 0, heard = 0, stats_t = 0;
+    uint64_t house = 0, flip = 0, heard = 0, stats_t = 0, rumble_t = 0, leds_off = 0;
+    int rumble_known = 0;
     uint8_t played = 0x80; /* the force the wheel has */
     int dir = 1;
     unsigned pkts = 0, sends = 0, errs = 0, peak_milli = 0;
@@ -357,9 +358,27 @@ static void *wheel_usb_thread(void *arg) {
         if (now - house >= 2000) {
             house = now;
             ready = wusb_housekeep(&sent, &last);
-            rumble = wusb_flag_pct(WUSB_RUMBLE_FLAG, WUSB_RUMBLE_DEFAULT);
             if (!ready)
                 played = 0x80; /* a new connection starts with no force */
+        }
+        /* the strength four times a second (the menu row, the red dial: native/m3b3/wheel.inc wheel_dial); a change
+         * shows on the RPM lights for 2 s, one light per 20 % (lg4ff_set_leds: f8 12 mask) */
+        if (now - rumble_t >= 250) {
+            rumble_t = now;
+            const unsigned r = wusb_flag_pct(WUSB_RUMBLE_FLAG, WUSB_RUMBLE_DEFAULT);
+            if (r != rumble && rumble_known && ready) {
+                const unsigned lit = (r + 19u) / 20u;
+                const uint8_t leds[7] = {0xf8, 0x12, (uint8_t)((1u << lit) - 1u), 0, 0, 0, 0};
+                const int lr = wusb_send(leds);
+                wusb_log("rumble %u %% (lights %u: %d)\n", r, lit, lr);
+                leds_off = now + 2000;
+            }
+            rumble = r, rumble_known = 1;
+        }
+        if (leds_off && now >= leds_off && ready) {
+            static const uint8_t DARK[7] = {0xf8, 0x12, 0};
+            (void)wusb_send(DARK);
+            leds_off = 0;
         }
         uint32_t p[4];
         double peak = 0.0;
