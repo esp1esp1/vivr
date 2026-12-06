@@ -197,29 +197,31 @@ static void wheel_ffb_autocentre(int32_t h, unsigned pct)
     wheel_ffb_send(h, set, "autocentre set");
     wheel_ffb_send(h, ACT, "autocentre on");
 }
+/* libScePad 13.60, read from its code in GTA's process 2026-12-06 (dump ~/opt/g6/notes/libScePad-13.60-text.bin): the
+ * 0x80920101 of scePadOutputReport (text +0xba66) is its own check before any driver call - the handle's slot must
+ * have +0x10 in {0, 2, 16} and +0x20 non-zero. Console 2026-12-06: with the game's authid at the debugger's the
+ * privilege is granted (scePadSetProcessPrivilege -> 0) and the reports sent in that window are refused all the same
+ * (c112q, c112r), so this check, not the driver's permission, is what fails for the wheel's handle. Its fields were not
+ * read: a diagnostic that took &scePadOutputReport for the library's function read from a wrong address and crashed
+ * the game (c112s) - the module's import is not the function's address in libScePad; the slot needs the library's
+ * base another way. */
 /* hotas.inc's reader thread, each loop: h the wheel's handle (-1 = none connected) */
 static void wheel_ffb(int32_t h)
 {
-    static bool s_granted = false;
     static unsigned s_sent = 1000; /* the strength last sent, 1000 = none */
+    static bool s_ok = false; /* the last send's window: the privilege granted */
     static uint64_t s_last = 0, s_next = 0;
     if (!wheel_ffb_exists(WHEEL_FFB_FLAG))
     {
-        s_sent = 1000;
+        s_sent = 1000, s_ok = false;
         return;
     }
     const unsigned pct = wheel_ffb_pct();
-    const uint64_t now = tsc();
-    if (s_granted)
-    {
-        if (pct != s_sent || TSC_NS(s_last, now) >= WHEEL_FFB_RESEND_NS)
-        {
-            wheel_ffb_autocentre(h, pct);
-            s_sent = pct, s_last = now;
-        }
-        return;
-    }
+    uint64_t now = tsc();
+    /* sent again at each strength change and every 30 s, each time in its own window */
     if (now < s_next)
+        return;
+    if (s_ok && pct == s_sent && TSC_NS(s_last, now) < WHEEL_FFB_RESEND_NS)
         return;
     s_next = now + NS_TO_TSC(WHEEL_FFB_RETRY_NS);
     (void)unlink(WHEEL_FFB_GO); /* one left by an earlier try */
@@ -238,11 +240,12 @@ static void wheel_ffb(int32_t h)
          go ? "the launcher raised this process's authid (\"go\" seen)" : "no \"go\" from the launcher in 2.5 s",
          (unsigned)pr);
     if (go)
-        wheel_ffb_autocentre(h, pct);
+        wheel_ffb_autocentre(h, pct); /* inside the window: "want" stays until the reports are out */
     (void)unlink(WHEEL_FFB_GO);
     (void)unlink(WHEEL_FFB_WANT); /* the launcher puts the authid back now */
-    if (pr == 0)
-        s_granted = true, s_sent = pct, s_last = tsc();
+    s_ok = pr == 0, s_sent = pct, s_last = tsc();
+    if (!s_ok)
+        s_next = tsc() + NS_TO_TSC(WHEEL_FFB_RETRY_NS);
 }
 /* a pedal 0 .. 255 (the game's pad thread): its rest is the first value seen after a connection, its full travel
  * the farthest from it seen since - either way round - and nothing until it has been pressed past a quarter of its
