@@ -162,7 +162,9 @@ untested). It drives cars, bikes and boats; on foot it goes limp and only recent
 
 Each pedal calibrates itself: press it fully once after connecting. The game sends no force feedback, so VIVR drives
 the wheel's rumble (from the game's controller haptics) and its centring spring itself. A change shows on the RPM
-lights for 2 s. Pushing the DualSense's left stick past about 30 % overrides the wheel's steering.
+lights for 2 s. Rumble follows the game's DualSense vibration: if the DualSense stops vibrating (vibration intensity
+off, low battery), the wheel stops too. Pushing the DualSense's left stick past about 30 % overrides the wheel's
+steering.
 
 Radio station names come from `/data/vivr/ps5-radio-names.txt` (lines `#N name` for place N on the radio wheel);
 a station without a name shows as "station N".
