@@ -53,12 +53,16 @@ into the DualSense in any vehicle but aircraft. With the wheel plugged in (power
    not seen. Angle -120 .. +18 in this sweep (no full lock).
 3. Force feedback: `/data/vivr/ps5-fg-wheel-ffb-test`. 2026-12-06: scePadOutputReport refused every form - types
    0..255 and report IDs 0..255 gave 0x80920104, types 48..79 (0x30..0x4f) 0x80920101 ([INFERENCE] invalid report ID
-   / not permitted); nothing reached the wheel, and the owner finds the power-up spring too stiff. c112k: the launcher
-   (native/auto/wheel_usb.inc, raised rights) opens the wheel's /dev/ugen node, logs its configuration and HID report
-   descriptors (`ps5-wheel-usb.txt`) and sends the autocentre command as HID SET_REPORT behind each declared output
-   report ID (GIMX: the PS4-mode G29 takes the classic commands one byte in); in game, scePadSetProcessPrivilege(1)
-   and then types 48..79 again. Next: which output report moved the spring; then a menu row for its strength.
-4. Drive a car, a bike and a boat; a helicopter still takes the flight stick.
+   / not permitted); nothing reached the wheel, and the owner finds the power-up spring too stiff. USB from the
+   launcher (native/auto/wheel_usb.inc, c112k..m): the wheel's switch PS5 = a DualSense-like descriptor (output report
+   2, 47 bytes), PS4 = a DualShock 4-like one (output report 5, 31 bytes), both 046d:c260; SET_REPORT on the control
+   pipe -> EIO; the interrupt OUT endpoint /dev/usb/1.2.3 takes every write (id + report, bare 7 bytes, id + 64
+   bytes), yet neither autocentre nor the RPM LED commands (f8 12 mask) did anything - [INFERENCE] the console's pad
+   driver owns the device and drops them. In game, scePadSetProcessPrivilege(1) -> 0xffffffff and types 48..79 still
+   0x80920101. No param.json attribute bit is known for wheels (GT7 1.00 attribute3 0x44, F1 24 0xC01040: only 120 Hz
+   in common). Next: libScePad's own check (subagent PadFfbRE, local://pad-ffb-re.md).
+4. Drive a car, a bike and a boat; a helicopter still takes the flight stick. Owner 2026-12-06: "driving mostly
+   works" (the brake pedal, L2, held reverses).
 5. Both plugged in (c112f): `ps5-hotas.txt`'s `special port: user ... index ...` lines show which slot the second
    device took (the foreground user's index 1, or index 0 of the user picked at its PS button); the menu shows
    HOTAS AND WHEEL. If neither slot answers, the second device's user / slot is the lead.
