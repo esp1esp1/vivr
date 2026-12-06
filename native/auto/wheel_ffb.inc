@@ -69,26 +69,30 @@ static void *wffb_sym(const char *lib, const char *name) {
         wffb_log("%s: no %s\n", base, name);
     return (void *)a;
 }
-/* the libraries, their initialisation and the permission: once; 1 = ready */
+/* the libraries, their initialisation and the permission: once; 1 = ready. Each call is logged before it runs: c112n
+ * stopped after loading both libraries, with no result from sceUserServiceInitialize (console 2026-12-06, 70 s and
+ * more). The pad's calls come first now, so the permission's answer is logged even if the user service never
+ * answers. */
 static int wffb_setup(void) {
     static int s_state = 0; /* 0 = not tried, 1 = ready, -1 = failed (logged) */
     if (s_state)
         return s_state > 0;
     s_state = -1;
-    f_us_init = (int (*)(const void *))wffb_sym(WFFB_LIBS "libSceUserService.sprx", "sceUserServiceInitialize");
-    f_us_foreground = (int (*)(int32_t *))wffb_sym(WFFB_LIBS "libSceUserService.sprx", "sceUserServiceGetForegroundUser");
     f_pad_init = (int (*)(void))wffb_sym(WFFB_LIBS "libScePad.sprx", "scePadInit");
     f_pad_privilege = (int (*)(int32_t))wffb_sym(WFFB_LIBS "libScePad.sprx", "scePadSetProcessPrivilege");
     f_pad_open = (int (*)(int32_t, int32_t, int32_t, const void *))wffb_sym(WFFB_LIBS "libScePad.sprx", "scePadOpen");
     f_pad_close = (int (*)(int32_t))wffb_sym(WFFB_LIBS "libScePad.sprx", "scePadClose");
     f_pad_output = (int (*)(int32_t, int32_t, uint8_t *, int32_t))wffb_sym(WFFB_LIBS "libScePad.sprx",
                                                                           "scePadOutputReport");
+    f_us_init = (int (*)(const void *))wffb_sym(WFFB_LIBS "libSceUserService.sprx", "sceUserServiceInitialize");
+    f_us_foreground = (int (*)(int32_t *))wffb_sym(WFFB_LIBS "libSceUserService.sprx", "sceUserServiceGetForegroundUser");
     if (!f_us_init || !f_us_foreground || !f_pad_init || !f_pad_privilege || !f_pad_open || !f_pad_close ||
         !f_pad_output)
         return 0;
+    wffb_log("symbols found; calling scePadInit\n");
+    wffb_log("scePadInit -> %#x; calling scePadSetProcessPrivilege(1)\n", (unsigned)f_pad_init());
+    wffb_log("scePadSetProcessPrivilege(1) -> %#x; calling sceUserServiceInitialize\n", (unsigned)f_pad_privilege(1));
     wffb_log("sceUserServiceInitialize -> %#x\n", (unsigned)f_us_init(NULL));
-    wffb_log("scePadInit -> %#x\n", (unsigned)f_pad_init());
-    wffb_log("scePadSetProcessPrivilege(1) -> %#x\n", (unsigned)f_pad_privilege(1));
     s_state = 1;
     return 1;
 }
