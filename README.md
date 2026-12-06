@@ -315,7 +315,7 @@ rows marked *anywhere* below work there.
 | D-pad down | Camera heights (GTA's) | in a vehicle |
 | **D-pad up** | **Recentre the VR view** (GTA does not see it: no phone from the wheel) | anywhere |
 | **R3** | **Headlights** (a ○ tap; GTA's look-behind is not on the wheel) | in a vehicle |
-| L3 | Horn (GTA's L3) | in a vehicle |
+| **L3** | **Windows** up / down (experimental: the module flips the car's windows-up flag; the headset shows "Windows up / down"; GTA's L3 horn is on the dial press) | in a vehicle |
 | **Red dial press** | **Horn** (L3, about 0.35 s a press) | in a vehicle |
 | **Red dial turn** | **Rumble strength** up / down: OFF, 10, 20, 30, 50, 75, 100 % | anywhere |
 | **+ / −** | **Eye height for this ride** up / down by 2 cm, in first person, from the menu's Car / Bike eye height; the headset shows the height. Nothing is saved: getting out goes back to the menu's height | in a vehicle |
@@ -342,9 +342,8 @@ Each pedal calibrates itself: press it fully once after connecting. GTA sends no
 drives the spring and the rumble over USB itself (log `/data/vivr/ps5-wheel-usb.txt`). If you push the DualSense's
 left stick past about 30 % while the wheel is connected, the pad's own steering wins (the hotwiring minigame).
 `/data/vivr/ps5-fg-wheel-off` switches the wheel off; `/data/vivr/ps5-fg-wheel` logs its data to
-`/data/vivr/ps5-wheel.txt`; `/data/vivr/ps5-fg-radio-log` logs the radio's state to `/data/vivr/ps5-radio.txt`;
-`/data/vivr/ps5-fg-veh-snap` (a probe, read only) makes the wheel's L3 save the vehicle's memory to `ps5-veh-N.bin` instead of
-reaching GTA.
+`/data/vivr/ps5-wheel.txt` (each paddle's and L3's result too); `/data/vivr/ps5-fg-radio-log` logs the radio's state
+to `/data/vivr/ps5-radio.txt`.
 
 ## Logs
 

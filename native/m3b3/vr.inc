@@ -5128,19 +5128,15 @@ static void vr_say_poll(void)
                 vr_say_show(t, 2000000000ull);
         }
     }
-    { /* the wheel's L3 window probe (wheel.inc veh_snapshot): each press confirmed in the headset */
-        static uint32_t s_snap = 0;
-        const uint32_t sn = g_veh_snap_note;
-        if (sn != s_snap)
+    { /* the wheel's L3 (wheel.inc win_toggle): the windows' new state for 1.5 s */
+        static uint32_t s_win = 0;
+        const uint32_t wn = g_win_note;
+        if (wn != s_win)
         {
-            s_snap = sn;
-            char t[48];
-            if (sn & 0x80000000u)
-                snprintf(t, sizeof(t), "Snapshot: not in a vehicle");
-            else
-                snprintf(t, sizeof(t), "Snapshot %u saved", sn);
+            s_win = wn;
+            const unsigned code = (wn >> 1) & 0x7fu;
             if (!g_vr_say_from_file)
-                vr_say_show(t, 1500000000ull);
+                vr_say_show(code ? "Windows: not here" : wn & 1u ? "Windows up" : "Windows down", 1500000000ull);
         }
     }
     if (!vr_seated()) /* out of the vehicle: the next ride starts from its default */

@@ -62,11 +62,7 @@ static bool wheel_wanted(void)
 #define WHEEL_SPRING_FLAG VIVR_DIR "ps5-fg-wheel-spring"
 /* the dial's press last seen (tsc; the hotas reader thread writes it, the game's pad read uses it) */
 static volatile uint64_t g_wheel_horn_t = 0;
-#define VEH_SNAP_FLAG VIVR_DIR "ps5-fg-veh-snap"
-static volatile bool g_veh_snap_on = false; /* the window probe: L3 snapshots the vehicle (veh_snapshot) */
-/* the last snapshot's number, 0x80000000 | the press count when not in a vehicle: vr.inc vr_say_poll shows it */
-static volatile uint32_t g_veh_snap_note = 0;
-static void veh_snapshot(void);
+static void win_toggle(void); /* below, with the radio */
 struct wheel_steps
 {
     const char *path, *name;
@@ -168,12 +164,6 @@ static bool wheel_take(int32_t h, const uint8_t *d, const uint8_t *c, int32_t pr
             __atomic_add_fetch(&g_hotas_recenter_w, 1u, __ATOMIC_RELEASE);
         s_up = up;
 #endif
-        g_veh_snap_on = sw_on(VEH_SNAP_FLAG);
-        static bool s_l3 = false;
-        const bool l3 = (s.buttons & 0x2u) != 0;
-        if (l3 && !s_l3 && g_veh_snap_on)
-            veh_snapshot();
-        s_l3 = l3;
     }
     const uint32_t n = g_wheel_seq + 1u;
     g_wheel_s[n & 1u] = s;
@@ -248,11 +238,11 @@ static int wheel_pedal(int i, uint16_t v)
  * = the horn (L3 0x2 while pressed, at least WHEEL_HORN_NS: the press is a short pulse), R3 (0x4) = the headlights (a
  * Circle 0x2000 tap, GTA VI's lights button in a car; R3 itself, look behind, is held back), the paddles (L1 0x400 /
  * R1 0x800 - in a car they would draw the sidearm and shoot) the radio station (radio_step: left previous, right
- * next; playing the radio strip's L1 / R1 instead opened it but never changed the station, console 2026-12-05).
- * The game's pad thread only */
+ * next; playing the radio strip's L1 / R1 instead opened it but never changed the station, console 2026-12-05), L3
+ * (0x2; its horn is the dial's press) the windows (win_toggle). The game's pad thread only */
 #define WHEEL_HORN_NS 350000000ull
 #define WHEEL_TAP_NS 120000000ull
-#define WHEEL_HELD_BACK (0xc00u | 0x4u | 0x10u) /* the paddles, R3, D-pad up (the view's recentre: wheel_take) */
+#define WHEEL_HELD_BACK (0xc00u | 0x4u | 0x10u | 0x2u) /* the paddles, R3, D-pad up (the view's recentre), L3 */
 static void radio_step(int dir); /* below, with the radio probe */
 static uint32_t wheel_keys(uint32_t wb, uint64_t now)
 {
@@ -274,6 +264,8 @@ static uint32_t wheel_keys(uint32_t wb, uint64_t now)
         radio_step(1);
     else if (rise & 0x400u)
         radio_step(-1);
+    if (rise & 0x2u)
+        win_toggle();
     return out;
 }
 /* the game's pad read (menu_pad_hook, not masked): the wheel into the DualSense's data, seated in a vehicle that is
@@ -297,7 +289,7 @@ static void wheel_apply(uint8_t *d, uint64_t now)
     /* not L2 / R2 (the pedals' below), the held-back buttons (wheel_keys) nor bit 31, "intercepted": set on every G29
      * report after its PS button was pressed (console 2026-12-06); in the DualSense's data it would make the game drop
      * the pad's input */
-    b |= s.buttons & ~(0x300u | WHEEL_HELD_BACK | (g_veh_snap_on ? 0x2u : 0u) | 0x80000000u);
+    b |= s.buttons & ~(0x300u | WHEEL_HELD_BACK | 0x80000000u);
     b |= wheel_keys(s.buttons, now);
     /* the angle: the float, or (none there) the raw position over the wheel's full rotation */
     float ang = s.angle;
@@ -594,93 +586,56 @@ static void radio_note_log(void)
     __atomic_add_fetch(&g_radio_name_seq, 1u, __ATOMIC_RELEASE);
     flog(WHEEL_LOG, "wheel: radio [%u] text key %08x -> %s\n", to, key, g_radio_name);
 }
-/* the window probe (owner 2026-12-05; VEH_SNAP_FLAG): the wheel's L3 in a vehicle writes one file per press,
- * VIVR_DIR ps5-veh-N.bin (N from 1 each game; unreadable pages zero), before and after rolling the windows with the
- * car menu, to find the window state (windows-re: the VehicleGlass pool, the vehicle's components). L3 then does not
- * reach the game (the dial's press is the horn). Read only, the hotas reader thread. Layout:
- *   0x00000 header: "VSNP3", then u64 V (HOTAS_VA_VEHICLE), E (the radio's vehicle, [RADIO_OBJ_VA]+0xF98), u32 E+0x9C
- *           handle, u32 the record's stride (u16s); at 0x40 u64 glass pool, base, u32 stride, count; at 0x100 the record
- *           (u16 a component type, 0xFFFF none); at 0x200 per type t < 64: u64 the element's address, u32 its size, u32
- *           where in this file its bytes start (0: none)
- *   0x01000 V's first 16 KiB      0x05000 E's first 16 KiB
- *   0x09000 the glass pool's per-element words (count u32)      0x0A000 its elements (count * stride, 32 KiB at most)
- *   0x12000 the components' elements whole (16 KiB each at most, 0x10-aligned, VEH_SNAP_SIZE in all) */
-#define VEH_SNAP_SIZE 0x2a000u
-#define VEH_GLASS_POOL_VA 0xd51bf08ull /* VehicleGlassComponentEntity's pool: 0x3C7FF30 stores it (0xF0 x 0x80) */
-static void veh_snapshot(void)
+/* the windows (owner 2026-12-05; the user approved the write 2026-12-06): component 15 of the player's vehicle - its
+ * +0x9C handle -> the entity record ([RADIO_HANDLE_TAB_VA] + (index * [RADIO_HANDLE_STRIDE_VA] + 15) * 2: a u16 slot) ->
+ * the pool pair at [RADIO_HANDLE_POOL_VA] + 15 * 0x10 {base, element size 0x560} - holds at +0x4CB 1 with the windows
+ * up, 0 down (c113x snapshots, console 2026-12-06: up / down / up / down, the menu's roll, a two-door car). The
+ * wheel's L3 flips it (the game's pad thread, as the vehicle update). A first test: whether GTA rolls the glass from
+ * it is not known yet. The result for win_note_log: count << 8 | code << 1 | the byte now; code 0 written, 1 not in a
+ * vehicle (or an aircraft) / no handle, 2 no component 15, 3 its size not 0x560, 4 the byte not 0 / 1, 5 not writable */
+#define WIN_COMP 15u
+#define WIN_COMP_SIZE 0x560u
+#define WIN_UP_OFF 0x4cbu
+static volatile uint32_t g_win_note = 0;
+static void win_toggle(void)
 {
-    static unsigned s_n = 0;
+    unsigned code = 0;
+    uint8_t up = 0;
     const uint64_t v = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + HOTAS_VA_VEHICLE);
-    if (!v)
-    {
-        flog(WHEEL_LOG, "wheel: L3 -> vehicle snapshot: not in a vehicle\n");
-        g_veh_snap_note = 0x80000000u | ((g_veh_snap_note + 1u) & 0xffffu);
-        return;
-    }
-    char path[64];
-    snprintf(path, sizeof(path), VIVR_DIR "ps5-veh-%u.bin", ++s_n);
-    const int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0777);
-    if (fd < 0)
-        return;
-    static uint8_t buf[VEH_SNAP_SIZE]; /* the hotas reader thread alone */
-    memset(buf, 0, sizeof(buf));
-    unsigned ok = 0, comps = 0;
-    auto grab = [&](uint64_t at, uint32_t off, uint32_t len) {
-        for (uint32_t k = 0; at && k < len; k += 0x1000u) /* page by page: one unmapped page loses itself alone */
-        {
-            const uint32_t n = len - k < 0x1000u ? len - k : 0x1000u;
-            ok += rp_rd(at + k, buf + off + k, n) ? 1u : 0u;
-        }
-    };
-    const uint64_t ro = rp_q(GAME_BASE + RADIO_OBJ_VA), e = ro ? rp_q(ro + 0xf98) : 0;
-    const uint32_t h = e ? rp_d(e + 0x9c) : 0u, stride = rp_d(GAME_BASE + RADIO_HANDLE_STRIDE_VA);
+    const uint32_t h = v && hotas_kind(v) == 0 ? rp_d(v + 0x9c) : 0u, stride = rp_d(GAME_BASE + RADIO_HANDLE_STRIDE_VA);
     const uint64_t tab = rp_q(GAME_BASE + RADIO_HANDLE_TAB_VA), pool = rp_q(GAME_BASE + RADIO_HANDLE_POOL_VA);
-    const uint64_t gp = rp_q(GAME_BASE + VEH_GLASS_POOL_VA), gbase = gp ? rp_q(gp) : 0;
-    const uint32_t gstride = gp ? rp_d(gp + 8) : 0u, gcount = gp ? rp_d(gp + 0xc) : 0u;
-    memcpy(buf, "VSNP3", 5);
-    memcpy(buf + 8, &v, 8);
-    memcpy(buf + 0x10, &e, 8);
-    memcpy(buf + 0x18, &h, 4);
-    memcpy(buf + 0x1c, &stride, 4);
-    memcpy(buf + 0x40, &gp, 8);
-    memcpy(buf + 0x48, &gbase, 8);
-    memcpy(buf + 0x50, &gstride, 4);
-    memcpy(buf + 0x54, &gcount, 4);
-    grab(v, 0x1000u, 0x4000u);
-    grab(e, 0x5000u, 0x4000u);
-    if (gp && gcount && gcount <= 0x400u)
-        grab(rp_q(gp + 0x20), 0x9000u, gcount * 4u);
-    if (gbase && gstride && gcount && (uint64_t)gstride * gcount <= 0x8000u)
-        grab(gbase, 0xa000u, gstride * gcount);
-    uint32_t at_file = 0x12000u;
-    if (h && tab && pool && stride && stride <= 0x80u && rp_rd(tab + (uint64_t)(h & 0x1ffffu) * stride * 2u, buf + 0x100,
-                                                                stride * 2u))
-        for (uint32_t t = 0; t < stride && t < 64u; t++)
-        {
-            uint16_t slot;
-            memcpy(&slot, buf + 0x100 + t * 2u, 2);
-            const uint64_t cb = slot != 0xffffu ? rp_q(pool + t * 0x10u) : 0, cs = cb ? rp_q(pool + t * 0x10u + 8u) : 0;
-            if (!cs || cs > 0x100000u)
-                continue;
-            const uint64_t at = cb + (uint64_t)slot * cs;
-            const uint32_t len = cs < 0x4000u ? (uint32_t)cs : 0x4000u, size = (uint32_t)cs;
-            memcpy(buf + 0x200 + t * 16u, &at, 8);
-            memcpy(buf + 0x208 + t * 16u, &size, 4);
-            if (at_file + len > VEH_SNAP_SIZE)
-                continue; /* no room: its address and size only */
-            memcpy(buf + 0x20c + t * 16u, &at_file, 4);
-            grab(at, at_file, len);
-            at_file += (len + 0xfu) & ~0xfu;
-            comps++;
-        }
-    (void)!write(fd, buf, sizeof(buf));
-    close(fd);
-    g_veh_snap_note = s_n;
-    flog(WHEEL_LOG,
-         "wheel: L3 -> vehicle snapshot %u: %s - V %llx, E %llx (handle %x), %u components, glass pool %llx (%u x %#x), "
-         "%u pages read\n",
-         s_n, path, (unsigned long long)v, (unsigned long long)e, h, comps, (unsigned long long)gbase, gcount, gstride,
-         ok);
+    uint16_t slot = 0xffffu;
+    uint64_t base = 0, size = 0, at = 0;
+    if ((h & 0x3e0000u) != 0x40000u || !stride || stride > 0x80u)
+        code = 1;
+    else if (!tab || !pool || !rp_rd(tab + ((uint64_t)(h & 0x1ffffu) * stride + WIN_COMP) * 2u, &slot, 2) ||
+             slot == 0xffffu || !(base = rp_q(pool + WIN_COMP * 0x10u)))
+        code = 2;
+    else if ((size = rp_q(pool + WIN_COMP * 0x10u + 8u)) != WIN_COMP_SIZE)
+        code = 3;
+    else if (!rp_rd(at = base + (uint64_t)slot * size + WIN_UP_OFF, &up, 1) || up > 1u)
+        code = 4;
+    else if (!rp_ok(at, 1, 3u))
+        code = 5;
+    else
+    {
+        up ^= 1u;
+        *(volatile uint8_t *)(uintptr_t)at = up;
+    }
+    g_win_note = ((g_win_note >> 8) + 1u) << 8 | code << 1 | up;
+}
+/* the hotas reader thread: a window flip's result into the wheel's log */
+static void win_note_log(void)
+{
+    static uint32_t s_note = 0;
+    const uint32_t note = g_win_note;
+    if (note == s_note)
+        return;
+    s_note = note;
+    static const char *const WHY[] = {"written", "not in a vehicle", "no component 15", "component 15's size is not 0x560",
+                                      "the byte is not 0 / 1", "not writable"};
+    const unsigned code = (note >> 1) & 0x7fu;
+    flog(WHEEL_LOG, "wheel: L3 -> windows %s: %s\n", note & 1u ? "up" : "down", code < 6 ? WHY[code] : "?");
 }
 /* the radio probe, /data/vivr/ps5-fg-radio-log -> /data/vivr/ps5-radio.txt (read only, the hotas reader thread, 4
  * times a second): the wheel's stations once, then a line on each change and every 10 s. "strip flag": GTA's
@@ -691,6 +646,7 @@ static void veh_snapshot(void)
 static void radio_probe(void)
 {
     radio_note_log();
+    win_note_log();
     if (!sw_on(RADIO_LOG_FLAG))
         return;
     static uint64_t s_t = 0, s_t0 = 0, s_beat = 0, s_list0 = 0;
