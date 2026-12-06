@@ -4,9 +4,10 @@
  * Open / close: hold L1 + R1 and click the touchpad. In the menu: Up / Down select, Left / Right / Cross change,
  * Circle goes back a page (closes the menu on the main page). While it is open (and while the shortcut's buttons stay
  * held) the game gets a neutral pad.
- * VR answers (vr.inc vr_say_poll): while the headset shows our pairs and the menu is shut, hold L1 + R1 and press
- * Cross = YES or Circle = NO; Triangle recentres the view (the head's facing becomes straight ahead). The game gets a
- * neutral pad from the chord until L1 / R1 are let go.
+ * VR answers (vr.inc vr_say_poll; a development aid): only while the headset shows a tester's question
+ * (/data/vivr/ps5-fg-vr-say) and the menu is shut, hold L1 + R1 and press Cross = YES or Circle = NO; otherwise the game
+ * gets those presses. Triangle recentres the view at any time (the head's facing becomes straight ahead). The game gets
+ * a neutral pad from the chord until L1 / R1 are let go.
  * In VR (G6_VR builds): while the headset shows our pairs the menu shows there too, as a panel in both eyes (vr.inc
  * vr_panel_show); its main page is then the VR rows (VR on / off with Cross only, the headset refresh, the VR picture and
  * VR 3D & head pages: vr.inc's switches), Tuning and Game patches - no Preset or Mode. Opening it reads the VR switches
@@ -86,10 +87,14 @@ static uint32_t g_mpad_prev = 0;     /* the handles' buttons together, at the pr
 static uint64_t g_mpad_repeat_t = 0;
 static bool g_mpad_hold = false; /* the shortcut toggled: the game gets nothing until its buttons are released */
 #if G6_VR
+/* the chord's keys: Triangle (recentre) always; Cross / Circle (answers) only while a tester's question shows */
+static inline uint32_t vr_chord_keys(void)
+{
+    return MB_TRIANGLE | (__atomic_load_n(&g_vr_say_from_file, __ATOMIC_RELAXED) ? MB_CROSS | MB_CIRCLE : 0u);
+}
 static inline bool vr_answer_chord(uint32_t b) /* the answer / recentre buttons held (vr.inc vr_answer_push) */
 {
-    return g_vr_mode_on && !g_menu_open && (b & (MB_L1 | MB_R1)) == (MB_L1 | MB_R1) &&
-           (b & (MB_CROSS | MB_CIRCLE | MB_TRIANGLE)) != 0u;
+    return g_vr_mode_on && !g_menu_open && (b & (MB_L1 | MB_R1)) == (MB_L1 | MB_R1) && (b & vr_chord_keys()) != 0u;
 }
 #endif
 
@@ -2092,7 +2097,7 @@ static void menu_input(uint32_t b, uint64_t now)
     }
     g_mpad_prev = b;
 #if G6_VR
-    if (vr_answer_chord(b) && (pressed & (MB_CROSS | MB_CIRCLE | MB_TRIANGLE)))
+    if (vr_answer_chord(b) && (pressed & vr_chord_keys()))
     {
         if (pressed & MB_TRIANGLE)
             __atomic_add_fetch(&g_vr_recenter_w, 1u, __ATOMIC_RELEASE);

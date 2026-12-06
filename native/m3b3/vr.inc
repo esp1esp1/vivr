@@ -693,8 +693,9 @@ static bool g_vr_warp_on = false;      /* the eye layers were registered with th
 /* the message banner (vr_say_show): the eye buffer's tail, vrstereo.comp binding 7. VR_SAY_WORDS words: a header of 8,
  * then up to VR_SAY_W x VR_SAY_H texels, two a word (premultiplied grey, alpha; the header gives the rows used).
  * VR_SAY_FLAG: a tester's text, word-wrapped ("|" breaks the line too), shown in the headset for as long as the file
- * exists; the pad's answers (menu.inc: L1 + R1 held, Cross = YES, Circle = NO) go to VR_ANSWERS_LOG as
- * "<unix time> YES|NO", remove the file (the question is answered) and show as "YES - sent" */
+ * exists; while it shows, the pad's answers (menu.inc: L1 + R1 held, Cross = YES, Circle = NO; without a question the
+ * game gets those presses) go to VR_ANSWERS_LOG as "<unix time> YES|NO", remove the file (the question is answered)
+ * and show as "YES - sent" */
 #include "menu_font.h"
 #define VR_SAY_FLAG VIVR_DIR "ps5-fg-vr-say"
 #define VR_ANSWERS_LOG VIVR_DIR "ps5-fg-vr-answers.txt"
