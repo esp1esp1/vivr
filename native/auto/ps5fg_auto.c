@@ -302,6 +302,7 @@ static void nap(unsigned s) {
 }
 
 #include "../one/sensors.inc" /* the stats overlay's readings (shared with the one payload, ps5fg.c) */
+#include "wheel_usb.inc" /* a Logitech wheel's centring spring through USB (the game's pad library refuses it) */
 
 /* the readings, once a second while the overlay is on and the game runs */
 static void *sensors_thread(void *arg) {
@@ -341,6 +342,11 @@ int main(void) {
     {
         pthread_t th;
         if (pthread_create(&th, NULL, sensors_thread, NULL) == 0) /* the stats overlay's readings */
+            pthread_detach(th);
+    }
+    {
+        pthread_t th;
+        if (pthread_create(&th, NULL, wheel_usb_thread, NULL) == 0) /* the wheel's spring (wheel_usb.inc) */
             pthread_detach(th);
     }
     logf_("resident (payload %zu bytes embedded)\n", (size_t)(g_payload_end - g_payload));

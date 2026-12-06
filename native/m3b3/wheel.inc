@@ -29,6 +29,7 @@
 #define WHEEL_RANGE_DEFAULT 360.0f
 extern "C" int32_t scePadDeviceClassGetExtendedInformation(int32_t handle, void *info);
 extern "C" int32_t scePadOutputReport(int32_t handle, int32_t type, uint8_t *report, int32_t length);
+extern "C" int32_t scePadSetProcessPrivilege(int32_t privilege);
 
 struct wheel_snap
 {
@@ -53,82 +54,71 @@ static bool wheel_wanted(void)
     return !g_wheel_off;
 }
 /* the force feedback probe (reader thread; /data/vivr/ps5-fg-wheel-ffb-test, its text a strength in %): Logitech's
- * "set autocentre" (hid-lg4ff, 7 bytes) through scePadOutputReport. Type 0 / 1 at 7 / 16 bytes were all refused
- * with 0x80920104 (console 2026-12-06; [INFERENCE] shadPS4's INVALID_REPORT_ID, 0x80920103 its INVALID_REPORT_LENGTH),
- * so the probe looks for a form the console takes: A each type 0 .. 255 with the command; B type 0 with each report
- * ID 0 .. 255 in front of it; C each length 1 .. 64 for the first try refused only for its length. A refused call
- * sends nothing; the first one taken sends the command (a spring, never a constant force) and "activate" (0x14) the
- * same way, and the probe stops there. Each run of equal results is logged; removed after one was taken: autocentre
- * off (0xf5) that way */
-static int32_t wheel_ffb_send(int32_t h, int32_t type, int32_t id, int32_t len, const uint8_t cmd[7])
+ * "set autocentre" (hid-lg4ff, 7 bytes) through scePadOutputReport. Console 2026-12-06 (c112j, every type 0..255 and
+ * report ID 0..255): 0x80920104 for all but types 48..79 (0x30..0x4f), which answered 0x80920101 ([INFERENCE]
+ * shadPS4's INVALID_REPORT_ID / NOT_PERMITTED). So this asks scePadSetProcessPrivilege(1) first (logged), then tries
+ * those types alone: the command bare and behind the type as a report ID byte, at 7, 8, 16, 32 and 64 bytes. A
+ * refused call sends nothing; the first one taken sends the command (a spring, never a constant force) and
+ * "activate" (0x14) the same way, and the probe stops there. Each run of equal results is logged. The launcher's USB
+ * route (native/auto/wheel_usb.inc) works from the same switch */
+static int32_t wheel_ffb_send(int32_t h, int32_t type, bool prefixed, int32_t len, const uint8_t cmd[7])
 {
     alignas(16) uint8_t r[72] = {};
-    memcpy(r + (id >= 0 ? 1 : 0), cmd, 7);
-    if (id >= 0)
-        r[0] = (uint8_t)id;
+    memcpy(r + (prefixed ? 1 : 0), cmd, 7);
+    if (prefixed)
+        r[0] = (uint8_t)type;
     return scePadOutputReport(h, type, r, len);
 }
 static void wheel_ffb_tick(int32_t h, bool fresh)
 {
-    static const char *const PHASE[3] = {"type", "report id", "length"};
-    static uint32_t s_pct = 0, s_phase = 0, s_k = 0, s_run = 0;
-    static int32_t s_rc = 0, s_lt = 0, s_lid = -1, s_ok_t = 0, s_ok_id = -1, s_ok_len = 0;
-    static bool s_len = false, s_ok = false; /* a try refused for its length (s_lt / s_lid); one taken (s_ok_*) */
+    static const int32_t LEN[5] = {7, 8, 16, 32, 64};
+    static const uint32_t N = 32u * 5u * 2u; /* types 48..79 x lengths x bare / prefixed */
+    static uint32_t s_pct = 0, s_k = 0, s_run = 0;
+    static int32_t s_rc = 0;
+    static bool s_priv = false;
     static uint64_t s_next = 0;
     if (fresh)
-        s_pct = 0, s_ok = false; /* a new connection: the probe from the start */
+        s_pct = 0; /* a new connection: the probe from the start */
     const uint32_t pct = g_wheel_ffb_pct;
     if (pct != s_pct)
-    {
-        if (!pct && s_pct && s_ok)
-        {
-            static const uint8_t OFF[7] = {0xf5};
-            const int32_t rc = wheel_ffb_send(h, s_ok_t, s_ok_id, s_ok_len, OFF);
-            flog(WHEEL_LOG, "ffb probe: off - f5 (type %d, report id %d, %d bytes) -> %#x\n", s_ok_t, s_ok_id, s_ok_len,
-                 (unsigned)rc);
-        }
-        s_pct = pct, s_phase = 0, s_k = 0, s_run = 0, s_len = false, s_ok = false, s_next = 0;
-    }
-    if (!pct || s_phase > 2 || tsc() < s_next)
+        s_pct = pct, s_k = 0, s_run = 0, s_next = 0;
+    if (!pct || s_k >= N || tsc() < s_next)
         return;
+    if (!s_priv)
+    {
+        s_priv = true;
+        flog(WHEEL_LOG, "ffb probe: scePadSetProcessPrivilege(1) -> %#x\n", (unsigned)scePadSetProcessPrivilege(1));
+    }
     const uint32_t mag = 65535u * pct / 100u;
     uint32_t a = mag <= 0xaaaau ? 0x0cu * mag : 0x0cu * 0xaaaau + 0x06u * (mag - 0xaaaau);
     const uint32_t b = mag <= 0xaaaau ? 0x80u * mag : 0x80u * 0xaaaau + 0xffu * (mag - 0xaaaau);
     a >>= 1; /* not a MOMO wheel */
     const uint8_t set[7] = {0xfe, 0x0d, (uint8_t)(a / 0xaaaau), (uint8_t)(a / 0xaaaau), (uint8_t)(b / 0xaaaau), 0, 0};
     static const uint8_t ACT[7] = {0x14};
-    for (int i = 0; i < 8 && s_phase <= 2; i++)
+    for (int i = 0; i < 8 && s_k < N; i++, s_k++)
     {
-        const uint32_t n = s_phase == 2 ? 64u : 256u;
-        const int32_t t = s_phase == 0 ? (int32_t)s_k : s_phase == 1 ? 0 : s_lt;
-        const int32_t id = s_phase == 1 ? (int32_t)s_k : s_phase == 2 ? s_lid : -1;
-        const int32_t len = s_phase == 2 ? (int32_t)s_k + 1 : 16;
-        const int32_t rc = wheel_ffb_send(h, t, id, len, set);
+        const int32_t t = 48 + (int32_t)(s_k % 32u), len = LEN[(s_k / 32u) % 5u];
+        const bool pre = s_k >= N / 2u;
+        const int32_t rc = wheel_ffb_send(h, t, pre, len, set);
         if (rc >= 0)
         {
-            const int32_t rc2 = wheel_ffb_send(h, t, id, len, ACT);
-            flog(WHEEL_LOG, "ffb probe: TAKEN - autocentre %u %% (type %d, report id %d, %d bytes) fe 0d %02x %02x %02x -> "
-                 "%#x, 14 -> %#x\n", pct, t, id, len, set[2], set[3], set[4], (unsigned)rc, (unsigned)rc2);
-            s_ok = true, s_ok_t = t, s_ok_id = id, s_ok_len = len, s_phase = 3;
+            const int32_t rc2 = wheel_ffb_send(h, t, pre, len, ACT);
+            flog(WHEEL_LOG, "ffb probe: TAKEN - autocentre %u %% (type %d, %s, %d bytes) fe 0d %02x %02x %02x -> %#x, 14 -> "
+                 "%#x\n", pct, t, pre ? "the type in front" : "bare", len, set[2], set[3], set[4], (unsigned)rc,
+                 (unsigned)rc2);
+            s_k = N;
             return;
         }
-        if (rc == (int32_t)0x80920103 && !s_len && s_phase < 2)
-            s_len = true, s_lt = t, s_lid = id;
         if (s_k == 0)
             s_rc = rc, s_run = 0;
         else if (rc != s_rc)
         {
-            flog(WHEEL_LOG, "ffb probe: %s %u .. %u -> %#x\n", PHASE[s_phase], s_run, s_k - 1u, (unsigned)s_rc);
+            flog(WHEEL_LOG, "ffb probe: tries %u .. %u -> %#x\n", s_run, s_k - 1u, (unsigned)s_rc);
             s_rc = rc, s_run = s_k;
         }
-        if (++s_k < n)
-            continue;
-        flog(WHEEL_LOG, "ffb probe: %s %u .. %u -> %#x\n", PHASE[s_phase], s_run, n - 1u, (unsigned)s_rc);
-        s_k = 0, s_phase++;
-        if (s_phase == 2 && !s_len)
-            s_phase = 3;
-        if (s_phase > 2)
-            flog(WHEEL_LOG, "ffb probe: nothing taken%s\n", s_len ? "" : " (no try refused only for its length)");
+        if (s_k + 1u == N)
+            flog(WHEEL_LOG, "ffb probe: tries %u .. %u -> %#x; nothing taken (try k: type 48 + k %% 32, length "
+                 "{7,8,16,32,64}[k / 32 %% 5], the type in front from %u)\n", s_run, N - 1u, (unsigned)s_rc, N / 2u);
     }
     s_next = tsc() + NS_TO_TSC(100000000ull);
 }
