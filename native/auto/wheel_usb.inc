@@ -306,8 +306,9 @@ static int wusb_force(uint8_t x) {
     const uint8_t play[7] = {0x11, 0x08, x, 0x80, 0, 0, 0};
     return wusb_send(play);
 }
-/* every 2 s: the off switch, the wheel still there or found, the spring; 1 = the wheel is ready for commands */
-static int wusb_housekeep(unsigned *sent, time_t *last) {
+/* every 2 s: the off switch, the wheel still there or found; 1 = the wheel is ready for commands (*sent = 1000: the
+ * spring is to be set again) */
+static int wusb_housekeep(unsigned *sent) {
     struct stat st;
     if (stat(WUSB_OFF_FLAG, &st) == 0) {
         wusb_close();
@@ -328,15 +329,13 @@ static int wusb_housekeep(unsigned *sent, time_t *last) {
         wusb_describe();
         wusb_fs_open();
     }
-    const unsigned pct = wusb_flag_pct(WUSB_SPRING_FLAG, WUSB_SPRING_DEFAULT);
-    const time_t now = time(NULL);
-    if (pct != *sent || now - *last >= WUSB_RESEND_S) {
-        const int r = wusb_spring(pct);
-        if (pct != *sent || r)
-            wusb_log("spring %u %%: %s %d\n", pct, r ? "error" : "set", r);
-        *sent = pct, *last = now; /* a failed send is retried with the next 30 s resend */
-    }
     return g_wusb.fs_ok;
+}
+/* a strength on the RPM lights: one per 20 % (lg4ff_set_leds: f8 12 mask), dark again after 2 s (the loop) */
+static void wusb_lights(unsigned pct) {
+    const unsigned lit = (pct + 19u) / 20u;
+    const uint8_t leds[7] = {0xf8, 0x12, (uint8_t)((1u << lit) - 1u), 0, 0, 0, 0};
+    (void)wusb_send(leds);
 }
 static void *wheel_usb_thread(void *arg) {
     (void)arg;
@@ -357,23 +356,34 @@ static void *wheel_usb_thread(void *arg) {
         const uint64_t now = wusb_ms();
         if (now - house >= 2000) {
             house = now;
-            ready = wusb_housekeep(&sent, &last);
+            ready = wusb_housekeep(&sent);
             if (!ready)
                 played = 0x80; /* a new connection starts with no force */
         }
-        /* the strength four times a second (the menu row, the red dial: native/m3b3/wheel.inc wheel_dial); a change
-         * shows on the RPM lights for 2 s, one light per 20 % (lg4ff_set_leds: f8 12 mask) */
+        /* the strengths four times a second (the menu rows; the red dial and + / -: native/m3b3/wheel.inc
+         * wheel_dial); a change shows on the RPM lights for 2 s. The spring goes out on a change, on a new connection
+         * and every WUSB_RESEND_S */
         if (now - rumble_t >= 250) {
             rumble_t = now;
             const unsigned r = wusb_flag_pct(WUSB_RUMBLE_FLAG, WUSB_RUMBLE_DEFAULT);
             if (r != rumble && rumble_known && ready) {
-                const unsigned lit = (r + 19u) / 20u;
-                const uint8_t leds[7] = {0xf8, 0x12, (uint8_t)((1u << lit) - 1u), 0, 0, 0, 0};
-                const int lr = wusb_send(leds);
-                wusb_log("rumble %u %% (lights %u: %d)\n", r, lit, lr);
+                wusb_lights(r);
+                wusb_log("rumble %u %%\n", r);
                 leds_off = now + 2000;
             }
             rumble = r, rumble_known = 1;
+            const unsigned sp = wusb_flag_pct(WUSB_SPRING_FLAG, WUSB_SPRING_DEFAULT);
+            const time_t secs = time(NULL);
+            if (ready && (sp != sent || secs - last >= WUSB_RESEND_S)) {
+                const int rc = wusb_spring(sp);
+                if (sp != sent || rc)
+                    wusb_log("spring %u %%: %s %d\n", sp, rc ? "error" : "set", rc);
+                if (sp != sent && sent != 1000) {
+                    wusb_lights(sp);
+                    leds_off = now + 2000;
+                }
+                sent = sp, last = secs; /* a failed send is retried with the next resend */
+            }
         }
         if (leds_off && now >= leds_off && ready) {
             static const uint8_t DARK[7] = {0xf8, 0x12, 0};

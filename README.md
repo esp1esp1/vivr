@@ -295,8 +295,10 @@ The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refr
   GTA's controller haptics**: the module passes the DualSense's haptics stream to the launcher, which plays it as a
   buzz on the wheel's motor; `/data/vivr/ps5-fg-wheel-rumble` = its strength in % (`0` = off, default `30`), live (menu:
   More head & ride > Wheel rumble; Wheel spring sets `ps5-fg-wheel-spring` the same way). On a G29 the **red dial**
-  sets it too: clockwise / anticlockwise step through the menu's values, a press switches rumble off and back on, and
-  the RPM lights show the new level for 2 s (one light per 20 %). Log
+  sets the rumble too (clockwise / anticlockwise step through the menu's values, a press switches it off and back on)
+  and **+ / -** step the spring; the RPM lights show a new level for 2 s (one light per 20 %). The **paddles** change
+  the radio station (right = next, left = previous): each click holds D-pad left until GTA's radio strip opens, taps
+  R1 / L1 in it and lets go 0.6 s after the last click; they no longer reach the game as L1 / R1. Log
   `/data/vivr/ps5-wheel-usb.txt`. The wheel and a flight stick can
   be plugged in together (two USB ports; which slot the console gives the second one is read each start:
   `ps5-hotas.txt` lists each): the flight stick flies aircraft, the wheel drives the rest. While one is connected the
