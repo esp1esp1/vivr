@@ -1026,10 +1026,13 @@ static void report_switches(void) {
 }
 
 int main(void) {
+    /* the last report kept aside first, so this one starts fresh: the move below logs into it ("left (folder already
+     * there): ps5-lsfg" at every start of a console with upstream's root folder), and rotating after that put this
+     * one-line file over the launcher's kept report (issue #2: ps5-fg-loader-prev.txt held only that line) */
+    (void)rename(LOG_PATH, LOG_PREV);
     vivr_migrate(out); /* move an older install's root files into VIVR_DIR before any read or write (vivr_migrate.inc) */
     proc_set_name(ONE_PROC_NAME); /* listed (and endable) in a payload manager; how a newer send finds this one */
     signal(SIGPIPE, SIG_IGN); /* a dropped 9021 client must not kill us mid-run */
-    (void)rename(LOG_PATH, LOG_PREV); /* the last report kept aside, this one starts fresh */
     (void)unlink(AV_REQ); /* no request from an earlier session */
 #if !ONE_CONTROL
     (void)unlink(VR_HMD_FILE); /* a session's own: written once its game launches */
