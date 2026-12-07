@@ -296,6 +296,43 @@ static float vr_fly_turn_step(uint32_t now)
     const float r = g_vr_fly_turn;
     return r != 0.0f && dms < 200u ? r * (float)dms * 0.001f : 0.0f;
 }
+/* SNAP TURN (M2): the Sense right stick on foot (sense.inc sense_apply) asks for a step of g_vr_snap_deg; the look hook
+ * puts it into the game's look input in one game frame, as the fly's turn, and the camera hook marks that frame a
+ * camera cut (the frame's flags | 0xc, VR_SNAP_CUT), so frame generation shows the nearer real frame instead of
+ * smearing a 30-degree jump it cannot take out (vr_block_head stops at 29) and the game drops its own history.
+ * VR_SNAP_FLAG: degrees a step (default 30; 0: the Sense right stick turns smoothly as the DualSense's);
+ * VR_SNAP_NOCUT_FLAG: no cut mark (an A/B). The DualSense's right stick always turns smoothly */
+#define VR_SNAP_FLAG VIVR_DIR "ps5-fg-vr-snap"
+#define VR_SNAP_NOCUT_FLAG VIVR_DIR "ps5-fg-vr-snap-nocut"
+#define VR_SNAP_DEFAULT 30.0f
+#define VR_SNAP_CUT 0xcu       /* the camera frame's cut bits (+0xa4; docs/game-patches.md blink-off: tested & 0xc) */
+#define VR_SNAP_STALE_NS 250000000ull /* a step not taken this soon (no look hook: head tracking off) is dropped */
+static volatile float g_vr_snap_deg = VR_SNAP_DEFAULT;
+static volatile bool g_vr_snap_cut = true;
+static volatile int32_t g_vr_snap_req = 0;     /* the step asked for: +1 left, -1 right, 0 none */
+static volatile uint64_t g_vr_snap_req_tsc = 0;
+static volatile bool g_vr_snap_pend = false;   /* a step went in: the camera hook marks this game frame a cut */
+static uint64_t g_vr_snaps = 0, g_vr_snap_cuts = 0, g_vr_snap_dropped = 0;
+/* the asked-for step (radians, + = left) once in this game frame; 0 at a second call in the same frame */
+static float vr_snap_step(uint32_t now)
+{
+    static uint32_t s_t = 0;
+    const int32_t r = __atomic_exchange_n(&g_vr_snap_req, 0, __ATOMIC_ACQ_REL);
+    if (!r)
+        return 0.0f;
+    if (now == s_t || TSC_NS(g_vr_snap_req_tsc, tsc()) > VR_SNAP_STALE_NS)
+    {
+        if (now == s_t)
+            __atomic_store_n(&g_vr_snap_req, r, __ATOMIC_RELEASE); /* the next frame's */
+        else
+            g_vr_snap_dropped++;
+        return 0.0f;
+    }
+    s_t = now;
+    g_vr_snaps++;
+    g_vr_snap_pend = g_vr_snap_cut;
+    return (r > 0 ? 1.0f : -1.0f) * g_vr_snap_deg * 0.017453293f;
+}
 static bool g_vr_fp_patch = false; /* the "First person" patch (fp-toggle) is in the game: VR_GAME_PATCHES_FILE */
 #define VR_QUEUE_FULL ((int32_t)0x8a72001a)
 #define VR_NO_DEVICE ((int32_t)0x8a720007) /* sceHmd2Open: the device fds are -1 (Hmd2 loaded before the headset) */
@@ -1817,7 +1854,7 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
         static uint32_t s_ptime = 0;
         s_seeded = false;
         g_vr_look_yaw = 0.0f;
-        helper[0] += vr_fly_turn_step(now);
+        helper[0] += vr_fly_turn_step(now) + vr_snap_step(now);
         if ((g_vr_aim_on && g_vr_aim_mode != VR_AIM_LATE) || now == s_ptime)
             return;
         s_ptime = now;
@@ -1839,7 +1876,7 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
         return;
     }
     s_time = now;
-    s_d[0] = vr_fly_turn_step(now), s_d[1] = 0.0f; /* the fly's turn, then the head's */
+    s_d[0] = vr_fly_turn_step(now) + vr_snap_step(now), s_d[1] = 0.0f; /* the fly's turn and a snap, then the head's */
     helper[0] += s_d[0];
     if (g_vr_pitch_hold > 0.0f)
     { /* the level pull the camera hook measured in the frame before, taken back */
@@ -2729,6 +2766,25 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
     if (!g_vr_head_on || !vr_active() || g_vr_paused) /* paused: the menu's background stays still (record_begin) */
         return;
     g_vr_cam_calls++;
+    { /* a snap went into this game frame's look input (vr_snap_step): every camera of the frame is marked a cut, the
+       * stack copy drawn from here and the published frame the post effects test */
+        static uint32_t s_cut_time = 0;
+        static bool s_cut_on = false;
+        const uint32_t cn = *(volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
+        if (g_vr_snap_pend)
+        {
+            g_vr_snap_pend = false;
+            s_cut_on = true, s_cut_time = cn;
+            g_vr_snap_cuts++;
+        }
+        else if (s_cut_on && cn != s_cut_time)
+            s_cut_on = false;
+        if (s_cut_on)
+        {
+            frame[0xa4] |= (uint8_t)VR_SNAP_CUT;
+            *(volatile uint8_t *)(uintptr_t)(VR_AIM_FRAME + 0xa4) |= (uint8_t)VR_SNAP_CUT;
+        }
+    }
     /* comfort in every aim mode: its car steps run in AIM too (GUN drops to AIM in a vehicle); it measures only
      * frames the look hook sent input for (vr_cf_measure) */
     vr_cf_measure((const float *)frame);
@@ -5672,6 +5728,8 @@ static bool vr_poll_flag(void)
                            : vr_read_number(VR_COMFORT_FLAG, VR_COMFORT_DEFAULT, 30.0f, 2000.0f) * 0.017453293f;
     g_vr_car_exit_delay = vr_read_number(VR_CAR_EXIT_DELAY_FLAG, VR_CAR_EXIT_DELAY_DEFAULT, 0.0f, 4.0f);
     g_vr_6dof = sw_on(VR_6DOF_OFF_FLAG) ? 0.0f : vr_read_number(VR_6DOF_FLAG, 1.0f, 0.1f, 3.0f);
+    g_vr_snap_deg = vr_read_number(VR_SNAP_FLAG, VR_SNAP_DEFAULT, 0.0f, 90.0f);
+    g_vr_snap_cut = !sw_on(VR_SNAP_NOCUT_FLAG);
     {
         const int m = (int)(vr_read_number(VR_6DOF_PHONE_FLAG, 1.0f, 0.0f, 4.0f) + 0.5f); /* absent: 1 */
         if (m != g_vr_6dof_phone)
@@ -5806,6 +5864,10 @@ static void vr_counters(const char *why)
     flog(VR_LOG, "turn: %llu blocks with the camera's turn taken out of the motion (mode %u), the largest %.1f degrees; "
          "%llu over 29 degrees (left to the motion)\n", (unsigned long long)g_vr_turn_blocks, (unsigned)g_vr_turn_mode,
          (double)(g_vr_turn_max * 57.29578f), (unsigned long long)g_vr_turn_big);
+    flog(VR_LOG, "snap: %.0f degrees a step, %llu steps (%llu dropped), %llu marked cuts%s; the upscaler's cuts %llu\n",
+         (double)g_vr_snap_deg, (unsigned long long)g_vr_snaps, (unsigned long long)g_vr_snap_dropped,
+         (unsigned long long)g_vr_snap_cuts, g_vr_snap_cut ? "" : " (marking off: ps5-fg-vr-snap-nocut)",
+         (unsigned long long)g_mv_cuts);
     g_vr_turn_max = 0.0f;
 }
 

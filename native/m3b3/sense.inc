@@ -13,6 +13,7 @@
  *     game gets a touchpad tap (the map); held MENU_TP_HOLD_NS, VIVR's menu opens or shuts (menu_pad_hook's own
  *     touchpad handling). L3 / R3 themselves do not reach the game until both are let go.
  *   the menu open: either stick moves through it as the D-pad.
+ *   on foot: the right stick's x is a snap turn (vr.inc vr_snap_step, VR_SNAP_FLAG degrees a step), its y the game's.
  * L2 / R2 are the analog triggers' (on past 55 %, off under 40 %, PS5XR's): the controllers' own bits trip on a light
  * touch. A controller the system holds (top bit: room setup, the PS button's menus) adds nothing.
  *
@@ -273,15 +274,40 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
             if (s.ok[k])
                 sb |= sense_dpad(s.stick[k][0], s.stick[k][1]);
     }
+    /* SNAP TURN (vr.inc vr_snap_step): on foot, the menu shut, not flying, the right stick's x past 95 of 128 asks for
+     * one step and must come back under 45 before the next (GTAVXR's thresholds); its y still goes to the game. In a
+     * vehicle, the menu or the fly it is the game's right stick as before */
+    static bool s_snap_armed = true;
+    const bool snap = right_stick && s.ok[1] && g_vr_snap_deg > 0.0f && !menu_open && !vr_seated() && !g_vr_cf_flying;
+    if (snap)
+    {
+        const int dx = (int)s.stick[1][0] - 128;
+        if (s_snap_armed && (dx > 95 || dx < -95))
+        {
+            g_vr_snap_req_tsc = tsc();
+            __atomic_store_n(&g_vr_snap_req, dx < 0 ? 1 : -1, __ATOMIC_RELEASE); /* + = left */
+            s_snap_armed = false;
+        }
+        else if (!s_snap_armed && dx < 45 && dx > -45)
+            s_snap_armed = true;
+    }
+    else
+        s_snap_armed = true;
     uint32_t b;
     memcpy(&b, d, 4);
     b |= sb;
+    const auto off = [](uint8_t v) { return v > 128 ? v - 128 : 128 - v; };
     for (int k = 0; k < 2; k++)
     {
         if (!s.ok[k] || (k && !right_stick))
             continue;
         uint8_t *const sd = d + (k ? 6 : 4); /* left: the left stick, right: the right stick */
-        const auto off = [](uint8_t v) { return v > 128 ? v - 128 : 128 - v; };
+        if (k && snap)
+        { /* the snap has the x: the y alone, where the Sense's is pushed further */
+            if (off(s.stick[1][1]) > off(sd[1]))
+                sd[1] = s.stick[1][1];
+            continue;
+        }
         const int sense_off = off(s.stick[k][0]) > off(s.stick[k][1]) ? off(s.stick[k][0]) : off(s.stick[k][1]);
         const int own_off = off(sd[0]) > off(sd[1]) ? off(sd[0]) : off(sd[1]);
         if (sense_off > own_off)

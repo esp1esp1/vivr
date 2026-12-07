@@ -157,10 +157,13 @@ The Sense controllers have no D-pad, touchpad or PS button the game sees:
 | Sense | Does |
 |---|---|
 | Hold both stick presses (L3 + R3) | The right stick is the D-pad while held. Let go quickly without tilting: a touchpad tap (the map). Hold 0.6 s: open / close the menu |
+| Right stick left / right, on foot | Snap turn: 30° a push (let the stick back towards the middle before the next) |
 | Either stick, menu open | Moves through the menu like the D-pad |
 | Hold Options 0.6 s | Recentre the view (a tap still pauses) |
 
-Hands, aiming with the controllers and snap turning are not in yet. `ps5-fg-sense-off` ignores the Sense controllers.
+In vehicles, the menu and Fly like Superman, the right stick is the game's as usual. `ps5-fg-vr-snap` sets the
+degrees a step (`0` turns smoothly instead). Hands and aiming with the controllers are not in yet. `ps5-fg-sense-off`
+ignores the Sense controllers.
 
 ### Steering wheel (Logitech G29)
 
