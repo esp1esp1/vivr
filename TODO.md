@@ -9,6 +9,13 @@ headroom with the PS5 preset, blur, comfort, 6DoF, Nearest depth 160, Aim in 3rd
 Not run yet: a start with the headset off (expect `launch: flat - VR is on, but no PS VR2 is connected` and the TV
 main page with VR headset ON first), and one launch on c114v to see its defaults in the loader and VR logs.
 
+Crash 2026-12-06 15:50:52 (Mac; c114v, VR, ~22 min in), right after the owner took the headset off and laid it on the
+desk: the game's own `exit(0x8b)` (SIGSYS) on an unnamed game thread, no module address on its stack - a job task
+(`0x4e81a9 call [rsi+0x50]`) freeing a list of 16-byte entries (`0x5d80a34 -> 0x1fd51e0`, a release with the stack
+check). Events: no game frame for 1.5 periods just before; the VR log healthy (vblank late 0, queue drops 0). One
+earlier `exit_value=8b` (18:33:29, an earlier day) went through the module (`0x207fcff95`). Next: try to repeat it -
+headset off and set down for a minute in a VR session - with the kernel log running.
+
 ## Flight stick and wheel together: the second-user test (owner, the next session)
 
 Console 2026-12-06 (`ps5-hotas.txt`): with both on USB, the foreground user's special port index 0 carries whichever

@@ -172,8 +172,8 @@ lights for 2 s. Rumble follows the game's DualSense vibration: if the DualSense 
 off, low battery), the wheel stops too. Pushing the DualSense's left stick past about 30 % overrides the wheel's
 steering.
 
-Radio station names come from `/data/vivr/ps5-radio-names.txt` (lines `#N name` for place N on the radio wheel);
-a station without a name shows as "station N".
+Radio station names are built in. To change or add one, write `/data/vivr/ps5-radio-names.txt` (lines `#N name` for
+place N on the radio wheel; the file replaces the built-in list); a station without a name shows as "station N".
 
 ### Connecting peripherals
 

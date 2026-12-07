@@ -586,7 +586,7 @@ static void radio_step(int dir)
  * 2026-12-06: 2347 live, each {0, id}), so the names come from RADIO_NAMES, lines "KEY name" - KEY the station's text
  * key in hex: the station -> its asset [+0x368] -> name hash [+8] -> the radio object's UI table ([+8], u16 count
  * +0x10, 0x18-byte entries {name hash, text key, icon key ..}) - or "#N name", N the station's place on the wheel from
- * 1, for a station whose key has no line. Neither: "station N". The wheel's keys are logged once a game (the first
+ * 1, for a station whose key has no line. No file: RADIO_DEFAULT. Neither: "station N". The wheel's keys are logged once a game (the first
  * change), to turn places into keys. Read on each change (the hotas reader thread; a small file) */
 #define RADIO_NAMES VIVR_DIR "ps5-radio-names.txt"
 static char g_radio_name[64];                  /* the hotas reader thread writes it, then g_radio_name_seq */
@@ -607,16 +607,56 @@ static uint32_t radio_text_key(uint64_t ro, uint64_t station)
     }
     return 0;
 }
-/* the name for KEY (or, no line for it, wheel place POS from 1) from RADIO_NAMES into out; false: none */
+/* the built-in names (owner 2026-12-06: a fresh install showed "station N" - nothing ships RADIO_NAMES): the owner's
+ * list in RADIO_NAMES' format, read when that file is absent. Keys from the game's UI table where they were logged,
+ * places as on his radio wheel */
+static const char RADIO_DEFAULT[] = "f3992334 AfroBank FM\n"
+                                    "f2082835 Back Country Radio\n"
+                                    "5869fb39 CircoLoco Records Radio\n"
+                                    "e3d4f136 Cocoteo FM\n"
+                                    "a9a65866 Dirty South Classics\n"
+                                    "cbc02b72 Emotion 98.3\n"
+                                    "6c585bec Flash FM\n"
+                                    "89290e4e Gloriana Blues Radio\n"
+                                    "bd3ee99f Honey FM\n"
+                                    "8aa15692 WKTT Talk Radio\n"
+                                    "acbc6409 WorldWide FM\n"
+                                    "#1 AfroBank FM\n"
+                                    "#2 Back Country Radio\n"
+                                    "#3 CircoLoco Records Radio\n"
+                                    "#4 Cocoteo FM\n"
+                                    "#5 Dirty South Classics\n"
+                                    "#6 Emotion 98.3\n"
+                                    "#7 Flash FM\n"
+                                    "#8 Gloriana Blues Radio\n"
+                                    "#9 Honey FM\n"
+                                    "#10 Kaleidoscope FM\n"
+                                    "#11 La Ola\n"
+                                    "#12 Leonida Jazz Radio\n"
+                                    "#13 Radio On-U\n"
+                                    "#14 Stockyard FM\n"
+                                    "#15 Symphony FM\n"
+                                    "#16 The Chamber 106.6\n"
+                                    "#17 The Wipe\n"
+                                    "#18 Vice City FM\n"
+                                    "#19 Vice City Rap Radio\n"
+                                    "#20 V-Rock\n"
+                                    "#21 WKTT Talk Radio\n"
+                                    "#22 WorldWide FM\n";
+/* the name for KEY (or, no line for it, wheel place POS from 1) from RADIO_NAMES, else RADIO_DEFAULT, into out;
+ * false: none */
 static bool radio_name_of(uint32_t key, uint32_t pos, char *out, size_t n)
 {
     static char text[4096];
     const int fd = open(RADIO_NAMES, O_RDONLY);
-    if (fd < 0)
-        return false;
-    const ssize_t got = read(fd, text, sizeof(text) - 1u);
-    close(fd);
-    text[got > 0 ? got : 0] = 0;
+    if (fd >= 0)
+    {
+        const ssize_t got = read(fd, text, sizeof(text) - 1u);
+        close(fd);
+        text[got > 0 ? got : 0] = 0;
+    }
+    else
+        snprintf(text, sizeof(text), "%s", RADIO_DEFAULT);
     const char *by_pos = nullptr;
     for (char *line = text; line && *line;)
     {
