@@ -212,9 +212,9 @@ struct md_item
     const char *vals[MD_MAX_VALS]; /* vals[nvals], when set: shown only (see above) */
     const char *help;              /* one or two lines ('\n') */
     bool info = false;             /* an action row that only tells something: no chevron */
-    bool restart = false;          /* a change applies at the next launch: "RESTART REQUIRED" after the name */
+    bool restart = false;          /* a change applies at the next launch: a red * after the name */
 };
-#define MD_RESTART_TAG "RESTART REQUIRED" /* after the name of a row with md_item.restart (MF_TAG: capitals only) */
+#define MD_RESTART_RED (md_rgb{255, 84, 96}) /* the red * after a row with md_item.restart, and its legend */
 static const char *const MD_GEN_NAMES[4] = {"MOTION", "LSFG", "FSR3", "HYBRID"};
 /* the VR patches page's first row: what this launch was (menu.inc vrp_status) */
 static char g_md_vrp_status[64] = "This launch: not known yet";
@@ -1052,6 +1052,7 @@ static void md_render(uint16_t *cv, const md_view &v)
     if (count > MD_MAX_ITEMS)
         count = MD_MAX_ITEMS;
     const float row_h = count > 7 ? 80.f : count > 6 ? 90.f : (float)MD_ROW_H;
+    bool any_restart = false; /* a row with the red *: its legend goes on the page name's line */
     for (int i = 0; i < count; i++)
     {
         const md_item &it = items[i];
@@ -1091,9 +1092,8 @@ static void md_render(uint16_t *cv, const md_view &v)
         float pw = (float)(int)(tw + 70.f + (sel ? 36.f : 0.f));
         if (pw < 150.f)
             pw = 150.f;
-        /* a row whose change waits for the next launch: a small red RESTART REQUIRED after its name, the name fitted
-         * into what is left */
-        const float tagw = it.restart ? md_text_w(MF_TAG, MD_RESTART_TAG, 1.f) + 14.f : 0.f;
+        /* a row whose change waits for the next launch: a red * after its name, the name fitted into what is left */
+        const float tagw = it.restart ? md_text_w(MF_ROWB, "*", 0.f) + 4.f : 0.f;
         /* a long name stays whole on its selected row (upstream 759bda8; e.g. "Story Mode Weather Fix"): the regular
          * face in place of the bold one, and the selected pill only as wide as its knob and value need. Rows that fit
          * are drawn as before. */
@@ -1109,7 +1109,7 @@ static void md_render(uint16_t *cv, const md_view &v)
         const float lend =
             md_text(cv, lfw, lx, rc - 26, md_fit(lfw, it.label, rx_end - pw - 20.f - lx - tagw, cut, sizeof(cut)), lc, 0.f);
         if (it.restart)
-            md_text(cv, MF_TAG, lend + 14.f, rc - 11, MD_RESTART_TAG, md_rgb{255, 84, 96}, 1.f);
+            md_text(cv, lfw, lend + 3.f, rc - 26, "*", MD_RESTART_RED, 0.f), any_restart = true;
         md_capsule(cv, pcx, rc, pw / 2.f, 30.f, 30.f, col, on ? 0.35f : 0.f, 7.f, on ? 0.14f : 0.06f, 1.f, 1.f);
         float tx;
         if (sel) /* the knob */
@@ -1123,6 +1123,11 @@ static void md_render(uint16_t *cv, const md_view &v)
         md_text(cv, MF_PILL, tx, rc - 19, s, on ? md_rgb{235, 252, 255} : col, 2.f);
     }
 
+    if (any_restart) /* the red *'s legend, right-aligned on the page name's line */
+    {
+        const char *const legend = "* Restart required";
+        md_text(cv, MF_HELP, MD_W - L - md_text_w(MF_HELP, legend, 0.f), MD_INSET + 140, legend, MD_RESTART_RED, 0.f);
+    }
     /* help (up to two lines), footer: credit with the X logo, what Circle does */
     {
         const char *h = (v.sel >= 0 && v.sel < count && items[v.sel].help) ? items[v.sel].help : "";
