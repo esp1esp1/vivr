@@ -2388,6 +2388,9 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
 {
     const int32_t rc = ((pad_read_fn)(uintptr_t)g_menu_orig_pad)(handle, data);
     g_menu_pad_calls++;
+#if G6_VR
+    sense_apply(rc, (uint8_t *)data); /* sense.inc: the game's read for the Sense log; the Sense controllers folded in */
+#endif
     if (rc != 0 || !data)
         return rc;
     uint8_t *d = (uint8_t *)data;

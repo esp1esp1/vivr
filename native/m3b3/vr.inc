@@ -5845,6 +5845,7 @@ static void vr_hdr_hint(void)
                     10000000000ull);
     }
 }
+static void sense_tick(void); /* sense.inc: the Sense controllers' diagnostics, once a refresh after the flip */
 
 static void *vr_thread(void *arg)
 {
@@ -5972,6 +5973,7 @@ static void *vr_thread(void *arg)
         vr_gaze_poll();
         if (g_vr_head_on && !g_vr_head_direct)
             vr_head_publish(); /* the camera hook's pose (step 3), after the flip */
+        sense_tick();
         if (g_vr_timing_on && tsc() >= next_timing)
         {
             vr_timing_log();
