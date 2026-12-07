@@ -5,6 +5,7 @@
   <a href="#known-issues"><img src="https://img.shields.io/badge/status-experimental-e8590c" alt="Status: experimental"></a>
   <a href="#requirements"><img src="https://img.shields.io/badge/PS5_Pro-supported-2ea043" alt="PS5 Pro: supported"></a>
   <a href="#requirements"><img src="https://img.shields.io/badge/base_PS5-experimental-e8590c" alt="base PS5: experimental"></a>
+  <img src="https://img.shields.io/badge/Discord-coming_soon-5865F2?logo=discord&logoColor=white" alt="Discord: coming soon">
 </p>
 
 # VIVR — VR for VI
