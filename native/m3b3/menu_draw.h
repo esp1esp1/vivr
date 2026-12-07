@@ -1052,7 +1052,7 @@ static void md_render(uint16_t *cv, const md_view &v)
     if (count > MD_MAX_ITEMS)
         count = MD_MAX_ITEMS;
     const float row_h = count > 7 ? 80.f : count > 6 ? 90.f : (float)MD_ROW_H;
-    bool any_restart = false; /* a row with the red *: its legend goes on the page name's line */
+    bool any_restart = false; /* a row with the red *: its legend goes on the title's line */
     for (int i = 0; i < count; i++)
     {
         const md_item &it = items[i];
@@ -1123,10 +1123,12 @@ static void md_render(uint16_t *cv, const md_view &v)
         md_text(cv, MF_PILL, tx, rc - 19, s, on ? md_rgb{235, 252, 255} : col, 2.f);
     }
 
-    if (any_restart) /* the red *'s legend, right-aligned on the page name's line */
-    {
+    if (any_restart)
+    { /* the red *'s legend on the title's line, left of the sparkle: the subtitle's line has the controllers' chip on
+       * its right, the footer no room beside CLOSE */
         const char *const legend = "* Restart required";
-        md_text(cv, MF_HELP, MD_W - L - md_text_w(MF_HELP, legend, 0.f), MD_INSET + 140, legend, MD_RESTART_RED, 0.f);
+        md_text(cv, MF_HELP, (float)sx - 34.f - md_text_w(MF_HELP, legend, 0.f), MD_INSET + 88, legend, MD_RESTART_RED,
+                0.f);
     }
     /* help (up to two lines), footer: credit with the X logo, what Circle does */
     {

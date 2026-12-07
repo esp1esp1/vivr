@@ -88,7 +88,8 @@ int main(int argc, char **argv)
 {
     if (argc < 6)
     {
-        fprintf(stderr, "usage: %s <sel> <hdr> <values> <in.raw> <out.raw>\n", argv[0]);
+        fprintf(stderr, "usage: %s <sel> <hdr> <values> <in.raw> <out.raw> [page] [controllers: 1 stick, 2 wheel, 3 both]\n",
+                argv[0]);
         return 2;
     }
     md_init_tiling();
@@ -109,6 +110,9 @@ int main(int argc, char **argv)
         v.vals[i] = v.page == MD_XML_PAGE ? (i == 0 || i == 4) : ival[g_md_rowid[v.page][i]];
     v.real_fps = 40, v.gen_fps = 80;
     v.vr = ival[IT_VR] != 0, v.pro = true, v.pssr = 45; /* the header chips as at a Pro's VR launch at the default */
+    const int ctl = argc > 7 ? atoi(argv[7]) : 0; /* a flight stick and / or a wheel connected: their chip and names */
+    v.hotas = ctl & 1, v.wheel = ctl & 2;
+    v.hotas_name = "T.Flight Hotas", v.wheel_name = "G29 Driving Force Racing Wheel";
 
     /* the help lines must fit between the panel's margins: every item's, every value's */
     auto check = [](const char *what, int i, const char *h) {
