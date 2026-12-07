@@ -25,6 +25,7 @@ patches.
 - [Controls](#controls)
 - [Customization](#customization)
 - [Tips for the best picture](#tips-for-the-best-picture)
+- [FAQ](#faq)
 - [Troubleshooting](#troubleshooting)
 - [Known issues](#known-issues)
 - [Logs](#logs)
@@ -267,6 +268,47 @@ These are the game's settings (its pause menu), not VIVR's menu:
 - **Idle camera:** off. Left alone, the game moves the camera by itself.
 - **Gameplay > Auto drive:** unrestricted.
 - **Simplified mini games:** on.
+
+## FAQ
+
+The full technical breakdown, with the timings: [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).
+
+### Is it real stereo 3D?
+
+Real depth, one viewpoint. The game renders once; VIVR builds both eye images from that picture and the game's own
+depth buffer. Distances are right, but each eye can't see behind near objects (the Gaps setting fills those areas),
+and effects without depth, like glass, smoke and particles, sit at the depth of what's behind them.
+
+### What makes the frame generation? DLSS? FSR?
+
+Neither. VIVR's default generator (MOTION, from [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg)) uses the game's
+own motion vectors and depth to make two frames between every pair of real ones: 30 fps in, 90 Hz out. DLSS can't run
+on the PS5's AMD GPU. FSR 3.1 is available as a TV-only alternative. The PS5 Pro has no frame generation of its own:
+PSSR only upscales.
+
+### Is this just reprojection? Isn't reprojection choppy?
+
+No to both. The choppiness people know comes from *repeated frames*: a game that misses the refresh rate has each
+frame shown several times, rotated to your head, so the world judders while head turns stay smooth. VIVR shows a new
+frame on every 90 Hz refresh. The headset's reprojection still runs, as in every PS VR2 game, but only to correct your
+head's rotation at the last moment (~7 ms before display), which is why looking around feels immediate.
+
+### Why does turning with the right stick smear more than turning my head?
+
+Head turns go to the headset's reprojection, which rotates finished images exactly. A stick turn moves the game's
+camera, so it goes through frame generation like any other motion. In first person, VR 3D & head > Stick turns >
+ROTATE turns the generated frames exactly, which reduces the smear.
+
+### Does frame generation add input lag?
+
+Yes, for what the game draws, not for head rotation. Each real frame is held back while its in-between frames are made
+and shown first: roughly 55–65 ms from render to full display *(estimate, from the frame schedule)*. Compared with the
+game flat on a fast TV, controller actions feel roughly 40–60 ms later; looking around is faster than any flat screen.
+
+### Why 30 fps and not 45 or 60?
+
+GPU time. The game, the stereo eye images and frame generation all share one GPU at 90 Hz. A 120 Hz mode with the
+game at 40 fps exists (`ps5-fg-vr-hz`), but it goes over budget in busy places.
 
 ## Troubleshooting
 
