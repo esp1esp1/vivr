@@ -212,7 +212,9 @@ struct md_item
     const char *vals[MD_MAX_VALS]; /* vals[nvals], when set: shown only (see above) */
     const char *help;              /* one or two lines ('\n') */
     bool info = false;             /* an action row that only tells something: no chevron */
+    bool restart = false;          /* a change applies at the next launch: "RESTART REQUIRED" after the name */
 };
+#define MD_RESTART_TAG "RESTART REQUIRED" /* after the name of a row with md_item.restart (MF_TAG: capitals only) */
 static const char *const MD_GEN_NAMES[4] = {"MOTION", "LSFG", "FSR3", "HYBRID"};
 /* the VR patches page's first row: what this launch was (menu.inc vrp_status) */
 static char g_md_vrp_status[64] = "This launch: not known yet";
@@ -232,26 +234,26 @@ static const md_item MD_IT[IT_COUNT] = {
     {"◉", "Character guard", 2, {"ON", "OFF"},
      "The player from the real frame inside their outline:\nno ghosting around them. SDR, MOTION and LSFG."},
     {"≋", "LSFG flow scale", 4, {"AUTO", "50%", "75%", "100%"},
-     "LSFG’s optical-flow resolution: lower is faster.\nApplies at the next launch."},
+     "LSFG’s optical-flow resolution: lower is faster.", false, true},
     {"☀", "LSFG in HDR", 2, {"OFF", "ON"}, "Lets LSFG run with HDR output.\nExperimental: tested on a base PS5 only."},
     {"✚", "Save as preset", 0, {}, ""}, /* help from md_state */
     {"▤", "Overlay", 4, {"OFF", "STATS", "GAME FPS", "BOTH"},
      "STATS: real & total fps, temperatures, clocks (at once).\nGAME FPS: the game’s own counter (next launch)."},
     {"≈", "Motion blur", 2, {"ON", "OFF"},
-     "OFF: less blur in frame generation (every launch).\nIn VR, Clear picture removes it fully. Next launch."},
+     "OFF: less blur in frame generation (every launch).\nIn VR, Clear picture removes it fully.", false, true},
     {"⇥", "Skip intro logos", 2, {"OFF", "ON"},
-     "Skips the logo movie at startup (ZiZc3’s patch).\nApplies at the next launch."},
+     "Skips the logo movie at startup (ZiZc3’s patch).", false, true},
     {"▦", "Graphics", 0, {}, "Render resolution, draw distance and the rest of\nwhat the game draws. Most apply at the next launch."},
     {"▦", "Render resolution", 4, {"1440P", "1296P", "1080P", "720P"},
-     "Lower: less GPU time, a softer picture. 1440P is the\ngame's own. Applies at the next launch."},
+     "Lower: less GPU time, a softer picture. 1440P is the\ngame's own.", false, true},
     {"◷", "Draw distance", 3, {"FULL", "75%", "50%"},
-     "Lower: less CPU and GPU time, simpler far models\n(50%: visible pop-in). Applies at the next launch."},
+     "Lower: less CPU and GPU time, simpler far models\n(50%: visible pop-in).", false, true},
     {"☀", "PS5 Pro look", 2, {"OFF", "ON"},
-     "Ray-traced sun shadows on the TV (VR: Pro settings).\nMore GPU time in busy places. Next launch."},
+     "Ray-traced sun shadows on the TV (VR: Pro settings).\nMore GPU time in busy places.", false, true},
     {"◈", "Your XML patches", 0, {},
      "Your own patches in the PS Patch System's XML format,\nfrom " VIVR_DIR "ps5-fg-patches/ or its xml_prospero folder."},
     {"◉", "VR headset", 2, {"OFF", "ON"},
-     "ON: the game starts in your PS VR2 when it is on.\nOFF: always on the TV. Applies at the next start."},
+     "ON: the game starts in your PS VR2 when it is on.\nOFF: always on the TV.", false, true},
     {"◈", "VR picture", 0, {}, "Dark areas, HDR white, the edge fade, the eye\nresolution and the HUD in view."},
     {"▦", "VR 3D & head", 0, {}, "3D strength, the nearest depth, gaps beside near\nthings, the screen's size and head tracking."},
     {"◈", "Sharpening", 4, {"OFF", "LOW", "MED", "HIGH", "OTHER"},
@@ -265,7 +267,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"▣", "Edge fade", 4, {"OFF", "3°", "6°", "10°", "OTHER"},
      "The picture's edges fade to black over this many\ndegrees. Applies at once."},
     {"▦", "Eye resolution", 5, {"1.00×", "1.10×", "1.25×", "1.40×", "1.50×", "OTHER"},
-     "Sharper picture for more GPU time and memory (steps\ndown when it does not fit). At the next game start."},
+     "Sharper picture for more GPU time and memory (steps\ndown when it does not fit).", false, true},
     {"◉", "Lens matching", 3, {"OFF", "1.0", "1.3", "OTHER"},
      "How far the picture is pre-warped for the lens. The\nstrength: at once; OFF / back on: next VR start."},
     {"▣", "HUD in view", 4, {"OFF", "NEAR", "MID", "EDGE", "OTHER"},
@@ -342,40 +344,40 @@ static const md_item MD_IT[IT_COUNT] = {
     {"◉", g_md_vrp_status, 0, {},
      "VR rows apply when the game starts with the PS VR2\nconnected and VR on.", true},
     {"◈", "First person", 2, {"AUTO", "OFF", "MIXED"},
-     "The first person toggle and its VR field of view.\nApplies at the next VR launch."},
+     "The first person toggle and its VR field of view.", false, true},
     {"✦", "Clear picture", 2, {"AUTO", "OFF", "MIXED"},
-     "No vignette, dark edges, depth of field, motion blur\nor camera-cut blink. At the next VR launch."},
+     "No vignette, dark edges, depth of field, motion blur\nor camera-cut blink.", false, true},
     {"☀", "Exposure", 2, {"AUTO", "OFF", "MIXED"},
-     "Eyes adapt in 0.2 s, not 1.5 s; crouching leaves the\nexposure alone. Applies at the next VR launch."},
+     "Eyes adapt in 0.2 s, not 1.5 s; crouching leaves the\nexposure alone.", false, true},
     {"⇥", "Prone", 2, {"AUTO", "OFF"},
-     "Stand still and double-tap Circle to lie down; again\nto get up. Applies at the next VR launch."},
+     "Stand still and double-tap Circle to lie down; again\nto get up.", false, true},
     {"▦", "GPU headroom", 3, {"AUTO", "OFF", "ON", "MIXED"},
-     "Lowers RT shadows, shadow maps and reflections; BVH\ntoo without PSSR. AUTO: on, off at QUALITY. Next launch."},
+     "Lowers RT shadows, shadow maps and reflections; BVH\ntoo without PSSR. AUTO: on, off at QUALITY.", false, true},
     {"▦", "Upscaler", 2, {"TAA", "PSSR"},
-     "TAA: the game's own upscaling. PSSR (Pro default): AI\nupscaling, live sizes. A change: at the next launch."},
+     "TAA: the game's own upscaling. PSSR (Pro default): AI\nupscaling, with live render resolution switches.", false, true},
     {"▦", "Render resolution", 8, {"AUTO", "1440P", "1368P", "1344P", "1296P", "1116P", "1080P", "720P", "OTHER"},
-     "In VR only (Graphics' is for the TV). AUTO: PSSR 45%\non a Pro, 1116P base. Applies at the next launch."},
+     "In VR only (Graphics' is for the TV). AUTO: PSSR 45%\non a Pro, 1116P base.", false, true},
     {"▦", "Render resolution", 5, {"35%", "40%", "45%", "52%", "60%", "OTHER"},
-     "4K times the share, upscaled by PSSR; 45% the default.\nNext launch, then live up to the launch's value."},
+     "4K times the share, upscaled by PSSR; 45% the default.\nLive after the launch, up to the launch's value.", false, true},
     {"☀", "Heat haze", 3, {"AUTO", "OFF", "ON", "OTHER"},
      "AUTO: on until a live PSSR switch, then off (a switch\ncan leave it wrong). OFF / ON apply at once."},
     {"↻", "Fly like Superman", 3, {"OFF", "ON", "NO CLIP"},
      "Left stick flies where you look, right stick turns,\nR1 up, L1 down, L3 fast. NO CLIP: through walls."},
     {"▦", "VR graphics", 0, {},
      "The VR preset, render resolution, Pro settings,\nvolumetrics and GPU headroom. Next VR launch."},
-    {"★", "Preset", 4, {"PERFORMANCE", "BALANCED", "QUALITY", "EXTREME", "CUSTOM"}, ""}, /* help: MD_VRGPRESET_HELP */
+    {"★", "Preset", 4, {"PERFORMANCE", "BALANCED", "QUALITY", "EXTREME", "CUSTOM"}, "", false, true}, /* help: MD_VRGPRESET_HELP */
     {"☀", "Pro settings", 0, {},
      "The PS5 Pro's graphics one at a time, on the PS5's\npreset. Apply at the next launch."},
     {"☀", "Pro graphics tier", 2, {"OFF", "ON"},
-     "ON: the game's own Pro preset (GI, RT local shadows\nand more); the rows below still apply. Next launch."},
+     "ON: the game's own Pro preset (GI, RT local shadows\nand more); the rows below still apply.", false, true},
     {"☀", "RT sun shadows", 3, {"OFF", "LOW", "PRO"},
-     "Ray-traced sun shadows. GPU time in busy places: LOW\nabout 3 ms a frame, PRO (the Pro's) 10. Next launch."},
+     "Ray-traced sun shadows. GPU time in busy places: LOW\nabout 3 ms a frame, PRO (the Pro's) 10.", false, true},
     {"▦", "RT detail", 3, {"LOW", "BASE", "PRO", "OTHER"},
-     "The ray-tracing geometry's detail (BVH): LOW is the\nleast GPU time, PRO the Pro's. Next launch."},
+     "The ray-tracing geometry's detail (BVH): LOW is the\nleast GPU time, PRO the Pro's.", false, true},
     {"↻", "Reset to defaults", 0, {},
      "Cross: back to BALANCED (PSSR 45%, no Pro settings),\nfull draw distance, volumetrics and headroom AUTO."},
     {"▦", "Volumetrics", 3, {"AUTO", "NORMAL", "LOW"},
-     "Fog, clouds and light shafts. LOW saves GPU time;\nAUTO: NORMAL on a Pro, LOW on a base. Next VR launch."},
+     "Fog, clouds and light shafts. LOW saves GPU time;\nAUTO: NORMAL on a Pro, LOW on a base.", false, true},
     {"◉", "Unofficial fan mod", 0, {},
      "Not affiliated with or endorsed by Rockstar Games,\nTake-Two or Sony. The game and its content are theirs.", true},
     {"◉", "Use at your own risk", 0, {},
@@ -418,10 +420,10 @@ static const char *const MD_HUD_HELP[4] = {
     "As DETECT, but the HUD rectangles are generated with\nthe rest instead of taken from the real frame.",
     "ALWAYS with generated HUD rectangles (set in /data).\nLeft / right picks one of the three."};
 static const char *const MD_VRGPRESET_HELP[5] = {
-    "PSSR 35% on the PS5's preset, low RT detail: the most\nGPU time to spare. Applies at the next launch.",
-    "PSSR 45% on the PS5's preset, low RT detail, the\ndefault: detail and smooth frames. Next launch.",
-    "PSSR 52% with the PS5 Pro's own graphics, ray tracing\nincluded: busy places can stutter. Next launch.",
-    "PSSR 60% with the PS5 Pro's own graphics: sharpest,\nheaviest; for light places. Next launch.",
+    "PSSR 35% on the PS5's preset, low RT detail: the most\nGPU time to spare.",
+    "PSSR 45% on the PS5's preset, low RT detail, the\ndefault: detail and smooth frames.",
+    "PSSR 52% with the PS5 Pro's own graphics, ray tracing\nincluded: busy places can stutter.",
+    "PSSR 60% with the PS5 Pro's own graphics: sharpest,\nheaviest; for light places.",
     "Your own mix of Render resolution and Pro settings.\nLeft / right picks a preset."};
 
 /* what the pages are built from */
@@ -472,22 +474,23 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
         else if (id == IT_VRPPSSR && s.vr_pssr_launch)
         {
             /* a PSSR launch: values up to the launch's switch live, the rest wait for the next launch (vr.inc
-             * vr_pssr_live_poll). The two lines are made once a launch, so the drawing never reads one half
-             * rewritten. */
+             * vr_pssr_live_poll): only those are marked RESTART REQUIRED. The two lines are made once a launch, so
+             * the drawing never reads one half rewritten. */
             static char s_live[128], s_next[128];
             static int s_for = 0;
             if (s_for != s.vr_pssr_launch)
             {
                 s_for = s.vr_pssr_launch;
                 snprintf(s_live, sizeof(s_live),
-                         "Live: this launch started at PSSR %d%%; lower values\nswitch at once, higher ones at the next launch.",
+                         "Live: this launch started at PSSR %d%%; lower values\nswitch at once, higher ones need a restart.",
                          s_for);
                 snprintf(s_next, sizeof(s_next),
-                         "At the next launch: live switches go up to this\nlaunch's PSSR %d%% only.", s_for);
+                         "Above this launch's PSSR %d%%: live switches only\ngo up to the value the game started with.", s_for);
             }
             static const int PCT[5] = {35, 40, 45, 52, 60}; /* the row's values (menu.inc MVR_NUM) */
             const int pct = v >= 0 && v < 5 ? PCT[v] : 0;
-            it.help = pct && pct <= s.vr_pssr_launch ? s_live : s_next;
+            it.restart = !(pct && pct <= s.vr_pssr_launch);
+            it.help = it.restart ? s_next : s_live;
         }
         else if (!s.pro && (id == IT_VRGFX || id == IT_VRGRESET || id == IT_VRPRES))
             /* a base PS5 (or a console not known): no Preset, Upscaler or Pro settings rows to name */
@@ -495,7 +498,7 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
                           ? "Render resolution, draw distance, volumetrics and\nGPU headroom for VR. Next VR launch."
                       : id == IT_VRGRESET
                           ? "Cross: render resolution AUTO, full draw distance,\nvolumetrics and headroom AUTO."
-                          : "In VR only (Graphics' is for the TV). AUTO: 1116P\non a base PS5. Applies at the next launch.";
+                          : "In VR only (Graphics' is for the TV). AUTO: 1116P\non a base PS5.";
         g_md_rows[page][i] = it;
         g_md_rowid[page][i] = id;
     }
@@ -1088,19 +1091,25 @@ static void md_render(uint16_t *cv, const md_view &v)
         float pw = (float)(int)(tw + 70.f + (sel ? 36.f : 0.f));
         if (pw < 150.f)
             pw = 150.f;
+        /* a row whose change waits for the next launch: a small red RESTART REQUIRED after its name, the name fitted
+         * into what is left */
+        const float tagw = it.restart ? md_text_w(MF_TAG, MD_RESTART_TAG, 1.f) + 14.f : 0.f;
         /* a long name stays whole on its selected row (upstream 759bda8; e.g. "Story Mode Weather Fix"): the regular
          * face in place of the bold one, and the selected pill only as wide as its knob and value need. Rows that fit
          * are drawn as before. */
         int lfw = lf;
-        if (sel && md_text_w(lf, it.label, 0.f) > rx_end - pw - 20.f - lx)
+        if (sel && md_text_w(lf, it.label, 0.f) + tagw > rx_end - pw - 20.f - lx)
         {
             lfw = MF_ROW;
-            const float need = md_text_w(MF_ROW, it.label, 0.f);
+            const float need = md_text_w(MF_ROW, it.label, 0.f) + tagw;
             if (need > rx_end - pw - 20.f - lx)
                 pw = (float)(int)md_max(tw + 82.f, rx_end - 20.f - lx - need);
         }
         const float pcx = rx_end - pw / 2.f;
-        md_text(cv, lfw, lx, rc - 26, md_fit(lfw, it.label, rx_end - pw - 20.f - lx, cut, sizeof(cut)), lc, 0.f);
+        const float lend =
+            md_text(cv, lfw, lx, rc - 26, md_fit(lfw, it.label, rx_end - pw - 20.f - lx - tagw, cut, sizeof(cut)), lc, 0.f);
+        if (it.restart)
+            md_text(cv, MF_TAG, lend + 14.f, rc - 11, MD_RESTART_TAG, md_rgb{255, 84, 96}, 1.f);
         md_capsule(cv, pcx, rc, pw / 2.f, 30.f, 30.f, col, on ? 0.35f : 0.f, 7.f, on ? 0.14f : 0.06f, 1.f, 1.f);
         float tx;
         if (sel) /* the knob */

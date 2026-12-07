@@ -1,7 +1,9 @@
 # VIVR settings reference
 
 Every setting the menu writes is a file in `/data/vivr/`; this page lists them all, with the VR patches and the
-graphics each console and preset gets. The [README](../README.md) covers install, controls and the menu.
+graphics each console and preset gets. The [README](../README.md) covers install, controls and the menu. In the menu,
+a row marked **RESTART REQUIRED** in red applies at the next launch; the others apply at once (the PSSR Render
+resolution row is marked only for sizes above the one the game started with).
 
 ## VR patches applied at a VR launch
 

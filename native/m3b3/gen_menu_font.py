@@ -35,6 +35,7 @@ FACES = [
     ('MF_SPARK', REG, 92, '✦'),
     ('MF_HELP', REG, 27, ASCII + '’×·→'),
     ('MF_FOOT', BOLD, 24, CAPS + '+@_-.○'),
+    ('MF_TAG', BOLD, 17, CAPS),  # RESTART REQUIRED after a row's name (menu_draw.h MD_RESTART_TAG)
 ]
 
 glyphs, bits = [], bytearray()
