@@ -273,8 +273,9 @@ These are the game's settings (its pause menu), not VIVR's menu:
 - **The headset shows the game as a flat screen and the menu never opens.** That is the PS VR2's cinematic mode: VIVR
   did not start. Look for a VIVR notification at launch; it says why. Check the game version (on the home screen,
   the game > Options > Information): it must be exactly **01.002.001**. Check the firmware (13.60), and that
-  `ps5-vi-vr-auto.elf` said *VIVR is running* before you started the game. Then send `ps5-fg-loader.txt` and
-  `ps5-fg-auto.txt` (see [Logs](#logs)).
+  `ps5-vi-vr-auto.elf` said *VIVR is running* before you started the game. Then send `ps5-fg-loader.txt`,
+  **`ps5-fg-loader-prev.txt`** and `ps5-fg-auto.txt` (see [Logs](#logs)): once the game closes, the launcher arms
+  again and moves the session's report to `ps5-fg-loader-prev.txt`.
 - **Rainbow colours in the headset** (blue, cyan and magenta speckle; the HUD looks right). The game outputs HDR and
   VIVR read it as SDR. Turn HDR off (Settings > Screen and Video > Video Output > HDR). To keep HDR on, create
   `/data/vivr/ps5-fg-hdr` instead (applies at once). The headset shows a hint when it can't tell.
@@ -310,7 +311,7 @@ All in `/data/vivr/`. Include them when you report a problem.
 
 | File | Contents |
 |---|---|
-| `ps5-fg-loader.txt` | the launch: VR or flat and why, game checks, the patches applied |
+| `ps5-fg-loader.txt` | the launch: VR or flat and why, game checks, the patches applied. After the game closes, the launcher arms again and this report moves to **`ps5-fg-loader-prev.txt`**: send both |
 | `ps5-vr.txt` | the VR output: headset start, tracking, timings (`ps5-vr-prev.txt`: the launch before) |
 | `ps5-worker.txt` | the frame generator, vehicle spawns, Fly like Superman |
 | `ps5-fg-events.txt` | frame pacing anomalies (`ps5-fg-events-prev.txt`: the launch before) |
