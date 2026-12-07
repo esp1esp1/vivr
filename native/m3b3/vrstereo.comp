@@ -178,6 +178,79 @@ vec4 overlay_at(vec3 ray, int e)
     const vec4 g = gaze_at(ray);
     return g + o * (1.0 - g.a);
 }
+// THE SENSE CONTROLLERS (binding 10, vr.inc vr_record_pair -> sense.inc sense_hands_fill): slot pc.slot, 32 words:
+// [0] bit 0 the left controller drawn, bit 1 the right; [1] the eyes' distance (metres, float). Per controller h at
+// 4 + 12 h, in this pair's render pose's frame (x right, y up, -z ahead; metres): [0..2] a sphere's centre, [3] its
+// radius, [4..6] the end of a capsule from that centre, [7] its radius, [8] the colour (RGBA8). Each eye pixel's ray
+// starts at its own eye (half the distance either side): true stereo, not the window's disparity. Over the world (no
+// depth test yet), under the banner and panel
+layout(std430, set = 0, binding = 10) readonly buffer Hands { uint w[]; } hands;
+vec3 hands_vec(uint i) { return vec3(uintBitsToFloat(hands.w[i]), uintBitsToFloat(hands.w[i + 1u]), uintBitsToFloat(hands.w[i + 2u])); }
+// the ray o + t d (|d| = 1) against the capsule a..b of radius r: the hit's t, or -1 (iq's capsule intersection)
+float capsule_hit(vec3 o, vec3 d, vec3 a, vec3 b, float r)
+{
+    const vec3 ba = b - a, oa = o - a;
+    const float baba = dot(ba, ba), bard = dot(ba, d), baoa = dot(ba, oa), rdoa = dot(d, oa), oaoa = dot(oa, oa);
+    const float qa = baba - bard * bard, qb = baba * rdoa - baoa * bard, qc = baba * oaoa - baoa * baoa - r * r * baba;
+    float h = qb * qb - qa * qc;
+    if (h >= 0.0 && qa > 1e-9)
+    {
+        const float t = (-qb - sqrt(h)) / qa;
+        const float y = baoa + t * bard;
+        if (y > 0.0 && y < baba)
+            return t;
+    }
+    // the end caps: spheres at a and b
+    float best = -1.0;
+    for (int k = 0; k < 2; k++)
+    {
+        const vec3 oc = o - (k == 0 ? a : b);
+        const float cb = dot(d, oc), cc = dot(oc, oc) - r * r;
+        h = cb * cb - cc;
+        if (h >= 0.0)
+        {
+            const float t = -cb - sqrt(h);
+            if (t > 0.0 && (best < 0.0 || t < best))
+                best = t;
+        }
+    }
+    return best;
+}
+vec4 hands_at(vec3 ray, int e)
+{
+    const uint s = pc.slot * 32u;
+    const uint on = hands.w[s];
+    if (on == 0u)
+        return vec4(0.0);
+    const vec3 o = vec3((e == 0 ? -0.5 : 0.5) * uintBitsToFloat(hands.w[s + 1u]), 0.0, 0.0);
+    const vec3 d = normalize(ray);
+    float best = 1e9;
+    vec3 col = vec3(0.0);
+    for (uint h = 0u; h < 2u; h++)
+    {
+        if ((on & (1u << h)) == 0u)
+            continue;
+        const uint q = s + 4u + h * 12u;
+        const vec3 c = hands_vec(q), tip = hands_vec(q + 4u);
+        const float rs = uintBitsToFloat(hands.w[q + 3u]), rc = uintBitsToFloat(hands.w[q + 7u]);
+        const vec3 base = unpackUnorm4x8(hands.w[q + 8u]).rgb;
+        // the sphere: a capsule of no length
+        float t = capsule_hit(o, d, c, c, rs);
+        vec3 n = vec3(0.0);
+        if (t > 0.0 && t < best)
+            n = normalize(o + t * d - c), best = t, col = base;
+        t = capsule_hit(o, d, c, tip, rc);
+        if (t > 0.0 && t < best)
+        {
+            const vec3 p = o + t * d, ab = tip - c;
+            n = normalize(p - (c + ab * clamp(dot(p - c, ab) / max(dot(ab, ab), 1e-9), 0.0, 1.0)));
+            best = t, col = base * 0.6 + 0.4;
+        }
+        if (n != vec3(0.0))
+            col *= 0.35 + 0.65 * max(dot(n, normalize(vec3(0.3, 0.8, 0.5))), 0.0);
+    }
+    return best < 1e9 ? vec4(col, 1.0) : vec4(0.0);
+}
 
 const uint HUD_MAP = 1u, HUD_COMPASS = 2u;
 bool on_minimap(vec2 q) { return distance(q, clamp(q, vec2(94.0, 1797.0), vec2(638.0, 2075.0))) <= 32.5; }
@@ -565,7 +638,11 @@ void main()
     const vec3 ray = vec3(-left_t + wu.x * (left_t + right_t), pc.top - wu.y * (pc.top + pc.bottom), -1.0);
     const vec3 wr = vec3(dot(vec3(pc.rot[0], pc.rot[1], pc.rot[2]), ray), dot(vec3(pc.rot[3], pc.rot[4], pc.rot[5]), ray),
                          dot(vec3(pc.rot[6], pc.rot[7], pc.rot[8]), ray));
-    const vec4 ov = (pc.flags & 64u) != 0u ? overlay_at(ray, e) : vec4(0.0); // 64: the banner or the menu panel shows
+    vec4 ov = (pc.flags & 64u) != 0u ? overlay_at(ray, e) : vec4(0.0); // 64: the banner or the menu panel shows
+    { // the controllers under it (hands_at: nothing read past one word while none is drawn)
+        const vec4 hv = hands_at(ray, e);
+        ov = ov + hv * (1.0 - ov.a);
+    }
     const float th = pc.tw * 0.5625;
     vec2 t = vec2(wr.x, -wr.y) / max(-wr.z, 1e-6); // the window's tangents, y down
     // a generated frame turned back by the camera's turn (pc.phase bit 4, vr.inc vr_record_pair: the stick's turn taken

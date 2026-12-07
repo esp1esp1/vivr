@@ -162,8 +162,9 @@ The Sense controllers have no D-pad, touchpad or PS button the game sees:
 | Hold Options 0.6 s | Recentre the view (a tap still pauses) |
 
 In vehicles, the menu and Fly like Superman, the right stick is the game's as usual. `ps5-fg-vr-snap` sets the
-degrees a step (`0` turns smoothly instead). Hands and aiming with the controllers are not in yet. `ps5-fg-sense-off`
-ignores the Sense controllers.
+degrees a step (`0` turns smoothly instead). The controllers show in the headset as a ball with a pointer each, an
+early marker for the hands to come (`ps5-fg-sense-hands-off` hides them); aiming with the controllers is not in yet.
+`ps5-fg-sense-off` ignores the Sense controllers.
 
 ### Steering wheel (Logitech G29)
 

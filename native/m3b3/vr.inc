@@ -794,6 +794,12 @@ static uint32_t *g_vr_say = nullptr;
 #define VR_PANEL_HALF_W 0.40f /* tangents: ~44 degrees across, 1280 texels a tangent - about the panel's density */
 #define VR_PANEL_Y (-0.04f)   /* its centre's tangent y, a little below straight ahead */
 static uint32_t *g_vr_panel = nullptr;
+/* the Sense controllers drawn in the headset (sense.inc sense_hands_fill): after the panel in the eye buffer,
+ * vrstereo.comp binding 10 (hands_at). One slot of VR_HANDS_SLOT_WORDS per eye texture slot (frame % VR_EYES), filled
+ * when the pair is recorded with that pair's render pose, so a slot lives as long as its eye texture */
+#define VR_HANDS_SLOT_WORDS 32u
+#define VR_HANDS_WORDS (VR_EYES * VR_HANDS_SLOT_WORDS)
+static uint32_t *g_vr_hands = nullptr;
 static uint64_t g_vr_say_until = 0;       /* tsc the banner hides at; 0 = no timer */
 static int64_t g_vr_say_mtime = 0;        /* VR_SAY_FLAG's modification time last seen (ns; 0 = no file) */
 static bool g_vr_say_from_file = false;   /* the banner shows VR_SAY_FLAG's text */
@@ -1170,9 +1176,9 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     }
     const VkDescriptorType CS = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, ST = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                            SB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    const VkDescriptorType types[10] = {CS, ST, SB, SB, SB, ST, ST, SB, SB, CS};
-    VkDescriptorSetLayoutBinding b[10] = {};
-    for (uint32_t i = 0; i < 10; i++)
+    const VkDescriptorType types[11] = {CS, ST, SB, SB, SB, ST, ST, SB, SB, CS, SB};
+    VkDescriptorSetLayoutBinding b[11] = {};
+    for (uint32_t i = 0; i < 11; i++)
     {
         b[i].binding = i;
         b[i].descriptorType = types[i];
@@ -1180,7 +1186,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         b[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     }
     VkDescriptorSetLayoutCreateInfo lci = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    lci.bindingCount = 10;
+    lci.bindingCount = 11;
     lci.pBindings = b;
     VkPushConstantRange range = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(vr_stereo_push)};
     VkPipelineLayoutCreateInfo pci = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -1215,8 +1221,10 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     /* the eye buffer (one dedicated host-visible allocation, its mapping = GPU address, 256-byte aligned) and the
      * landing marks (GPU-only, phase 0 -> phase 1). A failed allocation steps the scale down by 0.05 to 1.0: the
      * largest that fits (1.25's 457 MiB did, 1.4's 573 MiB did not, console 2026-12-05). */
-    VkDeviceSize eye_bytes = 0, say_off = 0, panel_off = 0; /* the banner (VR_SAY_WORDS) after the slots, then the menu
-                                                             * panel (VR_PANEL_WORDS), each 256-byte aligned */
+    VkDeviceSize eye_bytes = 0, say_off = 0, panel_off = 0, hands_off = 0; /* the banner (VR_SAY_WORDS) after the slots,
+                                                                            * then the menu panel (VR_PANEL_WORDS), then
+                                                                            * the hands (VR_HANDS_WORDS), each 256-byte
+                                                                            * aligned */
     VkBuffer eye = VK_NULL_HANDLE;
     void *mapped = nullptr;
     VmaAllocation eye_alloc = VK_NULL_HANDLE, land_alloc = VK_NULL_HANDLE;
@@ -1225,12 +1233,13 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         eye_bytes = (VkDeviceSize)g_vr_eye_bytes * VR_EYES;
         say_off = (eye_bytes + 255u) & ~(VkDeviceSize)255u;
         panel_off = (say_off + VR_SAY_WORDS * 4u + 255u) & ~(VkDeviceSize)255u;
+        hands_off = (panel_off + VR_PANEL_WORDS * 4u + 255u) & ~(VkDeviceSize)255u;
         flog(VR_LOG, "stereo: eye images %ux%u (scale %.2f), slot %llu MiB, %u slots = %llu MiB\n",
              (unsigned)g_vr_eye_w, (unsigned)g_vr_eye_h, (double)g_vr_eye_scale, (unsigned long long)(g_vr_eye_bytes >> 20),
              (unsigned)VR_EYES, (unsigned long long)(eye_bytes >> 20));
         vr_log_free_dmem("before eye buffer");
         VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        bci.size = panel_off + VR_PANEL_WORDS * 4u;
+        bci.size = hands_off + VR_HANDS_WORDS * 4u;
         bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
         VmaAllocationCreateInfo aci = {};
         aci.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
@@ -1308,6 +1317,9 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         uint32_t *const panel = (uint32_t *)((uint8_t *)mapped + panel_off);
         memset(panel, 0, 8u * 4u); /* its header: nothing shown */
         ps5vk_flush_cpu_cache(panel, 8u * 4u);
+        uint32_t *const hands = (uint32_t *)((uint8_t *)mapped + hands_off);
+        memset(hands, 0, VR_HANDS_WORDS * 4u); /* every slot: nothing drawn */
+        ps5vk_flush_cpu_cache(hands, VR_HANDS_WORDS * 4u);
         g_vr_dmap = fg_image(device, allocator, FG_RW, FG_RH, VK_FORMAT_R32_SFLOAT);
         ok = g_vr_dmap != VK_NULL_HANDLE;
     }
@@ -1384,7 +1396,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     VkDescriptorPool pool = VK_NULL_HANDLE;
     if (ok)
     {
-        VkDescriptorPoolSize ps[3] = {{CS, 14}, {ST, 21}, {SB, 35}};
+        VkDescriptorPoolSize ps[3] = {{CS, 14}, {ST, 21}, {SB, 42}};
         VkDescriptorPoolCreateInfo ci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         ci.maxSets = 7;
         ci.poolSizeCount = 3;
@@ -1411,6 +1423,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         w.buffer(eye, VR_SAY_WORDS * 4u, say_off);
         w.buffer(eye, VR_PANEL_WORDS * 4u, panel_off);
         w.image(CS, g_vr_ui_view ? g_vr_ui_view : src, g_fg_sampler); /* without the UI view: never read (stab bit 1) */
+        w.buffer(eye, VR_HANDS_WORDS * 4u, hands_off);
         w.commit(device);
         return s;
     };
@@ -1424,6 +1437,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         g_vr_eye = (uint8_t *)mapped;
         g_vr_say = (uint32_t *)((uint8_t *)mapped + say_off);
         g_vr_panel = (uint32_t *)((uint8_t *)mapped + panel_off);
+        g_vr_hands = (uint32_t *)((uint8_t *)mapped + hands_off);
     }
     flog(VR_LOG, "stereo: pass + %llu MiB eye buffer at %p + 7 sets -> %s\n", (unsigned long long)(eye_bytes >> 20), mapped,
          ok ? "ready (eye pairs while VR is on and mvfg runs)" : "FAILED: flat only");
@@ -3595,6 +3609,7 @@ static void vr_pair_phase(VkCommandBuffer cmd, vr_stereo_push &pc, uint32_t phas
  * per-time depth: read before the generator's next round overwrites them), or the real frame (gen < 0: its ring
  * image and the dilated snapshot), at content time t (1 = the real frame). Its number; its render pose is the
  * block's at t (g_vr_frame_pose): B's when the generator kept B's head orientation (vr_block_head). */
+static void sense_hands_fill(uint32_t *w, const vr_pose &render); /* sense.inc: the controllers in this pair's view */
 static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, float t)
 {
     const uint64_t frame = g_vr_next_frame++;
@@ -3607,6 +3622,12 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
     vr_stereo_push pc = g_vr_block_pc;
     VkDescriptorSet set = gen >= 0 ? g_vr_st_gen[gen][target & 1u] : g_vr_st_real[g_fg_block_count % 3];
     pc.slot = (uint32_t)(frame % VR_EYES);
+    if (g_vr_hands)
+    { /* the controllers, in this pair's render pose's frame: read when its pass runs, with its eye texture */
+        uint32_t *const hw = g_vr_hands + pc.slot * VR_HANDS_SLOT_WORDS;
+        sense_hands_fill(hw, g_vr_frame_pose[frame & 7u]);
+        ps5vk_flush_cpu_cache(hw, VR_HANDS_SLOT_WORDS * 4u);
+    }
     pc.tg = gen >= 0 ? t : 1.0f;
     const uint32_t turned = turn && gen >= 0 && t < 1.0f ? 16u : 0u; /* vrstereo.comp: the window's turned edges */
     const uint32_t guide = g_vr_edge_guide ? 32u : 0u;               /* vrstereo.comp disparity: edge-guided depth */

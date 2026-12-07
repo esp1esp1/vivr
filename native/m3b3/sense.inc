@@ -57,6 +57,43 @@ static volatile int32_t g_sense_ds_rc = 0;      /* the game's last scePadReadSta
 static volatile uint8_t g_sense_ds_conn = 0;    /* ... its ScePadData connected byte (+0x4c) */
 static volatile uint32_t g_sense_ds_reads = 0, g_sense_folds = 0;
 
+/* the controllers' poses (M3), asked of the tracker every refresh for the time the head's render pose is predicted for
+ * (vr_head_publish's VR_RENDER_AHEAD_US), published with the same even / odd pair for vr_record_pair */
+#define SENSE_HANDS_OFF_FLAG VIVR_DIR "ps5-fg-sense-hands-off"
+struct sense_pose_snap
+{
+    uint64_t t; /* tsc of the reads; 0: none */
+    bool ok[2]; /* tracked */
+    float pos[2][3], quat[2][4];
+};
+static sense_pose_snap g_sense_p[2];
+static uint32_t g_sense_pseq = 0;
+static volatile bool g_sense_hands = true; /* not SENSE_HANDS_OFF_FLAG */
+/* sceVrTracker2GetResult for handle h at process time time_us (the head's param and result layout, vr_head_pose):
+ * its answer; *tracked its +0x4 */
+static int sense_pose(int32_t h, uint64_t time_us, uint32_t *tracked, float pos[3], float quat[4])
+{
+    struct
+    {
+        uint32_t size;
+        int32_t handle;
+        uint32_t flags;
+        uint32_t pad;
+        uint64_t time;
+        uint64_t reserved;
+    } tp = {};
+    tp.size = sizeof(tp);
+    tp.handle = h;
+    tp.time = time_us;
+    alignas(16) uint8_t tr[0x400];
+    memset(tr, 0, sizeof(tr));
+    const int trc = g_vr.trk_result(&tp, tr);
+    memcpy(tracked, tr + 0x04, 4);
+    memcpy(pos, tr + 0x60, 12);
+    memcpy(quat, tr + 0x70, 16);
+    return trc;
+}
+
 /* in two lines of 0x34 bytes: dlog cut a whole line short after 75 bytes (console 2026-12-07) */
 static void sense_dump(int side, const uint8_t *st)
 {
@@ -160,6 +197,31 @@ static void sense_tick(void)
     const uint32_t q = __atomic_load_n(&g_sense_seq, __ATOMIC_RELAXED) + 1u;
     g_sense_s[q & 1u] = sn;
     __atomic_store_n(&g_sense_seq, q, __ATOMIC_RELEASE);
+    g_sense_hands = !sw_on(SENSE_HANDS_OFF_FLAG);
+    if (g_sense_hands && !g_vr_head_direct)
+    { /* the poses, for the render pose's time */
+        sense_pose_snap ps = {};
+        ps.t = now;
+        const uint64_t at = sceKernelGetProcessTime() + VR_RENDER_AHEAD_US;
+        for (int k = 0; k < 2; k++)
+        {
+            uint32_t tracked = 0;
+            if (s_reg[k] && sn.ok[k] && sense_pose(s_h[k], at, &tracked, ps.pos[k], ps.quat[k]) == 0 && tracked)
+            {
+                float *const qk = ps.quat[k];
+                const float l = sqrtf(qk[0] * qk[0] + qk[1] * qk[1] + qk[2] * qk[2] + qk[3] * qk[3]);
+                if (l > 0.5f)
+                {
+                    for (int i = 0; i < 4; i++)
+                        qk[i] /= l;
+                    ps.ok[k] = true;
+                }
+            }
+        }
+        const uint32_t pq = __atomic_load_n(&g_sense_pseq, __ATOMIC_RELAXED) + 1u;
+        g_sense_p[pq & 1u] = ps;
+        __atomic_store_n(&g_sense_pseq, pq, __ATOMIC_RELEASE);
+    }
 
     if (!g_sense_log || now < s_next_log)
         return;
@@ -172,27 +234,10 @@ static void sense_tick(void)
             continue;
         char pose[160] = "not registered";
         if (s_reg[k] && !g_vr_head_direct)
-        { /* the pose now, the head's param and result layout (vr_head_pose) */
-            struct
-            {
-                uint32_t size;
-                int32_t handle;
-                uint32_t flags;
-                uint32_t pad;
-                uint64_t time;
-                uint64_t reserved;
-            } tp = {};
-            tp.size = sizeof(tp);
-            tp.handle = s_h[k];
-            tp.time = sceKernelGetProcessTime();
-            alignas(16) uint8_t tr[0x400];
-            memset(tr, 0, sizeof(tr));
-            const int trc = g_vr.trk_result(&tp, tr);
-            uint32_t tracked;
+        { /* the pose now */
+            uint32_t tracked = 0;
             float f[7];
-            memcpy(&tracked, tr + 0x04, 4);
-            memcpy(f, tr + 0x60, 12);
-            memcpy(f + 3, tr + 0x70, 16);
+            const int trc = sense_pose(s_h[k], sceKernelGetProcessTime(), &tracked, f, f + 3);
             snprintf(pose, sizeof(pose), "pose %#x tracked %u pos %.3f %.3f %.3f quat %.3f %.3f %.3f %.3f", (unsigned)trc,
                      (unsigned)tracked, (double)f[0], (double)f[1], (double)f[2], (double)f[3], (double)f[4], (double)f[5],
                      (double)f[6]);
@@ -322,4 +367,58 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
     memcpy(d, &b, 4);
     d[0x4c] = 1;
     __atomic_add_fetch(&g_sense_folds, 1u, __ATOMIC_RELAXED);
+}
+
+/* v turned by the unit quaternion q (xyzw) */
+static void sense_qrot(const float q[4], const float v[3], float o[3])
+{
+    const float tx = 2.0f * (q[1] * v[2] - q[2] * v[1]), ty = 2.0f * (q[2] * v[0] - q[0] * v[2]),
+                tz = 2.0f * (q[0] * v[1] - q[1] * v[0]);
+    o[0] = v[0] + q[3] * tx + (q[1] * tz - q[2] * ty);
+    o[1] = v[1] + q[3] * ty + (q[2] * tx - q[0] * tz);
+    o[2] = v[2] + q[3] * tz + (q[0] * ty - q[1] * tx);
+}
+/* M3a: the pair's hands slot (vr.inc vr_record_pair; vrstereo.comp hands_at) - each tracked controller as a sphere
+ * (SENSE_BALL_R) at its pose and a pointer (SENSE_POINTER_M long) along its own -z, in the frame of the head pose this
+ * pair is drawn from: x = R_render^T (p - p_render). Hmd2 then turns them with the picture, so they stay where the
+ * controllers are. A marker to line the controllers up with (where the pose sits in the ring, which way -z points)
+ * before they get their shapes */
+#define SENSE_BALL_R 0.035f
+#define SENSE_POINTER_M 0.15f
+#define SENSE_POINTER_R 0.006f
+static void sense_hands_fill(uint32_t *w, const vr_pose &render)
+{
+    memset(w, 0, VR_HANDS_SLOT_WORDS * 4u);
+    if (!g_sense_on || !g_sense_hands || !g_vr_head_on)
+        return;
+    const uint32_t n = __atomic_load_n(&g_sense_pseq, __ATOMIC_ACQUIRE);
+    if (!n)
+        return;
+    const sense_pose_snap p = g_sense_p[n & 1u];
+    if (!p.t || TSC_NS(p.t, tsc()) > 200000000ull)
+        return;
+    const float ci[4] = {-render.quat[0], -render.quat[1], -render.quat[2], render.quat[3]};
+    const float ipd = g_vr_ipd_mm * 0.001f;
+    memcpy(&w[1], &ipd, 4);
+    static const uint32_t COLOUR[2] = {0xffff9040u, 0xff3090ffu}; /* RGBA8, red low: left blue, right orange */
+    for (int k = 0; k < 2; k++)
+    {
+        if (!p.ok[k])
+            continue;
+        const float v[3] = {p.pos[k][0] - render.pos[0], p.pos[k][1] - render.pos[1], p.pos[k][2] - render.pos[2]};
+        static const float FWD[3] = {0.0f, 0.0f, -1.0f};
+        float c[3], fw[3], hf[3];
+        sense_qrot(ci, v, c);
+        sense_qrot(p.quat[k], FWD, fw);
+        sense_qrot(ci, fw, hf);
+        const float r = SENSE_BALL_R, pr = SENSE_POINTER_R;
+        const float tip[3] = {c[0] + SENSE_POINTER_M * hf[0], c[1] + SENSE_POINTER_M * hf[1], c[2] + SENSE_POINTER_M * hf[2]};
+        uint32_t *const h = w + 4 + 12 * k;
+        memcpy(h, c, 12);
+        memcpy(h + 3, &r, 4);
+        memcpy(h + 4, tip, 12);
+        memcpy(h + 7, &pr, 4);
+        h[8] = COLOUR[k];
+        w[0] |= 1u << k;
+    }
 }
