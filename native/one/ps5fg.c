@@ -981,10 +981,17 @@ static void vr_hmd_note(void) {
  * rules were off for days), so they are listed at every start. Not listed (v0.5.1): what the in-game menu writes - the
  * players' own settings - and the files the launcher and the payload keep there. */
 static int switch_is_normal(const char *sw) {
+    /* the menu's own rows (menu.inc flag_set, MVR_NUM / MVR_ON: the wheel's), and files the launcher, this payload and
+     * the module write themselves (disclaimer-ok, game-patches.txt, events-prev.txt, pad.txt): listed as diagnostic
+     * switches on every player's console until 2026-12-07 (issue #2's log) */
     static const char *const SAME[] = {"mvfg", "lsfg", "gens0", "gens1", "huddetect", "hudalways", "nostale", "nocut",
                                        "nohudmask", "lsfg-hdr", "stats", "nosuspend", "patches", "loader.txt",
                                        "loader-prev.txt", "auto.txt", "auto.pid", "autoarm", "armed.pid", "events.txt",
-                                       "sensors.txt", "m2inj.txt", "preset-list.txt", "presets"};
+                                       "sensors.txt", "m2inj.txt", "preset-list.txt", "presets", "fsr3", "hybrid",
+                                       "noguard", "rcas-low", "rcas-med", "rcas-high", "color-subtle", "color-vivid",
+                                       "color-cinema", "wheel-rumble", "wheel-spring", "wheel-deadzone",
+                                       "wheel-push-start-off", "wheel-windows", "disclaimer-ok", "game-patches.txt",
+                                       "events-prev.txt", "pad.txt"};
     static const char *const START[] = {"flow", "patch-", "xml-"};
     for (size_t i = 0; i < sizeof(SAME) / sizeof(SAME[0]); i++)
         if (!strcmp(sw, SAME[i]))
