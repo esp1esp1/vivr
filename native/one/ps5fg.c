@@ -1036,6 +1036,7 @@ int main(void) {
 #if ONE_TESTER
     if (!tester_dll_ok()) {
 #if ONE_60
+        why("Lossless Scaling's frame generation needs its Lossless.dll (3.2.2.0) in " VIVR_DIR "ps5-lsfg");
         out("Lossless Scaling's frame generation needs it: nothing done.\nps5-fg: done\n");
         return 1;
 #else
