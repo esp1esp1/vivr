@@ -574,9 +574,10 @@ static volatile int g_vr_pssr_now = 0; /* the PSSR scale running in %: the launc
 static volatile bool g_vr_haze_live = false; /* haze-live in the game (VR_GAME_PATCHES_FILE): vr_haze_poll sets the haze */
 static volatile bool g_vr_pssr_switched = false; /* this launch's PSSR scale was switched live (vr_pssr_live_poll) */
 /* the PSSR rungs (patches/make_xml.py, native/one/patches.inc gp_vr_pssr_scale): 52 is 31/60 of 4K (1984x1116), its
- * float one step above 31/60 so 3840 times it is 1984, not 1983 */
-static bool vr_pssr_rung(int p) { return p == 35 || p == 40 || p == 45 || p == 52; }
-static float vr_pssr_scale(int p) { return p == 52 ? 0.51666671f : (float)p * 0.01f; }
+ * float one step above 31/60 so 3840 times it is 1984, not 1983; 67 is 2/3 (2560x1440, EXTREME), the same way. 67 has
+ * no VR_UI_PSSR entry: the UI layer search (vr_ui_search_poll) finds its layer */
+static bool vr_pssr_rung(int p) { return p == 35 || p == 40 || p == 45 || p == 52 || p == 67; }
+static float vr_pssr_scale(int p) { return p == 52 ? 0.51666671f : p == 67 ? 0.6666667f : (float)p * 0.01f; }
 /* the UI layer at each PSSR rung (dcbprobe, console 2026-12-04: the display-buffer draw sampling a 3840x2160 RGBA8
  * layer; 35 % the same at a fresh 35 % launch and live from 52 %, 45 % and 52 % the same in two and three sessions,
  * HUD in view clean at all four). Only the address and the last word (its metadata, 0x1fe0000 past it) differ */
@@ -1316,7 +1317,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         const int64_t dms = sceKernelGetDirectMemorySize();
         const bool pro = dms >= (INT64_C(13056) << 20);
         g_vr_pssr_launch = 0;
-        static const int RUNGS[] = {35, 40, 45, 52};
+        static const int RUNGS[] = {35, 40, 45, 52, 67};
         for (int pct : RUNGS)
         {
             char id[16];

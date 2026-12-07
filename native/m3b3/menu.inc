@@ -829,11 +829,12 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRAIMFOV, VR_AIM_FOV_FLAG, VR_AIM_FOV_DEFAULT, 5, {30.0f, 40.0f, 50.0f, 60.0f, 70.0f}},
     {IT_VRGAZEDY, VR_GAZE_DY_FLAG, 0.0f, 7, {-3.0f, -2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f}},
     /* the VR render resolution (the Graphics page): two rows on one switch, the Upscaler row shows one of them
-     * (mvr_upscaler_picked). TAA: 0 = AUTO, the switch removed. PSSR (kept at that scale; 52: 1984x1116): its default
-     * -1 is none of its values, so no pick there removes the switch (= TAA's AUTO) - but on a PS5 Pro no switch is PSSR
-     * VR_PSSR_DEFAULT (native/one/patches.inc gp_vr_res), the PSSR row's default there (mvr_dflt) */
+     * (mvr_upscaler_picked). TAA: 0 = AUTO, the switch removed. PSSR (kept at that scale; 52: 1984x1116, 67:
+     * 2560x1440): its default -1 is none of its values, so no pick there removes the switch (= TAA's AUTO) - but on a
+     * PS5 Pro no switch is PSSR VR_PSSR_DEFAULT (native/one/patches.inc gp_vr_res), the PSSR row's default there
+     * (mvr_dflt) */
     {IT_VRPRES, MVR_RES_FLAG, 0.0f, 8, {0.0f, 1440.0f, 1368.0f, 1344.0f, 1296.0f, 1116.0f, 1080.0f, 720.0f}},
-    {IT_VRPPSSR, MVR_RES_FLAG, -1.0f, 4, {35.0f, 40.0f, 45.0f, 52.0f}},
+    {IT_VRPPSSR, MVR_RES_FLAG, -1.0f, 5, {35.0f, 40.0f, 45.0f, 52.0f, 67.0f}},
     /* the heat haze (the VR patches page), live: 0 = AUTO, the switch removed; 1 OFF, 2 ON (vr.inc vr_haze_poll) */
     {IT_VRPHAZE, VIVR_DIR "ps5-fg-vr-haze", 0.0f, 3, {0.0f, 1.0f, 2.0f}},
     /* Pro settings (native/one/patches.inc gp_vr_pro): ray-traced sun shadows OFF (no switch) / LOW "1" / PRO "2" */
@@ -893,7 +894,12 @@ static void mvr_upscaler_picked(int v)
     {
         const int p = g_vr_pssr_launch ? g_vr_pssr_launch : VR_PSSR_DEFAULT;
         g_ival[IT_VRPRES] = MD_IT[IT_VRPRES].nvals;
-        g_ival[IT_VRPPSSR] = s_pssr >= 0 && s_pssr < other ? s_pssr : p == 35 ? 0 : p == 40 ? 1 : p == 45 ? 2 : 3;
+        g_ival[IT_VRPPSSR] = s_pssr >= 0 && s_pssr < other ? s_pssr
+                             : p == 35                   ? 0
+                             : p == 40                   ? 1
+                             : p == 45                   ? 2
+                             : p == 67                   ? 4
+                                                         : 3;
     }
     else
     {
@@ -904,28 +910,31 @@ static void mvr_upscaler_picked(int v)
     }
 }
 /* the VR graphics page's presets (a PS5 Pro): PSSR (the PSSR row's value), the Pro graphics tier, ray-traced sun
- * shadows, BVH (the RT detail row: 0 LOW, 1 BASE, 2 PRO). QUALITY (the Pro's in all) is the game's own Pro preset; the
- * others the PS5 preset with BVH LOW (owner 2026-12-06: "i want bvh turned down again", after BASE on 12-06) */
+ * shadows, BVH (the RT detail row: 0 LOW, 1 BASE, 2 PRO). QUALITY and EXTREME (the Pro's in all, at 52 / 67 %) are the
+ * game's own Pro preset; the others the PS5 preset with BVH LOW (owner 2026-12-06: "i want bvh turned down again",
+ * after BASE on 12-06). EXTREME: owner 2026-12-07, "make it above quality" */
 static const struct
 {
     int pssr, tier, sun, bvh;
-} MVR_GPRESETS[3] = {{0 /* 35 % */, 0, 0, 0}, {2 /* 45 % */, 0, 0, 0}, {3 /* 52 % */, 1, 2, 2}};
-/* the preset the rows make, 3 (CUSTOM) when none: a row changed by itself makes it CUSTOM, and only its own setting
+} MVR_GPRESETS[4] = {
+    {0 /* 35 % */, 0, 0, 0}, {2 /* 45 % */, 0, 0, 0}, {3 /* 52 % */, 1, 2, 2}, {4 /* 67 % */, 1, 2, 2}};
+#define MVR_GPRESET_CUSTOM 4
+/* the preset the rows make, CUSTOM when none: a row changed by itself makes it CUSTOM, and only its own setting
  * changes */
 static int mvr_gpreset(void)
 {
     if (g_ival[IT_VRPUPS] != 1)
-        return 3;
-    for (int k = 0; k < 3; k++)
+        return MVR_GPRESET_CUSTOM;
+    for (int k = 0; k < MVR_GPRESET_CUSTOM; k++)
         if (g_ival[IT_VRPPSSR] == MVR_GPRESETS[k].pssr && g_ival[IT_VRPROTIER] == MVR_GPRESETS[k].tier &&
             g_ival[IT_VRRTSUN] == MVR_GPRESETS[k].sun && g_ival[IT_VRBVH] == MVR_GPRESETS[k].bvh)
             return k;
-    return 3;
+    return MVR_GPRESET_CUSTOM;
 }
 /* a preset picked (the pad thread: memory only; mvr_write writes the switches) */
 static void mvr_gpreset_apply(int k)
 {
-    if (k < 0 || k > 2)
+    if (k < 0 || k >= MVR_GPRESET_CUSTOM)
         return;
     if (g_ival[IT_VRPUPS] != 1)
     {

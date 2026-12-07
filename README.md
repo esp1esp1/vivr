@@ -215,6 +215,7 @@ launch) and Peripherals.
 | PERFORMANCE | PSSR 35 % (1344×756) | the base PS5's preset, RT detail LOW |
 | **BALANCED** (default) | PSSR 45 % (1728×972) | the base PS5's preset, RT detail LOW |
 | QUALITY | PSSR 52 % (1984×1116) | the Pro's own preset and ray tracing |
+| EXTREME | PSSR 67 % (2560×1440) | the Pro's own preset and ray tracing: the sharpest, for light places; busy ones stutter |
 
 PSSR upscales the render to 4K before the eye images are made. Changing any Pro setting makes the preset CUSTOM. A
 base PS5 has no presets: it renders at 1116p with TAA, with volumetrics low and a set of GPU headroom cuts on.

@@ -125,11 +125,11 @@ enum
                  * mvr_upscaler_picked) */
     IT_VRPRES,  /* the VR render resolution with TAA: /data/vivr/ps5-fg-vr-res (menu.inc MVR_NUM; native/one/patches.inc
                  * gp_vr_res) */
-    IT_VRPPSSR, /* the same switch with PSSR: 35 / 40 / 45 / 52 % */
+    IT_VRPPSSR, /* the same switch with PSSR: 35 / 40 / 45 / 52 / 67 % */
     IT_VRPHAZE, /* the heat haze, live: /data/vivr/ps5-fg-vr-haze (menu.inc MVR_NUM; vr.inc vr_haze_poll) */
     IT_FLY,      /* fly like Superman (menu.inc fly_step / fly_tick): memory only, off at every start */
     IT_VRGFX,     /* -> the VR graphics page (11), from VR settings off the headset; in it, Graphics goes there */
-    IT_VRGPRESET, /* VR graphics: PERFORMANCE / BALANCED / QUALITY, from the rows it sets (menu.inc mvr_gpreset) */
+    IT_VRGPRESET, /* VR graphics: PERFORMANCE / BALANCED / QUALITY / EXTREME, from its rows (menu.inc mvr_gpreset) */
     IT_VRPROSET,  /* -> the Pro settings page (12): a PS5 Pro, with PSSR */
     IT_VRPROTIER, /* Pro settings: the game's Pro preset, /data/vivr/ps5-fg-vr-pro-tier (native/one/patches.inc gp_vr_pro) */
     IT_VRRTSUN,   /* ray-traced sun shadows OFF / LOW / PRO: /data/vivr/ps5-fg-vr-rt-sun "1" / "2" */
@@ -355,7 +355,7 @@ static const md_item MD_IT[IT_COUNT] = {
      "TAA: the game's own upscaling. PSSR (Pro default): AI\nupscaling, live sizes. A change: at the next launch."},
     {"▦", "Render resolution", 8, {"AUTO", "1440P", "1368P", "1344P", "1296P", "1116P", "1080P", "720P", "OTHER"},
      "In VR only (Graphics' is for the TV). AUTO: PSSR 45%\non a Pro, 1116P base. Applies at the next launch."},
-    {"▦", "Render resolution", 4, {"35%", "40%", "45%", "52%", "OTHER"},
+    {"▦", "Render resolution", 5, {"35%", "40%", "45%", "52%", "67%", "OTHER"},
      "4K times the share, upscaled by PSSR; 45% the default.\nNext launch, then live up to the launch's value."},
     {"☀", "Heat haze", 3, {"AUTO", "OFF", "ON", "OTHER"},
      "AUTO: on until a live PSSR switch, then off (a switch\ncan leave it wrong). OFF / ON apply at once."},
@@ -363,7 +363,7 @@ static const md_item MD_IT[IT_COUNT] = {
      "Left stick flies where you look, right stick turns,\nR1 up, L1 down, L3 fast. NO CLIP: through walls."},
     {"▦", "VR graphics", 0, {},
      "The VR preset, render resolution, Pro settings,\nvolumetrics and GPU headroom. Next VR launch."},
-    {"★", "Preset", 3, {"PERFORMANCE", "BALANCED", "QUALITY", "CUSTOM"}, ""}, /* help: MD_VRGPRESET_HELP */
+    {"★", "Preset", 4, {"PERFORMANCE", "BALANCED", "QUALITY", "EXTREME", "CUSTOM"}, ""}, /* help: MD_VRGPRESET_HELP */
     {"☀", "Pro settings", 0, {},
      "The PS5 Pro's graphics one at a time, on the PS5's\npreset. Apply at the next launch."},
     {"☀", "Pro graphics tier", 2, {"OFF", "ON"},
@@ -417,10 +417,11 @@ static const char *const MD_HUD_HELP[4] = {
     "The minimap and HUD boxes always from the real frame.\nBest in HDR, where seeing them is harder.",
     "As DETECT, but the HUD rectangles are generated with\nthe rest instead of taken from the real frame.",
     "ALWAYS with generated HUD rectangles (set in /data).\nLeft / right picks one of the three."};
-static const char *const MD_VRGPRESET_HELP[4] = {
+static const char *const MD_VRGPRESET_HELP[5] = {
     "PSSR 35% on the PS5's preset, low RT detail: the most\nGPU time to spare. Applies at the next launch.",
     "PSSR 45% on the PS5's preset, low RT detail, the\ndefault: detail and smooth frames. Next launch.",
     "PSSR 52% with the PS5 Pro's own graphics, ray tracing\nincluded: busy places can stutter. Next launch.",
+    "PSSR 67% with the PS5 Pro's own graphics: sharpest,\nheaviest; for light places. Next launch.",
     "Your own mix of Render resolution and Pro settings.\nLeft / right picks a preset."};
 
 /* what the pages are built from */
@@ -467,7 +468,7 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
         else if (id == IT_SAVE)
             it.help = s.save_help ? s.save_help : "";
         else if (id == IT_VRGPRESET)
-            it.help = MD_VRGPRESET_HELP[v >= 0 && v <= 3 ? v : 3];
+            it.help = MD_VRGPRESET_HELP[v >= 0 && v <= 4 ? v : 4];
         else if (id == IT_VRPPSSR && s.vr_pssr_launch)
         {
             /* a PSSR launch: values up to the launch's switch live, the rest wait for the next launch (vr.inc
@@ -484,8 +485,8 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
                 snprintf(s_next, sizeof(s_next),
                          "At the next launch: live switches go up to this\nlaunch's PSSR %d%% only.", s_for);
             }
-            static const int PCT[4] = {35, 40, 45, 52}; /* the row's values (menu.inc MVR_NUM) */
-            const int pct = v >= 0 && v < 4 ? PCT[v] : 0;
+            static const int PCT[5] = {35, 40, 45, 52, 67}; /* the row's values (menu.inc MVR_NUM) */
+            const int pct = v >= 0 && v < 5 ? PCT[v] : 0;
             it.help = pct && pct <= s.vr_pssr_launch ? s_live : s_next;
         }
         else if (!s.pro && (id == IT_VRGFX || id == IT_VRGRESET || id == IT_VRPRES))
