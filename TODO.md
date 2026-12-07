@@ -1,5 +1,29 @@
 # TODO
 
+## v0.2.2 (in progress): upstream v0.10's robustness changes + the 2026-12-07 user reports
+
+Built, not yet run on the console. From upstream (v0.10 TEST, `origin/main` `fbf7729`), adapted to `/data/vivr`:
+- the loader says why it stopped (`why:` lines, a notification for every stop after the launch; `922c712`), plus a
+  notice for a game version other than 01.002.001 (`param.json` `contentVersion`, read only when the fingerprint
+  differs; `checks.inc`);
+- ps5debug's port 744 taken: frame generation loads 25 s after the world (`6a97aa5`; `ps5-fg-nodbgwait`);
+- the FM radio mod: the bridge (`fbf7729`, `fmradio.inc`, TV only) and an empty `/data/ps5-lsfg/` (made by
+  `vivr_migrate`) so the radio sees VIVR - unseen, it writes its station at eboot `+0xe7c6000`, our `reg_shared`;
+- the menu re-reads every row when it opens (`8d4b78c`); long row names stay whole (`759bda8`); the 12.02 row.
+
+Ours: the HDR detector's answers in the worker log; in VR a headset banner when HDR is on or still undecided after
+10 s (issue #1: rainbow colours with HDR on); a notification when the PS VR2 libraries fail the 13.60 check.
+
+Console checks before release:
+- the module still loads: its new import `sceKernelSendNotificationRequest` (libkernel) must resolve - an unresolved
+  import aborts the module (loader log `NOT RESOLVED`);
+- a VR launch: unchanged, with `ps5debug` running the 25 s wait and its notification;
+- HDR on in VR: the banner, the detector lines; the menu re-read (a switch set over FTP survives a menu change).
+
+Group 2 (VR picture, each with an A/B): PSSR jitter / LOD-bias patches (`0d8af16`), the heat-haze reset fix (#194),
+UI-layer discovery for HUD in view (`1b241ee` + 5N), GPU copy-in (`a788fb3`, measure `copyin` first). Left out:
+`spirv-opt -Os` (`6b7212a`: v0.9's larger shader crashed the compiler; ours is v0.8's and VR runs the classic one).
+
 ## v0.2.0: released 2026-12-06 (`vr-v0.2.0` at `b6c57f1`, c114v; the repo public)
 
 The fresh-install test (2026-12-06, `/data/vivr` from scratch, the owner's old one in `~/ps5-backups/vivr-2026-12-06`):

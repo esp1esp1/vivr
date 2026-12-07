@@ -3593,6 +3593,21 @@ static void *vr_alloc(uint64_t size, uint64_t align)
     return va;
 }
 
+/* a system notification from inside the game (as the loader's notify, ps5fg.c): for what the headset cannot show */
+struct vr_notify_request
+{
+    char useless1[45];
+    char message[3075];
+};
+extern "C" int sceKernelSendNotificationRequest(int, vr_notify_request *, size_t, int);
+static void vr_notify(const char *msg)
+{
+    static vr_notify_request req;
+    memset(&req, 0, sizeof(req));
+    snprintf(req.message, sizeof(req.message), "%s", msg);
+    (void)sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
+}
+
 static bool vr_bind(void)
 {
     if (g_vr.hmd2_base && g_vr.trk_base)
@@ -3604,7 +3619,20 @@ static bool vr_bind(void)
     flog(VR_LOG, "load Hmd2 0x%08x VrTracker2 0x%08x; bases %p %p (anchors checked)\n", (unsigned)r1, (unsigned)r2,
          (void *)hb, (void *)tb);
     if (!hb || !tb)
+    {
+        /* another firmware's headset libraries (every address below is 13.60's): VR stays off, and without a word the
+         * headset just shows the TV picture in its cinematic mode, which looks like VIVR did not load (2026-12-07) */
+        static bool s_said = false;
+        if (!s_said)
+        {
+            s_said = true;
+            flog(VR_LOG, "VR: the headset libraries are not 13.60's (anchor %s) - VR stays off\n",
+                 !hb ? "of libSceHmd2" : "of libSceVrTracker2");
+            vr_notify("VIVR: VR could not start.\nThis system software's PS VR2 libraries are not the ones VIVR knows "
+                      "(VR needs 13.60). The game stays on the TV.");
+        }
         return false;
+    }
     g_vr.init = (int (*)(const void *))(hb + HMD2_INITIALIZE);
     g_vr.open = (int (*)(int32_t, int32_t, int32_t, const void *))(hb + HMD2_OPEN);
     g_vr.get_fov = (int (*)(float *))(hb + HMD2_GET_FOV);
@@ -5734,6 +5762,43 @@ static void vr_counters(const char *why)
     g_vr_turn_max = 0.0f;
 }
 
+/* HDR in the headset, once a session (the VR thread's half-second poll). The eye pass reads the frame as packed 10-bit
+ * words only when the detector (mvfg_detect_hdr) has said HDR; when it cannot tell, or misjudges, the headset shows the
+ * words as rainbow colours (issue #1, 2026-12-07: PS5 Pro, HDR on; gone with HDR off). The banner draws over the eye
+ * images, so it reads even then. A flag forcing either format is the user's own choice: nothing is said. */
+static void vr_hdr_hint(void)
+{
+    static uint64_t s_since = 0;
+    static bool s_said_hdr = false, s_said_unsure = false;
+    if (!g_vr_output || !g_vr_say)
+    {
+        s_since = 0;
+        return;
+    }
+    const uint64_t t = tsc();
+    if (!s_since)
+        s_since = t;
+    if (sw_on(VIVR_DIR "ps5-fg-hdr") || sw_on(VIVR_DIR "ps5-fg-sdr"))
+        return;
+    if (g_fg_hdr && !s_said_hdr)
+    {
+        s_said_hdr = true;
+        flog(VR_LOG, "VR: the game outputs HDR - the headset is told it shows sharper with HDR off\n");
+        vr_say_show("HDR is on. The headset can't show HDR: VR is sharper and lighter with it off|"
+                    "Settings > Screen and Video > Video Output > HDR",
+                    8000000000ull);
+    }
+    else if (!g_fg_hdr_voted && !s_said_unsure && t - s_since >= NS_TO_TSC(10000000000ull))
+    {
+        s_said_unsure = true;
+        flog(VR_LOG, "VR: 10 s in VR and the HDR detector has no answer yet (%u / %u of 4096) - the headset is told\n",
+             g_fg_hdr_ge_c0, g_fg_hdr_ff);
+        vr_say_show("Rainbow colours? VIVR can't tell if HDR is on. Turn HDR off:|"
+                    "Settings > Screen and Video > Video Output > HDR",
+                    10000000000ull);
+    }
+}
+
 static void *vr_thread(void *arg)
 {
     (void)arg;
@@ -5783,6 +5848,7 @@ static void *vr_thread(void *arg)
             g_fg_vr_wants = want;
             vr_head_arm(want);
             vr_say_poll();
+            vr_hdr_hint();
             if (want)
                 vr_fp_tick(now);
             next_poll = now + NS_TO_TSC(500000000ull);

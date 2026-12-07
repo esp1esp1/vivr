@@ -183,8 +183,12 @@ Log lines are written as sentences on purpose: grep them for the quoted text abo
 ## Upstream
 
 - Upstream is [Swordpdf/ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg). This repo carries its v0.8 release
-  (`d7a103e`) merged, plus the native 13.60 support from upstream PR #26 and the VR work. Upstream's main has moved on
-  towards v0.9 (live render size #157, refresh checks #166, FSR3 work, exact UI masks, one ELF for both consoles);
-  merge upstream releases, not its work in progress, and re-check the two traps above when you do: our fixes overlap
-  #157 and #166.
+  (`d7a103e`) merged, plus the native 13.60 support from upstream PR #26 and the VR work, and single changes taken
+  from v0.9 / v0.10 TEST by hand (TODO.md, v0.2.2: `922c712`, `6a97aa5`, `fbf7729`, `8d4b78c`, `759bda8`,
+  `1957880`). A full merge with upstream main was ~450 conflict hunks on 2026-12-07 (most in `loop_label_inline.inc`,
+  `menu.inc`, `mvfg.inc`); merge upstream releases, not its work in progress, and re-check the two traps above when
+  you do: our fixes overlap #157 and #166.
+- Upstream keeps `/data/ps5-fg/` (v0.10) where VIVR keeps `/data/vivr/`. Other mods find frame generation by
+  upstream's paths: the FM radio mod checks only `/data/ps5-fg-auto.pid` and `/data/ps5-lsfg/`, which is why
+  `vivr_migrate.inc` keeps an empty `/data/ps5-lsfg/` (unseen, the radio writes over `reg_shared`).
 - Keep VR-only changes out of anything sent upstream unless the owner wants them sent.

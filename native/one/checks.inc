@@ -34,6 +34,54 @@
  * one_patch_game (patches.inc), which m2inj runs before this check */
 static int g_gp_keep_pssr = 0;
 
+/* VIVR's one supported game version (PPSA38500). A fingerprint mismatch alone is not "unsupported": a backport of this
+ * same version patches bytes in place and still works (the continue path below). So when the fingerprint differs we read
+ * the running game's version and only an actual other version, or none readable, is told it is unsupported. */
+#define SUPPORTED_GAME_VER "01.002.001"
+/* The running game's version, from its param.json "contentVersion" (PS5 apps store the app version there as a string
+ * like "01.002.001" - confirmed against ps-pkg-title-renamer's PS5 reader, github.com/bsgonzalezq/ps-pkg-title-renamer).
+ * Tried on the running app's and patch's sandbox mounts first (the patch overlays the app at runtime), then the installed
+ * patch/app dirs; the first file that holds the field wins. 1 = read into `ver`, else the version is unknown and the
+ * caller falls back to the fingerprint result. */
+static int read_content_version(char *ver, size_t cap) {
+    static const char *const paths[] = {
+        "/mnt/sandbox/pfsmnt/" TITLE_ID "-patch0/sce_sys/param.json",
+        "/mnt/sandbox/pfsmnt/" TITLE_ID "-app0/sce_sys/param.json",
+        "/user/patch/" TITLE_ID "/sce_sys/param.json",
+        "/user/app/" TITLE_ID "/sce_sys/param.json",
+    };
+    if (cap < 2)
+        return 0;
+    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+        const int fd = open(paths[i], O_RDONLY);
+        if (fd < 0)
+            continue;
+        static char text[16384];
+        const ssize_t n = read(fd, text, sizeof(text) - 1);
+        close(fd);
+        if (n <= 0)
+            continue;
+        text[n] = 0;
+        const char *at = strstr(text, "\"contentVersion\"");
+        if (!at)
+            continue;
+        at = strchr(at, ':');
+        if (!at)
+            continue;
+        at = strchr(at, '"'); /* the opening quote of the value string */
+        if (!at)
+            continue;
+        at++;
+        const char *end = strchr(at, '"');
+        if (!end || (size_t)(end - at) >= cap)
+            continue;
+        memcpy(ver, at, (size_t)(end - at));
+        ver[end - at] = 0;
+        return 1;
+    }
+    return 0;
+}
+
 int one_verify_game(int pid, uintptr_t base, int native);
 int one_verify_game(int pid, uintptr_t base, int native) {
     static uint8_t buf[0x1000];
@@ -138,6 +186,31 @@ int one_verify_game(int pid, uintptr_t base, int native) {
     else
         out("game check: the build this was made for\n");
 #endif
+    /* Wrong game version (2026-12-06): the fingerprint differs, so read the game's version and tell the player once per
+     * launch if it is not the one VIVR supports. A known backport that reads 01.002.001 is NOT told it is unsupported
+     * (its fingerprint differs but it works). The continue/refuse behaviour is unchanged - this only notifies. */
+    if (!fp_ok) {
+        char ver[32];
+        const int have = read_content_version(ver, sizeof(ver));
+        if (have && strcmp(ver, SUPPORTED_GAME_VER) == 0) {
+            out("game check: the fingerprint differs but the game version reads " SUPPORTED_GAME_VER " (a known backport) "
+                "- supported\n");
+        } else {
+            char msg[256];
+            if (have) {
+                out("game check: the game version is %s, not the supported " SUPPORTED_GAME_VER " - VIVR is unlikely to "
+                    "load\n", ver);
+                snprintf(msg, sizeof(msg), "VIVR: this game version (%s) is not supported.\nVIVR needs " SUPPORTED_GAME_VER
+                         " - update the game, or expect VIVR not to load.", ver);
+            } else {
+                out("game check: the game version could not be read and the fingerprint differs from "
+                    SUPPORTED_GAME_VER " - VIVR is unlikely to load\n");
+                snprintf(msg, sizeof(msg), "VIVR: this game build is not the supported one (" SUPPORTED_GAME_VER ").\n"
+                         "Update the game, or expect VIVR not to load.");
+            }
+            notify(msg);
+        }
+    }
     if (!native)
         return 1;
     /* main's PSSR ON (/data/vivr/ps5-fg-keep-pssr, patches.inc): PSSR stays live and #73's hooks read PSSR's apply, so the
@@ -221,6 +294,7 @@ int one_verify_game(int pid, uintptr_t base, int native) {
 static int tester_dll_ok(void) {
     const int fd = open(DLL_PATH, O_RDONLY);
     if (fd < 0) {
+        why("no Lossless.dll in " VIVR_DIR "ps5-lsfg - copy your own (Lossless Scaling 3.2.2.0) there over FTP");
         out("No Lossless.dll in " VIVR_DIR "ps5-lsfg (your own, Lossless Scaling 3.2.2.0, from its Steam folder, copied over "
             "FTP). ");
         return 0;
@@ -235,6 +309,7 @@ static int tester_dll_ok(void) {
     }
     close(fd);
     if (size != DLL_SIZE || h != DLL_FNV) {
+        why("the Lossless.dll in " VIVR_DIR "ps5-lsfg is not Lossless Scaling 3.2.2.0's - replace it with that version");
         out("This Lossless.dll (%lu bytes, id %016lx) is not the version this build was tested with (Lossless Scaling "
             "3.2.2.0: %lu bytes, id %016lx). ",
             (unsigned long)size, (unsigned long)h, (unsigned long)DLL_SIZE, (unsigned long)DLL_FNV);

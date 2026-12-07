@@ -2344,6 +2344,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         startup_stamp("VR set up (eye buffers, output thread)");
 #ifdef G6_HAS_MENU
         menu_alloc_vma(allocator); /* the in-game menu's canvas + pictures (menu.inc), from the driver's pool */
+        fm_alloc_vma(allocator);   /* its buffers + bridge block, only if /data/gta6-fm is installed (fmradio.inc) */
 #endif
 #if G6_FSR3
         fsr3_defer(device, allocator); /* FSR 3.1 (fsr3.inc): built on the worker when first selected, not here */

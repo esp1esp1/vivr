@@ -1109,10 +1109,9 @@ static bool menu_hz_wanted(void)
     const int m = g_ival[IT_MODE];
     return m == MODE_OTHER ? flag_on("patch-120hz") : m == MODE_40_120 || m == MODE_60_120;
 }
-/* the rows' values from the switches as they are */
-static void menu_read_switches(void)
+/* the rows' values from the switches as they are (at launch, and each time the menu opens: menu_poll) */
+static void menu_read_values(void)
 {
-    mx_load();
     g_ival[IT_MODE] = menu_mode_from_switches();
 #if G6_FSR3
     g_ival[IT_GEN] = flag_on("fsr3") ? (flag_on("hybrid") ? GEN_HYBRID : GEN_FSR3) : flag_on("lsfg") ? GEN_LSFG : GEN_MOTION;
@@ -1156,6 +1155,12 @@ static void menu_read_switches(void)
 #if G6_VR
     mvr_read();
 #endif
+}
+/* at launch: the XML patch list, the rows' values, the player's own presets */
+static void menu_read_switches(void)
+{
+    mx_load();
+    menu_read_values();
     mp_load_user();
 }
 /* the worker: the switches from the rows' values (a row showing OTHER / MIXED leaves its switches alone) */
@@ -2368,6 +2373,7 @@ static uint32_t menu_pad_merge(int32_t handle, uint32_t b, uint64_t now)
             all |= g_mpads[i].b;
     return all;
 }
+static bool fm_pad(uint32_t buttons, bool menu_open, uint64_t now); /* fmradio.inc */
 static int32_t menu_pad_hook(int32_t handle, void *data)
 {
     const int32_t rc = ((pad_read_fn)(uintptr_t)g_menu_orig_pad)(handle, data);
@@ -2402,7 +2408,13 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
 #else
     const bool chord = false;
 #endif
-    const bool mask = g_menu_open || g_mpad_hold || (b & MENU_COMBO) == MENU_COMBO || chord;
+    const bool fm_open = fm_pad(b, g_menu_open, now); /* the FM radio mod's panel (fmradio.inc) */
+#if G6_VR
+    const bool fm_mask = fm_open && !g_vr_mode_on; /* TV only: never take the pad from VR gameplay or the VR menu */
+#else
+    const bool fm_mask = fm_open;
+#endif
+    const bool mask = g_menu_open || g_mpad_hold || fm_mask || (b & MENU_COMBO) == MENU_COMBO || chord;
     /* THE TOUCHPAD held back from the game while it is down (owner 2026-12-11: opening the menu with the chord opened
      * GTA's map too - a touchpad press that landed a read before L1 + R1 reached the game alone): let go within
      * MENU_TP_HOLD_NS, with no L1 / R1 in the press and the menu not opened by it, it is replayed to the game as a
@@ -2572,6 +2584,8 @@ static void pic_hide(menu_pic &p)
     if (__atomic_load_n(&p.front, __ATOMIC_SEQ_CST) >= 0)
         __atomic_store_n(&p.front, -1, __ATOMIC_SEQ_CST); /* the next showing starts from a fresh picture */
 }
+
+#include "fmradio.inc" /* the FM radio mod's overlay and pad (uses menu_pic / pic_* above, md_convert_fm in menu_draw.h) */
 
 #define MENU_CV_BYTES ((size_t)MD_W * MD_H * 8u)
 #define MENU_COL_BYTES ((size_t)MD_TILES * MD_TILE_TEXELS * 4u)
@@ -2818,6 +2832,8 @@ static void *menu_thread(void *arg)
     uint64_t s_drawn_t = 0;
     for (;;)
     {
+        fm_update(menu_hdr_now()); /* the FM radio mod's picture, converted when it changes - every pass, even with our
+                                    * menu and the overlay shut, so the radio shows on its own (fmradio.inc) */
         const bool open = g_menu_open, stats = menu_stats_on();
 #if G6_VR
         /* in the headset too, as a panel in both eyes (vr.inc vr_panel_show), while it shows our pairs */
@@ -2932,9 +2948,9 @@ static void menu_frame_copy(void *dst, const void *src, size_t bytes, bool gpu_s
     }
     g_menu_last_show = tsc();
     const bool hdr = menu_hdr_now();
-    md_layer ly[2];
+    md_layer ly[3];
     int n = 0;
-    bool menu_claimed = false, stats_claimed = false;
+    bool menu_claimed = false, stats_claimed = false, fm_claimed = false;
     if (g_menu_open)
     {
         const int f = pic_claim(g_mpic);
@@ -2948,6 +2964,14 @@ static void menu_frame_copy(void *dst, const void *src, size_t bytes, bool gpu_s
         stats_claimed = true;
         if (f >= 0 && g_spic.hdr[f] == hdr)
             ly[n++] = md_layer{MS_TX0, MS_TY0, MS_TW, MS_TH, g_spic.col[f], g_spic.alpha[f], hdr};
+    }
+    if (fm_shown()) /* the FM radio mod's picture: last, so ours stay on top where they meet (fmradio.inc) */
+    {
+        const int f = pic_claim(g_fpic);
+        fm_claimed = true;
+        if (f >= 0 && g_fpic.hdr[f] == hdr)
+            ly[n++] = md_layer{g_fm_geo[f][0], g_fm_geo[f][1], g_fm_geo[f][2], g_fm_geo[f][3], g_fpic.col[f],
+                               g_fpic.alpha[f], hdr};
     }
     if (!n)
         frame_copy(dst, src, bytes, gpu_src); /* nothing to blend (yet): the next frame has it */
@@ -2971,6 +2995,8 @@ static void menu_frame_copy(void *dst, const void *src, size_t bytes, bool gpu_s
         pic_release(g_mpic);
     if (stats_claimed)
         pic_release(g_spic);
+    if (fm_claimed)
+        pic_release(g_fpic);
 }
 
 /* the present thread, every shown frame: real and generated fps, once a second (while the menu or the overlay shows
@@ -3076,18 +3102,18 @@ static void menu_poll(void)
     if (open != g_menu_was_open)
     {
         g_menu_was_open = open;
-#if G6_VR
-        /* opened: the VR rows from the switches as they are now (set by hand or by another tool since the start),
-         * unless a change of the menu's own is still to be written */
+        /* opened: every row from the switches as they are now (set by hand or another tool since launch), unless a
+         * change of the menu's own is still on its way to the switches (that one wins). Before, only the VR rows were
+         * re-read, so a save could put a stale TV switch back (upstream 8d4b78c; 2026-12-07: FSR3 set over FTP, then a
+         * menu change wrote generator MOTION and turned FSR3 off). menu_read_values re-reads the VR rows too (G6_VR). */
         if (open && g_menu_values == g_menu_values_applied)
         {
             mpad_lock();
-            mvr_read();
+            menu_read_values();
             menu_refresh();
             mpad_unlock();
             g_menu_change++;
         }
-#endif
         /* opened: the PS Patch System's switches as they are now (page 3's rows of its entries), the files read
          * before the pad lock */
         if (open)

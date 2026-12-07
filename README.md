@@ -25,6 +25,7 @@ patches.
 - [Controls](#controls)
 - [Customization](#customization)
 - [Tips for the best picture](#tips-for-the-best-picture)
+- [Troubleshooting](#troubleshooting)
 - [Known issues](#known-issues)
 - [Logs](#logs)
 - [Uninstall](#uninstall)
@@ -81,7 +82,8 @@ a Logitech G29 steering wheel for everything else, and your own XML patches with
 
 ## Requirements
 
-- **A PS5 Pro or PS5 on firmware 13.60.** The headset library's offsets are 13.60's; other firmware will not work.
+- **A PS5 Pro or PS5 on firmware 13.60.** VR calls into the system's PS VR2 libraries at 13.60's addresses. On other
+  firmware VIVR checks them, keeps VR off and says so in a notification.
 - **A jailbreak with kstuff**, and an ELF loader (elfldr on port 9021, or a payload manager).
 - **The game, version 01.002.001** (PPSA38500), with its own eboot.
 - **A PS VR2**, connected by USB and set up, for VR.
@@ -253,6 +255,25 @@ Your XML patches. The page also lists the PS Patch System's own entries: those s
   at an even 30 fps.
 - **Turn the PS Patch System's resolution entries off.** They overwrite VIVR's render resolution.
 - **Busy places judder?** Pick PERFORMANCE, or lower Draw distance to 75 %.
+
+## Troubleshooting
+
+- **The headset shows the game as a flat screen and the menu never opens.** That is the PS VR2's cinematic mode: VIVR
+  did not start. Look for a VIVR notification at launch; it says why. Check the game version (on the home screen,
+  the game > Options > Information): it must be exactly **01.002.001**. Check the firmware (13.60), and that
+  `ps5-vi-vr-auto.elf` said *VIVR is running* before you started the game. Then send `ps5-fg-loader.txt` and
+  `ps5-fg-auto.txt` (see [Logs](#logs)).
+- **Rainbow colours in the headset** (blue, cyan and magenta speckle; the HUD looks right). The game outputs HDR and
+  VIVR read it as SDR. Turn HDR off (Settings > Screen and Video > Video Output > HDR). To keep HDR on, create
+  `/data/vivr/ps5-fg-hdr` instead (applies at once). The headset shows a hint when it can't tell.
+- **No VR this time** (a notification): the game lost its PS VR2 mark. Send `vr-enable.elf` again with the game
+  closed.
+- **Frame generation loads 25 s after the world** (a notification says so): a debugger payload (ps5debug) is
+  running. That wait avoids a crash at launch with tools that write into the game; create
+  `/data/vivr/ps5-fg-nodbgwait` to skip it.
+- **The FM radio mod** (mastersword64's): VIVR shows its panel on the TV and passes it the controller there, as
+  upstream frame generation does; in VR the panel shows on the TV only. VIVR keeps an empty `/data/ps5-lsfg/` folder
+  so the radio sees it — leave it there, or the radio writes over VIVR's data in the game's memory.
 
 ## Known issues
 

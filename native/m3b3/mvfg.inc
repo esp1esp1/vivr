@@ -108,6 +108,7 @@ static uint64_t g_hybrid_blocks = 0;
  * layout - lsfg_hdr.inc reads and writes them as 2_10_10_10 for it (below; opt-in: /data/vivr/ps5-fg-lsfg-hdr). */
 static volatile bool g_fg_hdr = false;
 static int g_fg_hdr_votes = 0;
+static uint32_t g_fg_hdr_ge_c0 = 0, g_fg_hdr_ff = 0; /* mvfg_detect_hdr's last sample counts (of 4096), for the log */
 /* LSFG with 10-bit buffers (OPT-IN: /data/vivr/ps5-fg-lsfg-hdr, live, turns it on): its frame and output views are read
  * and written as 2_10_10_10 (lsfg_hdr.inc), so HDR no longer selects mvfg by itself - the mvfg flag decides, as in
  * SDR. Off (the default), or when that path cannot work here (lsfg_hdr_unavailable), HDR selects mvfg. Tested only
@@ -133,6 +134,8 @@ static int mvfg_detect_hdr(void)
         ge_c0 += top >= 0xc0u;
         ff += top == 0xffu;
     }
+    g_fg_hdr_ge_c0 = ge_c0;
+    g_fg_hdr_ff = ff;
     /* not every pixel: the buffer is 2176 rows for a 2160-row picture, and the 16 spare rows stay zero (the first
      * version asked for all of them and never saw a 10-bit buffer) */
     if (ge_c0 >= n * 19u / 20u && ff < n * 9u / 10u)
@@ -792,6 +795,20 @@ static void mvfg_poll(void)
                 g_fg_hdr_votes = 0;
             else if (++g_fg_hdr_votes >= 3)
                 hdr = d == 1, g_fg_hdr_votes = 0;
+            /* each change of answer, at most one line every 5 s: the only record of why it decided (issue #1, 2026-12-07:
+             * a rainbow headset picture with HDR on, gone with HDR off - the detector's answer was never logged) */
+            static int s_said = -2;
+            static time_t s_said_t = 0;
+            const time_t t = time(nullptr);
+            if (d != s_said && t - s_said_t >= 5)
+            {
+                s_said = d;
+                s_said_t = t;
+                flog(VIVR_DIR "ps5-worker.txt",
+                     "live: HDR detector says %s (top byte >= 0xc0 in %u, 0xff in %u of 4096 samples)%s\n",
+                     d == 1 ? "10-bit" : d == 0 ? "8-bit" : "cannot tell", g_fg_hdr_ge_c0, g_fg_hdr_ff,
+                     g_fg_hdr_voted ? "" : " - no answer yet");
+            }
         }
         if (hdr != g_fg_hdr)
         {

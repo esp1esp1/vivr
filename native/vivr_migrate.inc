@@ -41,6 +41,29 @@ static int vivr_is_ours(const char *name) {
             return 1;
     return 0;
 }
+static int vivr_dir_empty(const char *path) {
+    DIR *d = opendir(path);
+    if (!d)
+        return 0;
+    int empty = 1;
+    for (struct dirent *e; empty && (e = readdir(d)) != NULL;)
+        empty = strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0;
+    closedir(d);
+    return empty;
+}
+/* The FM radio mod (mastersword64/GTA6-FM) tells frame generation is running only by /data/ps5-fg-auto.pid or a
+ * /data/ps5-lsfg/ folder at /data's root (its game.c game_init). Not seeing either, it writes its own station struct at
+ * eboot +0xe7c6000 - our reg_shared (native/m2r/reg_shared.h) - and its code caves at 0x8f6b600.. / 0xe7c6f00.., over
+ * our VR camera stub and alloc_shared. Seeing one, it changes a station in place, talks through the bridge
+ * (m3b3/fmradio.inc) and places its caves elsewhere. VIVR keeps both paths in VIVR_DIR, so the radio never saw it
+ * (2026-12-07). So an empty /data/ps5-lsfg/ stays in the root: nothing of ours reads it (the module's folder is
+ * VIVR_DIR "ps5-lsfg"), and the radio may attach as the game starts, before the module, so the launcher and the loader
+ * make it here, before any launch. Not /data/ps5-fg-auto.pid: the launcher treats a root one as an older install's
+ * lock (ps5fg_auto.c AUTO_LOCK_OLD). */
+static void vivr_mark_for_radio(void) {
+    (void)mkdir(VIVR_DIR "ps5-lsfg", 0777); /* after the move above: an older install's root folder went in first */
+    (void)mkdir("/data/ps5-lsfg", 0777);
+}
 /* log may be NULL; its signature matches the loader's out() and the launcher's logf_() */
 static void vivr_migrate(void (*log)(const char *fmt, ...)) {
     (void)mkdir(VIVR_DIR_NAME, 0777);
@@ -60,7 +83,10 @@ static void vivr_migrate(void (*log)(const char *fmt, ...)) {
         snprintf(dst, sizeof(dst), VIVR_DIR "%s", name);
         struct stat st, ds;
         if (stat(src, &st) == 0 && S_ISDIR(st.st_mode) && stat(dst, &ds) == 0) {
-            /* a folder cannot replace an existing one: leave the root copy and note it */
+            /* a folder cannot replace an existing one: leave the root copy and note it - except the radio's marker
+             * (vivr_mark_for_radio), an empty root ps5-lsfg */
+            if (strcmp(name, "ps5-lsfg") == 0 && vivr_dir_empty(src))
+                continue;
             const int k = snprintf(skipped + sn, sizeof(skipped) - sn, " %s", name);
             if (k > 0 && (size_t)k < sizeof(skipped) - sn)
                 sn += (size_t)k;
@@ -70,6 +96,7 @@ static void vivr_migrate(void (*log)(const char *fmt, ...)) {
             moved++;
     }
     closedir(d);
+    vivr_mark_for_radio();
     if (log && (moved || sn))
         log("vivr: moved %d file(s) into " VIVR_DIR_NAME "%s%s\n", moved,
             sn ? "; left (folder already there):" : "", skipped);

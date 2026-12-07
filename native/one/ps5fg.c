@@ -27,6 +27,8 @@
 #include <pthread.h>
 #include <sys/sysctl.h>
 #include <sys/user.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
 
 #include <ps5/kernel.h>
 #include <ps5/klog.h>
@@ -133,6 +135,48 @@ static void out(const char *fmt, ...) {
         close(fd);
     }
 }
+/* THE REASON, SHORT (upstream 922c712): each stop that leaves the game without frame generation writes one "why: "
+ * line - a sentence for the screen - before its full report. The auto-launcher (auto/ps5fg_auto.c loader_reason) puts
+ * the latest one in its "could not arm" notification; stops the launcher misses (the game is already running, so it is
+ * past its pre-launch wait) notify from here too. */
+static void why(const char *reason) { out("why: %s\n", reason); }
+/* the module loader's first warning or failure in this report (its "module:" lines, one_log_module above): the cause,
+ * before what followed from it. Empty when there is none. Unused in a CONTROL build (it never loads the module). */
+static __attribute__((unused)) void module_reason(char *res, size_t cap) {
+    static char buf[1 << 17];
+    res[0] = 0;
+    const int fd = open(LOG_PATH, O_RDONLY);
+    if (fd < 0 || cap < 2)
+        return;
+    const ssize_t got = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    buf[got > 0 ? got : 0] = 0;
+    for (const char *l = buf; *l; l += strcspn(l, "\n") + (l[strcspn(l, "\n")] ? 1 : 0)) {
+        const size_t len = strcspn(l, "\n");
+        if (strncmp(l, "module:", 7) != 0)
+            continue;
+        static const char *const keys[] = {"WARNING", "FAILED", " failed"};
+        const char *e = l + len;
+        int hit = 0;
+        for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+            const char *f = strstr(l, keys[i]);
+            hit |= f != NULL && f < e;
+        }
+        if (!hit)
+            continue;
+        const char *s = l + 7;
+        while (s < e && *s == ' ')
+            s++;
+        if (strncmp(s, "WARNING: ", 9) == 0)
+            s += 9;
+        size_t n = (size_t)(e - s);
+        if (n >= cap)
+            n = cap - 1;
+        memcpy(res, s, n);
+        res[n] = 0;
+        return;
+    }
+}
 /* m2inj's lines (part_m2inj.c, M2INJ_LOG): into the loader log as well, marked as m2inj's - they used to reach only
  * klog, so "see the m2inj lines" pointed at something most players cannot read */
 void one_log_line(const char *line);
@@ -170,6 +214,31 @@ static void notify(const char *msg) {
 static void sleep_ms(long ms) {
     struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
     nanosleep(&ts, NULL);
+}
+/* A DEBUGGER PAYLOAD (upstream 6a97aa5 + path fix 0566bcc, adapted to VIVR_DIR). Other tools write into the game through
+ * ps5debug (port 744) at the moment the game's world appears - the same moment this payload loads frame generation. Both
+ * at once closed the game at launch on a PS5 Pro 13.00, 2 of 2: the debugger's memory request into the game failed and
+ * the module's shader-compile thread went on at address 0 right after a write(). Sent after frame generation was on it
+ * was fine, and so was the same order with frame generation off. So while the debugger's port is taken, frame generation
+ * loads DBG_WAIT_S after the world, when such a tool has finished; VIVR_DIR "ps5-fg-nodbgwait" loads it at once. The
+ * port is tested by binding it, not by connecting: the debugger never sees us. */
+#define DBG_PORT 744
+#define DBG_WAIT_S 25
+#define NODBGWAIT_FLAG VIVR_DIR "ps5-fg-nodbgwait"
+static __attribute__((unused)) int debugger_port_taken(void) { /* unused in a CONTROL build (it loads no module) */
+    const int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0)
+        return 0;
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.sin_len = sizeof(a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons(DBG_PORT);
+    a.sin_addr.s_addr = htonl(INADDR_ANY);
+    const int r = bind(s, (const struct sockaddr *)&a, sizeof(a));
+    const int e = errno;
+    close(s);
+    return r != 0 && e == EADDRINUSE;
 }
 static void raise_rights(void) {
     static const uint8_t caps[16] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
@@ -976,8 +1045,11 @@ int main(void) {
     }
 #endif
     if (find_game() > 0) {
+        why("the game was already running - close it, send this again, then launch it");
         out("the game is already running. Close it first, send this again, then launch it (the extra display buffers can "
             "only be added at launch). Nothing done.\nps5-fg: done\n");
+        notify("VIVR: close the game first, then send VIVR again and launch it.\nThe extra display buffers can only be "
+               "added at launch.");
         return 1;
     }
     /* a payload from an earlier send still waiting for the launch: this newer one replaces it (the game is closed,
@@ -988,6 +1060,7 @@ int main(void) {
     }
     pid_t other = 0;
     if (!take_armed_lock(&other)) {
+        why("another frame generation payload is already waiting for the launch");
         out("another ps5-fg payload (pid %d) is already waiting for the launch: nothing done\nps5-fg: done\n", (int)other);
         return 1;
     }
@@ -1014,14 +1087,20 @@ int main(void) {
         return 1;
     }
     if (m2 == 2) {
+        why("the game check refused this launch (its code area is in use, or a site we change is not as expected)");
         out("The game check refused it (the \"game check\" and \"code area\" lines above say why; on 13.60 with the\n"
             "game's own eboot, also a site to change that is not as expected): nothing was written.\n"
             "Close the game and send this again after a fresh launch.\nps5-fg: done\n");
+        notify("VIVR: frame generation could not load - the game check refused this launch.\nClose the game and launch it "
+               "again.");
         return 1;
     }
     if (m2 != 0) {
+        why("the launch hook did not complete");
         out("the launch hook did not complete (see the m2inj lines). Close the game and send this again.\n"
             "ps5-fg: done\n");
+        notify("VIVR: frame generation could not load - the launch hook did not complete.\nClose the game and launch it "
+               "again.");
         return 1;
     }
     const pid_t pid = find_game();
@@ -1034,14 +1113,20 @@ int main(void) {
         sleep_ms(25);
     }
     if (!base || rd(pid, base + VA_REG_DATA, &rs, sizeof(rs)) != 0 || rs.magic != REG_MAGIC || !rs.expanded) {
+        why("the extra display buffers were not registered - frame generation has nowhere to show its frames");
         out("the extra display buffers are not registered (pid %d, expanded %lu): frame generation cannot show its "
             "frames. Close the game and send this again.\nps5-fg: done\n",
             (int)pid, (unsigned long)(base ? rs.expanded : 0));
+        notify("VIVR: frame generation could not load - the extra display buffers were not registered.\nClose the game "
+               "and launch it again.");
         return 1;
     }
     out("launch hooked: pid %d, %lu display buffers\n", (int)pid, (unsigned long)rs.final_count);
     watch_registrations(pid, base, "at launch"); /* item 62: the first one, as a baseline */
     if (!wait_for_world(pid, base)) {
+        why("the game never reached its world - the loader gave up before loading frame generation");
+        notify("VIVR: frame generation did not load - the game never reached its world.\nClose the game and launch it "
+               "again.");
         out("ps5-fg: done\n");
         return 1;
     }
@@ -1060,11 +1145,41 @@ int main(void) {
     out("control: the game is %s\nps5-fg: done\n", proc_stopped(pid) >= 0 ? "still running" : "gone");
     return 0;
 #else
+    if (debugger_port_taken()) {
+        struct stat st;
+        if (stat(NODBGWAIT_FLAG, &st) == 0) {
+            out("a debugger payload is running (port %d taken): loading at once (" NODBGWAIT_FLAG ")\n", DBG_PORT);
+        } else {
+            out("a debugger payload is running (port %d taken, ps5debug): frame generation loads %d s after the world, so "
+                "a tool that writes into the game when the world appears has finished first (" NODBGWAIT_FLAG ": load at "
+                "once)\n", DBG_PORT, DBG_WAIT_S);
+            notify("VIVR: a debugger is running - frame generation loads in 25 seconds.\nKeep playing, do not close the "
+                   "game.");
+            for (int i = 0; i < DBG_WAIT_S * 40; i++) {
+                sleep_ms(25);
+                poll_alloc_log(pid, base);
+                if (i % 40 == 39 && proc_stopped(pid) < 0) {
+                    why("the game closed while frame generation waited for the debugger's tool");
+                    out("the game closed while frame generation waited for the debugger's tool\nps5-fg: done\n");
+                    return 1;
+                }
+            }
+            if (find_game() != pid) {
+                why("the game restarted while frame generation waited for the debugger's tool");
+                out("the game restarted while frame generation waited: close it and send this again\nps5-fg: done\n");
+                return 1;
+            }
+            out("waited %d s for the debugger's tool -> loading frame generation\n", DBG_WAIT_S);
+        }
+    }
     watch_registrations(pid, base, "before the module load");
     if (rd(pid, base + VA_REG_DATA, &rs, sizeof(rs)) != 0 || !rs.expanded) {
+        why("the game dropped the extra display buffers and re-registered only its own");
         out("the game re-registered its display buffers without ours (registrations %lu): frame generation cannot "
             "show its frames. Close the game and send this again.\nps5-fg: done\n",
             (unsigned long)rs.seen_calls);
+        notify("VIVR: frame generation could not load - the game dropped the extra display buffers.\nClose the game and "
+               "launch it again.");
         return 1;
     }
     install_cam_hook(pid, base); /* VR step 3: inert until the module arms it */
@@ -1083,6 +1198,25 @@ int main(void) {
         out("The module did not finish starting within 6 minutes: frame generation is not running.\n");
     else if (r != 0)
         out("The module was not started (see the module: lines above): frame generation is not running.\n");
+    if (r != 0 && r != 5) {
+        /* the reason in words (upstream 922c712), not only "the log says why" - the module never loaded, so the
+         * auto-launcher is past its pre-launch wait and will not notify: do it here */
+        char reason[200] = "", msg[400];
+        if (r == 4)
+            snprintf(reason, sizeof(reason), "its start-up failed inside the game");
+        else if (r == 6)
+            snprintf(reason, sizeof(reason), "it did not finish starting within 6 minutes");
+        else
+            module_reason(reason, sizeof(reason));
+        why(reason[0] ? reason : "the module did not start (see the module: lines)");
+        if (reason[0])
+            snprintf(msg, sizeof(msg), "VIVR: frame generation did not start -\n%s.\nClose the game and launch it again.",
+                     reason);
+        else
+            snprintf(msg, sizeof(msg), "VIVR: frame generation did not start.\nClose the game and launch it again; the "
+                     "loader log says why.");
+        notify(msg);
+    }
 #if !ONE_60 /* the 30->60 module has no overlay */
     if (r == 0 || r == 5)
         sensors_start(pid);
