@@ -191,4 +191,17 @@ Log lines are written as sentences on purpose: grep them for the quoted text abo
 - Upstream keeps `/data/ps5-fg/` (v0.10) where VIVR keeps `/data/vivr/`. Other mods find frame generation by
   upstream's paths: the FM radio mod checks only `/data/ps5-fg-auto.pid` and `/data/ps5-lsfg/`, which is why
   `vivr_migrate.inc` keeps an empty `/data/ps5-lsfg/` (unseen, the radio writes over `reg_shared`).
+- **Defaults v0.2.2 changed, with the switch that restores the old behaviour** (a regression after v0.2.1: flip
+  these one at a time, the live ones first, before reading code):
+
+  | Since | Change (upstream) | Old behaviour back | Live | Evidence / log |
+  |---|---|---|---|---|
+  | c117 | GPU frame copy-in (`a788fb3`, `copyin.inc`) | `ps5-fg-gpucopy-off` | yes | `docs/vr-tests.md` 2026-12-07; worker `live: frame copy-in on the ...` |
+  | c116 | heat-haze input zeroed after resets, Heat haze AUTO stays on (#194, `haze_reset.inc`) | `ps5-fg-haze-reset-off` | yes | worker `haze reset:` |
+  | c116 | UI layer search for HUD in view (`1b241ee` + 5N, `dcbprobe.inc` `uiauto_*`) | `ps5-fg-vr-uifind-off` | yes | VR log `hud:` |
+  | c116 | PSSR jitter 128 phases; -1 texture bias dropped at 35 / 40 % (`0d8af16`) | `ps5-fg-patch-pssr-jitter-off`, `-pssr-lodbias-off` | next launch | loader `PSSR jitter ...` |
+  | c115c | skip intro logos on | `ps5-fg-patch-skipintro-off` | next launch | loader `"Skip intro logos" on by default` |
+  | c115 | 25 s load delay with ps5debug running (`6a97aa5`) | `ps5-fg-nodbgwait` | next launch | loader `a debugger payload is running` |
+  | c115 | the menu re-reads every row when it opens (`8d4b78c`) | none (code) | - | - |
+  | c115 | empty `/data/ps5-lsfg/` kept for the FM radio mod (`vivr_migrate.inc`) | none (code) | - | - |
 - Keep VR-only changes out of anything sent upstream unless the owner wants them sent.

@@ -915,7 +915,7 @@ static void poll_live_switches(void)
 #if G6_MVFG
     mvfg_poll();
     post_rcas_poll();
-    copyin_poll(); /* the frame copy-in's live switch (/data/vivr/ps5-fg-gpucopy) */
+    copyin_poll(); /* the frame copy-in's live switch (/data/vivr/ps5-fg-gpucopy-off) */
 #endif
     padhook_poll();
 }
@@ -1599,7 +1599,7 @@ static void start_present_thread(void)
         flog(VIVR_DIR "ps5-worker.txt", "inline: command buffer ring of %d -> %d (%s)\n", CMD_RING, (int)r,
              g_cmd_ring_ok ? "each block keeps its own tables" : "single command buffer");
     }
-    copyin_init(g_vkdevice); /* copyin.inc: the GPU copy-in pipeline, at bring-up (default OFF; ps5-fg-gpucopy) */
+    copyin_init(g_vkdevice); /* copyin.inc: the GPU copy-in pipeline, at bring-up (default ON; ps5-fg-gpucopy-off) */
     /* the copy flag and the chain marker share the frame label's GPU-visible page (zeroed at allocation) */
     g_copy_flag = (volatile uint64_t *)((volatile uint8_t *)g_label + 64);
     g_chain_marker = (volatile uint32_t *)((volatile uint8_t *)g_label + 128);
@@ -1751,9 +1751,9 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
 #endif
 #if G6_MVFG
         /* the game's frame into this frame's ring image on the GPU, before the generator and the eye pairs read it
-         * (copyin.inc, /data/vivr/ps5-fg-gpucopy). When recorded, ps5vk_ps5_build_inline wraps it behind the same
-         * copy-flag wait as the chain, so it runs only once present seq-3 has freed the ring image; the worker's CPU
-         * copy below is then skipped. Upstream a788fb3. */
+         * (copyin.inc; default ON, the CPU copy with /data/vivr/ps5-fg-gpucopy-off). When recorded,
+         * ps5vk_ps5_build_inline wraps it behind the same copy-flag wait as the chain, so it runs only once present
+         * seq-3 has freed the ring image; the worker's CPU copy below is then skipped. Upstream a788fb3. */
         gpu_copy = copyin_record(cmd, src, frame);
         /* item 51: the motion-vector generator in place of LSFG's chain, on the same ring and output images.
          * g_fg_copy: no trusted format yet or generation blocked - write the real frame through so our display

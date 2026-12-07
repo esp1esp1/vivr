@@ -28,10 +28,9 @@ Group 2 (c116, built, not yet run on the console; each has a switch for the A/B)
   stays on after live switches. Check: worker `haze reset:` lines; a live 45 -> 35 switch, then look past ~30 m.
 - The UI layer found from the game's draws for HUD in view (`1b241ee` + 5N, `dcbprobe.inc` `uiauto_*`;
   `ps5-fg-vr-uifind-off`). Check: VR log `hud: the UI layer search found ...`, and after a live switch.
-- GPU copy-in (`a788fb3`, `copyin.inc`; `ps5-fg-gpucopy`, OFF by default, live). Measured first: the CPU copy-in is
-  a median 4.6 ms a real frame on the worker's core. A/B at the club spot with `ps5-fg-vr-timing`: 60 s each path;
-  compare `copyin us` (ps5-timing.txt), the `stages` line's `copyin`, the game hand-in, the still-on-GPU share, game
-  gaps.
+- GPU copy-in (`a788fb3`, `copyin.inc`): the default since c117 (owner, after the 2026-12-07 A/B in `docs/vr-tests.md`:
+  late headset flips about a third to a half fewer, 0.14 ms of GPU a block for ~4.6 ms of CPU a frame);
+  `ps5-fg-gpucopy-off` (live) brings back the CPU copy - flip it first if a regression appears after c117.
 Left out: `spirv-opt -Os` (`6b7212a`: v0.9's larger shader crashed the compiler; ours is v0.8's and VR runs the
 classic one).
 

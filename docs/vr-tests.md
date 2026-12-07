@@ -331,3 +331,38 @@ sites) and PSSR 45 % applied, none of the four new Pro patches. GPU headroom was
 after, at height 302.9 m", still falling. That build had no ragdoll block, but c110s's ragdoll block ends with the
 same protection. From c110w the minute cap waits until the height has stopped dropping for a second (five minutes at
 most).
+
+## 2026-12-07: the club GPU budget (c115 vs v0.2.1), and GPU copy-in vs the CPU copy (c116)
+
+**Setup.** PS5 Pro 13.60, VR, BALANCED (PSSR 45 %, the PS5 preset, the headroom set), foveation 10°, HDR off, the
+same spot in the club. `ps5-fg-vr-timing` on for each window only. Scripts and raw windows on the owner's Mac:
+`~/opt/g6/bench-c115-vs-v021/` (`compare.py`, `ab_gpucopy.py`) and `~/opt/g6/bench-gpucopy/` (`analyse.py`,
+`marks.json`, `cpu-*.txt` / `gpu-*.txt`). Windows are bounded by the log files' byte sizes taken at each switch.
+PS5Upload's `fs/read-preview` can return more bytes than asked: cut each read to the length asked, or one window
+swallows the next (the first analysis did).
+
+**c115 vs v0.2.1 (a regression check of the upstream group 1 changes): no difference.** Our block 5.71 vs 5.65 ms;
+the game's frame (hand-in) median 27.38 vs 27.46 ms; our block due while the game's frame was still on the GPU 11.7 %
+vs 15.3 %; headset flips > 5 ms late 1.31 vs 1.08 %; Hmd2 catch-ups 1 / 1. The club is GPU-bound at BALANCED: the
+game's ~27.4 ms plus our ~5.7 ms leave about 1 ms of the 33.3 ms frame, and a heavy moment holds a game frame for an
+extra refresh (6 such game gaps, 46-52 ms, in 10.5 minutes on c115).
+
+**GPU copy-in (`copyin.inc`, upstream `a788fb3`) vs the worker's CPU copy, live switch, 59 s each, guided banners.**
+
+| Measure | Club, CPU | Club, GPU | Driving, CPU (114 s) | Driving, GPU (188 s) |
+|---|---|---|---|---|
+| Copy-in cost | ~4.6 ms CPU (`ps5-timing.txt` median; p90 5.9, max 7.4) | 0.14 ms GPU | ~4.6 ms CPU | 0.13 ms GPU |
+| Our block, GPU ms | 5.71 | 5.90 | 5.31 | 5.00 |
+| Game frame (hand-in), median ms | 25.98 | 27.22 | 27.60 | 28.15 |
+| Our block due with the game still on the GPU | 36.2 % | 13.5 % | 0.8 % | 2.5 % |
+| Headset flips > 5 ms late | 1.43 % | 0.89 % | 2.42 % | 1.30 % |
+| Hmd2 catch-ups / game frames that ran long | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+Late headset flips fell by about a third to a half on the GPU path in both places; the still-on-GPU share went its
+way in the club and the other way (both small) while driving, and the GPU segment also held the walk out of the club.
+In the club the owner could not tell the two apart by feel. [INFERENCE] the worker's 4.6 ms copy competed with the VR
+thread for its core; without it the frames reach Hmd2 on time more often. **Made the default in c117** (owner); the
+CPU copy is `/data/vivr/ps5-fg-gpucopy-off`, live. **If a regression shows up after c117** (late flips, a stale or
+torn frame in the headset, a frame from the wrong moment, worse GPU timing), flip that switch first and compare: the
+worker log says `live: frame copy-in on the CPU/GPU`, `ps5-lsfg-run.txt` counts `copyin: ... gpu blocks N cpu
+fallbacks N failures N`, and the VR `stages` line shows the copy's GPU ms as `copyin`.

@@ -4,8 +4,14 @@
  * median, 7.4 ms max, a real frame). Ported from upstream ps5-mvfg a788fb3 ('Latency: the frame copy-in on the GPU'),
  * stripped to the copy itself - NOT upstream's early timing (early.inc) nor its three-core CPU copies.
  *
- * /data/vivr/ps5-fg-gpucopy (present = GPU copy-in; absent = the CPU copy, the default so the console A/B decides).
- * It is read live (copyin_poll) and each block decides on its own, so the switch is safe to flip between blocks.
+ * ON by default since c117 (2026-12-07, owner's choice after the console A/B below); /data/vivr/ps5-fg-gpucopy-off
+ * (present) = the worker's CPU copy, as before c116. Read live (copyin_poll) and each block decides on its own, so the
+ * switch is safe to flip between blocks - the first thing to try if a picture or timing regression appears.
+ *
+ * The A/B (c116, PS5 Pro 13.60, VR, BALANCED / PSSR 45 %, docs/vr-tests.md 2026-12-07): the copy costs 0.13-0.14 ms
+ * of GPU a block and frees the worker's ~4.6 ms of CPU a real frame. Headset flips taken > 5 ms late: club 0.89 %
+ * (GPU) vs 1.43 % (CPU), driving 1.30 % vs 2.42 %; our block due while the game's frame was still on the GPU: club
+ * 13.5 % vs 36.2 %, driving 2.5 % vs 0.8 % (both small); no game frame ran long on either path.
  *
  * Both sides are wrapped as storage buffers over their existing mappings with the driver's ps5vk_ps5_memory_at
  * (borrowed memory: nothing is allocated or unmapped; the same entry point the zero-copy build uses). The game's
@@ -34,7 +40,8 @@ struct ci_buf
 };
 
 static bool g_ci_ready = false;
-static volatile bool g_ci_on = false; /* default OFF: the CPU copy, until /data/vivr/ps5-fg-gpucopy is present */
+static volatile bool g_ci_on = true; /* default ON (c117): the CPU copy only with /data/vivr/ps5-fg-gpucopy-off */
+#define CI_OFF_FLAG VIVR_DIR "ps5-fg-gpucopy-off"
 static VkDevice g_ci_device = VK_NULL_HANDLE;
 static VkPipeline g_ci_pipe = VK_NULL_HANDLE;
 static VkPipelineLayout g_ci_playout = VK_NULL_HANDLE;
@@ -53,7 +60,7 @@ extern "C" VkResult ps5vk_ps5_memory_at(VkDevice device, void *address, uint64_t
 static void copyin_init(VkDevice device)
 {
     g_ci_device = device;
-    g_ci_on = sw_on(VIVR_DIR "ps5-fg-gpucopy"); /* default OFF; read once here, then live (copyin_poll) */
+    g_ci_on = !sw_on(CI_OFF_FLAG); /* default ON; read once here, then live (copyin_poll) */
     if (!ps5vk_ps5_memory_at) /* the driver has no borrowed-memory entry point: the CPU copies the frames */
     {
         g_ci_ready = false;
@@ -112,9 +119,9 @@ static void copyin_init(VkDevice device)
         vkDestroyShaderModule(device, module, nullptr);
     g_ci_ready = r == VK_SUCCESS;
     /* not ready: copyin_record returns false and the CPU copy runs - the switch has no effect */
-    flog(CI_LOG, "copyin: GPU copy-in pipeline %s (%d); frame copy-in on the %s (ps5-fg-gpucopy %s)\n",
+    flog(CI_LOG, "copyin: GPU copy-in pipeline %s (%d); frame copy-in on the %s (ps5-fg-gpucopy-off %s)\n",
          g_ci_ready ? "ready" : "UNAVAILABLE - the CPU copies the frames", (int)r,
-         (g_ci_ready && g_ci_on) ? "GPU" : "CPU", g_ci_on ? "present" : "absent");
+         (g_ci_ready && g_ci_on) ? "GPU" : "CPU", g_ci_on ? "absent" : "present");
 }
 
 /* a storage buffer over the g_buf_bytes at addr (a display buffer or a ring image), made once and kept. Descriptors
@@ -210,14 +217,13 @@ static bool copyin_record(VkCommandBuffer cmd, const void *src, void *dst)
 
 static void copyin_poll(void)
 {
-    const bool on = sw_on(VIVR_DIR "ps5-fg-gpucopy");
+    const bool on = !sw_on(CI_OFF_FLAG);
     if (on != g_ci_on)
     {
         g_ci_on = on;
         g_ci_switches++;
-        flog(CI_LOG, "live: frame copy-in on the %s (/data/vivr/ps5-fg-gpucopy %s%s)\n",
-             (g_ci_ready && on) ? "GPU" : "CPU", on ? "present" : "absent",
-             (on && !g_ci_ready) ? "; pipeline UNAVAILABLE, the CPU still copies" : "");
+        flog(CI_LOG, "live: frame copy-in on the %s (" CI_OFF_FLAG " %s%s)\n", (g_ci_ready && on) ? "GPU" : "CPU",
+             on ? "absent" : "present", (on && !g_ci_ready) ? "; pipeline UNAVAILABLE, the CPU still copies" : "");
     }
 }
 
