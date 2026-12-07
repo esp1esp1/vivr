@@ -5,7 +5,7 @@
   <a href="#known-issues"><img src="https://img.shields.io/badge/status-experimental-e8590c" alt="Status: experimental"></a>
   <a href="#requirements"><img src="https://img.shields.io/badge/PS5_Pro-supported-2ea043" alt="PS5 Pro: supported"></a>
   <a href="#requirements"><img src="https://img.shields.io/badge/base_PS5-experimental-e8590c" alt="base PS5: experimental"></a>
-  <img src="https://img.shields.io/badge/Discord-coming_soon-5865F2?logo=discord&logoColor=white" alt="Discord: coming soon">
+  <a href="https://discord.gg/VaUjGK9N9A"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Discord: join"></a>
 </p>
 
 # VIVR — VR for VI
@@ -308,7 +308,8 @@ These are the game's settings (its pause menu), not VIVR's menu:
 
 ## Logs
 
-All in `/data/vivr/`. Include them when you report a problem.
+All in `/data/vivr/`. Include them when you report a problem ([GitHub issues](https://github.com/thenayr/vivr/issues)
+or the [Discord](https://discord.gg/VaUjGK9N9A)).
 
 | File | Contents |
 |---|---|
