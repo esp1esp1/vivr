@@ -2389,7 +2389,7 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
     const int32_t rc = ((pad_read_fn)(uintptr_t)g_menu_orig_pad)(handle, data);
     g_menu_pad_calls++;
 #if G6_VR
-    sense_apply(rc, (uint8_t *)data); /* sense.inc: the game's read for the Sense log; the Sense controllers folded in */
+    sense_apply(rc, (uint8_t *)data, g_menu_open); /* sense.inc: the Sense controllers added to the DualSense's data */
 #endif
     if (rc != 0 || !data)
         return rc;
@@ -2441,6 +2441,10 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
             s_tp_down = now, s_tp_chord = false;
         if (b & (MB_L1 | MB_R1))
             s_tp_chord = true;
+#if G6_VR
+        if (g_sense_tp_cancel) /* sense.inc: the L3 + R3 layer's stick went to the D-pad - not a tap */
+            s_tp_chord = true;
+#endif
         tp_hide = true;
     }
     else

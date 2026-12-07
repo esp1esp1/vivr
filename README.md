@@ -146,6 +146,22 @@ does not support. Outside an aircraft it only recentres.
 | Stick press (L3) | Recentre the VR view, anywhere |
 | Other buttons | Passed on to the game |
 
+### PS VR2 Sense controllers *(experimental, VR)*
+
+In VR the Sense controllers play alongside the DualSense: their sticks, triggers and buttons reach the game as the
+DualSense's would. Start the game with the DualSense (the game needs one to start), switch the Sense controllers on
+whenever you like, and switch the DualSense off once you're playing if you want.
+
+The Sense controllers have no D-pad, touchpad or PS button the game sees:
+
+| Sense | Does |
+|---|---|
+| Hold both stick presses (L3 + R3) | The right stick is the D-pad while held. Let go quickly without tilting: a touchpad tap (the map). Hold 0.6 s: open / close the menu |
+| Either stick, menu open | Moves through the menu like the D-pad |
+| Hold Options 0.6 s | Recentre the view (a tap still pauses) |
+
+Hands, aiming with the controllers and snap turning are not in yet. `ps5-fg-sense-off` ignores the Sense controllers.
+
 ### Steering wheel (Logitech G29)
 
 The PlayStation version of the G29, its switch on **PS4**, with its power brick (a G923 should work the same,
@@ -231,8 +247,8 @@ base PS5 has no presets: it renders at 1116p with TAA, with volumetrics low and 
 | Force push to start | default ON: an engine turned off with R2 stays off until R2 |
 | Windows (unstable) | default OFF: L3 rolls the windows |
 
-Switches with no menu row: `ps5-fg-wheel-range` (degrees lock to lock, default `360`), `ps5-fg-wheel-off` and
-`ps5-fg-hotas-off` (ignore the device).
+Switches with no menu row: `ps5-fg-wheel-range` (degrees lock to lock, default `360`), `ps5-fg-wheel-off`,
+`ps5-fg-hotas-off` and `ps5-fg-sense-off` (ignore the device).
 
 ### More settings
 

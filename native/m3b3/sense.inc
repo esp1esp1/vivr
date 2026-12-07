@@ -1,22 +1,42 @@
-/* sense.inc: PS VR2 Sense controllers, M0 diagnostics for a full VR mode (experiments X1 - X4), off unless
- * /data/vivr/ps5-fg-sense.
+/* sense.inc: PS VR2 Sense controllers in VR (M1), on unless /data/vivr/ps5-fg-sense-off.
  *
  * The VR thread (sense_tick, once a refresh after the flip, VR running): opens both controllers for the foreground user
  * (libScePad types 3 = left, 4 = right; Ghost-VR's psvr2.c), registers each with the tracker next to the headset
- * (sceVrTracker2RegisterDevice 2 = left, 1 = right), reads their state every refresh and their poses once a second,
- * and logs to SENSE_LOG:
- *   X1 the open / register answers (0x80920008: libScePad refuses this process the Sense controllers);
- *   X2 GetResult per controller: tracked flag +0x4, position +0x60, quaternion +0x70, once a second;
- *   X3 the game's own DualSense read once a second (its answer, connected byte, reads), and with
- *      /data/vivr/ps5-fg-sense-fold too, the Sense buttons, sticks and triggers added to it (sense_apply);
- *   X4 the state's bytes whenever its buttons, touches or connection change (at most SENSE_DUMPS a launch).
- * Tracker calls stay on this thread (vr_head_publish's note: GetResult from GTA's threads raised late flips) and none
- * while head_direct has GTA's camera thread asking the tracker itself. Controllers stay open and registered for the
- * launch once opened (a diagnostic build: no unregister bound yet). */
-#define SENSE_FLAG VIVR_DIR "ps5-fg-sense"
-#define SENSE_FOLD_FLAG VIVR_DIR "ps5-fg-sense-fold"
+ * (sceVrTracker2RegisterDevice 2 = left, 1 = right; their poses come with the hands), reads their state every refresh
+ * and publishes it. The game's pad read (sense_apply, first in menu_pad_hook) adds it to the DualSense's data, so the
+ * Sense controllers play the game, the menu and Options' recentre alongside the DualSense (console 2026-12-07: with the
+ * DualSense switched off mid-game the game keeps reading - answer 0, connected 0 - with no pause or disconnect screen;
+ * it cannot be started without one).
+ *
+ * The Sense controllers have no D-pad, touchpad or PS button the game sees, so:
+ *   L3 + R3 held together: the right stick is the D-pad, and the hold is the touchpad - let go soon with no tilt, the
+ *     game gets a touchpad tap (the map); held MENU_TP_HOLD_NS, VIVR's menu opens or shuts (menu_pad_hook's own
+ *     touchpad handling). L3 / R3 themselves do not reach the game until both are let go.
+ *   the menu open: either stick moves through it as the D-pad.
+ * L2 / R2 are the analog triggers' (on past 55 %, off under 40 %, PS5XR's): the controllers' own bits trip on a light
+ * touch. A controller the system holds (top bit: room setup, the PS button's menus) adds nothing.
+ *
+ * /data/vivr/ps5-fg-sense-log: SENSE_LOG once a second (the game's own read, each controller's state and pose) and the
+ * state's bytes whenever its buttons, touches or connection change (at most SENSE_DUMPS a launch). Tracker calls stay
+ * on this thread (vr_head_publish's note: GetResult from GTA's threads raised late flips) and none while head_direct
+ * has GTA's camera thread asking the tracker itself. Controllers stay open and registered for the launch once opened
+ * (no unregister bound yet). */
+#define SENSE_OFF_FLAG VIVR_DIR "ps5-fg-sense-off"
+#define SENSE_LOG_FLAG VIVR_DIR "ps5-fg-sense-log"
 #define SENSE_LOG VIVR_DIR "ps5-sense.txt"
 #define SENSE_DUMPS 400u
+#define SB_L2 0x100u
+#define SB_R2 0x200u
+#define SB_L3 0x2u
+#define SB_R3 0x4u
+#define SB_UP 0x10u
+#define SB_RIGHT 0x20u
+#define SB_DOWN 0x40u
+#define SB_LEFT 0x80u
+#define SB_TOUCHPAD 0x100000u
+#define SENSE_TRIG_ON 140u  /* 55 % */
+#define SENSE_TRIG_OFF 102u /* 40 % */
+#define SENSE_DPAD_TILT 64  /* of 128: a stick past this is a D-pad press */
 
 extern "C" int32_t scePadVrControllerReadState(int32_t handle, void *data);
 
@@ -30,9 +50,10 @@ struct sense_snap
 };
 static sense_snap g_sense_s[2];
 static uint32_t g_sense_seq = 0; /* the even / odd pair hotas.inc publishes with: g_sense_s[seq & 1] is stable */
-static volatile bool g_sense_fold = false;
-static volatile int32_t g_sense_ds_rc = 0;   /* the game's last scePadReadState answer */
-static volatile uint8_t g_sense_ds_conn = 0; /* ... its ScePadData connected byte (+0x4c) */
+static volatile bool g_sense_on = false, g_sense_log = false;
+static volatile bool g_sense_tp_cancel = false; /* this read: the layer's touchpad hold is not a tap (menu_pad_hook) */
+static volatile int32_t g_sense_ds_rc = 0;      /* the game's last scePadReadState answer */
+static volatile uint8_t g_sense_ds_conn = 0;    /* ... its ScePadData connected byte (+0x4c) */
 static volatile uint32_t g_sense_ds_reads = 0, g_sense_folds = 0;
 
 /* in two lines of 0x34 bytes: dlog cut a whole line short after 75 bytes (console 2026-12-07) */
@@ -50,24 +71,21 @@ static void sense_dump(int side, const uint8_t *st)
 
 static void sense_tick(void)
 {
-    static bool s_on = false;
     static int32_t s_h[2] = {-1, -1}, s_open_rc[2] = {1, 1}, s_read_rc[2] = {1, 1};
     static bool s_reg[2] = {false, false};
     static uint64_t s_next_open = 0, s_next_log = 0;
     static uint32_t s_dumps = 0;
     alignas(16) static uint8_t s_last[2][0x68];
-    const bool on = sw_on(SENSE_FLAG);
-    g_sense_fold = on && sw_on(SENSE_FOLD_FLAG);
-    if (on != s_on)
-    {
-        dlog(SENSE_LOG, "sense: %s, fold %s\n", on ? "on (ps5-fg-sense)" : "off", g_sense_fold ? "on" : "off");
-        s_on = on;
-    }
+    const bool on = !sw_on(SENSE_OFF_FLAG);
+    if (on != g_sense_on)
+        flog(VR_LOG, "sense: the Sense controllers %s\n", on ? "on" : "off (ps5-fg-sense-off)");
+    g_sense_on = on;
+    g_sense_log = on && sw_on(SENSE_LOG_FLAG);
     if (!on)
         return;
     const uint64_t now = tsc();
     if (now >= s_next_open)
-    { /* X1: open (again) what is not open, every 2 s */
+    { /* open (again) what is not open, every 2 s: a controller switched on later is taken then */
         s_next_open = now + NS_TO_TSC(2000000000ull);
         int32_t user = -1;
         const int32_t urc = sceUserServiceGetForegroundUser(&user);
@@ -81,18 +99,18 @@ static void sense_tick(void)
             if ((uint32_t)h == 0x80920004u) /* already open: its handle */
                 h = scePadGetHandle(user, type, 0);
             if (h != s_open_rc[k])
-                dlog(SENSE_LOG, "%s: scePadOpen(user %#x (rc %#x), type %d) -> %#x, handle %#x\n", k ? "right" : "left",
-                     (unsigned)user, (unsigned)urc, (int)type, (unsigned)orc, (unsigned)h);
+                flog(VR_LOG, "sense: %s scePadOpen(user %#x (rc %#x), type %d) -> %#x, handle %#x\n",
+                     k ? "right" : "left", (unsigned)user, (unsigned)urc, (int)type, (unsigned)orc, (unsigned)h);
             s_open_rc[k] = h;
             if (h < 0)
                 continue;
             s_h[k] = h;
             s_read_rc[k] = 1;
             if (!g_vr_head_direct)
-            { /* X2: next to the headset's RegisterDevice(0, hmd) */
+            { /* next to the headset's RegisterDevice(0, hmd) */
                 const int rrc = g_vr.trk_register(k ? 1 : 2, h);
                 s_reg[k] = rrc == 0;
-                dlog(SENSE_LOG, "%s: sceVrTracker2RegisterDevice(%d, %#x) -> %#x\n", k ? "right" : "left", k ? 1 : 2,
+                flog(VR_LOG, "sense: %s sceVrTracker2RegisterDevice(%d, %#x) -> %#x\n", k ? "right" : "left", k ? 1 : 2,
                      (unsigned)h, (unsigned)rrc);
             }
         }
@@ -108,7 +126,7 @@ static void sense_tick(void)
             continue;
         const int32_t rc = scePadVrControllerReadState(s_h[k], st[k]);
         if (rc != s_read_rc[k])
-            dlog(SENSE_LOG, "%s: scePadVrControllerReadState(%#x) -> %#x\n", k ? "right" : "left", (unsigned)s_h[k],
+            flog(VR_LOG, "sense: %s scePadVrControllerReadState(%#x) -> %#x\n", k ? "right" : "left", (unsigned)s_h[k],
                  (unsigned)rc);
         s_read_rc[k] = rc;
         if (rc != 0)
@@ -125,9 +143,9 @@ static void sense_tick(void)
         sn.stick[k][0] = st[k][4], sn.stick[k][1] = st[k][5];
         sn.trig[k] = st[k][8] > st[k][9] ? st[k][8] : st[k][9];
         touch[k] = tb != 0;
-        /* X4: the whole state when its buttons, touches or connection change - not while the system holds it (room
+        /* the whole state when its buttons, touches or connection change - not while the system holds it (room
          * setup, the PS button), which spent the whole allowance on touches before the game had them (2026-12-07) */
-        if (s_dumps < SENSE_DUMPS && sn.ok[k] &&
+        if (g_sense_log && s_dumps < SENSE_DUMPS && sn.ok[k] &&
             (memcmp(st[k], s_last[k], 4) != 0 || memcmp(st[k] + 0x0c, s_last[k] + 0x0c, 8) != 0 ||
              st[k][0x40] != s_last[k][0x40] || st[k][0x41] != s_last[k][0x41]))
         {
@@ -142,10 +160,9 @@ static void sense_tick(void)
     g_sense_s[q & 1u] = sn;
     __atomic_store_n(&g_sense_seq, q, __ATOMIC_RELEASE);
 
-    if (now < s_next_log)
+    if (!g_sense_log || now < s_next_log)
         return;
     s_next_log = now + NS_TO_TSC(1000000000ull);
-    /* X3: the game's DualSense read */
     dlog(SENSE_LOG, "DualSense: game reads %u, last answer %#x, connected %u; folds %u\n", (unsigned)g_sense_ds_reads,
          (unsigned)g_sense_ds_rc, (unsigned)g_sense_ds_conn, (unsigned)g_sense_folds);
     for (int k = 0; k < 2; k++)
@@ -154,7 +171,7 @@ static void sense_tick(void)
             continue;
         char pose[160] = "not registered";
         if (s_reg[k] && !g_vr_head_direct)
-        { /* X2: the pose now, the head's param and result layout (vr_head_pose) */
+        { /* the pose now, the head's param and result layout (vr_head_pose) */
             struct
             {
                 uint32_t size;
@@ -185,44 +202,97 @@ static void sense_tick(void)
     }
 }
 
-/* the game's pad read (menu_pad_hook, first): X3's log of its answer, and with the fold switch the Sense controllers
- * added to the DualSense's data like hotas_apply - buttons added, a stick taken where the Sense's is pushed further,
- * the larger trigger - and the data marked connected. Memory only: no library calls on the game's thread */
-static void sense_apply(int32_t rc, uint8_t *d)
+/* a stick as a D-pad press: the axis pushed furthest, past SENSE_DPAD_TILT; 0 when neither is */
+static uint32_t sense_dpad(uint8_t x, uint8_t y)
 {
+    const int dx = (int)x - 128, dy = (int)y - 128; /* y down */
+    const int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+    if (ax < SENSE_DPAD_TILT && ay < SENSE_DPAD_TILT)
+        return 0;
+    if (ax >= ay)
+        return dx < 0 ? SB_LEFT : SB_RIGHT;
+    return dy < 0 ? SB_UP : SB_DOWN;
+}
+
+/* the game's pad read (menu_pad_hook, first, before its own buttons are read): the Sense controllers added to the
+ * DualSense's data like hotas_apply - buttons added, a stick taken where the Sense's is pushed further, the larger
+ * trigger - and the data marked connected; the L3 + R3 layer and the menu's D-pad (above). Memory only: no library
+ * calls on the game's thread */
+static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
+{
+    static bool s_layer = false, s_tilted = false, s_trig[2] = {false, false};
     __atomic_add_fetch(&g_sense_ds_reads, 1u, __ATOMIC_RELAXED);
     g_sense_ds_rc = rc;
+    g_sense_tp_cancel = false;
     if (rc != 0 || !d)
         return;
     g_sense_ds_conn = d[0x4c];
-    if (!g_sense_fold)
-        return;
     const uint32_t n = __atomic_load_n(&g_sense_seq, __ATOMIC_ACQUIRE);
-    if (!n)
+    const sense_snap s = n ? g_sense_s[n & 1u] : sense_snap{};
+    if (!g_sense_on || !s.t || TSC_NS(s.t, tsc()) > 200000000ull || (!s.ok[0] && !s.ok[1]))
+    { /* off, none, stale (VR stopped), or both held by the system / switched off */
+        s_layer = false, s_trig[0] = s_trig[1] = false;
         return;
-    const sense_snap s = g_sense_s[n & 1u];
-    if (!s.t || TSC_NS(s.t, tsc()) > 200000000ull)
-        return; /* none, or stale (VR stopped) */
-    uint32_t b;
-    memcpy(&b, d, 4);
-    bool any = false;
+    }
+    uint32_t sb = 0;
     for (int k = 0; k < 2; k++)
     {
         if (!s.ok[k])
+        {
+            s_trig[k] = false;
             continue;
-        any = true;
-        b |= s.buttons[k];
+        }
+        sb |= s.buttons[k] & ~(SB_L2 | SB_R2);
+        s_trig[k] = s_trig[k] ? s.trig[k] > SENSE_TRIG_OFF : s.trig[k] > SENSE_TRIG_ON;
+        if (s_trig[k])
+            sb |= k ? SB_R2 : SB_L2;
+    }
+    const bool l3 = s.ok[0] && (s.buttons[0] & SB_L3), r3 = s.ok[1] && (s.buttons[1] & SB_R3);
+    if (!s_layer && l3 && r3)
+        s_layer = true, s_tilted = false;
+    else if (s_layer && !l3 && !r3)
+        s_layer = false;
+    bool right_stick = true;
+    if (s_layer)
+    {
+        sb &= ~(SB_L3 | SB_R3);
+        right_stick = false;
+        const uint32_t dp = s.ok[1] ? sense_dpad(s.stick[1][0], s.stick[1][1]) : 0u;
+        sb |= dp;
+        /* the touchpad while untilted; the read the stick first tilts it stays down once more, marked not a tap
+         * (menu_pad_hook counts it as a chord), so using the D-pad never opens the map */
+        const bool first_tilt = dp && !s_tilted;
+        s_tilted = s_tilted || dp;
+        if (!s_tilted || first_tilt)
+            sb |= SB_TOUCHPAD;
+        g_sense_tp_cancel = first_tilt;
+    }
+    else if (menu_open)
+    { /* the menu reads the D-pad only */
+        for (int k = 0; k < 2; k++)
+            if (s.ok[k])
+                sb |= sense_dpad(s.stick[k][0], s.stick[k][1]);
+    }
+    uint32_t b;
+    memcpy(&b, d, 4);
+    b |= sb;
+    for (int k = 0; k < 2; k++)
+    {
+        if (!s.ok[k] || (k && !right_stick))
+            continue;
         uint8_t *const sd = d + (k ? 6 : 4); /* left: the left stick, right: the right stick */
         const auto off = [](uint8_t v) { return v > 128 ? v - 128 : 128 - v; };
         const int sense_off = off(s.stick[k][0]) > off(s.stick[k][1]) ? off(s.stick[k][0]) : off(s.stick[k][1]);
         const int own_off = off(sd[0]) > off(sd[1]) ? off(sd[0]) : off(sd[1]);
         if (sense_off > own_off)
             sd[0] = s.stick[k][0], sd[1] = s.stick[k][1];
-        uint8_t &tr = d[k ? 9 : 8];
-        tr = s.trig[k] > tr ? s.trig[k] : tr;
     }
-    if (!any)
-        return;
+    for (int k = 0; k < 2; k++)
+        if (s.ok[k])
+        {
+            uint8_t &tr = d[k ? 9 : 8];
+            tr = s.trig[k] > tr ? s.trig[k] : tr;
+        }
     memcpy(d, &b, 4);
     d[0x4c] = 1;
     __atomic_add_fetch(&g_sense_folds, 1u, __ATOMIC_RELAXED);
