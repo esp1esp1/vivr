@@ -2,8 +2,9 @@
 
 Every setting the menu writes is a file in `/data/vivr/`; this page lists them all, with the VR patches and the
 graphics each console and preset gets. The [README](../README.md) covers install, controls and the menu. In the menu,
-a row with a red **\*** after its name applies at the next launch ("\* Restart required" by the page name); the others
-apply at once (the PSSR Render resolution row is marked only for sizes above the one the game started with).
+a row with a red **\*** after its name applies at the next launch, and once one is set to other than its value at the
+launch, "\* Restart required" shows at the top (set back, it goes); the others apply at once (the PSSR Render
+resolution row counts only above the size the game started with).
 
 ## VR patches applied at a VR launch
 

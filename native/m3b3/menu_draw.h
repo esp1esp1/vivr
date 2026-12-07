@@ -447,6 +447,18 @@ static volatile int g_md_rcount[MD_PAGES] = {};
 static md_item g_md_xitems[MD_MAX_ITEMS];
 static volatile int g_md_xcount = 0;
 
+/* a VR PSSR row value (menu.inc MVR_NUM) that switches live this launch: at or below the scale the game started with
+ * (vr.inc vr_pssr_live_poll); 0: no PSSR launch, nothing live */
+static bool md_pssr_live(int v, int launch)
+{
+    static const int PCT[5] = {35, 40, 45, 52, 60};
+    const int pct = v >= 0 && v < 5 ? PCT[v] : 0;
+    return pct && pct <= launch;
+}
+/* a row marked restart (md_item.restart) set to other than its value at the launch: "* Restart required" shows on
+ * every page */
+static volatile bool g_md_restart_pending = false;
+
 static void md_page_set(int page, const int *ids, int n, const md_state &s)
 {
     for (int i = 0; i < n && i < MD_MAX_ITEMS; i++)
@@ -487,9 +499,7 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
                 snprintf(s_next, sizeof(s_next),
                          "Above this launch's PSSR %d%%: live switches only\ngo up to the value the game started with.", s_for);
             }
-            static const int PCT[5] = {35, 40, 45, 52, 60}; /* the row's values (menu.inc MVR_NUM) */
-            const int pct = v >= 0 && v < 5 ? PCT[v] : 0;
-            it.restart = !(pct && pct <= s.vr_pssr_launch);
+            it.restart = !md_pssr_live(v, s.vr_pssr_launch);
             it.help = it.restart ? s_next : s_live;
         }
         else if (!s.pro && (id == IT_VRGFX || id == IT_VRGRESET || id == IT_VRPRES))
@@ -629,6 +639,21 @@ static void md_build_pages(const md_state &s)
     md_page_set(12, PROSET, (int)(sizeof(PROSET) / sizeof(PROSET[0])), s);
     static const int DISC[] = {IT_DISC1, IT_DISC2, IT_DISC3, IT_DISCOK};
     md_page_set(MD_DISC_PAGE, DISC, (int)(sizeof(DISC) / sizeof(DISC[0])), s);
+
+    /* the values at the launch: the first build's (menu_install, right after the switches are read as the module
+     * loads). A restart is pending while a marked row differs from its launch value; set back, it is not. */
+    static int s_launch_v[IT_COUNT];
+    static bool s_have_launch = false;
+    if (!s_have_launch)
+    {
+        memcpy(s_launch_v, s.v, sizeof(s_launch_v));
+        s_have_launch = true;
+    }
+    bool pending = false;
+    for (int id = 0; id < IT_COUNT && !pending; id++)
+        pending = MD_IT[id].restart && id != IT_VRGPRESET /* only its rows: a preset that just lowers PSSR is live */ &&
+                  s.v[id] != s_launch_v[id] && !(id == IT_VRPPSSR && md_pssr_live(s.v[id], s.vr_pssr_launch));
+    g_md_restart_pending = pending;
 }
 /* the row an item is on (-1: not on that page now) */
 static inline int md_row_of(int page, int id)
@@ -1052,7 +1077,6 @@ static void md_render(uint16_t *cv, const md_view &v)
     if (count > MD_MAX_ITEMS)
         count = MD_MAX_ITEMS;
     const float row_h = count > 7 ? 80.f : count > 6 ? 90.f : (float)MD_ROW_H;
-    bool any_restart = false; /* a row with the red *: its legend goes on the title's line */
     for (int i = 0; i < count; i++)
     {
         const md_item &it = items[i];
@@ -1109,7 +1133,7 @@ static void md_render(uint16_t *cv, const md_view &v)
         const float lend =
             md_text(cv, lfw, lx, rc - 26, md_fit(lfw, it.label, rx_end - pw - 20.f - lx - tagw, cut, sizeof(cut)), lc, 0.f);
         if (it.restart)
-            md_text(cv, lfw, lend + 3.f, rc - 26, "*", MD_RESTART_RED, 0.f), any_restart = true;
+            md_text(cv, lfw, lend + 3.f, rc - 26, "*", MD_RESTART_RED, 0.f);
         md_capsule(cv, pcx, rc, pw / 2.f, 30.f, 30.f, col, on ? 0.35f : 0.f, 7.f, on ? 0.14f : 0.06f, 1.f, 1.f);
         float tx;
         if (sel) /* the knob */
@@ -1123,9 +1147,9 @@ static void md_render(uint16_t *cv, const md_view &v)
         md_text(cv, MF_PILL, tx, rc - 19, s, on ? md_rgb{235, 252, 255} : col, 2.f);
     }
 
-    if (any_restart)
-    { /* the red *'s legend on the title's line, left of the sparkle: the subtitle's line has the controllers' chip on
-       * its right, the footer no room beside CLOSE */
+    if (g_md_restart_pending)
+    { /* a marked row changed since the launch (md_build_pages): on the title's line, left of the sparkle - the
+       * subtitle's line has the controllers' chip on its right, the footer no room beside CLOSE */
         const char *const legend = "* Restart required";
         md_text(cv, MF_HELP, (float)sx - 34.f - md_text_w(MF_HELP, legend, 0.f), MD_INSET + 88, legend, MD_RESTART_RED,
                 0.f);

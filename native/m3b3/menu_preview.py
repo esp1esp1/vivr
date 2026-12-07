@@ -2,7 +2,7 @@
 HDR (the frame is PQ-encoded, run through the menu's HDR path, decoded back for the PNG). Run in WSL (needs g++, PIL,
 numpy):
     python3 native/m3b3/menu_preview.py <frame.png> <out-prefix> [selected-row] [values, a digit an item (IT_*)] [page]
-    [controllers: 1 flight stick, 2 wheel, 3 both]
+    [flags: 1 flight stick, 2 wheel, 4 a restart pending]
 Pages: menu_draw.h MD_PAGES (0 main, 1 tuning, 2 game patches, 4 VR picture, ...); 3 the XML page empty, 6 there the
 XML page with sample rows. Item 17 (IT_VR) at 1 or 2 shows the main page as in VR.
 Writes <out-prefix>-sdr.png, -hdr.png (1920 x 1080) and -sdr-crop.png, -hdr-crop.png (the menu at full size)."""
