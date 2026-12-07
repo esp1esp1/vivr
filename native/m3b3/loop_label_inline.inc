@@ -437,6 +437,7 @@ static void start_hk_thread(void)
 enum blk_kind : uint8_t
 {
     BLK_START,
+    BLK_COPYIN, /* the game's frame into the ring image on the GPU (copyin.inc), first in the block */
     BLK_SNAP,
     BLK_PREP,
     BLK_SCATTER,
@@ -814,6 +815,8 @@ static const char *fg_off_reason(void)
  * limiter to (gens + 1) vblanks, never shorter than the game's frame (so OFF keeps the game's own pace, not the
  * refresh); going from none back to some restarts LSFG's history (Reset), so it
  * never interpolates across the frames it skipped. */
+static void copyin_poll(void);            /* copyin.inc, included below with the present thread's jobs */
+static void copyin_counters_append(void); /* copyin.inc */
 static void poll_live_switches(void)
 {
     struct stat st;
@@ -912,6 +915,7 @@ static void poll_live_switches(void)
 #if G6_MVFG
     mvfg_poll();
     post_rcas_poll();
+    copyin_poll(); /* the frame copy-in's live switch (/data/vivr/ps5-fg-gpucopy) */
 #endif
     padhook_poll();
 }
@@ -948,6 +952,7 @@ static void inline_counters_append(void); /* the inline pipeline's line (defined
 static void label_counters_append(void)
 {
     inline_counters_append();
+    copyin_counters_append();
     flog(VIVR_DIR "ps5-lsfg-run.txt",
          "pipeline: present thread %s jobs %llu torn_skips %llu ring_waits %llu (%llu ms) queue_max %llu direct %llu "
          "last_present_us %llu | copies %llu flush_ms %llu stream_ms %llu\n",
@@ -1360,6 +1365,9 @@ static void present_now(const present_job &j)
     __atomic_store_n(&g_present_done, j.seq, __ATOMIC_RELEASE);
 }
 
+/* the game's frame into the ring image on the GPU, first in each block (copyin.inc, upstream a788fb3) */
+#include "copyin.inc"
+
 /* the jobs the worker queues for the present thread: a frame, its ring image, and its chain slot */
 struct frame_job
 {
@@ -1369,6 +1377,7 @@ struct frame_job
     const void *frame;  /* LSFG's ring image with this frame (the real one) */
     bool chained;       /* a block was built for it (its slot holds the decision) */
     int post_slot;      /* the block sharpened the real frame into this picture of post_rcas.inc's (-1: it did not) */
+    bool gpu_copy;      /* its block copies the frame into the ring image on the GPU (copyin.inc), not the worker */
 };
 #define FJOB_RING 8
 static frame_job g_fjobs[FJOB_RING];
@@ -1505,6 +1514,20 @@ static void present_frame_job(const frame_job &j)
                 g_marker_timeouts++;
         }
     }
+    /* a GPU copy-in (copyin.inc) whose block never ran: the ring image still holds an old frame, and the next block
+     * reads this one as its previous frame. Copy it in on the CPU before present shows it or the next block runs. */
+    if (j.gpu_copy && !chain_ran)
+    {
+        if (j.f.label)
+            (void)wait_label(j.f.label);
+        const void *csrc = (const void *)(uintptr_t)game_buf(j.f.buf);
+        if (csrc && j.frame)
+            frame_copy((void *)j.frame, csrc, (size_t)g_buf_bytes, true);
+        g_ci_fallbacks++;
+    }
+    /* the ring image was written by the GPU (its block ran): its CPU-cached lines are dropped before a CPU read
+     * (present's TV mirror of the real frame). The CPU fallback above used non-temporal stores, so none to drop. */
+    const bool frame_gpu = j.gpu_copy && chain_ran;
     /* this frame's chain is over (it ran, or it was missed): the worker may copy into the ring image it read */
     __atomic_store_n(&g_present_started, j.seq, __ATOMIC_RELEASE);
 #if G6_MVVIEW
@@ -1513,10 +1536,10 @@ static void present_frame_job(const frame_job &j)
 #endif
 #if G6_MVFG
     const bool use_post = chain_ran && j.post_slot >= 0 && j.post_slot < 3 && g_post_mapped[j.post_slot] != nullptr;
-    present_now(present_job{j.f, j.seq, gens, j.target, use_post ? g_post_mapped[j.post_slot] : j.frame, use_post,
-                            stereo, vr_n, vr_first, vr_real_last});
+    present_now(present_job{j.f, j.seq, gens, j.target, use_post ? g_post_mapped[j.post_slot] : j.frame,
+                            use_post || frame_gpu, stereo, vr_n, vr_first, vr_real_last});
 #else
-    present_now(present_job{j.f, j.seq, gens, j.target, j.frame, false, stereo, vr_n, vr_first, vr_real_last});
+    present_now(present_job{j.f, j.seq, gens, j.target, j.frame, frame_gpu, stereo, vr_n, vr_first, vr_real_last});
 #endif
 #if G6_MVVIEW
     /* after the frame is on screen; the save itself runs on mvview's writer thread */
@@ -1576,6 +1599,7 @@ static void start_present_thread(void)
         flog(VIVR_DIR "ps5-worker.txt", "inline: command buffer ring of %d -> %d (%s)\n", CMD_RING, (int)r,
              g_cmd_ring_ok ? "each block keeps its own tables" : "single command buffer");
     }
+    copyin_init(g_vkdevice); /* copyin.inc: the GPU copy-in pipeline, at bring-up (default OFF; ps5-fg-gpucopy) */
     /* the copy flag and the chain marker share the frame label's GPU-visible page (zeroed at allocation) */
     g_copy_flag = (volatile uint64_t *)((volatile uint8_t *)g_label + 64);
     g_chain_marker = (volatile uint32_t *)((volatile uint8_t *)g_label + 128);
@@ -1689,6 +1713,7 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
     const uint32_t target = (uint32_t)(seq & 1);
     bool built = false;
     int post_slot = -1;
+    bool gpu_copy = false; /* copyin.inc recorded the GPU copy-in as the block's first work (then skip the CPU copy) */
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     /* item 50: this block's own command buffer, so its tables outlive the next recordings until it has run */
     VkCommandBuffer const cmd = g_cmd_ring_ok && g_cmd_ring_on ? g_cmds[seq % CMD_RING] : g_cmd;
@@ -1725,6 +1750,11 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
         const float t0 = gens == 2u ? 1.0f / 3.0f : 0.5f, t1 = 2.0f / 3.0f;
 #endif
 #if G6_MVFG
+        /* the game's frame into this frame's ring image on the GPU, before the generator and the eye pairs read it
+         * (copyin.inc, /data/vivr/ps5-fg-gpucopy). When recorded, ps5vk_ps5_build_inline wraps it behind the same
+         * copy-flag wait as the chain, so it runs only once present seq-3 has freed the ring image; the worker's CPU
+         * copy below is then skipped. Upstream a788fb3. */
+        gpu_copy = copyin_record(cmd, src, frame);
         /* item 51: the motion-vector generator in place of LSFG's chain, on the same ring and output images.
          * g_fg_copy: no trusted format yet or generation blocked - write the real frame through so our display
          * buffers never hold an old generated frame (the game keeps presenting them).
@@ -1897,7 +1927,8 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
                (unsigned long long)g_present_started, (unsigned long long)g_present_done);
     }
     const uint64_t t0 = tsc();
-    frame_copy(frame, src, (size_t)g_buf_bytes, true);
+    if (!gpu_copy) /* GPU copy-in (copyin.inc) did it as the block's first work; skip the worker's ~5 ms CPU copy */
+        frame_copy(frame, src, (size_t)g_buf_bytes, true);
     const uint64_t t1 = tsc();
     g_copyin_ns += TSC_NS(t0, t1);
 
@@ -1911,12 +1942,13 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
             usleep(100);
     }
 #if G6_MVFG
-    lsfg_hdr_check(g_flips, seq, target, frame); /* every 600 frames: the generated frame's top bytes vs the real's */
+    /* GPU copy-in: the ring image is filled later, on the GPU; check the game's buffer instead (a788fb3) */
+    lsfg_hdr_check(g_flips, seq, target, gpu_copy ? src : frame); /* every 600 frames: top bytes, generated vs real */
 #endif
     raise_copy_flag(seq);
 
     /* 4. to the present thread */
-    queue_frame_job(frame_job{f, seq, target, frame, built, post_slot});
+    queue_frame_job(frame_job{f, seq, target, frame, built, post_slot, gpu_copy});
 
     if (g_flips <= 60 || (g_flips % 6000) == 0) /* build 12: rarely - a file write on the frame worker */
         flog(VIVR_DIR "ps5-timing.txt",

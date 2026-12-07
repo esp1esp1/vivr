@@ -102,6 +102,25 @@ def script_tick():
     return [(TICK_SITE + BASE, "554889e54157", "e9" + rel(TICK_SITE, 5, S) + "90"),
             (TICK_STUB + BASE, "00" * 39, stub)]
 pssr_35 = pssr_scale(0.35)
+# PSSR's sub-pixel jitter length (upstream 0d8af16, bsk193; PS5 Pro, VR, applied by the loader where PSSR is kept -
+# native/one/patches.inc). The PSSR upscaler makes its own Halton 2,3 jitter (vtable slot 10, VA 0x62e69d0) and wraps
+# the frame counter after 32 frames in two places ("and ecx,0x1f" where the sequence is computed, VA 0x62e6a16; "and
+# eax,0x1f" where the counter is stored, VA 0x62e72fb). 32 phases suit the game's own 1.5x; a kept scale upscales far
+# more (35 % = 2.86x, which wants ~65 by 8 x ratio^2), so thin bright detail - sky and sun behind foliage - breaks
+# into flickering dots in the real frames. 128 phases: both mask bytes 1f -> 7f (read back on the console as 128
+# distinct offsets, period 128; upstream's eyes: fewer the higher it went, never-wrapping (ff) worse again). No GPU
+# cost, so the loader puts it in at any kept scale. These two sites straddle the scale site 0x66e6bc5 but do not touch
+# it (0x66e6a18 and 0x66e72fd, 1 byte each).
+pssr_jitter = [(0x066e6a18, "1f", "7f"),
+               (0x066e72fd, "1f", "7f")]
+# and its texture LOD bias (upstream 0d8af16, bsk193): with PSSR the game adds an extra -1 to log2(render / output),
+# so a kept scale oversharpens the alpha-tested foliage that already sparkles (-2.51 at 35 %, sharper than anything the
+# game ships; -1.58 at the game's own size). The "- 1" (an 8-byte vaddss with the constant at VA 0x9c7b0ac) is dropped
+# in the set-up (VA 0x62e6359) and in the per-frame apply (VA 0x62e7b1e, which recomputes it): -1.51 at 35 %, about
+# what the game uses at its own PSSR size. The loader puts it in only at the low kept scales where it helps (35 / 40 %;
+# patches.inc). Both sites (0x66e6359, 0x66e7b1e, 8 bytes) are clear of the scale site 0x66e6bc5 and stub.
+pssr_lodbias = [(0x066e6359, "c5fa58054b4d9903", "0f1f840000000000"),
+                (0x066e7b1e, "c5fa580586359903", "0f1f840000000000")]
 # the PS5 preset with PSSR kept: 22 of the readers of the cached "is this a Pro" byte (0xe0e7650) moved to a byte that
 # reads 0, so the game picks the base PS5's graphics preset (not the Pro's ray-traced tiers) while PSSR stays. Criminal,
 # Raul (VI-Patch); upstream #164.
@@ -301,6 +320,8 @@ variants = [
   ("PSSR 40 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1536x864 and upscales to 4K. Applied by the VR resolution PSSR 40 %. Enable only one PSSR scale.", "nayr (upstream #164's PSSR 35 %)", pssr_scale(0.40)),
   ("PSSR 45 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1728x972 and upscales to 4K. Applied by the VR resolution PSSR 45 %. Enable only one PSSR scale.", "nayr (upstream #164's PSSR 35 %)", pssr_scale(0.45)),
   ("PSSR 52 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1984x1116 (31/60 of 4K) and upscales to 4K. Applied by the VR resolution PSSR 52 %. Not exactly 1080p, as the base PS5's 1116p. Enable only one PSSR scale.", "nayr (upstream #164's PSSR 35 %)", pssr_scale(0.51666671)),
+  ("PSSR jitter 128 phases", "PS5 Pro with PSSR kept: the upscaler's sub-pixel jitter repeats after 128 frames instead of 32, as the larger upscale a kept scale needs. Fewer flickering dots where bright sky shows through foliage. No GPU cost. Applied by the payload wherever PSSR is live, any scale.", "bsk193 (upstream 0d8af16)", pssr_jitter),
+  ("PSSR texture bias off", "PS5 Pro with PSSR kept at a low scale: the texture LOD bias loses its extra -1 (-1.51 instead of -2.51 at 35 %), about what the game uses at its own PSSR size. Less sparkle on alpha-tested foliage; distant textures slightly softer. Applied by the payload at PSSR 35 / 40 %.", "bsk193 (upstream 0d8af16)", pssr_lodbias),
   ("PS5 preset with PSSR", "PS5 Pro with PSSR kept: the base PS5's graphics preset (not the Pro's ray-traced tiers), PSSR stays. Applied with the VR resolutions PSSR 35 / 40 / 45 / 52 %.", "Criminal, Raul (VI-Patch)", ps5_preset),
   ("Heat haze switch (VR menu)", "The VR menu's Heat haze row (VR patches page), live: AUTO turns the game's heat-wave distortion off from the first live PSSR switch until the next launch (a switch can leave it drawn over everything far away); OFF and ON at once. On its own it changes nothing. Applied by itself at a VR launch.", "nayr", heat_haze_live()),
   ("Script tick (Fly like Superman)", "Lets the mod run its per-frame code on the game's script threads (through the PLAYER_PED_ID native), which the in-game menu's Fly like Superman needs. On its own it changes nothing. Applied by itself at every launch.", "nayr", script_tick()),
@@ -344,6 +365,7 @@ if len(sys.argv) > 3:
            "Low volumetrics": "vol-low", "No RT shadows": "rtshadows-off", "Low BVH": "bvh-low",
            "Shadow maps 1280": "shadows-1280", "Reflections half": "reflections-half",
            "PSSR 35 %": "pssr-35", "PSSR 40 %": "pssr-40", "PSSR 45 %": "pssr-45", "PSSR 52 %": "pssr-52",
+           "PSSR jitter 128": "pssr-jitter", "PSSR texture bias": "pssr-lodbias",
            "PS5 preset with PSSR": "ps5-preset", "Heat haze switch": "haze-live", "Script tick": "script-tick"}
     def pid_of(name):
         return next(v for k, v in ids.items() if name.startswith(k))

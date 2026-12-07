@@ -175,6 +175,13 @@ if [ "$vrstereo_have" != "$vrstereo_want" ]; then
   echo "FAIL: vrstereo_spv.h is stale (built from vrstereo.comp ${vrstereo_have:-unknown}, the tree has $vrstereo_want): run native/m3b3/gen_vrstereo_spv_h.sh" >&2
   exit 1
 fi
+# copyin_spv.h (copyin.inc's GPU frame copy-in, from copyin.comp)
+copyin_want=$(tr -d '\r' < "$M3/copyin.comp" | (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-16)
+copyin_have=$(sed -n 's/^#define COPYIN_SRC_HASH "\([0-9a-f]*\)".*/\1/p' "$M3/copyin_spv.h")
+if [ "$copyin_have" != "$copyin_want" ]; then
+  echo "FAIL: copyin_spv.h is stale (built from copyin.comp ${copyin_have:-unknown}, the tree has $copyin_want): run native/m3b3/gen_copyin_spv_h.sh" >&2
+  exit 1
+fi
 cp "$M3/lsfg_hdr.inc" /tmp/lsfg_hdr.inc   # LSFG with 10-bit display buffers (opt-in, included with mvfg.inc)
 if [ "$G6_MVFG" = 1 ]; then
   post_want=$(tr -d '\r' < "$M3/post_rcas.comp" | (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-16)
@@ -193,6 +200,7 @@ cp "$M3/mvfg_classic_spv.h" /tmp/mvfg_classic_spv.h # the VR generator's passes 
 cp "$M3/mvview.inc" /tmp/mvview.inc       # the motion-vector view (included only with G6_MVVIEW=1)
 cp "$M3/dcbprobe.inc" /tmp/dcbprobe.inc   # one-shot frame command-buffer dump (/data/vivr/ps5-fg-dcbdump; upstream PR #138)
 cp "$M3/mvcalib.inc" /tmp/mvcalib.inc     # its phase-1 calibration capture (included by mvview.inc)
+cp "$M3/haze_reset.inc" /tmp/haze_reset.inc # zero the game's heat-haze input after every reset (#194; included by mvview.inc)
 cp "$M3/mvview_spv.h" /tmp/mvview_spv.h   # its shader (gen_mvview_spv_h.sh from mvview.comp)
 rm -f /tmp/do_frame_zc.inc
 if [ "$G6_ZEROCOPY" = 1 ]; then
@@ -200,6 +208,8 @@ if [ "$G6_ZEROCOPY" = 1 ]; then
   cp "$M3/do_frame_zc.inc" /tmp/do_frame_zc.inc       # its frame step (zero-copy + the copying fallback)
 elif [ "$G6_MULTIGEN" = 1 ] && [ "$G6_INLINE" = 1 ]; then
   cp "$M3/loop_label_inline.inc" /tmp/loop_label.inc   # the chain inline in the game's DCB (item 42)
+  cp "$M3/copyin.inc" /tmp/copyin.inc        # the GPU frame copy-in (included by loop_label_inline.inc)
+  cp "$M3/copyin_spv.h" /tmp/copyin_spv.h    # its shader (gen_copyin_spv_h.sh from copyin.comp)
 elif [ "$G6_MULTIGEN" = 1 ] && [ "$G6_RING3" = 1 ]; then
   cp "$M3/loop_label_multi_3thread.inc" /tmp/loop_label.inc   # experimental: worker + submit + present threads
 elif [ "$G6_MULTIGEN" = 1 ]; then

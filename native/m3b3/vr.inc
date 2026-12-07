@@ -691,6 +691,42 @@ static void vr_ui_poll(bool hud)
     }
     g_vr_ui_mapped = m;
 }
+
+/* the UI layer search (dcbprobe.inc uiauto_*, port of upstream 1b241ee + 5N d83babc): a descriptor found in the game's
+ * own draws and verified to the exact 3840x2160 RGBA8 UI T# (words 1-6 as the built-ins, word 7 = base + 0x1FE0000).
+ * Precedence file > search > built-in: a ps5-fg-uidesc.txt, when present, governs and the search's result is left
+ * idle; otherwise a verified result is installed over a wrong or unknown built-in guess (base PS5, other render
+ * sizes, or the layer moved). A found / nothing-found line goes in the VR log either way (a missing HUD stays visible). */
+static void vr_ui_search_poll(void)
+{
+    if (g_uiauto_off || !g_vr_ui_view)
+        return;
+    uint32_t file_w[8];
+    if (vr_ui_read_file(file_w)) /* the file override wins: leave the search's result alone */
+        return;
+    uint32_t w[8];
+    if (uiauto_take(w))
+    {
+        const uint64_t base = vr_ui_base_of(w);
+        if (base != vr_ui_base() || !g_vr_ui_known) /* a known rung already on this base: nothing to do */
+            flog(VR_LOG, "hud: the UI layer search found %#llx (%llu us, %u links, try %u, scan %u) - %s\n",
+                 (unsigned long long)base, (unsigned long long)g_uiauto_us, g_uiauto_links, g_uiauto_tries,
+                 g_uiauto_scans,
+                 vr_ui_offer(w, "the UI layer search", false) ? "installing it" : "not installable now (unmapped or busy), kept the one before");
+    }
+    /* nothing found and no HUD in view: say so, and try afresh (~10 s at 0.5 s polls) */
+    static uint32_t s_polls = 0;
+    if (!g_vr_ui_mapped && ++s_polls >= 20u)
+    {
+        s_polls = 0;
+        const int st = __atomic_load_n(&g_uiauto_state, __ATOMIC_ACQUIRE);
+        if (st == 0 && g_uiauto_tries >= 120u)
+            flog(VR_LOG, "hud: the UI layer search found nothing in %u tries (no UI drawn then, or the kicks did not "
+                 "link) - trying again\n", g_uiauto_tries);
+        if (st == 2 || (st == 0 && g_uiauto_tries >= 120u))
+            uiauto_rescan();
+    }
+}
 static uint8_t *g_vr_eye = nullptr;            /* the buffer's mapping = its GPU address */
 static VkBuffer g_vr_land = VK_NULL_HANDLE;    /* phase 0's marks, one uint per window cell of each eye */
 static VkImageView g_vr_dmap = VK_NULL_HANDLE; /* phase 0's disparity per depth texel, read by phase 1 */
@@ -4458,11 +4494,11 @@ static void vr_timing_log(void)
             s_n[k] = g_vr_prof_n[k];
         }
         s_b = b;
-        flog(VR_LOG, "stages (GPU clock, ms a block, %llu blocks; unstamped %llu, unread %llu in all): snap %.2f prep %.2f "
+        flog(VR_LOG, "stages (GPU clock, ms a block, %llu blocks; unstamped %llu, unread %llu in all): copyin %.2f snap %.2f prep %.2f "
              "scatter %.2f pyramids %.2f resolves %.2f | second rounds %.2f (%.2f a block) | eye pairs: marks %.2f, "
              "warp %.2f (%.2f a block), clears %.2f (%.2f a block) | first to last stamp %.2f\n",
              (unsigned long long)nb, (unsigned long long)g_vr_prof_unstamped, (unsigned long long)g_vr_prof_unread,
-             ms[BLK_SNAP], ms[BLK_PREP], ms[BLK_SCATTER], ms[BLK_PYRAMIDS], ms[BLK_RESOLVES], ms[BLK_EXTRA],
+             ms[BLK_COPYIN], ms[BLK_SNAP], ms[BLK_PREP], ms[BLK_SCATTER], ms[BLK_PYRAMIDS], ms[BLK_RESOLVES], ms[BLK_EXTRA],
              per[BLK_EXTRA], ms[BLK_MARK], ms[BLK_PAIR], per[BLK_PAIR], ms[BLK_CLEAR], per[BLK_CLEAR], ms[BLK_START]);
     }
     {
@@ -5376,6 +5412,7 @@ static void vr_pssr_live_poll(void)
         if (g_vr_ui_known)
             flog(VR_LOG, "pssr live: HUD in view off until the switch is done (the UI layer moves with the scale)\n");
         g_vr_ui_known = false;
+        uiauto_rescan(); /* the UI layer moves with the scale: re-find it for base PS5 / non-rung scales (no VR_UI_PSSR entry) */
         s_ui = s_ui_said = 0;
         g_vr_pssr_switched = true; /* AUTO turns the heat haze off from here on (vr_haze_poll) */
         flog(VR_LOG, "pssr live: %d %% wanted (%dx%d; launched at %d %%)\n", p, (int)(3840.0f * vr_pssr_scale(p) + 0.5f),
@@ -5389,7 +5426,12 @@ static void vr_pssr_live_poll(void)
     {
         g_vr_pssr_now = s_want;
         if (s_tries)
+        {
+            /* the reset that carried this switch has landed: bump the heat-haze reset count so the render thread
+             * re-zeroes the haze input even if the game reused the same object / descriptor (haze_reset.inc) */
+            __atomic_add_fetch(&g_hz_reset_req, 1u, __ATOMIC_RELEASE);
             flog(VR_LOG, "pssr live: %d %% running (after %d reset request%s)\n", s_want, s_tries, s_tries > 1 ? "s" : "");
+        }
         s_tries = 0;
         /* HUD in view again: this scale's UI layer, once all of it is mapped (asked each poll, said once) */
         if (!g_vr_ui_known && s_ui != s_want)
@@ -5424,17 +5466,19 @@ static void vr_pssr_live_poll(void)
         flog(VR_LOG, "pssr live: %d %% did not take after 8 resets - giving up until the row changes\n", s_want);
 }
 
-/* THE HEAT HAZE (make_xml.py heat_haze_live's byte): the VR patches page's Heat haze row, read each poll. AUTO (no
- * file): on until this launch's first live PSSR switch, then off - a switch could leave the haze drawn over everything
- * beyond ~30 m until a restart, and turning it off and on again did not clear that (console 2026-12-04). OFF (1) and
- * ON (2): at once, whatever the switches */
+/* THE HEAT HAZE (make_xml.py heat_haze_live's byte): the VR patches page's Heat haze row, read each poll. OFF (1) and
+ * ON (2): at once, whatever the switches. AUTO (no file): on. c97 turned it off after this launch's first live PSSR
+ * switch (a switch could leave the haze drawn over everything beyond ~30 m until a restart, and turning it off and on
+ * again did not clear that; console 2026-12-04). Since v0.2.2 the heat-haze reset fix (haze_reset.inc; #194) zeroes the
+ * haze input after every reset, which clears that shimmer, so AUTO now keeps the haze ON - unless that fix is switched
+ * off (ps5-fg-haze-reset-off -> g_hz_off), when AUTO falls back to c97's off-after-the-first-switch. */
 #define VR_HAZE_FLAG VIVR_DIR "ps5-fg-vr-haze"
 static void vr_haze_poll(void)
 {
     if (!g_vr_haze_live)
         return;
     const int mode = (int)(vr_read_number(VR_HAZE_FLAG, 0.0f, 0.0f, 2.0f) + 0.5f);
-    const uint8_t off = mode == 1 || (mode == 0 && g_vr_pssr_switched);
+    const uint8_t off = mode == 1 || (mode == 0 && g_vr_pssr_switched && g_hz_off);
     volatile uint8_t *const b = (volatile uint8_t *)(uintptr_t)(GAME_BASE + VR_VA_HAZE_OFF);
     if (*b == off)
         return;
@@ -5442,8 +5486,9 @@ static void vr_haze_poll(void)
     flog(VR_LOG, "heat haze %s (%s)\n", off ? "off" : "on",
          mode == 1   ? "menu: OFF"
          : mode == 2 ? "menu: ON"
-         : off       ? "AUTO: off after a live PSSR switch, which can leave it over everything far away"
-                     : "AUTO: no live PSSR switch at this launch");
+         : off       ? "AUTO: off after a live PSSR switch (the heat-haze reset fix is off), which can leave it over "
+                       "everything far away"
+                     : "AUTO: on (the heat-haze reset fix zeroes the haze input after each reset)");
 }
 
 /* VR wanted: VR_OFF_FLAG absent. VR_FLAG's content, a number = the window's half-width tangent, `auto` (also no file) =
@@ -5614,6 +5659,7 @@ static bool vr_poll_flag(void)
     vr_pssr_live_poll();
     vr_haze_poll();
     vr_ui_poll(g_vr_hud);
+    vr_ui_search_poll(); /* the UI layer search: install / re-find the HUD-in-view descriptor (dcbprobe.inc uiauto_*) */
     g_vr_hud_pull = (uint32_t)(vr_read_number(VR_HUD_PULL_FLAG, VR_HUD_PULL_DEFAULT, 0.3f, 0.95f) * 100.0f + 0.5f);
     g_vr_aim_zoom = vr_read_number(VR_AIM_ZOOM_FLAG, 0.0f, 0.0f, 1.0f) > 0.5f;
     g_vr_move_head = sw_on(VR_MOVE_HEAD_FLAG);

@@ -15,15 +15,25 @@ Built, not yet run on the console. From upstream (v0.10 TEST, `origin/main` `fbf
 Ours: the HDR detector's answers in the worker log; in VR a headset banner when HDR is on or still undecided after
 10 s (issue #1: rainbow colours with HDR on); a notification when the PS VR2 libraries fail the 13.60 check.
 
-Console checks before release:
-- the module still loads: its new import `sceKernelSendNotificationRequest` (libkernel) must resolve - an unresolved
-  import aborts the module (loader log `NOT RESOLVED`);
-- a VR launch: unchanged, with `ps5debug` running the 25 s wait and its notification;
-- HDR on in VR: the banner, the detector lines; the menu re-read (a switch set over FTP survives a menu change).
+Console checks (c115c, 2026-12-07): the module loads (350 imports, 0 failed - the notification import resolves); a VR
+launch as before. The club GPU budget measured on c115 and v0.2.1 alike (no regression): the game ~27.4 ms + our block
+5.7 ms of 33.3, the game still on the GPU at 12-15 % of our blocks' starts (`~/opt/g6/bench-c115-vs-v021/`). Open: HDR
+on in VR (the banner, the detector lines); the menu re-read; the ps5debug wait.
 
-Group 2 (VR picture, each with an A/B): PSSR jitter / LOD-bias patches (`0d8af16`), the heat-haze reset fix (#194),
-UI-layer discovery for HUD in view (`1b241ee` + 5N), GPU copy-in (`a788fb3`, measure `copyin` first). Left out:
-`spirv-opt -Os` (`6b7212a`: v0.9's larger shader crashed the compiler; ours is v0.8's and VR runs the classic one).
+Group 2 (c116, built, not yet run on the console; each has a switch for the A/B):
+- PSSR jitter 128 phases at every PSSR launch, PSSR's -1 texture bias dropped at 35 / 40 % (`0d8af16`;
+  `ps5-fg-patch-pssr-jitter-off`, `-pssr-lodbias-off`, `-pssr-lodbias-on`). Check: loader lines `PSSR jitter 128
+  phases (2 sites): applied`; foliage and sky sparkle at 35 %.
+- The heat-haze input zeroed after each game reset (#194, `haze_reset.inc`; `ps5-fg-haze-reset-off`); Heat haze AUTO
+  stays on after live switches. Check: worker `haze reset:` lines; a live 45 -> 35 switch, then look past ~30 m.
+- The UI layer found from the game's draws for HUD in view (`1b241ee` + 5N, `dcbprobe.inc` `uiauto_*`;
+  `ps5-fg-vr-uifind-off`). Check: VR log `hud: the UI layer search found ...`, and after a live switch.
+- GPU copy-in (`a788fb3`, `copyin.inc`; `ps5-fg-gpucopy`, OFF by default, live). Measured first: the CPU copy-in is
+  a median 4.6 ms a real frame on the worker's core. A/B at the club spot with `ps5-fg-vr-timing`: 60 s each path;
+  compare `copyin us` (ps5-timing.txt), the `stages` line's `copyin`, the game hand-in, the still-on-GPU share, game
+  gaps.
+Left out: `spirv-opt -Os` (`6b7212a`: v0.9's larger shader crashed the compiler; ours is v0.8's and VR runs the
+classic one).
 
 ## v0.2.0: released 2026-12-06 (`vr-v0.2.0` at `b6c57f1`, c114v; the repo public)
 

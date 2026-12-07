@@ -29,6 +29,7 @@ Game patch id (`/data/vivr/ps5-fg-patch-<id>`) to its section.
 - `pssr-off` — [PSSR off](#pssr-off-pssr-off)
 - `pro-mode` — [PSSR off, Pro mode kept](#pssr-off-pro-mode-kept-pro-mode)
 - `pssr-35`, `pssr-40`, `pssr-45`, `pssr-52`, `ps5-preset` — [PSSR render scales and the PS5 preset](#pssr-render-scales-and-the-ps5-preset-pssr-35--40--45--52-ps5-preset)
+- `pssr-jitter`, `pssr-lodbias` — [PSSR jitter length and texture bias](#pssr-jitter-length-and-texture-bias-pssr-jitter-pssr-lodbias)
 - `gpumem` — [GPU memory -1 GiB](#gpu-memory--1-gib-gpumem)
 - `fpscounter` — [Built-in FPS counter](#built-in-fps-counter-fpscounter)
 - `noblur`, `noblur-full` — [Motion blur: off and removed](#motion-blur-off-and-removed-noblur-noblur-full)
@@ -196,6 +197,41 @@ the eboot and derived the WANT/APPLIED/IN_RESET live-switch stub (nayr).
 
 **Status:** live switching tested on the console (50 -> 35 -> 50 % each on the first reset, no crash; 5fa9fcd); 35 %
 GPU-wait block measured (above). 40 / 45 / 52 % not separately benchmarked.
+
+## PSSR jitter length and texture bias (pssr-jitter, pssr-lodbias)
+
+**Purpose.** PS5 Pro with PSSR kept at a reduced scale (the VR resolutions PSSR 35 / 40 / 45 / 52 %, or `ps5-preset`'s
+keep-PSSR): PSSR upscales far more than the game's own 1.5x, which its sub-pixel jitter and texture LOD bias were tuned
+for. `pssr-jitter` lengthens the jitter so thin bright detail (sky and sun behind foliage) stops breaking into
+flickering dots; `pssr-lodbias` drops PSSR's extra -1 LOD bias so the alpha-tested foliage sparkles less at the low
+scales.
+
+**Evidence.** The PSSR upscaler makes its own Halton (2,3) sub-pixel jitter (vtable slot 10, VA 0x62e69d0) and wraps
+the frame counter after 32 frames in two places — `and ecx,0x1f` where the sequence is computed (VA 0x62e6a16) and
+`and eax,0x1f` where the counter is stored (VA 0x62e72fb). 32 phases suit 1.5x; a kept scale wants far more (35 % =
+2.86x, about 65 by the usual 8 × ratio²), so with 32 the real frames flicker on thin bright edges. 128 phases (mask
+byte `1f` → `7f`) read back on the console as 128 distinct offsets, period 128, and no GPU cost. The texture LOD bias
+is `log2(render / output)` with an extra `- 1` under PSSR (an 8-byte `vaddss` with the constant at VA 0x9c7b0ac):
+-2.51 at 35 %, sharper than anything the game ships, against -1.58 at the game's own size. Removing the `- 1` in the
+set-up (VA 0x62e6359) and in the per-frame recompute (VA 0x62e7b1e) gives -1.51 at 35 %, about what the game uses at
+its own PSSR size. Upstream 0d8af16 (bsk193), who tied both to PSSR 35 %.
+
+**Patch.**
+
+- `pssr_jitter`: two 1-byte lines — 0x66e6a18 and 0x66e72fd, `1f` → `7f`. Applied by the payload wherever PSSR is
+  live on a Pro, any kept scale (no GPU cost). `/data/vivr/ps5-fg-patch-pssr-jitter-off` keeps it out.
+- `pssr_lodbias`: two 8-byte lines — 0x66e6359 and 0x66e7b1e, the `vaddss` NOPed (`0f1f840000000000`). Applied only at
+  the low kept scales whose big upscale oversharpens (PSSR 35 / 40 %; 45 % marginal, left off; 52 % off, as upstream
+  drops it at 50). `/data/vivr/ps5-fg-patch-pssr-lodbias-on` forces it at 45 / 52 %, `-pssr-lodbias-off` keeps it out.
+- Both sites straddle the scale site 0x66e6bc5 and its stub (`pssr_scale`) but do not overlap them, so the loader's
+  per-launch patch list applies all three without a collision warning. Policy in `native/one/patches.inc` (the
+  `pssr-jitter` / `pssr-lodbias` block near `pssr_pct`); not menu rows of their own.
+
+**Third-party.** Upstream 0d8af16 (bsk193), ported to VIVR's kept-PSSR scales. This repo checks the original bytes
+against the eboot and drives the patches by the launch's PSSR scale (nayr).
+
+**Status:** ported from upstream; not separately benchmarked on the console (upstream reports fewer flickering dots at
+PSSR 35 %, less foliage sparkle with the bias dropped).
 
 ## GPU memory -1 GiB (gpumem)
 

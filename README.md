@@ -256,6 +256,17 @@ Your XML patches. The page also lists the PS Patch System's own entries: those s
 - **Turn the PS Patch System's resolution entries off.** They overwrite VIVR's render resolution.
 - **Busy places judder?** Pick PERFORMANCE, or lower Draw distance to 75 %.
 
+### Recommended settings in the game's own menu
+
+These are the game's settings (its pause menu), not VIVR's menu:
+
+- **Cinematic vehicle crashes:** off (crash frequency 0 or 1). The camera cuts away from your view in a crash.
+- **UI elements:** as many off as you can. The HUD shows flat in the headset.
+- **HDR:** off (and the console's, above).
+- **Idle camera:** off. Left alone, the game moves the camera by itself.
+- **Gameplay > Auto drive:** unrestricted.
+- **Simplified mini games:** on.
+
 ## Troubleshooting
 
 - **The headset shows the game as a flat screen and the menu never opens.** That is the PS VR2's cinematic mode: VIVR
@@ -289,8 +300,8 @@ Your XML patches. The page also lists the PS Patch System's own entries: those s
   changes with the scene. The HUD drawn in view is flat.
 - **Menus and pauses** show flat and smaller, fixed where you were looking.
 - **The phone.** Leaning with the phone out, nearby characters' hair can drift off their heads.
-- **Base PS5:** untested. HUD in view stays off there until its UI layer is located (see
-  [docs/SETTINGS.md](docs/SETTINGS.md), `ps5-fg-dcbdump`).
+- **Base PS5:** untested. HUD in view relies there on VIVR finding the game's UI layer by itself (the VR log's
+  `hud:` lines say whether it did; [docs/SETTINGS.md](docs/SETTINGS.md), `ps5-fg-vr-uifind-off`, `ps5-fg-dcbdump`).
 
 ## Logs
 

@@ -466,6 +466,19 @@ int one_patch_game(int pid) {
             return 0; /* the game's code is not readable yet */
     }
     const int pssr_live = pssr == GP_PSSR_LIVE || pssr == GP_PSSR_RESTORE;
+    /* the PSSR scale kept at this launch, as a percent (0 = none): a VR launch's VR resolution, else the player's
+     * pssr-NN switch on a Pro with PSSR live. The texture LOD bias patch below is wanted only at the low scales */
+    int pssr_pct = 0;
+    if (pssr_live) {
+        if (vr_pssr)
+            pssr_pct = atoi(vr_res + 5); /* vr_res is "pssr-NN" */
+        else
+            for (int i = 0; i < GP_COUNT; i++) {
+                const char *pid = GP_PATCHES[i].id;
+                if (strncmp(pid, "pssr-", 5) == 0 && pid[5] >= '0' && pid[5] <= '9' && gp_on(pid))
+                    pssr_pct = atoi(pid + 5);
+            }
+    }
     /* PRO MODE (/data/vivr/ps5-fg-patch-pro-mode, experimental): the stub stays the game's, so it answers "a Pro" to all
      * of its callers (quality tier, memory, ...); "pro-mode" takes PSSR alone out (make_xml.py pro_mode), and frame
      * generation still gets the fallback upscaler. A Pro only; /data/vivr/ps5-fg-keep-pssr wins over it. */
@@ -568,6 +581,24 @@ int one_patch_game(int pid) {
                         GP_PATCHES[i].name);
                 want[i] = 0;
             }
+        }
+        /* this build's two PSSR-size patches (make_xml.py pssr_jitter / pssr_lodbias, upstream 0d8af16): on where PSSR
+         * is live on a Pro - the jitter length (128 phases) at any kept scale (fewer flickering dots where bright sky
+         * shows through foliage, no GPU cost), the texture LOD bias only at the low scales whose big upscale makes the
+         * game's own -2.51 oversharpen the alpha-tested foliage (35 / 40 %; 45 % marginal, off; 52 % off, as upstream
+         * drops it at 50). /data/vivr/ps5-fg-patch-pssr-jitter-off / -pssr-lodbias-off turn each off; -pssr-lodbias-on
+         * forces the bias at 45 / 52 %. Policy-driven, not the plain switch (they only matter with PSSR live) */
+        if (strcmp(id, "pssr-jitter") == 0 || strcmp(id, "pssr-lodbias") == 0) {
+            const int lod = strcmp(id, "pssr-lodbias") == 0;
+            int w = pssr_live && !gp_on(lod ? "pssr-lodbias-off" : "pssr-jitter-off");
+            if (w && lod)
+                w = pssr_pct == 35 || pssr_pct == 40 || gp_on("pssr-lodbias-on");
+            if (!said && pssr_live)
+                out("game patches: \"%s\" %s at PSSR %d %%%s\n", GP_PATCHES[i].name, w ? "on" : "off", pssr_pct,
+                    lod && !w && !gp_on("pssr-lodbias-off")
+                        ? " (the game's own bias suits this scale; " VIVR_DIR "ps5-fg-patch-pssr-lodbias-on forces it)"
+                        : "");
+            want[i] = w;
         }
         /* the heat haze switch (make_xml.py heat_haze_live): in at every VR launch, where native/m3b3/vr.inc sets it from
          * the VR patches page's Heat haze row (AUTO: off from the first live PSSR switch on) */

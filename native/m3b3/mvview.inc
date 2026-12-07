@@ -96,6 +96,16 @@ static inline uint64_t mv_ld(uint64_t p, uint64_t off)
     return mv_plausible(p) ? *(const volatile uint64_t *)(uintptr_t)(p + off) : 0;
 }
 
+/* an image descriptor's size from its dwords 1 and 2 (GFX10 image resource: WIDTH_LO dword1[31:30], WIDTH_HI
+ * dword2[11:0], HEIGHT dword2[27:14], each stored minus 1) */
+static inline void mv_desc_size(uint32_t d1, uint32_t d2, uint32_t *w, uint32_t *h)
+{
+    *w = ((d1 >> 30) | ((d2 & 0xfffu) << 2)) + 1u;
+    *h = ((d2 >> 14) & 0x3fffu) + 1u;
+}
+
+#include "haze_reset.inc" /* zero the game's heat-haze input after every reset (#194; hz_after_reset, hz_poll) */
+
 /* in place of the fallback upscaler's apply(result, upscaler, inputs): it takes no float arguments (its first
  * use of xmm0 is a load), so forwarding the six integer registers is the whole call */
 static uint64_t mv_apply_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f)
@@ -156,6 +166,7 @@ static uint64_t mv_apply_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, ui
     dcbp_apply_before();
     const uint64_t r = ((mv_fn6_t)g_mv_orig)(a, b, c, d, e, f);
     dcbp_apply_after();
+    hz_after_reset(); /* heat-haze input zeroed once after every reset (haze_reset.inc; #194) */
     return r;
 }
 
@@ -503,6 +514,7 @@ static void mvview_poll(void)
              (unsigned long long)g_mv_calls);
     }
     g_mv_flag_seen = want;
+    hz_poll(); /* heat-haze reset fix: refresh its off switch (render thread never stats) and log each zeroing */
     cal_poll();
 }
 
