@@ -189,6 +189,17 @@ whether foveation off (`ps5-fg-vr-foveate` `0`) changes them.
   patch `blink-off`. Owner 2026-12-06: "the blink is gone and phone looks good". Findings and dead ends:
   `docs/game-patches.md`.
 
+## Experiment, later: RCAS in the eye pass instead of CAS
+
+Owner 2026-12-07: a later experiment, not planned. The eye pass (`vrstereo.comp`, inside the fovea) sharpens with
+FidelityFX CAS's light form (4 cross neighbours one eye pixel away, weight scaled by contrast headroom, clamped; up to
+-1/5 at `ps5-fg-vr-sharp` 1). FSR 1's RCAS (already in the repo for the TV picture: `post_rcas.comp`) limits its lobe
+so nothing clips and has noise damping. Try: its maths in the same place (eye-pixel neighbours, faded by the fovea
+weight), a live switch CAS <-> RCAS, an A/B in the headset on high-contrast edges. Expected [INFERENCE]: subtle at
+best (fewer bright halos, a crisper look at full strength). Ruled out: FSR 2/3 upscaling (it would replace PSSR, the
+Pro's ML upscaler, in the game's renderer), FSR 1 EASU (the eye pass resamples ~1:1 in the fovea, where Catmull-Rom
+does the same), and RCAS on the 4K frame before the eye pass (the resampling softens it again).
+
 ## Rain in VR: leave out the falling streaks
 
 The game draws its falling rain streaks without depth, so the stereo picture gives each drop the depth of whatever is
