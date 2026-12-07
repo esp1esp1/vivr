@@ -368,8 +368,8 @@ worker log says `live: frame copy-in on the CPU/GPU`, `ps5-lsfg-run.txt` counts 
 fallbacks N failures N`, and the VR `stages` line shows the copy's GPU ms as `copyin`.
 
 **c117, QUALITY (PSSR 52 %, the Pro graphics tier, RT sun shadows and BVH PRO), on the beach, GPU first this time
-(60 s each, guided banners).** GPU copy: 0.13 ms copy-in, our block 5.75 ms, hand-in median 27.50 ms, headset flips
-> 5 ms late 54 of 5,359 (1.01 %). CPU copy: our block 5.67 ms, hand-in 27.59 ms, flips > 5 ms late 179 of 5,358
+(60 s each, guided banners).** GPU copy: 0.13 ms copy-in, our block 5.75 ms, hand-in median 27.50 ms, headset
+flips > 5 ms late 54 of 5,359 (1.01 %). CPU copy: our block 5.67 ms, hand-in 27.59 ms, flips > 5 ms late 179 of 5,358
 (3.34 %). Both: our block never due with the game still on the GPU (0 of ~1,600-1,800), no Hmd2 catch-ups, no game
 frame ran long. The reversed order rules out the window order: in all three places the GPU path had a third to a
 half of the CPU path's late flips. The beach is light: QUALITY fitted there with room to spare, which says nothing
