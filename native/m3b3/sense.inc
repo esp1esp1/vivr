@@ -35,13 +35,17 @@ static volatile int32_t g_sense_ds_rc = 0;   /* the game's last scePadReadState 
 static volatile uint8_t g_sense_ds_conn = 0; /* ... its ScePadData connected byte (+0x4c) */
 static volatile uint32_t g_sense_ds_reads = 0, g_sense_folds = 0;
 
+/* in two lines of 0x34 bytes: dlog cut a whole line short after 75 bytes (console 2026-12-07) */
 static void sense_dump(int side, const uint8_t *st)
 {
-    char hex[0x68 * 3 + 1];
-    int at = 0;
-    for (int i = 0; i < 0x68; i++)
-        at += snprintf(hex + at, sizeof(hex) - (size_t)at, "%02x%s", st[i], (i & 15) == 15 ? "|" : " ");
-    dlog(SENSE_LOG, "state %s: %s\n", side ? "right" : "left", hex);
+    for (int half = 0; half < 2; half++)
+    {
+        char hex[0x34 * 3 + 1];
+        int at = 0;
+        for (int i = half * 0x34; i < (half + 1) * 0x34; i++)
+            at += snprintf(hex + at, sizeof(hex) - (size_t)at, "%02x%s", st[i], (i & 15) == 15 ? "|" : " ");
+        dlog(SENSE_LOG, "state %s +%02x: %s\n", side ? "right" : "left", half * 0x34, hex);
+    }
 }
 
 static void sense_tick(void)
@@ -121,9 +125,11 @@ static void sense_tick(void)
         sn.stick[k][0] = st[k][4], sn.stick[k][1] = st[k][5];
         sn.trig[k] = st[k][8] > st[k][9] ? st[k][8] : st[k][9];
         touch[k] = tb != 0;
-        /* X4: the whole state when its buttons, touches or connection change */
-        if (s_dumps < SENSE_DUMPS && (memcmp(st[k], s_last[k], 4) != 0 || memcmp(st[k] + 0x0c, s_last[k] + 0x0c, 8) != 0 ||
-                                      st[k][0x40] != s_last[k][0x40] || st[k][0x41] != s_last[k][0x41]))
+        /* X4: the whole state when its buttons, touches or connection change - not while the system holds it (room
+         * setup, the PS button), which spent the whole allowance on touches before the game had them (2026-12-07) */
+        if (s_dumps < SENSE_DUMPS && sn.ok[k] &&
+            (memcmp(st[k], s_last[k], 4) != 0 || memcmp(st[k] + 0x0c, s_last[k] + 0x0c, 8) != 0 ||
+             st[k][0x40] != s_last[k][0x40] || st[k][0x41] != s_last[k][0x41]))
         {
             s_dumps++;
             sense_dump(k, st[k]);

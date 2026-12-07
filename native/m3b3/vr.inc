@@ -5812,14 +5812,17 @@ static void vr_counters(const char *why)
 /* HDR in the headset, once a session (the VR thread's half-second poll). The eye pass reads the frame as packed 10-bit
  * words only when the detector (mvfg_detect_hdr) has said HDR; when it cannot tell, or misjudges, the headset shows the
  * words as rainbow colours (issue #1, 2026-12-07: PS5 Pro, HDR on; gone with HDR off). The banner draws over the eye
- * images, so it reads even then. A flag forcing either format is the user's own choice: nothing is said. */
+ * images, so it reads even then. A flag forcing either format is the user's own choice: nothing is said. HDR has to
+ * hold VR_HDR_HINT_NS first: the game's buffers turned 10-bit for a moment, twice, when a DualSense was switched off
+ * mid-game (console 2026-12-07, SDR output), and the banner said HDR was on */
+#define VR_HDR_HINT_NS 5000000000ull
 static void vr_hdr_hint(void)
 {
-    static uint64_t s_since = 0;
+    static uint64_t s_since = 0, s_hdr_since = 0;
     static bool s_said_hdr = false, s_said_unsure = false;
     if (!g_vr_output || !g_vr_say)
     {
-        s_since = 0;
+        s_since = s_hdr_since = 0;
         return;
     }
     const uint64_t t = tsc();
@@ -5827,7 +5830,11 @@ static void vr_hdr_hint(void)
         s_since = t;
     if (sw_on(VIVR_DIR "ps5-fg-hdr") || sw_on(VIVR_DIR "ps5-fg-sdr"))
         return;
-    if (g_fg_hdr && !s_said_hdr)
+    if (!g_fg_hdr)
+        s_hdr_since = 0;
+    else if (!s_hdr_since)
+        s_hdr_since = t;
+    if (g_fg_hdr && !s_said_hdr && t - s_hdr_since >= NS_TO_TSC(VR_HDR_HINT_NS))
     {
         s_said_hdr = true;
         flog(VR_LOG, "VR: the game outputs HDR - the headset is told it shows sharper with HDR off\n");
