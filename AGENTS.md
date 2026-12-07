@@ -74,7 +74,9 @@ repo root, with the BUILD.md environment exported:
   old `/data/ps5-vi-vr/` paths), check `strings` for `/data/vivr/`, then `gh release create vr-vX.Y.Z` with a title,
   notes, `native/auto/ps5-vi-vr-auto.elf` and `native/vr-enable/vr-enable.elf`. Tags are `vr-vX.Y.Z`; the README's
   release badge reads the newest one by semver
-  from GitHub (shields.io), so it needs no edit, but it shows only while the repo is public.
+  from GitHub (shields.io), so it needs no edit, but it shows only while the repo is public. Publishing the release
+  posts it, notes included, to the Discord server's `#releases` (`.github/workflows/discord-release.yml`, webhook in
+  the repo secret `DISCORD_RELEASES_WEBHOOK`; Actions › Run workflow with a tag posts one again).
 - **Game patches** are generated, never hand-edited: change `patches/make_xml.py`, then
   `python3 patches/make_xml.py <decrypted eboot of 01.002.001> patches/PPSA38500.xml native/one/game_patches.h` and
   `bash native/one/tests/run_user_patches_test.sh`. Commit the regenerated `patches/PPSA38500.xml` and
