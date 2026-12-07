@@ -190,7 +190,10 @@ Log lines are written as sentences on purpose: grep them for the quoted text abo
   you do: our fixes overlap #157 and #166.
 - Upstream keeps `/data/ps5-fg/` (v0.10) where VIVR keeps `/data/vivr/`. Other mods find frame generation by
   upstream's paths: the FM radio mod checks only `/data/ps5-fg-auto.pid` and `/data/ps5-lsfg/`, which is why
-  `vivr_migrate.inc` keeps an empty `/data/ps5-lsfg/` (unseen, the radio writes over `reg_shared`).
+  `vivr_dirs.inc` makes `/data/ps5-lsfg/` (unseen, the radio writes over `reg_shared`). Upstream ps5-mvfg up to v0.8
+  keeps its own files in `/data`'s root under the same names, and the same process names (`ps5-mvfg.elf`,
+  `auto-ps5-mvfg.elf`): VIVR never moves or reads root files (until c123 a migration took ps5-mvfg's Lossless.dll and
+  switches, issue #2), and two launchers at once replace each other.
 - **Defaults v0.2.2 changed, with the switch that restores the old behaviour** (a regression after v0.2.1: flip
   these one at a time, the live ones first, before reading code):
 
@@ -203,5 +206,8 @@ Log lines are written as sentences on purpose: grep them for the quoted text abo
   | c115c | skip intro logos on | `ps5-fg-patch-skipintro-off` | next launch | loader `"Skip intro logos" on by default` |
   | c115 | 25 s load delay with ps5debug running (`6a97aa5`) | `ps5-fg-nodbgwait` | next launch | loader `a debugger payload is running` |
   | c115 | the menu re-reads every row when it opens (`8d4b78c`) | none (code) | - | - |
-  | c115 | empty `/data/ps5-lsfg/` kept for the FM radio mod (`vivr_migrate.inc`) | none (code) | - | - |
+  | c115 | `/data/ps5-lsfg/` made for the FM radio mod (`vivr_dirs.inc`) | none (code) | - | - |
+  | c123 | nothing in `/data`'s root moved into `/data/vivr` any more (the migration took ps5-mvfg's files, issue #2) | none (code) | - | - |
+  | c122 | the loader report rotated before anything logs into it (`-prev` kept the session's report) | none (code) | - | - |
+  | c121 | the launcher logs the loader's reason when the game closes without frame generation | none (code) | - | `ps5-fg-auto.txt` `the game closed (...; the loader: ...)` |
 - Keep VR-only changes out of anything sent upstream unless the owner wants them sent.

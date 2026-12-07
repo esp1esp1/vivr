@@ -7,8 +7,11 @@ Built, not yet run on the console. From upstream (v0.10 TEST, `origin/main` `fbf
   notice for a game version other than 01.002.001 (`param.json` `contentVersion`, read only when the fingerprint
   differs; `checks.inc`);
 - ps5debug's port 744 taken: frame generation loads 25 s after the world (`6a97aa5`; `ps5-fg-nodbgwait`);
-- the FM radio mod: the bridge (`fbf7729`, `fmradio.inc`, TV only) and an empty `/data/ps5-lsfg/` (made by
-  `vivr_migrate`) so the radio sees VIVR - unseen, it writes its station at eboot `+0xe7c6000`, our `reg_shared`;
+- the FM radio mod: the bridge (`fbf7729`, `fmradio.inc`, TV only) and a `/data/ps5-lsfg/` (made by `vivr_dirs.inc`)
+  so the radio sees VIVR - unseen, it writes its station at eboot `+0xe7c6000`, our `reg_shared`;
+- issue #2 (c120-c123): the diagnostic-switch note lists only real diagnostics; the launcher logs why frame
+  generation did not load; the loader keeps the last session's report in `-prev`; nothing in `/data`'s root is moved
+  into `/data/vivr` any more (it took upstream ps5-mvfg's Lossless.dll and switches).
 - the menu re-reads every row when it opens (`8d4b78c`); long row names stay whole (`759bda8`); the 12.02 row.
 - skip intro logos on by default (owner 2026-12-07; `ps5-fg-patch-skipintro-off`): the row is on the TV only.
 

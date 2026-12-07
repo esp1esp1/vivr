@@ -14,7 +14,7 @@
  *  - the pad: the buttons of all handles at every read, and whether our menu is open. While the radio's panel is open
  *    (and it still draws: it redraws ten times a second) the game gets no buttons, as with our menu - but TV only: in
  *    VR the mask is dropped (menu_pad_hook), so the radio never takes the pad from VR gameplay or the VR menu.
- *  The radio sees VIVR through an empty /data/ps5-lsfg/ (vivr_migrate.inc vivr_mark_for_radio, made before every
+ *  The radio sees VIVR through a /data/ps5-lsfg/ folder (vivr_dirs.inc, made before every
  *  launch); not seeing it, the radio writes over our reg_shared. ---- */
 #define FM_BRIDGE_ADDR (GAME_BASE + 0xe7c5800ull)
 #define FM_BRIDGE_MAGIC 0x4742444d46365347ull /* "GS6FMDBG" */

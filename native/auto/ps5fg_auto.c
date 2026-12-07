@@ -36,7 +36,7 @@
 #include <ps5/klog.h>
 
 #include "../vivr_dir.h"
-#include "../vivr_migrate.inc"
+#include "../vivr_dirs.inc"
 
 #define TITLE_ID "PPSA38500"
 #define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
@@ -49,9 +49,8 @@
 #define GUARD VIVR_DIR "ps5-fg-guard"            /* frame generation loaded, not yet seen running properly */
 #define AUTO_STOP VIVR_DIR "ps5-fg-auto-stop"     /* a newer launcher asks this one to exit */
 #define ARMED_LOCK VIVR_DIR "ps5-fg-armed.pid"   /* the payload that waits for the launch (ps5fg.c) */
-/* an older build kept these in /data's root. This launcher still finds, stops and cleans up such an install: vivr_migrate
- * moves the files into the folder, but an older launcher that is still running keeps touching the root paths, so the
- * handover (take_auto_lock) checks both places and ends it by name as well. */
+/* an older launcher (VIVR before c106, or upstream ps5-mvfg up to v0.8: the same names) keeps its lock and stop file in
+ * /data's root, so the handover (take_auto_lock) checks both places and ends it by name as well. */
 #define AUTO_LOCK_OLD "/data/ps5-fg-auto.pid"
 #define AUTO_STOP_OLD "/data/ps5-fg-auto-stop"
 #define ARMED_LOCK_OLD "/data/ps5-fg-armed.pid"
@@ -276,9 +275,8 @@ static pid_t lock_owner2(const char *path, const char *old, int *verified) {
     return p > 0 ? p : lock_owner(old, verified);
 }
 /* one launcher at a time: a newer one replaces the running one (asks it to exit; one that does not is ended after
- * 6 s - only when its lock's start time proves the pid is still that launcher). An older build kept its files in
- * /data's root; vivr_migrate moved them into the folder, but a still-running old launcher keeps using the root paths,
- * so the stop is sent to both places and, failing a verified kill, by process name. */
+ * 6 s - only when its lock's start time proves the pid is still that launcher). An older launcher keeps its lock in
+ * /data's root (AUTO_LOCK_OLD), so the stop is sent to both places and, failing a verified kill, by process name. */
 static void take_auto_lock(void) {
     int verified = 0;
     pid_t p = lock_owner2(AUTO_LOCK, AUTO_LOCK_OLD, &verified);
@@ -367,17 +365,8 @@ static void *sensors_thread(void *arg) {
     return NULL;
 }
 
-/* vivr_migrate's report, held until LOG_PATH has been reset and written as the log's second line */
-static char g_migrate_note[320];
-static void migrate_note(const char *fmt, ...) {
-    va_list ap;
-    va_start(ap, fmt);
-    vsnprintf(g_migrate_note, sizeof(g_migrate_note), fmt, ap);
-    va_end(ap);
-}
-
 int main(void) {
-    vivr_migrate(migrate_note); /* move an older install's root files into VIVR_DIR (vivr_migrate.inc) */
+    vivr_dirs(); /* VIVR_DIR and the FM radio's marker (vivr_dirs.inc) */
     proc_set_name(AUTO_PROC_NAME); /* listed (and endable) in a payload manager; how a newer launcher finds this one */
     signal(SIGPIPE, SIG_IGN); /* the sender of this payload may disconnect at any time */
     raise_rights();
@@ -394,8 +383,6 @@ int main(void) {
             pthread_detach(th);
     }
     logf_("resident (payload %zu bytes embedded)\n", (size_t)(g_payload_end - g_payload));
-    if (g_migrate_note[0])
-        logf_("%s", g_migrate_note);
     printf("ps5-fg-auto: resident. Launch the game whenever you like; frame generation comes on by itself.\n"
            "Log: %s\n", LOG_PATH);
     fflush(stdout);
