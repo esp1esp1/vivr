@@ -136,6 +136,17 @@ static int gp_written_ranges(uint32_t *va, uint32_t *len, int cap) {
         }
     return m;
 }
+/* a built-in patch in the game at this launch with a line inside [lo, hi) (VA): its name, NULL when none (cave.inc
+ * names what uses the code padding) */
+static const char *gp_written_at(uint32_t lo, uint32_t hi) {
+    for (int i = 0; i < GP_COUNT; i++)
+        for (uint32_t l = 0; g_gp_in[i] && l < GP_PATCHES[i].nlines; l++) {
+            const uint32_t va = GP_PATCHES[i].lines[l].addr - GP_BASE;
+            if (va < hi && va + GP_PATCHES[i].lines[l].len > lo)
+                return GP_PATCHES[i].name;
+        }
+    return NULL;
+}
 /* the built-in patches in the game at this launch, an id a line, for the module (m3b3/vr.inc vr_fp_tick: the "First
  * person" toggle is there). The module cannot check the code itself: a game's code pages are execute-only, and its
  * read of the toggle's hook bytes crashed the game the moment it ran (console 2026-12-10) */

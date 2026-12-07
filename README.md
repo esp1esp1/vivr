@@ -318,6 +318,15 @@ game at 40 fps exists (`ps5-fg-vr-hz`), but it goes over budget in busy places.
   `ps5-vi-vr-auto.elf` said *VIVR is running* before you started the game. Then send `ps5-fg-loader.txt`,
   **`ps5-fg-loader-prev.txt`** and `ps5-fg-auto.txt` (see [Logs](#logs)): once the game closes, the launcher arms
   again and moves the session's report to `ps5-fg-loader-prev.txt`.
+- **"VIVR could not load: other patches fill the space its code needs"** (a notification listing patches). VIVR's
+  code goes into a small free area at the end of the game's code (11.5 KB), and patches that add code use the same
+  area: in the PS Patch System's XML, entries such as FOV / Ultrawide, Weather fix, Freecam, First person, No Bloom and
+  Dismemberment. They are written at every launch while switched on, even when the mod they came from (such as
+  VI-Patch) is not running. Switch some of the listed ones off in the PS Patch System, or move its XML
+  (`/data/user/patches/xml_prospero/PPSA38500.xml`) out of that folder, and launch again. VIVR applies its own first
+  person, no vignette and the rest of its VR set itself, and its *Your XML patches* page can apply XML patches
+  without the PS Patch System, placing its code around them. `ps5-fg-loader.txt`'s `code area:` lines say what uses
+  each part of the area.
 - **Rainbow colours in the headset** (blue, cyan and magenta speckle; the HUD looks right). The game outputs HDR and
   VIVR read it as SDR. Turn HDR off (Settings > Screen and Video > Video Output > HDR). To keep HDR on, create
   `/data/vivr/ps5-fg-hdr` instead (applies at once). The headset shows a hint when it can't tell.

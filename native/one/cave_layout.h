@@ -55,26 +55,35 @@ static void cl_mark(uint32_t va, uint32_t len) {
         cl_taken[x - CL_LO] = 1;
 }
 
+/* the next used run at or after area offset *at: non-padding bytes, gaps under 16 merged (as fwprobe reports them).
+ * 1 and its VA range in *va / *len, *at past it; 0 when there is none left. */
+static int cl_next_run(const uint8_t *area, uint8_t pad, uint32_t *at, uint32_t *va, uint32_t *len) {
+    const uint32_t n = CL_HI - CL_LO;
+    uint32_t i = *at;
+    while (i < n && area[i] == pad)
+        i++;
+    if (i >= n) {
+        *at = n;
+        return 0;
+    }
+    uint32_t j = i + 1, zeros = 0;
+    for (uint32_t k = i; k < n && zeros < 16; k++) {
+        zeros = area[k] != pad ? 0 : zeros + 1;
+        if (area[k] != pad)
+            j = k + 1;
+    }
+    *va = CL_LO + i, *len = j - i, *at = j;
+    return 1;
+}
+
 /* the area's bytes (area[0] at CL_LO, CL_HI - CL_LO of them), the extra taken ranges, the pieces in the order they
  * are placed. Returns -1 when all have a place, else the index of the first piece that has none. */
 static int cl_place(const uint8_t *area, uint8_t pad, const struct cl_range *extra, int nextra, struct cl_piece *p,
                     int np) {
-    const uint32_t n = CL_HI - CL_LO;
     memset(cl_taken, 0, sizeof(cl_taken));
-    for (uint32_t i = 0; i < n;) { /* the used runs, as fwprobe reports them: non-zero bytes, gaps under 16 merged */
-        if (area[i] == pad) {
-            i++;
-            continue;
-        }
-        uint32_t j = i + 1, zeros = 0;
-        for (uint32_t k = i; k < n && zeros < 16; k++) {
-            zeros = area[k] != pad ? 0 : zeros + 1;
-            if (area[k] != pad)
-                j = k + 1;
-        }
-        cl_mark(CL_LO + i, j - i);
-        i = j;
-    }
+    uint32_t at = 0, rva, rlen;
+    while (cl_next_run(area, pad, &at, &rva, &rlen))
+        cl_mark(rva, rlen);
     for (int r = 0; r < nextra; r++)
         if (extra[r].len && extra[r].va < CL_HI && extra[r].va + extra[r].len > CL_LO)
             cl_mark(extra[r].va, extra[r].len);

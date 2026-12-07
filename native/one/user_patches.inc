@@ -517,6 +517,56 @@ static int up_psp_touches(uint32_t lo, uint32_t hi, char *name, size_t cap) {
     }
     return 0;
 }
+/* an entry of the Your XML patches page this payload wrote (or found in place) with a line inside [lo, hi): its name,
+ * NULL when none (cave.inc names what uses the code padding) */
+static const char *up_written_at(uint32_t lo, uint32_t hi) {
+    static struct xp_line l;
+    for (int k = 0; k < up_n; k++) {
+        const struct up_ent *u = &up_ents[k];
+        if (u->state != UP_APPLIED && u->state != UP_ALREADY)
+            continue;
+        size_t pos = u->e.body;
+        char lwhy[XP_WHY_MAX];
+        while (xp_entry_line(&u->e, up_files[u->file].buf, &pos, &l, lwhy, sizeof(lwhy)) == XP_LINE_OK)
+            if (l.addr >= GP_BASE && l.addr - GP_BASE < hi && l.addr - GP_BASE + l.len > lo)
+                return u->e.name;
+    }
+    return NULL;
+}
+/* every PS Patch System entry switched on there with a line inside [lo, hi): their names into out, ", " between them
+ * (cut at cap). Returns how many. */
+static int up_psp_names(uint32_t lo, uint32_t hi, char *out, size_t cap) {
+    out[0] = 0;
+    const char *sw = up_psp_switches();
+    if (!sw)
+        return 0;
+    const char *psp = "xml_prospero/" TITLE_ID ".xml";
+    int f = 0;
+    while (f < up_nfiles && strcmp(up_files[f].name, psp) != 0)
+        f++;
+    if (f == up_nfiles)
+        return 0;
+    const char *buf = up_files[f].buf;
+    static struct xp_entry e;
+    static struct xp_line l;
+    size_t pos = 0;
+    int n = 0;
+    while (xp_next_entry(buf, up_files[f].len, &pos, &e)) {
+        uint32_t h;
+        if (!up_psp_hash(buf, &e, &h) || !up_psp_enabled(sw, h))
+            continue;
+        size_t lp = e.body;
+        char lwhy[XP_WHY_MAX];
+        while (xp_entry_line(&e, buf, &lp, &l, lwhy, sizeof(lwhy)) == XP_LINE_OK)
+            if (l.addr >= GP_BASE && l.addr - GP_BASE < hi && l.addr - GP_BASE + l.len > lo) {
+                const size_t used = strlen(out);
+                snprintf(out + used, cap - used, "%s\"%s\"", n ? ", " : "", e.name);
+                n++;
+                break;
+            }
+    }
+    return n;
+}
 
 static void up_apply(pid_t pid, uintptr_t base, const int *gp_want) {
     char gate[96];

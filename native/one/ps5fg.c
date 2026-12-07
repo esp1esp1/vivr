@@ -1094,8 +1094,21 @@ int main(void) {
         notify(msg);
         return 1;
     }
+    if (m2 == 2 && g_cl_why[0]) { /* no room for our code (cave.inc): what uses it, by name - a relaunch alone does
+                                   * not help */
+        why(g_cl_why);
+        out("The game check refused it: no room for frame generation's code at the end of the game's code (the \"code "
+            "area\" lines above name what uses it). Nothing was written.\nSwitch some of those patches off, close the "
+            "game and launch it again.\nps5-fg: done\n");
+        char msg[400];
+        const char *list = strstr(g_cl_why, "off: ");
+        snprintf(msg, sizeof(msg), "VIVR could not load: other patches fill the space its code needs. Switch some off:\n%s",
+                 list ? list + 5 : g_cl_why);
+        notify(msg);
+        return 1;
+    }
     if (m2 == 2) {
-        why("the game check refused this launch (its code area is in use, or a site we change is not as expected)");
+        why("the game check refused this launch (a site we change is not as expected)");
         out("The game check refused it (the \"game check\" and \"code area\" lines above say why; on 13.60 with the\n"
             "game's own eboot, also a site to change that is not as expected): nothing was written.\n"
             "Close the game and send this again after a fresh launch.\nps5-fg: done\n");
