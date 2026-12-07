@@ -200,6 +200,22 @@ static void loader_reason(char *res, size_t cap) {
     memcpy(res, w, n);
     res[n] = 0;
 }
+/* the loader report's last non-empty line (where it got to), for a session it never stopped in */
+static void loader_last_line(char *res, size_t cap) {
+    static char buf[65536];
+    res[0] = 0;
+    if (cap < 2 || !read_text(LOADER_LOG, buf, sizeof(buf)))
+        return;
+    size_t end = strlen(buf);
+    while (end > 0 && (buf[end - 1] == '\n' || buf[end - 1] == '\r' || buf[end - 1] == ' '))
+        end--;
+    size_t start = end;
+    while (start > 0 && buf[start - 1] != '\n')
+        start--;
+    const size_t n = end - start < cap - 1 ? end - start : cap - 1;
+    memcpy(res, buf + start, n);
+    res[n] = 0;
+}
 /* real frames the module handled so far ("flips=N" starts the run log's first line); -1 = not there yet */
 static long run_flips(void) {
     char buf[1024];
@@ -477,10 +493,20 @@ int main(void) {
             }
             nap(2);
         }
-        logf_("cycle %u: the game closed (frame generation %s)\n", cycle,
+        /* not loaded: the reason into this log too, from the loader's report while it is still this session's (the
+         * next arming moves it to LOADER_PREV) - issue #2: both reporters sent the next cycle's 6-line header. Its
+         * why: line, else (no stop: e.g. still waiting for the game world) the report's last line */
+        char reason[240] = "";
+        if (!loaded) {
+            loader_reason(reason, sizeof(reason));
+            if (!reason[0])
+                loader_last_line(reason, sizeof(reason));
+        }
+        logf_("cycle %u: the game closed (frame generation %s%s%s)\n", cycle,
               healthy ? (off ? "ran, generation switched off" : "ran")
               : loaded ? "loaded but never ran properly - the next launch runs without it"
-                       : "not loaded - its loader report stays as " LOADER_PREV " after the next arming");
+                       : "not loaded - its loader report stays as " LOADER_PREV " after the next arming",
+              reason[0] ? "; the loader: " : "", reason);
         nap(2);
     }
     return 0;
