@@ -1129,7 +1129,7 @@ static void menu_read_values(void)
     g_ival[IT_LSFGHDR] = flag_on("lsfg-hdr") ? 1 : 0;
     g_ival[IT_OVERLAY] = (flag_on("stats") ? OVL_STATS : 0) | (flag_on("patch-fpscounter") ? OVL_GAME : 0);
     g_ival[IT_BLUR] = flag_on("patch-noblur") ? BLUR_OFF : BLUR_ON;
-    g_ival[IT_SKIPINTRO] = flag_on("patch-skipintro") ? 1 : 0;
+    g_ival[IT_SKIPINTRO] = flag_on("patch-skipintro-off") ? 0 : 1; /* on by default (patches.inc) */
     for (const auto &g : VRP_GROUPS)
     {
         int v = -1;
@@ -1215,7 +1215,8 @@ static void menu_write_switches(void)
      * unless /data/vivr/ps5-fg-patch-closefix-off - the menu leaves both switches alone, and PSSR's */
     flag_set("patch-fpscounter", (g_ival[IT_OVERLAY] & OVL_GAME) != 0);
     flag_set("patch-noblur", g_ival[IT_BLUR] == BLUR_OFF);
-    flag_set("patch-skipintro", g_ival[IT_SKIPINTRO] == 1);
+    flag_set("patch-skipintro-off", g_ival[IT_SKIPINTRO] == 0);
+    flag_set("patch-skipintro", false); /* an older install's ON switch: on is the default now */
     flag_set("patch-res-1296", g_ival[IT_RES] == 1); /* none: the game's 1440p */
     flag_set("patch-res-1080", g_ival[IT_RES] == 2);
     flag_set("patch-res-720", g_ival[IT_RES] == 3);

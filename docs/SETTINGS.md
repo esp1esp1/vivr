@@ -152,5 +152,6 @@ when frame generation loads.
 | `ps5-fg-fly-tasks` | present = a diagnostic: logs the player's active tasks to `ps5-worker.txt` (`fly tasks:` lines) standing and flying, to find the task behind the flailing animation while flying. Only while the file is there | off | yes |
 | `ps5-fg-hdr`, `ps5-fg-sdr` | present = the game's frames are read as HDR (10-bit) or SDR (8-bit) instead of detecting it from the frame. For a headset showing rainbow colours with HDR on (`ps5-fg-hdr`), or a detection that picks wrongly. The worker log's `live: HDR detector says` lines show what it saw | detected | yes |
 | `ps5-fg-nodbgwait` | present = frame generation loads as soon as the world appears even while a debugger payload (ps5debug, port 744) is running. Without it, it loads 25 s later then (with a notification), so a tool writing into the game at that moment finishes first: both at once closed the game at launch on a PS5 Pro 13.00 (upstream `6a97aa5`) | wait | no (next launch) |
+| `ps5-fg-patch-skipintro-off` | present = the startup logo movie plays (the Skip intro logos patch stays out). The menu's Game patches page (on the TV): Skip intro logos | skipped | no (next launch) |
 
 The headset gets 2 generated frames per real one at 90 Hz whatever the TV's refresh: on a 60 Hz TV the game is still held to 30 fps (the TV shows the game's own frames while VR runs).

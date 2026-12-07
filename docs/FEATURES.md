@@ -162,7 +162,8 @@ files. At a VR launch a recommended set goes in automatically, and you keep your
 - **Heat haze** control — keep the game's heat-wave distortion on, off, or automatic (credit nayr).
 - **Volumetrics low** and the **GPU headroom** cuts (from HSgod's PS5 FPS unlocker).
 - **Render-resolution and draw-distance** patches (ZiZc3 and HSgod).
-- **Skip intro logos** — skips the startup logo movie (ZiZc3's patch; menu: Game patches > Skip intro logos).
+- **Skip intro logos** — skips the startup logo movie, on by default (ZiZc3's patch; menu: Game patches > Skip intro
+  logos, on the TV).
 - **Script tick** — the hook that lets Fly like Superman run (on by default).
 
 ---

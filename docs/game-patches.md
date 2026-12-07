@@ -254,7 +254,8 @@ become zero (ZiZc3), at 0x3cec0ef and 0x3cec232 (`make_xml.py`). Both sets' orig
 patch, bytes as published in the PS Patch System XML (e458564, 2026-11-30).
 
 **Patch.** `skip_intro`, two lines at 0x4877f43 and 0x4877f50 (the second writes the check into the trailing `cc`
-padding). Not in the VR set (Game patches page). Risk: none recorded.
+padding). On by default since v0.2.2, flat and VR (`ps5-fg-patch-skipintro-off` turns it off; menu: Game patches,
+on the TV). Not in the VR set. Risk: none recorded.
 
 **Status:** console (PS5 Pro 13.00, no PS Patch System): logos skipped, applied at launch (e458564).
 

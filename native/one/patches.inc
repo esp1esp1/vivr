@@ -512,6 +512,17 @@ int one_patch_game(int pid) {
                 out("game patches: \"%s\" on by default (" VIVR_DIR "ps5-fg-patch-script-tick-off turns it off)\n",
                     GP_PATCHES[i].name);
         }
+        /* skip intro logos: on unless /data/vivr/ps5-fg-patch-skipintro-off (owner 2026-12-07: wanted by default; its
+         * menu row is on the TV's Game patches page only, so a headset-only player could not turn it on). The -off wins
+         * over an older install's ps5-fg-patch-skipintro */
+        if (strcmp(id, "skipintro") == 0) {
+            const int off = gp_on("skipintro-off");
+            if (want[i] != !off && !said)
+                out("game patches: \"%s\" %s\n", GP_PATCHES[i].name,
+                    off ? "off (" VIVR_DIR "ps5-fg-patch-skipintro-off)"
+                        : "on by default (" VIVR_DIR "ps5-fg-patch-skipintro-off turns it off)");
+            want[i] = !off;
+        }
         /* PSSR off, always (unless /data/vivr/ps5-fg-keep-pssr): frame generation reads its motion vectors from the
          * non-PSSR upscaler by default, and with PSSR live a Pro has ~1 GiB less free after the game's GPU block (a
          * tester's 13.00 Pro with the stock code: 24 MiB left, our module's memory failed, black screen). A copy that

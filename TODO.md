@@ -10,6 +10,7 @@ Built, not yet run on the console. From upstream (v0.10 TEST, `origin/main` `fbf
 - the FM radio mod: the bridge (`fbf7729`, `fmradio.inc`, TV only) and an empty `/data/ps5-lsfg/` (made by
   `vivr_migrate`) so the radio sees VIVR - unseen, it writes its station at eboot `+0xe7c6000`, our `reg_shared`;
 - the menu re-reads every row when it opens (`8d4b78c`); long row names stay whole (`759bda8`); the 12.02 row.
+- skip intro logos on by default (owner 2026-12-07; `ps5-fg-patch-skipintro-off`): the row is on the TV only.
 
 Ours: the HDR detector's answers in the worker log; in VR a headset banner when HDR is on or still undecided after
 10 s (issue #1: rainbow colours with HDR on); a notification when the PS VR2 libraries fail the 13.60 check.
