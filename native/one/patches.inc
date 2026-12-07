@@ -325,11 +325,11 @@ static int gp_psp_over(int i, char *name, size_t cap) {
  * against 130-140 at 52 % (docs/vr-tests.md). native/m3b3/vr.inc VR_PSSR_DEFAULT is the same */
 #define GP_VR_PSSR_DEFAULT 45
 /* the PSSR rungs. 52 is 31/60 of 4K (1984x1116), not 50 % (exactly 1920x1080), as the base PS5's 1116p. It was chosen
- * against the heat haze after live switches, which turned out not to depend on the scale (haze-live is that fix). 67 is
- * 2/3 of 4K (2560x1440), the menu's EXTREME (owner 2026-12-07) */
-static int gp_vr_pssr_scale(int p) { return p == 35 || p == 40 || p == 45 || p == 52 || p == 67; }
-static int gp_pssr_w(int p) { return p == 52 ? 1984 : p == 67 ? 2560 : 3840 * p / 100; }
-static int gp_pssr_h(int p) { return p == 52 ? 1116 : p == 67 ? 1440 : 2160 * p / 100; }
+ * against the heat haze after live switches, which turned out not to depend on the scale (haze-live is that fix). 60 is
+ * 2304x1296, the menu's EXTREME (owner 2026-12-07; 67 %, the game's own 2560x1440, was judged overkill) */
+static int gp_vr_pssr_scale(int p) { return p == 35 || p == 40 || p == 45 || p == 52 || p == 60; }
+static int gp_pssr_w(int p) { return p == 52 ? 1984 : 3840 * p / 100; }
+static int gp_pssr_h(int p) { return p == 52 ? 1116 : 2160 * p / 100; }
 static int gp_vr_res(int model, char *id, size_t cap, int say) {
     int p = 0;
     FILE *f = fopen(GP_VR_RES_FLAG, "r");
@@ -585,9 +585,9 @@ int one_patch_game(int pid) {
         /* this build's two PSSR-size patches (make_xml.py pssr_jitter / pssr_lodbias, upstream 0d8af16): on where PSSR
          * is live on a Pro - the jitter length (128 phases) at any kept scale (fewer flickering dots where bright sky
          * shows through foliage, no GPU cost), the texture LOD bias only at the low scales whose big upscale makes the
-         * game's own -2.51 oversharpen the alpha-tested foliage (35 / 40 %; 45 % marginal, off; 52 / 67 % off, as
+         * game's own -2.51 oversharpen the alpha-tested foliage (35 / 40 %; 45 % marginal, off; 52 / 60 % off, as
          * upstream drops it at 50). /data/vivr/ps5-fg-patch-pssr-jitter-off / -pssr-lodbias-off turn each off;
-         * -pssr-lodbias-on forces the bias at 45 / 52 / 67 %. Policy-driven, not the plain switch (they only matter
+         * -pssr-lodbias-on forces the bias at 45 / 52 / 60 %. Policy-driven, not the plain switch (they only matter
          * with PSSR live) */
         if (strcmp(id, "pssr-jitter") == 0 || strcmp(id, "pssr-lodbias") == 0) {
             const int lod = strcmp(id, "pssr-lodbias") == 0;

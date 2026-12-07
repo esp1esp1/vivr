@@ -28,7 +28,7 @@ Game patch id (`/data/vivr/ps5-fg-patch-<id>`) to its section.
 - `fps-unlock`, `fps-full`, `fps-40` — [Frame rate and flip rate](#frame-rate-and-flip-rate-fps-unlock-fps-full-fps-40)
 - `pssr-off` — [PSSR off](#pssr-off-pssr-off)
 - `pro-mode` — [PSSR off, Pro mode kept](#pssr-off-pro-mode-kept-pro-mode)
-- `pssr-35`, `pssr-40`, `pssr-45`, `pssr-52`, `pssr-67`, `ps5-preset` — [PSSR render scales and the PS5 preset](#pssr-render-scales-and-the-ps5-preset-pssr-35--40--45--52-ps5-preset)
+- `pssr-35`, `pssr-40`, `pssr-45`, `pssr-52`, `pssr-60`, `ps5-preset` — [PSSR render scales and the PS5 preset](#pssr-render-scales-and-the-ps5-preset-pssr-35--40--45--52-ps5-preset)
 - `pssr-jitter`, `pssr-lodbias` — [PSSR jitter length and texture bias](#pssr-jitter-length-and-texture-bias-pssr-jitter-pssr-lodbias)
 - `gpumem` — [GPU memory -1 GiB](#gpu-memory--1-gib-gpumem)
 - `fpscounter` — [Built-in FPS counter](#built-in-fps-counter-fpscounter)
@@ -184,9 +184,9 @@ to a byte reading 0, so the game picks the base PS5's preset while PSSR stays (8
 
 - `pssr_scale(s)`: two lines — 0x66e6bc5 jumps to the stub, and the stub (0x936bd00, 49 bytes in the padding, clear of
   VI-Patch's pieces, `native/one/cave_layout.h`). `pssr-35` = 0.35 (1344x756), `pssr-40` = 0.40 (1536x864), `pssr-45`
-  = 0.45 (1728x972), `pssr-52` = 0.51666671 (1984x1116), `pssr-67` = 0.6666667 (2560x1440: the game's own Pro size,
-  its 1.5x upscale; 2026-12-07, the menu's EXTREME, kept as a patch so live switches below it work). Only one scale
-  at a time; a PS5 Pro only.
+  = 0.45 (1728x972), `pssr-52` = 0.51666671 (1984x1116), `pssr-60` = 0.6 (2304x1296; 2026-12-07, the menu's
+  EXTREME, not yet run on the console; the game's own Pro size, 2560x1440 at its 1.5x upscale, was judged overkill).
+  Only one scale at a time; a PS5 Pro only.
 - `ps5_preset`: 22 lines, one per reader of 0xe4e7650. Applied with the PSSR scales (the VR resolutions PSSR 35 / 40 /
   45 / 52 %). The VR default is PSSR 45 % with the PS5 preset (owner 2026-12-05, `native/one/patches.inc`).
 - Not in the VR set as menu rows of their own; the payload applies them through the VR graphics page's Render
@@ -202,7 +202,7 @@ GPU-wait block measured (above). 40 / 45 / 52 % not separately benchmarked.
 
 ## PSSR jitter length and texture bias (pssr-jitter, pssr-lodbias)
 
-**Purpose.** PS5 Pro with PSSR kept at a reduced scale (the VR resolutions PSSR 35 / 40 / 45 / 52 / 67 %, or `ps5-preset`'s
+**Purpose.** PS5 Pro with PSSR kept at a reduced scale (the VR resolutions PSSR 35 / 40 / 45 / 52 / 60 %, or `ps5-preset`'s
 keep-PSSR): PSSR upscales far more than the game's own 1.5x, which its sub-pixel jitter and texture LOD bias were tuned
 for. `pssr-jitter` lengthens the jitter so thin bright detail (sky and sun behind foliage) stops breaking into
 flickering dots; `pssr-lodbias` drops PSSR's extra -1 LOD bias so the alpha-tested foliage sparkles less at the low

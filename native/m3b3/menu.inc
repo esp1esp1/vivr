@@ -829,12 +829,12 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRAIMFOV, VR_AIM_FOV_FLAG, VR_AIM_FOV_DEFAULT, 5, {30.0f, 40.0f, 50.0f, 60.0f, 70.0f}},
     {IT_VRGAZEDY, VR_GAZE_DY_FLAG, 0.0f, 7, {-3.0f, -2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f}},
     /* the VR render resolution (the Graphics page): two rows on one switch, the Upscaler row shows one of them
-     * (mvr_upscaler_picked). TAA: 0 = AUTO, the switch removed. PSSR (kept at that scale; 52: 1984x1116, 67:
-     * 2560x1440): its default -1 is none of its values, so no pick there removes the switch (= TAA's AUTO) - but on a
+     * (mvr_upscaler_picked). TAA: 0 = AUTO, the switch removed. PSSR (kept at that scale; 52: 1984x1116, 60:
+     * 2304x1296): its default -1 is none of its values, so no pick there removes the switch (= TAA's AUTO) - but on a
      * PS5 Pro no switch is PSSR VR_PSSR_DEFAULT (native/one/patches.inc gp_vr_res), the PSSR row's default there
      * (mvr_dflt) */
     {IT_VRPRES, MVR_RES_FLAG, 0.0f, 8, {0.0f, 1440.0f, 1368.0f, 1344.0f, 1296.0f, 1116.0f, 1080.0f, 720.0f}},
-    {IT_VRPPSSR, MVR_RES_FLAG, -1.0f, 5, {35.0f, 40.0f, 45.0f, 52.0f, 67.0f}},
+    {IT_VRPPSSR, MVR_RES_FLAG, -1.0f, 5, {35.0f, 40.0f, 45.0f, 52.0f, 60.0f}},
     /* the heat haze (the VR patches page), live: 0 = AUTO, the switch removed; 1 OFF, 2 ON (vr.inc vr_haze_poll) */
     {IT_VRPHAZE, VIVR_DIR "ps5-fg-vr-haze", 0.0f, 3, {0.0f, 1.0f, 2.0f}},
     /* Pro settings (native/one/patches.inc gp_vr_pro): ray-traced sun shadows OFF (no switch) / LOW "1" / PRO "2" */
@@ -898,7 +898,7 @@ static void mvr_upscaler_picked(int v)
                              : p == 35                   ? 0
                              : p == 40                   ? 1
                              : p == 45                   ? 2
-                             : p == 67                   ? 4
+                             : p == 60                   ? 4
                                                          : 3;
     }
     else
@@ -910,14 +910,14 @@ static void mvr_upscaler_picked(int v)
     }
 }
 /* the VR graphics page's presets (a PS5 Pro): PSSR (the PSSR row's value), the Pro graphics tier, ray-traced sun
- * shadows, BVH (the RT detail row: 0 LOW, 1 BASE, 2 PRO). QUALITY and EXTREME (the Pro's in all, at 52 / 67 %) are the
+ * shadows, BVH (the RT detail row: 0 LOW, 1 BASE, 2 PRO). QUALITY and EXTREME (the Pro's in all, at 52 / 60 %) are the
  * game's own Pro preset; the others the PS5 preset with BVH LOW (owner 2026-12-06: "i want bvh turned down again",
  * after BASE on 12-06). EXTREME: owner 2026-12-07, "make it above quality" */
 static const struct
 {
     int pssr, tier, sun, bvh;
 } MVR_GPRESETS[4] = {
-    {0 /* 35 % */, 0, 0, 0}, {2 /* 45 % */, 0, 0, 0}, {3 /* 52 % */, 1, 2, 2}, {4 /* 67 % */, 1, 2, 2}};
+    {0 /* 35 % */, 0, 0, 0}, {2 /* 45 % */, 0, 0, 0}, {3 /* 52 % */, 1, 2, 2}, {4 /* 60 % */, 1, 2, 2}};
 #define MVR_GPRESET_CUSTOM 4
 /* the preset the rows make, CUSTOM when none: a row changed by itself makes it CUSTOM, and only its own setting
  * changes */

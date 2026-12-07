@@ -118,10 +118,10 @@ been tested on one console.
 
 - **VR presets** *(PS5 Pro).* PERFORMANCE (PSSR at 35 % of 4K on the PS5 preset), BALANCED (the default, PSSR 45 %),
   both with RT detail LOW, QUALITY (PSSR 52 % with the PS5 Pro's own graphics and ray tracing) or EXTREME (the same at
-  PSSR 67 %, 2560×1440: the sharpest, for light places) — plus CUSTOM (menu:
+  PSSR 60 %, 2304×1296: the sharpest, for light places) — plus CUSTOM (menu:
   VR graphics > Preset).
 - **Render resolution** *(PS5 Pro upscaler choice).* PSSR (PS5 Pro) at a chosen render scale — 35 %, 40 %, 45 %, 52 %
-  or 67 % of 4K — or TAA, the game's own upscaler, at a chosen size (1440p down to 720p). PSSR 45 % is the PS5 Pro's
+  or 60 % of 4K — or TAA, the game's own upscaler, at a chosen size (1440p down to 720p). PSSR 45 % is the PS5 Pro's
   default; a base PS5 defaults to 1116p with TAA (menu: VR graphics > Upscaler + Render resolution). On the TV,
   Graphics > Render resolution sets 1440p / 1296p / 1080p / 720p.
 - **What the headset is fed** *(PS5 Pro with PSSR).* The game renders at the chosen scale (BALANCED: 1728×972) and

@@ -125,7 +125,7 @@ enum
                  * mvr_upscaler_picked) */
     IT_VRPRES,  /* the VR render resolution with TAA: /data/vivr/ps5-fg-vr-res (menu.inc MVR_NUM; native/one/patches.inc
                  * gp_vr_res) */
-    IT_VRPPSSR, /* the same switch with PSSR: 35 / 40 / 45 / 52 / 67 % */
+    IT_VRPPSSR, /* the same switch with PSSR: 35 / 40 / 45 / 52 / 60 % */
     IT_VRPHAZE, /* the heat haze, live: /data/vivr/ps5-fg-vr-haze (menu.inc MVR_NUM; vr.inc vr_haze_poll) */
     IT_FLY,      /* fly like Superman (menu.inc fly_step / fly_tick): memory only, off at every start */
     IT_VRGFX,     /* -> the VR graphics page (11), from VR settings off the headset; in it, Graphics goes there */
@@ -355,7 +355,7 @@ static const md_item MD_IT[IT_COUNT] = {
      "TAA: the game's own upscaling. PSSR (Pro default): AI\nupscaling, live sizes. A change: at the next launch."},
     {"▦", "Render resolution", 8, {"AUTO", "1440P", "1368P", "1344P", "1296P", "1116P", "1080P", "720P", "OTHER"},
      "In VR only (Graphics' is for the TV). AUTO: PSSR 45%\non a Pro, 1116P base. Applies at the next launch."},
-    {"▦", "Render resolution", 5, {"35%", "40%", "45%", "52%", "67%", "OTHER"},
+    {"▦", "Render resolution", 5, {"35%", "40%", "45%", "52%", "60%", "OTHER"},
      "4K times the share, upscaled by PSSR; 45% the default.\nNext launch, then live up to the launch's value."},
     {"☀", "Heat haze", 3, {"AUTO", "OFF", "ON", "OTHER"},
      "AUTO: on until a live PSSR switch, then off (a switch\ncan leave it wrong). OFF / ON apply at once."},
@@ -421,7 +421,7 @@ static const char *const MD_VRGPRESET_HELP[5] = {
     "PSSR 35% on the PS5's preset, low RT detail: the most\nGPU time to spare. Applies at the next launch.",
     "PSSR 45% on the PS5's preset, low RT detail, the\ndefault: detail and smooth frames. Next launch.",
     "PSSR 52% with the PS5 Pro's own graphics, ray tracing\nincluded: busy places can stutter. Next launch.",
-    "PSSR 67% with the PS5 Pro's own graphics: sharpest,\nheaviest; for light places. Next launch.",
+    "PSSR 60% with the PS5 Pro's own graphics: sharpest,\nheaviest; for light places. Next launch.",
     "Your own mix of Render resolution and Pro settings.\nLeft / right picks a preset."};
 
 /* what the pages are built from */
@@ -485,7 +485,7 @@ static void md_page_set(int page, const int *ids, int n, const md_state &s)
                 snprintf(s_next, sizeof(s_next),
                          "At the next launch: live switches go up to this\nlaunch's PSSR %d%% only.", s_for);
             }
-            static const int PCT[5] = {35, 40, 45, 52, 67}; /* the row's values (menu.inc MVR_NUM) */
+            static const int PCT[5] = {35, 40, 45, 52, 60}; /* the row's values (menu.inc MVR_NUM) */
             const int pct = v >= 0 && v < 5 ? PCT[v] : 0;
             it.help = pct && pct <= s.vr_pssr_launch ? s_live : s_next;
         }

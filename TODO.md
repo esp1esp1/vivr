@@ -31,10 +31,10 @@ Group 2 (c116, built, not yet run on the console; each has a switch for the A/B)
 - GPU copy-in (`a788fb3`, `copyin.inc`): the default since c117 (owner, after the 2026-12-07 A/B in `docs/vr-tests.md`:
   late headset flips about a third to a half fewer, 0.14 ms of GPU a block for ~4.6 ms of CPU a frame);
   `ps5-fg-gpucopy-off` (live) brings back the CPU copy - flip it first if a regression appears after c117.
-- EXTREME preset (c118, owner 2026-12-07: "above quality"): PSSR 67 % (2560x1440, the game's own Pro size) with the
-  Pro preset; `pssr-67` in `make_xml.py`, the 67 rung in `patches.inc` / `vr.inc` / `menu.inc`. No built-in UI layer
-  entry: the search finds it. Check: a 67 % launch (loader `render resolution PSSR 67 % (2560x1440`, VR log `hud:
-  the UI layer search found`), live 67 -> 52 -> 67, and the beach / club GPU load (still-on-GPU share, game gaps).
+- EXTREME preset (c119, owner 2026-12-07: "above quality"; c118's 67 % - the game's own 2560x1440 - was overkill):
+  PSSR 60 % (2304x1296) with the Pro preset; `pssr-60` in `make_xml.py`, the 60 rung in `patches.inc` / `vr.inc` /
+  `menu.inc`. No built-in UI layer entry: the search finds it. Check: a 60 % launch (loader `render resolution PSSR
+  60 % (2304x1296`, VR log `hud: the UI layer search found`), live 60 -> 52 -> 60, and the beach / club GPU load.
 Left out: `spirv-opt -Os` (`6b7212a`: v0.9's larger shader crashed the compiler; ours is v0.8's and VR runs the
 classic one).
 

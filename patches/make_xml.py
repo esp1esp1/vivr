@@ -26,7 +26,7 @@ pssr_off = [(0x09367550, "ff250a", "31c0c3")]
 # (0x62e5ee0) alone sets "PSSR available" (bit 0x10 of the capability mask 0xb3d212c, or byte [rbx],0x10); without it
 # the upscaler choice (0x64b0f40) takes the fallback, the one frame generation reads, and the rest stays Pro.
 pro_mode = [(0x066e5f1a, "800b10", "0f1f00")]
-# PSSR at 35 / 40 / 45 / 52 / 67 %: PSSR::GetRenderDimensions (vtable +0x58 of the PSSR upscaler, 0x62e6b90) takes its
+# PSSR at 35 / 40 / 45 / 52 / 60 %: PSSR::GetRenderDimensions (vtable +0x58 of the PSSR upscaler, 0x62e6b90) takes its
 # scale from a preset table and multiplies the output size by it at 0x62e6c07 (every render-size query runs it). Here
 # it jumps to a stub in the text padding (VA 0x8f6bd00, clear of VI-Patch's pieces, native/one/cave_layout.h) that
 # loads the scale from the float at .bss 0xe7c5fb4 (APPLIED; 0: the stub's own constant, the launch's scale), and,
@@ -320,10 +320,10 @@ variants = [
   ("PSSR 40 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1536x864 and upscales to 4K. Applied by the VR resolution PSSR 40 %. Enable only one PSSR scale.", "nayr (upstream #164's PSSR 35 %)", pssr_scale(0.40)),
   ("PSSR 45 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1728x972 and upscales to 4K. Applied by the VR resolution PSSR 45 %. Enable only one PSSR scale.", "nayr (upstream #164's PSSR 35 %)", pssr_scale(0.45)),
   ("PSSR 52 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 1984x1116 (31/60 of 4K) and upscales to 4K. Applied by the VR resolution PSSR 52 %. Not exactly 1080p, as the base PS5's 1116p. Enable only one PSSR scale.", "nayr (upstream #164's PSSR 35 %)", pssr_scale(0.51666671)),
-  ("PSSR 67 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 2560x1440 (2/3 of 4K) and upscales to 4K. Applied by the VR resolution PSSR 67 % (the EXTREME preset). The most GPU time of the scales: busy places stutter. Enable only one PSSR scale.", "nayr (upstream #164's PSSR 35 %)", pssr_scale(0.6666667)),
+  ("PSSR 60 % (PSSR kept)", "PS5 Pro with PSSR kept: PSSR renders 2304x1296 and upscales to 4K. Applied by the VR resolution PSSR 60 % (the EXTREME preset). The most GPU time of the scales: busy places stutter. Enable only one PSSR scale.", "nayr (upstream #164's PSSR 35 %)", pssr_scale(0.6)),
   ("PSSR jitter 128 phases", "PS5 Pro with PSSR kept: the upscaler's sub-pixel jitter repeats after 128 frames instead of 32, as the larger upscale a kept scale needs. Fewer flickering dots where bright sky shows through foliage. No GPU cost. Applied by the payload wherever PSSR is live, any scale.", "bsk193 (upstream 0d8af16)", pssr_jitter),
   ("PSSR texture bias off", "PS5 Pro with PSSR kept at a low scale: the texture LOD bias loses its extra -1 (-1.51 instead of -2.51 at 35 %), about what the game uses at its own PSSR size. Less sparkle on alpha-tested foliage; distant textures slightly softer. Applied by the payload at PSSR 35 / 40 %.", "bsk193 (upstream 0d8af16)", pssr_lodbias),
-  ("PS5 preset with PSSR", "PS5 Pro with PSSR kept: the base PS5's graphics preset (not the Pro's ray-traced tiers), PSSR stays. Applied with the VR resolutions PSSR 35 / 40 / 45 / 52 / 67 % without the Pro graphics tier.", "Criminal, Raul (VI-Patch)", ps5_preset),
+  ("PS5 preset with PSSR", "PS5 Pro with PSSR kept: the base PS5's graphics preset (not the Pro's ray-traced tiers), PSSR stays. Applied with the VR resolutions PSSR 35 / 40 / 45 / 52 / 60 % without the Pro graphics tier.", "Criminal, Raul (VI-Patch)", ps5_preset),
   ("Heat haze switch (VR menu)", "The VR menu's Heat haze row (VR patches page), live: AUTO turns the game's heat-wave distortion off from the first live PSSR switch until the next launch (a switch can leave it drawn over everything far away); OFF and ON at once. On its own it changes nothing. Applied by itself at a VR launch.", "nayr", heat_haze_live()),
   ("Script tick (Fly like Superman)", "Lets the mod run its per-frame code on the game's script threads (through the PLAYER_PED_ID native), which the in-game menu's Fly like Superman needs. On its own it changes nothing. Applied by itself at every launch.", "nayr", script_tick()),
 ]
@@ -365,7 +365,7 @@ if len(sys.argv) > 3:
            "No camera-cut blink": "blink-off",
            "Low volumetrics": "vol-low", "No RT shadows": "rtshadows-off", "Low BVH": "bvh-low",
            "Shadow maps 1280": "shadows-1280", "Reflections half": "reflections-half",
-           "PSSR 35 %": "pssr-35", "PSSR 40 %": "pssr-40", "PSSR 45 %": "pssr-45", "PSSR 52 %": "pssr-52", "PSSR 67 %": "pssr-67",
+           "PSSR 35 %": "pssr-35", "PSSR 40 %": "pssr-40", "PSSR 45 %": "pssr-45", "PSSR 52 %": "pssr-52", "PSSR 60 %": "pssr-60",
            "PSSR jitter 128": "pssr-jitter", "PSSR texture bias": "pssr-lodbias",
            "PS5 preset with PSSR": "ps5-preset", "Heat haze switch": "haze-live", "Script tick": "script-tick"}
     def pid_of(name):
