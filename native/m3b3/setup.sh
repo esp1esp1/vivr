@@ -139,6 +139,8 @@ if [ "$G6_FSR3" = 1 ]; then
 fi
 cp "$M3/vr.inc" /tmp/vr.inc               # the PSVR2 output (included only with G6_VR=1)
 cp "$M3/vrstereo_spv.h" /tmp/vrstereo_spv.h # its eye-pair pass (gen_vrstereo_spv_h.sh from vrstereo.comp)
+cp "$M3/vrcap.inc" /tmp/vrcap.inc           # the VR stereo replay capture (included by vr.inc)
+cp "$M3/vrcap_spv.h" /tmp/vrcap_spv.h       # its copy pass (gen_vrcap_spv_h.sh from vrcap.comp)
 cp "$M3/menu.inc" /tmp/menu.inc           # the in-game menu (included by the inline loop)
 cp "$M3/fmradio.inc" /tmp/fmradio.inc     # the FM radio mod's overlay and pad (included by menu.inc)
 cp "$M3/hotas.inc" /tmp/hotas.inc         # the flight-stick probe (included by the inline loop, before menu.inc)
@@ -174,6 +176,13 @@ vrstereo_want=$(tr -d '\r' < "$M3/vrstereo.comp" | (sha256sum 2>/dev/null || sha
 vrstereo_have=$(sed -n 's/^#define VRSTEREO_SRC_HASH "\([0-9a-f]*\)".*/\1/p' "$M3/vrstereo_spv.h")
 if [ "$vrstereo_have" != "$vrstereo_want" ]; then
   echo "FAIL: vrstereo_spv.h is stale (built from vrstereo.comp ${vrstereo_have:-unknown}, the tree has $vrstereo_want): run native/m3b3/gen_vrstereo_spv_h.sh" >&2
+  exit 1
+fi
+# and for vrcap_spv.h (vrcap.inc's capture copy)
+vrcap_want=$(tr -d '\r' < "$M3/vrcap.comp" | (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-16)
+vrcap_have=$(sed -n 's/^#define VRCAP_SRC_HASH "\([0-9a-f]*\)".*/\1/p' "$M3/vrcap_spv.h")
+if [ "$vrcap_have" != "$vrcap_want" ]; then
+  echo "FAIL: vrcap_spv.h is stale (built from vrcap.comp ${vrcap_have:-unknown}, the tree has $vrcap_want): run native/m3b3/gen_vrcap_spv_h.sh" >&2
   exit 1
 fi
 # copyin_spv.h (copyin.inc's GPU frame copy-in, from copyin.comp)

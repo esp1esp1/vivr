@@ -766,6 +766,7 @@ static void vr_ui_search_poll(void)
     }
 }
 static uint8_t *g_vr_eye = nullptr;            /* the buffer's mapping = its GPU address */
+static VkBuffer g_vr_eye_buf = VK_NULL_HANDLE; /* the buffer (vrcap.inc copies a pair from it) */
 static VkBuffer g_vr_land = VK_NULL_HANDLE;    /* phase 0's marks, one uint per window cell of each eye */
 static VkImageView g_vr_dmap = VK_NULL_HANDLE; /* phase 0's disparity per depth texel, read by phase 1 */
 static float *g_vr_warp_tab = nullptr; /* Hmd2's tables: left across, left down, right across, right down, VR_WARP_TAB
@@ -1166,6 +1167,8 @@ static uint64_t vr_log_free_dmem(const char *when)
     return largest;
 }
 
+#include "vrcap.inc" /* the VR stereo replay capture (/data/vivr/ps5-fg-vr-capture; native/tools/replay) */
+
 /* the eye-pair pass, its buffer and its descriptor sets (after mvfg_init: it reads the generator's images) */
 static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
 {
@@ -1435,10 +1438,12 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     if (ok)
     {
         g_vr_eye = (uint8_t *)mapped;
+        g_vr_eye_buf = eye;
         g_vr_say = (uint32_t *)((uint8_t *)mapped + say_off);
         g_vr_panel = (uint32_t *)((uint8_t *)mapped + panel_off);
         g_vr_hands = (uint32_t *)((uint8_t *)mapped + hands_off);
     }
+    vrcap_init(device, allocator);
     flog(VR_LOG, "stereo: pass + %llu MiB eye buffer at %p + 7 sets -> %s\n", (unsigned long long)(eye_bytes >> 20), mapped,
          ok ? "ready (eye pairs while VR is on and mvfg runs)" : "FAILED: flat only");
     vr_log_free_dmem("after setup"); /* the headroom left for a larger eye scale */
@@ -3660,6 +3665,8 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
     vr_pair_phase(cmd, pc, 3u | turned | guide | show | (tag << 16), (g_vr_eye_w + 7u) / 8u, ((g_vr_eye_h + 1u) / 2u + 7u) / 8u, BLK_PAIR);
     if (tag > VR_LAND_TAGS - VR_LAND_CLEAR_RUN)
         vr_pair_phase(cmd, pc, 2u | (tag << 16), eye_gx, eye_gy, BLK_CLEAR);
+    if (gen < 0) /* the replay capture (vrcap.inc), only while armed: this pair's inputs and push constants */
+        vrcap_record(cmd, pc, ui_front | (tag << 16), 1u | turned | guide | show | (tag << 16));
     return frame;
 }
 
