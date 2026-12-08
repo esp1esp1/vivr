@@ -52,7 +52,10 @@ static struct {
     size_t len;
 } up_files[UP_MAX_FILES];
 static int up_nfiles, up_n, up_want;
-static int up_dropped; /* entries left out at this launch: the list was full (UP_MAX) */
+static int up_dropped;     /* entries left out at this launch: the list was full (UP_MAX) */
+static int up_dropped_psp; /* of those, the PS Patch System's file's (it alone fills the list: it is read first) */
+static uint32_t up_dropped_ids[256]; /* their ids: one entry in two files is counted once */
+static int up_ndropped_ids;
 static struct up_ent up_ents[UP_MAX];
 
 /* frame generation's own sites in the game (VA): an XML line may not change them */
@@ -313,14 +316,23 @@ static void up_load_file(const char *path, const char *shown) {
             int seen = 0;
             for (int k = 0; k < up_n && !seen; k++)
                 seen = up_ents[k].e.id == rest.id;
-            left += !seen;
+            for (int k = 0; k < up_ndropped_ids && !seen; k++)
+                seen = up_dropped_ids[k] == rest.id;
+            if (seen)
+                continue;
+            left++;
+            if (up_ndropped_ids < (int)(sizeof(up_dropped_ids) / sizeof(up_dropped_ids[0])))
+                up_dropped_ids[up_ndropped_ids++] = rest.id;
         }
         up_dropped += left;
+        if (is_psp)
+            up_dropped_psp += left;
     }
-    char full[128] = "";
+    char full[200] = "";
     if (left)
-        snprintf(full, sizeof(full), " - THE LIST IS FULL (%d entries): %d more left out, not shown in the menu and "
-                 "never applied", UP_MAX, left);
+        snprintf(full, sizeof(full), " - THE LIST IS FULL (%d entries): %d more left out, not shown in the menu%s",
+                 UP_MAX, left,
+                 is_psp ? " (those switched on in the PS Patch System are still written by it)" : " and never applied");
     out("your patches: %s: %d entr%s%s%s\n", shown, listed, listed == 1 ? "y" : "ies",
         dup ? " (some also in another file, listed once)" : "", full);
 }
@@ -332,7 +344,7 @@ static int up_cmp(const void *a, const void *b) {
 static void up_load(void) {
     for (int f = 0; f < up_nfiles; f++)
         free(up_files[f].buf);
-    up_nfiles = up_n = up_want = up_dropped = 0;
+    up_nfiles = up_n = up_want = up_dropped = up_dropped_psp = up_ndropped_ids = 0;
     up_load_file(UP_PSP_XML, "xml_prospero/" TITLE_ID ".xml");
     static char names[UP_MAX_FILES][64];
     int nn = 0;
@@ -366,10 +378,10 @@ static void up_load(void) {
     if (up_dropped) {
         /* ps5-mvfg issue #228: a file past the cap stopped applying with only a log line to say so */
         char msg[200];
-        snprintf(msg, sizeof(msg),
-                 "VIVR: %d XML patch entries left out - the list holds %d.\nRemove .xml files you don't use from "
-                 "ps5-fg-patches.",
-                 up_dropped, UP_MAX);
+        snprintf(msg, sizeof(msg), "VIVR: %d XML patch entries left out - the list holds %d.\n%s", up_dropped, UP_MAX,
+                 up_dropped_psp ? "The PS Patch System's " TITLE_ID ".xml alone fills it (it still writes its own "
+                                  "entries)."
+                                : "Remove .xml files you don't use from ps5-fg-patches.");
         out("your patches: %s\n", msg);
 #ifndef UP_HOST_TEST
         notify(msg);

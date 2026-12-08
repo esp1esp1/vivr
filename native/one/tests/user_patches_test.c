@@ -619,9 +619,38 @@ static void test_full(void) {
     snprintf(p, sizeof(p), "%s/big.xml", g_ours);
     put(p, x);
     free(x);
+    g_out[0] = 0;
     up_load();
     CHECK(up_n == UP_MAX && up_dropped == 5, "a full list: %d kept, %d left out (%d, 5 expected)", up_n, up_dropped,
           UP_MAX);
+    CHECK(strstr(g_out, "never applied") && strstr(g_out, "from ps5-fg-patches"), "ours full: never applied, our folder");
+    /* the same entries in a second file: each left out once */
+    snprintf(p, sizeof(p), "%s/big2.xml", g_ours);
+    {
+        char q[400];
+        snprintf(q, sizeof(q), "%s/big.xml", g_ours);
+        FILE *a = fopen(q, "rb"), *b = fopen(p, "wb");
+        int c;
+        while (a && b && (c = fgetc(a)) != EOF)
+            fputc(c, b);
+        if (a)
+            fclose(a);
+        if (b)
+            fclose(b);
+    }
+    up_load();
+    CHECK(up_n == UP_MAX && up_dropped == 5, "two files with the same entries: %d left out (5 expected)", up_dropped);
+    /* the PS Patch System's file is what overflows: its switched-on entries are still written, and no folder advice */
+    snprintf(p, sizeof(p), "%s/big.xml", g_ours);
+    rename(p, g_psp);
+    snprintf(p, sizeof(p), "%s/big2.xml", g_ours);
+    remove(p);
+    g_out[0] = 0;
+    up_load();
+    CHECK(up_dropped == 5 && up_dropped_psp == 5, "the PS Patch System's file full: %d / %d left out", up_dropped,
+          up_dropped_psp);
+    CHECK(strstr(g_out, "still written by it") && strstr(g_out, "alone fills it") && !strstr(g_out, "never applied"),
+          "the PS Patch System's file full: told so");
     char cmd[400];
     snprintf(cmd, sizeof(cmd), "rm -rf '%s'", g_dir);
     if (system(cmd) != 0)
