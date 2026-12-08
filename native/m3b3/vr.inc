@@ -3658,8 +3658,9 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
         g_fg_head.applied && !turn ? g_vr_pose_cur : vr_pose_lerp(g_vr_pose_prev, g_vr_pose_cur, t);
     vr_stereo_push pc = g_vr_block_pc;
     VkDescriptorSet set = gen >= 0 ? g_vr_st_gen[gen][target & 1u] : g_vr_st_real[g_fg_block_count % 3];
-    /* HDR: the frame through its 2_10_10_10 view (g_vr_hw_view), its words in for this pair's dispatches only */
-    const int hw = g_vr_hw_ok && g_fg_hdr && !g_vr_hw_off ? (gen >= 0 ? gen : 2) : -1;
+    /* HDR: the frame through its 2_10_10_10 view (g_vr_hw_view), its words in for this pair's dispatches only. HDR
+     * from the block's push constants (flags bit 0), as packed() reads it, not g_fg_hdr again: it can change between */
+    const int hw = g_vr_hw_ok && (pc.flags & 1u) && !g_vr_hw_off ? (gen >= 0 ? gen : 2) : -1;
     if (hw >= 0)
     {
         const uintptr_t a = (uintptr_t)(gen >= 0 ? g_backend->OutputMapped((uint32_t)gen, target & 1u)
