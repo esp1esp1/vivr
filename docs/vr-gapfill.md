@@ -18,8 +18,10 @@ R=native/tools/replay
 
 - `variants/make.py` puts a snippet (`variants/<name>.glsl`) in place of the tree's two fill branches, and
   `variants/helpers.glsl` in front of `main()`. A variant then ignores flags bit 3.
-- **Blur needs `tree:0:8`**: the captures were taken with MIRROR on (flags bit 3 set), so `blur=tree` replays the
-  mirror. (The first run here made that mistake; the blur rows below are from a second run with the bit cleared.)
+- The captures were taken with MIRROR on (flags bit 3 set). The scores below were made when the replay kept that bit,
+  so `blur=tree` replayed the mirror and blur needed `tree:0:8` (the first run made that mistake; the blur rows are
+  from a second run with the bit cleared). `replay.settings` now clears the captured gap fill (flags bit 3, phase1
+  bits 8-15) before a variant's bits go on: `blur=tree` is blur, and `tree:0:8` still works.
 - `compare.py` makes a labelled image per set from score.py's sheets: the hole mask and the named variants, both eyes,
   the densest 384 px of holes of the last block.
 

@@ -73,6 +73,8 @@ How a run is set up:
 - **Push constants**: the capture's, with what is not captured taken out:
   - the UI layer, HUD boxes, the banner and the panel (`flags` bits 1 and 6, `phase0` bit 6, `phase1` bits 4 and 7,
     `stab` bit 1);
+  - the console's gap fill: back to the default blur (`flags` bit 3 mirror, `phase1` bits 8-15 fill and edges), so
+    `--flags`, `--set phase1=...` and score.py's variant bits pick the fill whatever the capture had;
   - the head pose is fixed to identity;
   - foveation is off (fovea word 0).
 - **Options**:

@@ -9,7 +9,7 @@ A variant is a vrstereo.comp ("tree" = this tree's) and push-constant flags OR'd
 phases' word (phase1: the trial fill in bits 8-10, the gap edges' width in 11-15). The sets are VR captures
 (replay.py capture) and synthetic sets (synth.py make) in native/m3b3/runs/vr-<set>/; with none named, all of them.
 Every block of every set is replayed with every variant, as replay.py run does (the console's push constants, no UI,
-the head pose fixed, foveation off). The hole mask of a block is the FIRST variant's: the eye pixels that took the
+the console's gap fill and edges cleared before a variant's bits go on, the head pose fixed, foveation off). The hole mask of a block is the FIRST variant's: the eye pixels that took the
 hole branch (the replay's probe), so every variant is measured on the same pixels.
 
 Per set and variant (means over the blocks; luma levels 0..255):
