@@ -351,8 +351,11 @@ static bool fgc_pass(VkDevice device, int pass)
 }
 #endif
 
-/* descriptor writing: up to FG_WRITER_MAX bindings of one set (more are dropped: the arrays never overflow) */
-#define FG_WRITER_MAX 12u
+/* descriptor writing: up to FG_WRITER_MAX bindings of one set (more are dropped: the arrays never overflow). A dropped
+ * write leaves a binding the shader reads unwritten, and the driver then refuses every dispatch of that pipeline and
+ * the whole block (2026-12-08: the eye pass's 13th binding, the history state, at 12 - no eye pairs at all). The most
+ * now: the eye pass's 13 (vr.inc vr_stereo_init). */
+#define FG_WRITER_MAX 16u
 struct fg_writer
 {
     VkWriteDescriptorSet w[FG_WRITER_MAX];
