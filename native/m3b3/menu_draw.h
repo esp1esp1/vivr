@@ -135,7 +135,8 @@ enum
     IT_VRRTSUN,   /* ray-traced sun shadows OFF / LOW / PRO: /data/vivr/ps5-fg-vr-rt-sun "1" / "2" */
     IT_VRBVH,     /* BVH quality LOW / BASE / PRO (0 / 2 / 3): /data/vivr/ps5-fg-vr-bvh (none = 0) */
     IT_VRGI,      /* GI BASE / PRO (Medium / High): /data/vivr/ps5-fg-vr-gi "1" / "2" (none = the Pro tier's own) */
-    IT_VRALPHA,   /* shadow alpha BASE / PRO: /data/vivr/ps5-fg-vr-alpha "1" / "2" (none = the Pro tier's own) */
+    IT_VRALPHA,   /* Shadows BASE / PRO: /data/vivr/ps5-fg-vr-alpha "1" / "2" (none = the Pro tier's own); PRO on the PS5
+                   * preset is shadow alpha High + the softest filter + a 4096 sun map (patches.inc gp_vr_pro_want) */
     IT_VRGRESET,  /* VR graphics: Reset to defaults (menu.inc mvr_graphics_reset) */
     IT_VRPVOL,    /* volumetrics AUTO / NORMAL / LOW: the VR set's vol-low, out of GPU headroom (menu.inc VRP_GROUPS) */
     IT_DISC1,     /* the disclaimer page (13): shown at the menu's first opening until accepted (menu.inc) */
@@ -378,8 +379,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "The ray-tracing geometry's detail (BVH): LOW is the\nleast GPU time, PRO the Pro's.", false, true},
     {"☀", "GI", 2, {"BASE", "PRO"},
      "Global illumination: BASE is the PS5's (Medium), PRO\nthe Pro's (High), light bounced further.", false, true},
-    {"☀", "Shadow alpha", 2, {"BASE", "PRO"},
-     "Shadows of foliage, fences and other cut-out surfaces:\nBASE the PS5's (Medium), PRO the Pro's (High).", false, true},
+    {"☀", "Shadows", 2, {"BASE", "PRO"},
+     "BASE the PS5's. PRO: foliage and fence shadows High,\nsun map 4096 and the softest filter (ps5-mvfg #228).", false, true},
     {"↻", "Reset to defaults", 0, {},
      "Cross: back to BALANCED (PSSR 45%, no Pro settings),\nfull draw distance, volumetrics and headroom AUTO."},
     {"▦", "Volumetrics", 3, {"AUTO", "NORMAL", "LOW"},

@@ -160,6 +160,18 @@
       <Line Type="bytes" Address="0x04373dc1" Value="e93a57ff0490" />
     </PatchList>
   </Metadata>
+  <Metadata Title="the game" Name="VR Pro: sun shadow map 4096" Note="PS5 Pro, the VR graphics page's Shadows PRO on the PS5 preset (without RT sun shadows PRO): the sun shadow map at 4096 (the PS5 preset's is 2048), set in the settings block (code at 0x093694e0). Applied by the payload at a VR launch. ps5-mvfg #228." Author="ps5-vi-vr, esp1esp1 (settings hook: VI-Patch #42)" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x093694e0" Value="c783640c0000030000004c8da3180c0000e9cba800fb" />
+      <Line Type="bytes" Address="0x04373dba" Value="e92157ff049090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="VR Pro: soft shadow filter 12" Note="PS5 Pro, the VR graphics page's Shadows PRO on the PS5 preset: the softest shadow filter (12; the PS5 preset's 11, No RT shadows' 2), set in the settings block (code at 0x09369520). Applied by the payload at a VR launch. ps5-mvfg #228." Author="ps5-vi-vr, esp1esp1 (settings hook: VI-Patch #42)" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x09369520" Value="c783700d000003000000c5fa11852cf9ffffe9cca800fb" />
+      <Line Type="bytes" Address="0x04373dfb" Value="e92057ff04909090" />
+    </PatchList>
+  </Metadata>
   <Metadata Title="the game" Name="First person (R3 + D-pad right)" Note="Press R3 + D-pad Right to switch between first and third person on foot. On by itself with VR." Author="ZiZc3" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x093692e0" Value="8b839800000080bbd4000000010f845b5ac5fb48837d80000f845a4dc5fb80bbd0000000000f854d4dc5fb6683bbd6000000000f853f4dc5fb8b0d41a30f0581e10024000081f9002400000f85274dc5fb8b0d2da30f0581e10024000081f9002400000f840f4dc5fb810d11a30f050024000085c00f84935bc5fb83f8020f85f44cc5fb48b9000000000200000048898b9800000031c0e9dc4cc5fb" />
@@ -259,10 +271,14 @@
       <Line Type="bytes" Address="0x043741c5" Value="31c090909090" />
     </PatchList>
   </Metadata>
-  <Metadata Title="the game" Name="No RT shadows" Note="No ray-traced shadows from cars, people and lamps, the fast soft-shadow filter: GPU headroom. On by itself at a VR launch." Author="nayr (HSgod's low_shadows)" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+  <Metadata Title="the game" Name="No RT shadows" Note="No ray-traced shadows from cars, people and lamps: GPU headroom. Comes with the fast soft-shadow filter (below). On by itself at a VR launch." Author="nayr (HSgod's low_shadows)" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x045bc678" Value="b10090909090" />
       <Line Type="bytes" Address="0x0332e07d" Value="b10090909090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Fast soft-shadow filter" Note="The cheapest shadow filter (2 instead of 11 / 12): harder shadow edges, GPU headroom. Goes in with No RT shadows, except under the VR Shadows row's PRO." Author="nayr (HSgod's low_shadows)" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
       <Line Type="bytes" Address="0x04374350" Value="31c090909090" />
     </PatchList>
   </Metadata>
