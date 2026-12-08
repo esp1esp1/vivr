@@ -878,7 +878,8 @@ static const char *const MVR_GAPS[7] = {nullptr,
                                         VR_FILL_GRADE_FLAG,
                                         VR_FILL_MIX50_FLAG};
 static const int MVR_GAPS_ORDER[5] = {3, 2, 5, 6, 4}; /* vr.inc's: cone-xl, cone-wide, grade, mix50, cone-rot */
-/* Gap edges: VR_FILL_EDGES_FLAG absent = HARD, SOFT / SOFTER = their widths (eye px); another width = OTHER */
+/* Gap edges: as vr.inc draws them (vr_edges_width): HARD (absent or 0), SOFT / SOFTER = their widths (eye px); another
+ * width = OTHER */
 static int mvr_gaps_read(void)
 {
     for (const int v : MVR_GAPS_ORDER)
@@ -889,12 +890,8 @@ static int mvr_gaps_read(void)
 static int mvr_edges_read(void)
 {
     char t[SW_TEXT_MAX];
-    const int n = sw_text(VR_FILL_EDGES_FLAG, t, sizeof(t));
-    const long w = n > 0 ? strtol(t, nullptr, 10) : 0;
-    return n < 0                                    ? 0
-           : n == 0 || w == (long)VR_FILL_EDGES_SOFT ? 1 /* empty: vr.inc's SOFT */
-           : w == (long)VR_FILL_EDGES_SOFTER         ? 2
-                                                     : 3;
+    const uint32_t w = vr_edges_width(sw_text(VR_FILL_EDGES_FLAG, t, sizeof(t)), t);
+    return w == 0u ? 0 : w == VR_FILL_EDGES_SOFT ? 1 : w == VR_FILL_EDGES_SOFTER ? 2 : 3;
 }
 /* Screen size: VR_FLAG's text while VR is on ("auto" and a scale of the game's field of view) */
 static const char *const MVR_SIZE[3] = {"auto0.9", "auto", "auto1.1"};

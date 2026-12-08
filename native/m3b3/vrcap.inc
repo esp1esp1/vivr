@@ -7,8 +7,8 @@
  * the pass-1 input, and the motion the replay's flicker score compensates), and the push constants (the pair's, and
  * the generator's pass 1 as fg_run sends them) - plus the last block's eye texture as the console drew it, to check
  * the replay against. One dispatch of vrcap.comp right after the pair copies them bit for bit into host-visible
- * buffers, allocated at the arm for the live render size (at PSSR 45 % on a Pro, 1728x972: 3 x 53 MB + 86 MB at eye
- * scale 1.40) and freed after the save. The writer thread (mvview.inc mv_writer) saves VIVR_DIR ps5-vrcap-<i>.bin,
+ * buffers, allocated at the arm for the live render size (at PSSR 45 % on a Pro, 1728x972: 3 x 66.8 MB + 86 MB at
+ * eye scale 1.40, ~286 MB) and freed after the save, once the last recorded block has run on the GPU. The writer thread (mvview.inc mv_writer) saves VIVR_DIR ps5-vrcap-<i>.bin,
  * ps5-vrcap-eye.bin and ps5-vrcap-index.txt and logs "vrcap: saved" in ps5-vr.txt.
  * Off (no switch): one cached switch look per worker poll (0.5 s) and one atomic load per real pair.
  *
@@ -76,6 +76,7 @@ static size_t g_vrcap_bytes = 0;
 static uint64_t g_vrcap_armed_tsc = 0;
 static uint32_t g_vrcap_parts = VRCAP_ALL; /* the switch file's words (vrcap_mode) */
 static bool g_vrcap_nodispatch = false;
+static uint64_t g_vrcap_last = ~0ull; /* the last block whose chain uses the buffers (~0: none since the arm) */
 static bool marker_reached(uint64_t seq); /* loop_label_inline.inc: block seq's chain has run on the GPU */
 
 static void vrcap_init(VkDevice device, VmaAllocator allocator) /* vr_stereo_init: what the arm will need */
@@ -151,11 +152,29 @@ static bool vrcap_pipeline(void)
         ci.layout = g_vrcap_layout;
         ok = vkCreateComputePipelines(g_vrcap_dev, VK_NULL_HANDLE, 1, &ci, nullptr, &g_vrcap_pipe) == VK_SUCCESS;
     }
+    if (module)
+        vkDestroyShaderModule(g_vrcap_dev, module, nullptr); /* the pipeline keeps what it needs */
+    if (!ok)
+    { /* what was made, so the next arm starts over */
+        if (g_vrcap_pipe)
+            vkDestroyPipeline(g_vrcap_dev, g_vrcap_pipe, nullptr);
+        if (g_vrcap_pool)
+            vkDestroyDescriptorPool(g_vrcap_dev, g_vrcap_pool, nullptr);
+        if (g_vrcap_layout)
+            vkDestroyPipelineLayout(g_vrcap_dev, g_vrcap_layout, nullptr);
+        if (g_vrcap_dsl)
+            vkDestroyDescriptorSetLayout(g_vrcap_dev, g_vrcap_dsl, nullptr);
+        g_vrcap_pipe = VK_NULL_HANDLE;
+        g_vrcap_pool = VK_NULL_HANDLE;
+        g_vrcap_layout = VK_NULL_HANDLE;
+        g_vrcap_dsl = VK_NULL_HANDLE;
+    }
     lsfg_heap_scope(-1);
     return ok;
 }
 
-/* a host-visible buffer the GPU writes (its CPU lines cleaned first, as mvcalib.inc's) */
+/* a host-visible buffer the GPU writes (its CPU lines cleaned by vrcap_arm once vrcap_probe passed it, as
+ * mvcalib.inc's) */
 static uint32_t *vrcap_buffer(size_t bytes, VkBuffer *buf, VmaAllocation *alloc)
 {
     VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -167,7 +186,6 @@ static uint32_t *vrcap_buffer(size_t bytes, VkBuffer *buf, VmaAllocation *alloc)
     VmaAllocationInfo info = {};
     if (vmaCreateBuffer(g_vrcap_vma, &bci, &aci, buf, alloc, &info) != VK_SUCCESS || !info.pMappedData)
         return nullptr;
-    ps5vk_flush_cpu_cache(info.pMappedData, bytes);
     return (uint32_t *)info.pMappedData;
 }
 
@@ -232,6 +250,11 @@ static void vrcap_arm(void)
         flog(VR_LOG, "vrcap: no eye pairs to capture (VR and its generator not running)\n");
         return;
     }
+    if (!g_mv_writer_ok)
+    { /* the writer thread saves the set (vrcap_save): without it the state would stay SAVING with the buffers held */
+        flog(VR_LOG, "vrcap: no writer thread (ps5-worker.txt 'mvview: writer thread') - no capture\n");
+        return;
+    }
     if (!vrcap_pipeline())
     {
         flog(VR_LOG, "vrcap: pipeline FAILED\n");
@@ -294,10 +317,14 @@ static void vrcap_arm(void)
         vrcap_free();
         return;
     }
+    for (uint32_t i = 0; i < VRCAP_N; i++) /* only now: the flush touches every line, so after the probe */
+        ps5vk_flush_cpu_cache(g_vrcap[i].map, g_vrcap_bytes);
+    ps5vk_flush_cpu_cache(g_vrcap_eye_map, g_vr_eye_bytes);
     g_vrcap_rw = rw;
     g_vrcap_rh = rh;
     g_vrcap_n = 0;
     g_vrcap_tries = 0;
+    g_vrcap_last = ~0ull;
     g_vrcap_armed_tsc = tsc();
     __atomic_store_n(&g_vrcap_state, VRCAP_ARMED, __ATOMIC_RELEASE);
     flog(VR_LOG, "vrcap: armed - %u real frames in a row at render %ux%u (%u x %zu + %zu bytes, %llu ms), copying%s%s%s%s%s\n",
@@ -370,6 +397,7 @@ static void vrcap_record(VkCommandBuffer cmd, const vr_stereo_push &pc, uint32_t
         vkCmdDispatch(cmd, VRCAP_GRID / 8u, (uint32_t)((n + VRCAP_GRID * 8u - 1u) / (VRCAP_GRID * 8u)), 1);
         g_blk_dispatches++;
     }
+    g_vrcap_last = s.seq; /* recorded with nodispatch too: the sets are bound to the block either way */
     g_vrcap_n = c + 1u;
     if (last)
         __atomic_store_n(&g_vrcap_state, VRCAP_RECORDED, __ATOMIC_RELEASE);
@@ -413,20 +441,43 @@ static void vrcap_check(void)
     __atomic_store_n(&g_vrcap_state, g_vrcap_tries >= VRCAP_TRIES ? VRCAP_OFF : VRCAP_ARMED, __ATOMIC_RELEASE);
 }
 
+/* off with buffers held: free them once no recorded block can still write them on the GPU (the last recorded one's
+ * chain has run). True when nothing is held any more */
+static bool vrcap_release(void)
+{
+    if (!g_vrcap[0].buf && !g_vrcap_eye)
+        return true;
+    if (g_vrcap_last != ~0ull && !marker_reached(g_vrcap_last))
+        return false;
+    vrcap_free();
+    g_vrcap_last = ~0ull;
+    return true;
+}
+
 /* the worker's switches poll (mvview.inc mvview_poll) */
 static void vrcap_poll(void)
 {
+    static bool s_first = true;
+    if (s_first)
+    { /* a switch left behind (a crash, or replay.py stopped) would be taken by this first poll, while VR is not
+       * running yet, and then block the next capture: it belongs to an earlier session */
+        s_first = false;
+        if (unlink(VRCAP_FLAG) == 0 || rmdir(VRCAP_FLAG) == 0)
+            flog(VR_LOG, "vrcap: an earlier session's switch removed (%s)\n", VRCAP_FLAG);
+    }
     const bool want = sw_on(VRCAP_FLAG);
     int st = __atomic_load_n(&g_vrcap_state, __ATOMIC_ACQUIRE);
     if (want && !g_vrcap_seen && st == VRCAP_OFF)
     { /* st is from before the arm: going on with it would free the buffers just made (the OFF branch below) */
+        if (!vrcap_release())
+            return; /* the last capture's buffers still in use on the GPU: armed at a later poll (seen stays off) */
         vrcap_arm();
         g_vrcap_seen = want;
         return;
     }
     g_vrcap_seen = want;
     if ((st == VRCAP_ARMED || st == VRCAP_RECORDED) && TSC_NS(g_vrcap_armed_tsc, tsc()) > 30000000000ull)
-    {
+    { /* off now; the buffers go once the last recorded block has run (vrcap_release) */
         flog(VR_LOG, "vrcap: no %u real frames in a row that ran, in 30 s (VR eye pairs running? the render size "
                      "steady?) - giving up\n", VRCAP_N);
         __atomic_store_n(&g_vrcap_state, VRCAP_OFF, __ATOMIC_RELEASE);
@@ -434,8 +485,8 @@ static void vrcap_poll(void)
     }
     if (st == VRCAP_RECORDED)
         vrcap_check();
-    else if (st == VRCAP_OFF && g_vrcap[0].buf)
-        vrcap_free();
+    else if (st == VRCAP_OFF)
+        (void)vrcap_release();
 }
 
 static bool vrcap_saving(void)

@@ -80,11 +80,23 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_FILL_MIX50_FLAG VIVR_DIR "ps5-fg-vr-fill-mix50"
 #define VR_FILL_CONEROT_FLAG VIVR_DIR "ps5-fg-vr-fill-conerot"
 /* the gap edges blended into the real picture beside them (vrstereo.comp, pc.phase bits 11-15: the width in eye px),
- * live: absent = HARD (no blend), empty = SOFT, a number = that width (1 .. 31 eye px; the menu's SOFTER writes
- * VR_FILL_EDGES_SOFTER) */
+ * live: absent or 0 = HARD (no blend), empty = SOFT, a number = that width (1 .. 31 eye px; the menu's SOFTER writes
+ * VR_FILL_EDGES_SOFTER), anything else (over 31, negative, not a number) = SOFT. vr_edges_width reads it for both
+ * the eye pass and the menu, so the two agree */
 #define VR_FILL_EDGES_FLAG VIVR_DIR "ps5-fg-vr-fill-edges"
 #define VR_FILL_EDGES_SOFT 4u
 #define VR_FILL_EDGES_SOFTER 8u
+/* the width (eye px, 0 = HARD) from VR_FILL_EDGES_FLAG's text: n = sw_text's result (< 0: no file), t its text */
+static uint32_t vr_edges_width(int n, const char *t)
+{
+    if (n < 0)
+        return 0u;
+    char *end = nullptr;
+    const long v = n > 0 ? strtol(t, &end, 10) : 0;
+    if (n == 0 || end == t) /* empty, or no number */
+        return VR_FILL_EDGES_SOFT;
+    return v == 0 ? 0u : v >= 1 && v <= 31 ? (uint32_t)v : VR_FILL_EDGES_SOFT;
+}
 #define VR_GRAB_FLAG VIVR_DIR "ps5-fg-vr-grab"
 #define VR_SETTLE_US UINT64_C(2000000) /* least time from EnableVrMode to the first flip: the link retrains ~1 s */
 #define VR_LOG VIVR_DIR "ps5-vr.txt"
@@ -5736,9 +5748,7 @@ static bool vr_poll_flag(void)
                 break;
             }
         char et[SW_TEXT_MAX];
-        const int en = vr_read_text(VR_FILL_EDGES_FLAG, et, sizeof(et));
-        const long ev = en > 0 ? strtol(et, nullptr, 10) : 0;
-        const uint32_t edges = en < 0 ? 0u : ev >= 1 && ev <= 31 ? (uint32_t)ev : VR_FILL_EDGES_SOFT;
+        const uint32_t edges = vr_edges_width(vr_read_text(VR_FILL_EDGES_FLAG, et, sizeof(et)), et);
         g_vr_fill = fill;
         g_vr_edges = edges;
         /* the fill drawn and its edges, logged once a change */
