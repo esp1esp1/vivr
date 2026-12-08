@@ -216,8 +216,12 @@ static int rd(pid_t pid, uintptr_t addr, void *dst, size_t n) {
 /* 13.60 has two memory recipes for the same firmware: the row in FW_PROFILES (a Pro with the 5.xx+ backport) and
  * FW_1360_NATIVE (a Pro with the game's own eboot: TileHeap shrink + top placement). Which one is decided per launch,
  * from the SDK version in the eboot's process param - the mark of a backport, which lowers it - read at the hook,
- * before any write. Anything else (a read error, another value) keeps the row. A base PS5 build
- * (SF_POOL_BYTES=0) keeps the row too: its 13.60 recipe is the row plus the GPU memory patch. */
+ * before any write. Anything else (a read error, another value) keeps the row. A base PS5 keeps the row too - a
+ * SF_POOL_BYTES=0 build, or the one payload on a console M2INJ_BASE_PS5 says is one: its 13.60 recipe is the row plus
+ * the GPU memory patch. */
+#ifdef M2INJ_BASE_PS5
+int M2INJ_BASE_PS5(void);
+#endif
 static void fw_pick_for_game(pid_t pid, uintptr_t base) {
     static pid_t logged = 0;
     g_fw = g_fw_row;
@@ -227,6 +231,8 @@ static void fw_pick_for_game(pid_t pid, uintptr_t base) {
     const int ok = rd(pid, base + FW_SDK_VA, &sdk, 8) == 0;
 #if defined(M3B3C_SF_POOL_BYTES) && M3B3C_SF_POOL_BYTES == 0
     const int pro_build = 0;
+#elif defined(M2INJ_BASE_PS5)
+    const int pro_build = !M2INJ_BASE_PS5();
 #else
     const int pro_build = 1;
 #endif
@@ -237,7 +243,7 @@ static void fw_pick_for_game(pid_t pid, uintptr_t base) {
             !ok                    ? "kept the firmware's row"
             : sdk != FW_SDK_STOCK  ? "a backport"
             : pro_build            ? "the game's own"
-                                   : "the game's own, base PS5 build",
+                                   : "the game's own, on a base PS5",
             g_fw->name);
     }
 }

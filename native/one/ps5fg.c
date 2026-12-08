@@ -141,7 +141,10 @@ static void out(const char *fmt, ...) {
  * past its pre-launch wait) notify from here too. */
 static void why(const char *reason) { out("why: %s\n", reason); }
 /* the module loader's first warning or failure in this report (its "module:" lines, one_log_module above): the cause,
- * before what followed from it. Empty when there is none. Unused in a CONTROL build (it never loads the module). */
+ * before what followed from it. " 0 failed" is a count, not a failure (issue #5, 2026-12-08: "relocations: 11058
+ * RELATIVE, 351 imports resolved, 0 failed" was put on the screen as the reason). None, but the game went away during
+ * start-up ("module: game gone"): that, with the module's last start-up step. Empty when there is neither. Unused in a
+ * CONTROL build (it never loads the module). */
 static __attribute__((unused)) void module_reason(char *res, size_t cap) {
     static char buf[1 << 17];
     res[0] = 0;
@@ -151,6 +154,8 @@ static __attribute__((unused)) void module_reason(char *res, size_t cap) {
     const ssize_t got = read(fd, buf, sizeof(buf) - 1);
     close(fd);
     buf[got > 0 ? got : 0] = 0;
+    int gone = 0;
+    char step = 0;
     for (const char *l = buf; *l; l += strcspn(l, "\n") + (l[strcspn(l, "\n")] ? 1 : 0)) {
         const size_t len = strcspn(l, "\n");
         if (strncmp(l, "module:", 7) != 0)
@@ -158,15 +163,18 @@ static __attribute__((unused)) void module_reason(char *res, size_t cap) {
         static const char *const keys[] = {"WARNING", "FAILED", " failed"};
         const char *e = l + len;
         int hit = 0;
-        for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
-            const char *f = strstr(l, keys[i]);
-            hit |= f != NULL && f < e;
-        }
-        if (!hit)
-            continue;
+        for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
+            for (const char *f = l; (f = strstr(f, keys[i])) != NULL && f < e; f++)
+                hit |= !(i == 2 && f - l >= 2 && f[-1] == '0' && f[-2] == ' ');
         const char *s = l + 7;
         while (s < e && *s == ' ')
             s++;
+        if (!hit) {
+            gone |= strncmp(s, "game gone", 9) == 0;
+            if (strncmp(s, "last step marker: '", 19) == 0 && s + 19 < e)
+                step = s[19];
+            continue;
+        }
         if (strncmp(s, "WARNING: ", 9) == 0)
             s += 9;
         size_t n = (size_t)(e - s);
@@ -176,6 +184,10 @@ static __attribute__((unused)) void module_reason(char *res, size_t cap) {
         res[n] = 0;
         return;
     }
+    if (gone && step >= '0' && step <= '9')
+        snprintf(res, cap, "the game closed while frame generation was starting (start-up step %c)", step);
+    else if (gone)
+        snprintf(res, cap, "the game closed while frame generation was starting");
 }
 /* m2inj's lines (part_m2inj.c, M2INJ_LOG): into the loader log as well, marked as m2inj's - they used to reach only
  * klog, so "see the m2inj lines" pointed at something most players cannot read */

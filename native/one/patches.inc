@@ -40,6 +40,14 @@ static int gp_model(int64_t *mib) {
     *mib = dms >> 20;
     return dms < GP_DMS_PLAUSIBLE ? GP_MODEL_UNKNOWN : dms < GP_DMS_BASE_MAX ? GP_MODEL_BASE : GP_MODEL_PRO;
 }
+/* the base PS5's memory recipe at run time (part_m2inj.c, part_m3b3c.c): no device-memory pool for the flip hook and never
+ * 13.60's native (Pro) recipe. Releases are one build for both consoles; up to v0.2.2 only a SF_POOL_BYTES=0 build left
+ * the pool out, and a base PS5 running a release crashed at module start-up step 7 (issues #3, #5: 13.00, 13.42, 13.60) */
+int one_base_ps5(void);
+int one_base_ps5(void) {
+    int64_t mib = 0;
+    return gp_model(&mib) == GP_MODEL_BASE;
+}
 
 /* PSSR ON (/data/vivr/ps5-fg-keep-pssr - experimental, no menu item in v0.5: not yet confirmed on a copy that keeps PSSR;
  * the owner's 13.00 backport took it out, see below): the game keeps its PSSR upscaler and frame generation reads
@@ -465,6 +473,7 @@ int one_patch_game(int pid) {
     const int vr_pssr = vr && gp_vr_res(model, vr_res, sizeof(vr_res), !said);
     const int keep = gp_keep_pssr() || vr_pssr;
     g_gp_keep_pssr = keep && model != GP_MODEL_BASE; /* the game check's (checks.inc) */
+    g_gp_base_vr = vr && model == GP_MODEL_BASE;     /* the game check's TileHeap for the headset (checks.inc) */
     /* PSSR ON: whether PSSR can really be live decides "PSSR off" and the GPU memory below (read-only here) */
     int pssr = GP_PSSR_NO;
     if (keep && model != GP_MODEL_BASE) {
