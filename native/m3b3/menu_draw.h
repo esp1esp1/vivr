@@ -279,8 +279,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "The eyes' distance the depth is made for; FLAT is the\nTV picture in both eyes. Applies at once."},
     {"◷", "Nearest depth", 4, {"64", "96", "128", "160", "OTHER"},
      "How near things may come out of the screen (eye\npixels): lower is calmer. Applies at once."},
-    {"≈", "Gaps", 7, {"BLUR", "MIRROR", "CONE-W", "CONE-XL", "CONE-R", "GRADE", "MIX50"},
-     "Gaps beside near things: background blurred, mirrored,\nor mirrored and softened (CONE, GRADE, MIX). At once."},
+    {"≈", "Gaps", 7, {"BLUR", "MIRR", "CONW", "CONX", "CONR", "GRAD", "MIX"}, /* short: the value box (tester) */
+     "BLUR, MIRRor, or the mirror softened: CONW cone wide,\nCONX cone XL, CONR cone spiral, GRADed, MIX. At once."},
     {"≈", "Gap edges", 3, {"HARD", "SOFT", "SOFTER", "OTHER"},
      "The gaps' ends blended into the picture beside them,\nso they show less as boxes. Applies at once."},
     {"▣", "Screen size", 3, {"90%", "100%", "110%", "OTHER"},

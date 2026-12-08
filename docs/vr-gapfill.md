@@ -277,7 +277,7 @@ Chosen: both ends, each at most half the gap; SOFT = 4 eye px, SOFTER = 8 (vrste
 
 ## On the console: Gaps and Gap edges in the menu (2026-12-08)
 
-- **Gaps** (VR 3D & head): BLUR / MIRROR / CONE-W / CONE-XL / CONE-R / GRADE / MIX50. Each value is its own switch
+- **Gaps** (VR 3D & head): BLUR / MIRR / CONW / CONX / CONR / GRAD / MIX (the help line has the full names). Each value is its own switch
   file, as before: BLUR = none, MIRROR = `ps5-fg-vr-fill-mirror`, the others `ps5-fg-vr-fill-conewide`, `-conexl`,
   `-conerot`, `-grade`, `-mix50`. Picking one writes its file and removes the other five. Reading back follows vr.inc's
   order (cone-xl, cone-wide, grade, mix50, cone-rot, then mirror), so files made by hand still work and the row shows
