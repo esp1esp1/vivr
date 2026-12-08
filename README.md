@@ -268,9 +268,10 @@ Your XML patches. The page also lists the PS Patch System's own entries: those s
 
 ## Tips for the best picture
 
-- **Turn HDR off for VR** (PS5 Settings > Screen and Video > Video Output > HDR). The headset can't show HDR; with
-  HDR on the picture is softer and costs more GPU time. For dark scenes raise the game's brightness or VR picture >
-  Dark-area lift.
+- **Turn HDR off for VR** (PS5 Settings > Screen and Video > Video Output > HDR). VIVR converts the game's TV HDR
+  picture for the headset, and with HDR on the picture is softer and costs more GPU time. If you keep it on, VR
+  picture > HDR white AUTO follows the game's own Paper White. For dark scenes raise the game's brightness or VR
+  picture > Dark-area lift.
 - **Switch the headset on before starting the game.** Started with it off, the game launches flat; switching it on
   mid-game starts VR without the VR graphics settings.
 - **Leave frame-rate patches off in VR** (40 FPS, 60 FPS, and the PS Patch System's 120 Hz forced). VR holds the game
