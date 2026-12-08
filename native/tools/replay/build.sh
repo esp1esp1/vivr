@@ -5,6 +5,7 @@
 #   the same + a probe -> vrstereo_probe.spv  (binding 13: the eye pixels taking the hole branch; replay only)
 #   mvfg_classic.comp  -> mvfgc1.spv          (gen_mvfg_spv_h.sh, -DPASS=1: the VR generator's prep, for synthetic sets)
 #   vrhist.comp        -> vrhist.spv          (gen_vrhist_spv_h.sh: the history fill's pass, phase1 bit 2)
+#   vrgapaa.comp       -> vrgapaa.spv         (gen_vrgapaa_spv_h.sh: Gap AA / Gap rows, eye_geom bits 28-29)
 #   replay_vrstereo.cpp -> replay_vrstereo
 # VRSTEREO_COMP=<file> compiles that vrstereo.comp instead of the tree's, into VRSTEREO_OUT (replay.py --comp).
 # REPLAY_ROOT: the repository (default /work, the image's mount); VULKAN_INC: Vulkan headers if the host has none.
@@ -51,9 +52,10 @@ EOF
 [ -f "$SO/vrstereo_probe.comp" ] && glsl "$SO/vrstereo_probe.spv" "$SO/vrstereo_probe.comp"
 glsl "$O/mvfgc1.spv" native/m3b3/mvfg_classic.comp -DPASS=1
 glsl "$O/vrhist.spv" native/m3b3/vrhist.comp
-[ "$SO" = "$O" ] || cp "$O/mvfgc1.spv" "$O/vrhist.spv" "$SO/" # replay_vrstereo takes them from the vrstereo.spv's folder
+glsl "$O/vrgapaa.spv" native/m3b3/vrgapaa.comp
+[ "$SO" = "$O" ] || cp "$O/mvfgc1.spv" "$O/vrhist.spv" "$O/vrgapaa.spv" "$SO/" # replay_vrstereo takes them from the vrstereo.spv's folder
 # the console's modules? (the tree's sources only: the committed headers are compiled from them)
-python3 - "$SO/vrstereo.spv" "$SRC" "$O/mvfgc1.spv" "$O/vrhist.spv" <<'PY'
+python3 - "$SO/vrstereo.spv" "$SRC" "$O/mvfgc1.spv" "$O/vrhist.spv" "$O/vrgapaa.spv" <<'PY'
 import re, struct, sys
 def words(path):
     b = open(path, "rb").read()
@@ -62,7 +64,8 @@ def header(path, name):
     m = re.search(r"static const uint32_t %s\[\] = \{(.*?)\};" % name, open(path).read(), re.S)
     return [int(x, 16) for x in re.findall(r"0x[0-9a-f]{8}", m.group(1))]
 checks = [(sys.argv[3], "native/m3b3/mvfg_classic_spv.h", "g_mvfgc_spv1"),
-          (sys.argv[4], "native/m3b3/vrhist_spv.h", "g_vrhist_spv")]
+          (sys.argv[4], "native/m3b3/vrhist_spv.h", "g_vrhist_spv"),
+          (sys.argv[5], "native/m3b3/vrgapaa_spv.h", "g_vrgapaa_spv")]
 if sys.argv[2] == "native/m3b3/vrstereo.comp":
     checks.insert(0, (sys.argv[1], "native/m3b3/vrstereo_spv.h", "g_vrstereo_spv"))
 for spv, h, name in checks:

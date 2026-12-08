@@ -8,7 +8,7 @@
 //   1 dep     the VR generator's dilated depth g_fg_dil (rgba16f, 2560x1440, the render size used)
 //   2 eye     one eye texture (slot 0: tex_w x eye_h words; the guard bands stay 0)
 //   3 tags    tag[3] the generator's HUD answer (push.txt "hud"; the boxes need flags bit 1 too)
-//   4 land    the marks, (2 x eye_w x eye_h + 1) words, 0
+//   4 land    the marks, (2 x eye_w x eye_h + 64 + 2 x eye_w x eye_h / 32) words (+ the fovea word, the gap marks), 0
 //   5 stabz   the steadied depth g_fg_stab_z (r32f, 2560x1440)
 //   6 dmap    phase 0's disparity per texel (r32f, 2560x1440)
 //   7 say     the banner: nothing shown; word 7 the fovea word (0 = off), which phase 0 copies into land
@@ -26,6 +26,8 @@
 // ("hist <prev prefix>" in push.txt: <prev>.hist + <prev>.hstate; none or "-": from nothing, a reset), into <out>.hist
 // (rw x 2 rh, 8 bytes a texel) and <out>.hstate (the 8 state words after the pair); phase1 bit 3 = seq & 1 (its half).
 // B's snapshot tag (tags[seq % 3]) is set to seq: the captures hold no camera cuts' tags.
+// With eye_geom bits 28-29 (Gap AA / Gap rows, vr.inc vrgapaa.inc): vrgapaa.comp (vrgapaa.spv) after phases 1 and 3,
+// as vrgapaa_end runs it: the gaps' ends smoothed, then its marks cleared.
 //
 // usage: replay_vrstereo <in-dir> <push.txt> <spv-dir> <out-prefix> [probe]
 //   in-dir:  frame.words (3840x2160 uint32); dil.bin (rw x rh half4) + stabz.bin (rw x rh float), or with prep:
@@ -33,7 +35,8 @@
 //   push.txt "rw <rw> rh <rh>", "src <w> <h>" (the frame image's size: its rows past 2160 are 0), "vr <32 hex words>"
 //            (vr_stereo_push), "phase0 <hex>", "phase1 <hex>", "fovea <hex>", "hud <hex>",
 //            "prep <0|1> [<26 hex words> (fg_push_c)]"
-//   spv-dir: vrstereo.spv, with probe vrstereo_probe.spv, with prep mvfgc1.spv, with the history vrhist.spv
+//   spv-dir: vrstereo.spv, with probe vrstereo_probe.spv, with prep mvfgc1.spv, with the history vrhist.spv, with
+//            Gap AA / Gap rows vrgapaa.spv
 //   writes:  <out>.eye (the eye texture), with probe <out>.holes (2 eye_w x eye_h words, both eyes side by side: 0, or
 //            for a pixel that took the hole branch 0x80000000 | y << 16 | x, where it looks into the frame, 4K px),
 //            with prep <out>.dil, <out>.stabz (what PASS 1 made, rw x rh), with the history <out>.hist, <out>.hstate
@@ -440,7 +443,7 @@ int main(int argc, char **argv)
     }
     /* vr_stereo_push: [0] seq [1] slot [2] rw [3] rh ... [31] eye_geom (bits 0-9 eye_w/32, 10-19 eye_h/8, 20-29 guard/32) */
     vr[1] = 0; /* one eye texture here: slot 0 */
-    const uint32_t eg = vr[31], ew = (eg & 0x3ffu) * 32u, eh = ((eg >> 10) & 0x3ffu) * 8u, gw = ((eg >> 20) & 0x3ffu) * 32u;
+    const uint32_t eg = vr[31], ew = (eg & 0x3ffu) * 32u, eh = ((eg >> 10) & 0x3ffu) * 8u, gw = ((eg >> 20) & 0xffu) * 32u;
     const uint32_t tex_w = 2u * ew + 3u * gw;
     if (!ew || !eh || vr[2] != rw || vr[3] != rh)
     {
@@ -552,9 +555,14 @@ int main(int argc, char **argv)
         upload(stabz, read_file(in + "/stabz.bin", (size_t)rw * rh * 4).data(), rw, rh);
     }
 
-    const size_t eye_words = (size_t)tex_w * eh, land_words = 2u * (size_t)ew * eh + 1u;
+    const size_t eye_words = (size_t)tex_w * eh, cells = 2u * (size_t)ew * eh, land_words = cells + 64u + cells / 32u;
     Buf eye = make_buf(eye_words * 4), tags = make_buf(64), land = make_buf(land_words * 4);
-    Buf say = make_buf(4096), panel = make_buf(4096), hands = make_buf(4096), holes = make_buf((land_words - 1u) * 4);
+    Buf say = make_buf(4096), panel = make_buf(4096), hands = make_buf(4096), holes = make_buf(cells * 4);
+    /* Gap AA / Gap rows (eye_geom bits 28-29): vrgapaa.comp after the pair (vrgapaa_end) */
+    const uint32_t eye_geom = vr[31];
+    const bool gapaa = (eye_geom & 0x30000000u) != 0u;
+    Pass aa_pass = gapaa ? make_pass(spv + "/vrgapaa.spv", {SB, SB}, 12) : Pass{};
+    VkDescriptorSet aa_set = gapaa ? make_set(aa_pass, {{nullptr, &eye}, {nullptr, &land}}) : VK_NULL_HANDLE;
     ((uint32_t *)say.p)[7] = fovea; /* vr_gaze_poll's word: phase 0 copies it for the pair */
     ((uint32_t *)tags.p)[3] = hud;  /* mvfg_classic.comp PASS 7's answer: the minimap / compass boxes up */
 
@@ -575,6 +583,13 @@ int main(int argc, char **argv)
         run(cb, ps, set, pc, sizeof(pc), eye_gx, eye_gy);
         pc[10] = (phase1 & ~3u) | 3u;
         run(cb, ps, set, pc, sizeof(pc), (ew + 7u) / 8u, ((eh + 1u) / 2u + 7u) / 8u);
+        if (gapaa)
+        {
+            uint32_t apc[3] = {pc[1], eye_geom, vr[9] & 4u}; /* slot, eye_geom, flags: smooth (the layer's format) */
+            run(cb, aa_pass, aa_set, apc, sizeof(apc), (ew / 16u + 7u) / 8u, (eh + 7u) / 8u);
+            apc[2] = 1u; /* then clear the marks */
+            run(cb, aa_pass, aa_set, apc, sizeof(apc), (ew / 16u + 7u) / 8u, (eh + 7u) / 8u);
+        }
         submit(cb);
         return std::vector<uint32_t>((uint32_t *)eye.p, (uint32_t *)eye.p + eye_words);
     };
@@ -652,7 +667,7 @@ int main(int argc, char **argv)
         for (size_t i = 0; i < eye_words; i++)
             differ += again[i] != out[i];
         const uint32_t *h = (const uint32_t *)holes.p;
-        const size_t hn = land_words - 1u;
+        const size_t hn = cells;
         for (size_t i = 0; i < hn; i++)
             marked += h[i] != 0u;
         write_file(outp + ".holes", h, hn * 4);

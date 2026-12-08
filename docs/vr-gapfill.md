@@ -692,3 +692,42 @@ before (its motion points into a frame the replay does not have). They are fine 
 - A capture (`vrcap`) has the band in its `eye_geom` (bits 30-31): `replay.py run` replays it as taken.
 - The history's changes are on with the history (no switch of their own): the log's `history: on, ... covered X %`
   should now stay near 0-3 % standing still.
+
+## Gap AA and Gap rows (2026-12-08)
+
+The tester: the gap fills and the Gap band show stair steps along the gap's boundary, small ones (1-3 eye px) and big
+ones (~50 eye rows tall) along slanted edges, where every fill changes at each step.
+
+**Why the big steps.** A nearly upright edge moves one depth texel sideways every ~22 texel rows (spot5's fence: runs
+of 22-23 rows, the same in the dilated depth `dil.bin` and the steadied depth `stabz.bin`, so it is the render's texel
+grid, not the steadying's). Each eye row finds its gap from that grid on its own (`disparity()` / `dmap_near` are the
+nearest texel's), so the gap's ends jump 2-3 eye px (a texel through lens matching 1.3) every 20-50 eye rows. The small
+steps are the same grid on edges at a steeper slant.
+
+**What went in** (a separate pass, `vrgapaa.comp` / `vrgapaa.inc`, after each pair's phases 1 and 3):
+
+- The eye pass marks every gap pixel (`gap_mark`: one bit a pixel in the land buffer's tail, 1.9 MB at 2592x2920,
+  only while either switch is on: `pc.eye_geom` bits 28-29, the guard now in bits 20-27).
+- The pass, a thread per mask word: each run of gap pixels along a row gets its two ends moved to the tent-weighted
+  mean of the matching ends (a start or an end within 4 px) in the rows around: +-3 rows (Gap AA alone) or +-24, every
+  2nd (Gap rows), at most 4 px. Gap AA draws a pixel a moved end crosses by coverage (the fill's colour and the real
+  picture's), else each pixel goes to the side its centre is on. A pixel that changes side takes the nearest pixel of
+  that side along its row. A second dispatch clears the marks.
+- No races: a run's thread reads and writes only its own row within 4 px of its ends, and leaves an end alone where
+  another run's end is within 8 px. The replay's probe run (the same pair twice) gave the same words.
+- Not done: the fill's middle still changes where its end jumped (the mirror's columns follow the found edge); only the
+  boundary is smoothed.
+
+Replay (mirror + band 2; spot5, show2, spot1): with both off the eye images are 8daa024's word for word (spot1, spot5,
+show2: blur, mirror, cone-xl + band 2). Pixels changed: Gap AA 0.17-0.31 %, Gap rows 0.16-0.25 %, both 0.31-0.50 %.
+Crops (`/tmp/gapaa/`, not committed): `spot5-L-rows.png` (hole mask, off, rows, both: the fence's 28-row steps
+become a slanted line), `spot5-L-aa.png`, `show2-L-aa.png` (palm trunk: the 1-3 px steps gone), `show2-L-rows.png`.
+
+Cost: `vrstereo.comp` 30201 -> 30644 SPIR-V words (+1.5 %, the mark); `vrgapaa.comp` 5564 words, compiled at the first
+switch-on in our arena. Lavapipe: the pair 2090 ms -> 2220-2280 ms with the pass (+6-9 %, most of it the run threads'
+mask reads). Not measured on the console; if it scales like the eye pass (~2.9 ms a block) that is ~0.2 ms a block:
+read the VR log's `block:` times with the switches on and off. Off: one bool a pair, no dispatch.
+
+Switches `ps5-fg-vr-fill-aa`, `ps5-fg-vr-fill-rows` (live; menu VR 3D & head > More > Gap AA / Gap rows); the VR log
+says `fill aa: Gap AA on, Gap rows off - each end placed from +-3 eye rows, drawn by coverage` on each change.
+`replay.py run ... --set gapaa=1|2|3`.

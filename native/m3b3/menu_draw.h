@@ -86,6 +86,8 @@ enum
     IT_VRGAPS,    /* the gap fill: vr.inc VR_FILL_MIRROR_FLAG and the VR_FILL_*_FLAG trial fills (menu.inc mvr_read) */
     IT_VRGAPEDGE, /* the gap edges' blend: vr.inc VR_FILL_EDGES_FLAG */
     IT_VRGAPBAND, /* the gap band: vr.inc VR_FILL_BAND_FLAG */
+    IT_VRGAPAA,   /* Gap AA: vrgapaa.inc VR_FILL_AA_FLAG */
+    IT_VRGAPROWS, /* Gap rows: vrgapaa.inc VR_FILL_ROWS_FLAG */
     IT_VRSIZE,
     IT_VRWIDE, /* the least field of view outside first person: VR_MIN_FOV_FLAG (vr.inc vr_cam_hook) */
     IT_VRTURN, /* the camera's turns: VR_TURN_FLAG (vr.inc vr_block_head) */
@@ -286,6 +288,10 @@ static const md_item MD_IT[IT_COUNT] = {
      "The gaps' ends blended into the picture beside them,\nso they show less as boxes. Applies at once."},
     {"≈", "Gap band", 4, {"OFF", "1 PX", "2 PX", "3 PX"},
      "Pixels beside an outline filled with its gap, so no\nline of edge colour is left there. Applies at once."},
+    {"≈", "Gap AA", 2, {"OFF", "ON"},
+     "The gaps' boundaries anti-aliased: no small stair\nsteps along them. Applies at once."},
+    {"≈", "Gap rows", 2, {"OFF", "ON"},
+     "A gap's boundary along a slanted edge kept slanted,\nnot in big steps. Applies at once."},
     {"▣", "Screen size", 3, {"90%", "100%", "110%", "OTHER"},
      "The screen against the game's field of view: 100% is\ntrue size. Applies at once."},
     {"▣", "Wide 3rd person", 4, {"OFF", "60°", "70°", "80°", "OTHER"},
@@ -618,8 +624,9 @@ static void md_build_pages(const md_state &s)
     /* eight rows at most (MD_MAX_ITEMS): the rest of the head's on page 9 */
     static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRGAPEDGE, IT_VRGAPBAND, IT_VRSIZE, IT_VRHEAD, IT_VRMORE};
     /* Head dead zone stays OFF, on no page (its /data switch still works); Bike eye height is on VR settings. Wide 3rd
-     * person moved here for Gap edges, Stick turns for Gap band (2026-12-08) */
-    static const int RIDE[] = {IT_VRTURN, IT_VRWIDE, IT_VRRAW, IT_VRFP, IT_VRMOVE, IT_VRTILT};
+     * person moved here for Gap edges, Stick turns for Gap band; Gap AA and Gap rows are here for want of room there
+     * (2026-12-08) */
+    static const int RIDE[] = {IT_VRTURN, IT_VRWIDE, IT_VRRAW, IT_VRFP, IT_VRMOVE, IT_VRTILT, IT_VRGAPAA, IT_VRGAPROWS};
     static const int PERIPH[] = {IT_WHRUMBLE, IT_WHSPRING, IT_WHDEAD, IT_WHPUSH, IT_WHWIN};
     /* STATIONARY foveation: no eye tracking, so no gaze rows */
     int eyes[4], neyes = 0;

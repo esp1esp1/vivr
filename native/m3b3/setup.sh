@@ -143,6 +143,8 @@ cp "$M3/vrcap.inc" /tmp/vrcap.inc           # the VR stereo replay capture (incl
 cp "$M3/vrcap_spv.h" /tmp/vrcap_spv.h       # its copy pass (gen_vrcap_spv_h.sh from vrcap.comp)
 cp "$M3/vrhist.inc" /tmp/vrhist.inc         # the history gap fill (included by vr.inc)
 cp "$M3/vrhist_spv.h" /tmp/vrhist_spv.h     # its history pass (gen_vrhist_spv_h.sh from vrhist.comp)
+cp "$M3/vrgapaa.inc" /tmp/vrgapaa.inc       # Gap AA / Gap rows (included by vr.inc)
+cp "$M3/vrgapaa_spv.h" /tmp/vrgapaa_spv.h   # its pass (gen_vrgapaa_spv_h.sh from vrgapaa.comp)
 cp "$M3/menu.inc" /tmp/menu.inc           # the in-game menu (included by the inline loop)
 cp "$M3/fmradio.inc" /tmp/fmradio.inc     # the FM radio mod's overlay and pad (included by menu.inc)
 cp "$M3/hotas.inc" /tmp/hotas.inc         # the flight-stick probe (included by the inline loop, before menu.inc)
@@ -192,6 +194,13 @@ vrhist_want=$(tr -d '\r' < "$M3/vrhist.comp" | (sha256sum 2>/dev/null || shasum 
 vrhist_have=$(sed -n 's/^#define VRHIST_SRC_HASH "\([0-9a-f]*\)".*/\1/p' "$M3/vrhist_spv.h")
 if [ "$vrhist_have" != "$vrhist_want" ]; then
   echo "FAIL: vrhist_spv.h is stale (built from vrhist.comp ${vrhist_have:-unknown}, the tree has $vrhist_want): run native/m3b3/gen_vrhist_spv_h.sh" >&2
+  exit 1
+fi
+# and for vrgapaa_spv.h (vrgapaa.inc's pass)
+vrgapaa_want=$(tr -d '\r' < "$M3/vrgapaa.comp" | (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-16)
+vrgapaa_have=$(sed -n 's/^#define VRGAPAA_SRC_HASH "\([0-9a-f]*\)".*/\1/p' "$M3/vrgapaa_spv.h")
+if [ "$vrgapaa_have" != "$vrgapaa_want" ]; then
+  echo "FAIL: vrgapaa_spv.h is stale (built from vrgapaa.comp ${vrgapaa_have:-unknown}, the tree has $vrgapaa_want): run native/m3b3/gen_vrgapaa_spv_h.sh" >&2
   exit 1
 fi
 # copyin_spv.h (copyin.inc's GPU frame copy-in, from copyin.comp)

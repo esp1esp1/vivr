@@ -617,7 +617,8 @@ struct vr_stereo_push
     uint32_t stab; // bit 0: the block's steadied depth (mvfg.inc g_fg_stab_z) is read
     float tg;                            // the pair's content time (1 = the real frame)
     uint32_t eye_geom; // packed eye geometry: bits 0-9 eye_w/32, 10-19 eye_h/8, 20-29 guard/32 (tex_w = 2*eye_w + 3*guard);
-                       // bits 30-31 the gap band (g_vr_band; pc.phase has no bit left)
+                       // bits 28-29 Gap AA / Gap rows (vrgapaa.inc, per pair); bits 30-31 the gap band (g_vr_band;
+                       // pc.phase has no bit left)
 };
 /* this block's push constants (vr_record_begin), shared by its pairs (vr_record_pair) and the history pass (vrhist.inc) */
 static vr_stereo_push g_vr_block_pc;
@@ -1181,7 +1182,8 @@ static void vr_compute_eye_geom(float s)
         g_vr_tex_w = 2u * g_vr_eye_w + 3u * g_vr_guard;
     }
     g_vr_eye_bytes = (size_t)g_vr_tex_w * g_vr_eye_h * 4u;
-    g_vr_land_bytes = ((size_t)2u * g_vr_eye_w * g_vr_eye_h + 1u) * 4u; /* + the pair's fovea word (vrstereo.comp) */
+    /* + the pair's fovea word, room to word 64, the gap marks (vrstereo.comp gap_mark, vrgapaa.inc; 1.9 MB at 2592x2920) */
+    g_vr_land_bytes = ((size_t)2u * g_vr_eye_w * g_vr_eye_h + 64u + (size_t)2u * g_vr_eye_w * g_vr_eye_h / 32u) * 4u;
 }
 
 /* log the free direct memory: the sum of all free extents and the largest, 2 MiB aligned. sceKernelAvailableDirectMemorySize
@@ -1217,6 +1219,7 @@ static uint64_t vr_log_free_dmem(const char *when)
 
 /* the eye-pair pass, its buffer and its descriptor sets (after mvfg_init: it reads the generator's images) */
 #include "vrhist.inc" /* the history gap fill (/data/vivr/ps5-fg-vr-fill-history; docs/vr-gapfill.md) */
+#include "vrgapaa.inc" /* Gap AA / Gap rows (/data/vivr/ps5-fg-vr-fill-aa, -rows; docs/vr-gapfill.md) */
 static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
 {
     if (!g_fg_ready)
@@ -1446,6 +1449,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     }
     if (ok) /* bindings 11 and 12: a stand-in image and the state words; failing, other valid ones (history off) */
         vrhist_init(device, allocator, g_fg_stab_z, g_fg_tags);
+    vrgapaa_init(device);
     VkDescriptorPool pool = VK_NULL_HANDLE;
     if (ok)
     {
@@ -3606,7 +3610,7 @@ static bool vr_record_begin(uint64_t seq)
                 dlog(VR_LOG, "vehicle: none\n");
         }
     }
-    pc.eye_geom = (g_vr_eye_w / 32u) | ((g_vr_eye_h / 8u) << 10) | ((g_vr_guard / 32u) << 20) | (g_vr_band << 30);
+    pc.eye_geom = (g_vr_eye_w / 32u) | ((g_vr_eye_h / 8u) << 10) | ((g_vr_guard / 32u) << 20) | (g_vr_band << 30); /* guard / 32 < 256 */
     if (head_cam)
     { /* the window is the view drawn: no turn */
         for (int i = 0; i < 9; i++)
@@ -3704,6 +3708,7 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
         memcpy(tq.quat, g_vr_turn_q, sizeof(tq.quat));
         vr_quat_matrix(vr_pose_lerp(id, tq, 1.0f - t).quat, pc.rot);
     }
+    pc.eye_geom |= vrgapaa_begin(cmd, pc.slot, pc.eye_geom); /* Gap AA / Gap rows: its marks (binds its own pipeline) */
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vr_st_pipe);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vr_st_layout, 0, 1, &set, 0, nullptr);
     /* the marks are this frame's by their tag: written (one thread per depth texel), read by the warp */
@@ -3723,6 +3728,7 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
     vr_pair_phase(cmd, pc, 3u | turned | guide | show | (tag << 16), (g_vr_eye_w + 7u) / 8u, ((g_vr_eye_h + 1u) / 2u + 7u) / 8u, BLK_PAIR);
     if (tag > VR_LAND_TAGS - VR_LAND_CLEAR_RUN)
         vr_pair_phase(cmd, pc, 2u | (tag << 16), eye_gx, eye_gy, BLK_CLEAR);
+    vrgapaa_end(cmd, pc.slot, pc.eye_geom, pc.flags); /* the gaps' ends smoothed, its marks cleared (after the eye pass) */
     if (gen < 0) /* the replay capture (vrcap.inc), only while armed: this pair's inputs and push constants */
         vrcap_record(cmd, pc, ui_front | (tag << 16), 1u | turned | guide | show | (tag << 16));
     return frame;
@@ -5794,6 +5800,7 @@ static bool vr_poll_flag(void)
         }
     }
     vrhist_poll();
+    vrgapaa_poll();
     if (!g_vr_grab_armed && sw_on(VR_GRAB_FLAG))
         vr_grab_arm();
     char lt[16];

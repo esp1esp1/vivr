@@ -34,4 +34,5 @@ check POST post_spv.h gen_post_spv_h.sh post_rcas.comp
 check VRSTEREO vrstereo_spv.h gen_vrstereo_spv_h.sh vrstereo.comp
 check VRCAP vrcap_spv.h gen_vrcap_spv_h.sh vrcap.comp
 check VRHIST vrhist_spv.h gen_vrhist_spv_h.sh vrhist.comp
+check VRGAPAA vrgapaa_spv.h gen_vrgapaa_spv_h.sh vrgapaa.comp
 exit $fail
