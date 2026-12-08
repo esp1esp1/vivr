@@ -238,8 +238,10 @@ static VkSampler g_fg_sampler = VK_NULL_HANDLE;
 static uint64_t g_fg_block_count = 0;
 static float g_fg_block_near = 0.05f, g_fg_block_vfov = 0.0f;
 
+/* out_image / out_alloc (optional): what the view's image is, for a caller that frees it */
 static VkImageView fg_image(VkDevice device, VmaAllocator allocator, uint32_t w, uint32_t h,
-                            VkFormat format = VK_FORMAT_R16G16B16A16_SFLOAT)
+                            VkFormat format = VK_FORMAT_R16G16B16A16_SFLOAT, VkImage *out_image = nullptr,
+                            VmaAllocation *out_alloc = nullptr)
 {
     VkImageCreateInfo ici = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ici.imageType = VK_IMAGE_TYPE_2D;
@@ -263,7 +265,16 @@ static VkImageView fg_image(VkDevice device, VmaAllocator allocator, uint32_t w,
     vci.format = ici.format;
     vci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     VkImageView view = VK_NULL_HANDLE;
-    return vkCreateImageView(device, &vci, nullptr, &view) == VK_SUCCESS ? view : VK_NULL_HANDLE;
+    if (vkCreateImageView(device, &vci, nullptr, &view) != VK_SUCCESS)
+    {
+        vmaDestroyImage(allocator, image, alloc);
+        return VK_NULL_HANDLE;
+    }
+    if (out_image)
+        *out_image = image;
+    if (out_alloc)
+        *out_alloc = alloc;
+    return view;
 }
 
 static VkBuffer fg_buffer(VmaAllocator allocator, VkDeviceSize bytes, bool mapped, void **out_mapped)

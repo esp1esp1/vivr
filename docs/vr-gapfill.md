@@ -181,8 +181,9 @@ decides blur or mirror):
 | 5 | `ps5-fg-vr-fill-conerot` | cone-rot (conerot) | 5 |
 
 - `/data/vivr/ps5-vr.txt` logs `fill: <name>` (`cone-xl`, `cone-wide`, `grade`, `mix50`, `cone-rot`, or `blur` /
-  `mirror` with none) at the start and on each change. A capture (`vrcap`) records the bits, so a replay of it shows
-  the fill that was on.
+  `mirror` with none) at the start and on each change. A capture (`vrcap`) records the bits; a replay shows the fill
+  that was on only with `replay.py run --console` (without it the replay picks the fill: `--set phase1=...`, score.py's
+  variants).
 - The five share one loop of 9 points, kept a loop (`[[dont_unroll]]`): the shader went from 24909 to 26549 SPIR-V
   words. A copy per fill would have grown the code the game's heap compiles (vrstereo.comp `main`'s comment: the heap
   ran out once).
@@ -420,6 +421,11 @@ is magenta in every wide gap.
 
 ### Cuts and resets
 
+The prototype's plan, below; the port does it differently (all on the GPU, see "Starting again" under "Port"): no seq
+kept on the CPU and no reset bit from vr.inc for a skipped block or a size change, but `vrhist.comp` comparing the
+state words it wrote (the seq and render size of each half) with this block's, and B's snapshot tag with `seq`; vr.inc
+sets the reset bit (`pc.flags` bit 2) only on the first block after switching on and while paused.
+
 The history must start again whenever the motion from the last real frame to this one is not there:
 
 - **A camera cut**: mvfg_classic.comp PASS 0 tags the snapshot slot `seq | CUT` (`0x40000000`; vr.inc marks the snap
@@ -497,7 +503,12 @@ the Gap edges blend runs after it.
 - **The VR log**: `history: on (...)` / `history: off (...)` on each change; `history: buffers for render WxH (N KiB),
   pass and sets in N ms -> ready`; while on, every second `history: on, N resets, covered X % of hole pixels (N
   sampled) in the last second` (every 64th gap pixel of phase 1, both eyes, all pairs); `history: render ... is larger
-  than its buffers' ...` if the render size grows past the allocation (skipped while it is).
+  than its buffers' ...` if the render size grows past the allocation (once), and while it is, every second
+  `history: on but skipped in N blocks of the last second ...` in place of the covered line.
+- **A failure at VR start** (the 8x8 stand-in or the state buffer not made): `history: no state buffer (..) or
+  stand-in image (..) - the history fill stays off`; the stereo sets get the steadied depth image and the tags buffer
+  at bindings 11 and 12 (never read with `pc.phase` bit 2 clear), so the eye pairs still run. A failed first
+  switch-on (`-> FAILED: the history fill stays off`) frees what it made.
 - **vrcap**: the switch is in the captured `phase1` (bits 2, 3). `replay.py` clears them unless `--console`;
   score.py's phase1-or `4` runs the module's `vrhist.comp` chained over a set (README "VR stereo").
 

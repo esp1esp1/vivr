@@ -1415,7 +1415,8 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
                              : "built in, not this setup's",
              g_vr_ui_view ? "ok" : "FAILED: no HUD in view");
     }
-    ok = ok && vrhist_init(device, allocator); /* bindings 11 and 12: a stand-in image and the state words */
+    if (ok) /* bindings 11 and 12: a stand-in image and the state words; failing, other valid ones (history off) */
+        vrhist_init(device, allocator, g_fg_stab_z, g_fg_tags);
     VkDescriptorPool pool = VK_NULL_HANDLE;
     if (ok)
     {
