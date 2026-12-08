@@ -132,15 +132,17 @@ static int gp_on(const char *id) {
 static int gp_is_fps(const char *id) {
     return strncmp(id, "fps-", 4) == 0 && strcmp(id, "fpscounter") != 0;
 }
-/* the built-in patches in the game at this launch (applied or already in place): their lines in the code padding are
- * taken for frame generation's own code (cave.inc) - the first-person ones have code there, with zeros in it */
+/* the built-in patches in the game at this launch (applied or already in place): their lines touching [lo, hi) (VA) are
+ * taken for frame generation's own code (cave.inc: the code padding) - the first-person ones have code there, with
+ * zeros in it. Only those lines: the rest would use up cave.inc's list before the padding's own */
 static int g_gp_in[GP_COUNT];
-static int gp_written_ranges(uint32_t *va, uint32_t *len, int cap) {
+static int gp_written_ranges(uint32_t lo, uint32_t hi, uint32_t *va, uint32_t *len, int cap) {
     int m = 0;
     for (int i = 0; i < GP_COUNT; i++)
-        for (uint32_t l = 0; g_gp_in[i] && l < GP_PATCHES[i].nlines && m < cap; l++, m++) {
-            va[m] = GP_PATCHES[i].lines[l].addr - GP_BASE;
-            len[m] = GP_PATCHES[i].lines[l].len;
+        for (uint32_t l = 0; g_gp_in[i] && l < GP_PATCHES[i].nlines && m < cap; l++) {
+            const uint32_t a = GP_PATCHES[i].lines[l].addr - GP_BASE, n = GP_PATCHES[i].lines[l].len;
+            if (a < hi && a + n > lo)
+                va[m] = a, len[m] = n, m++;
         }
     return m;
 }

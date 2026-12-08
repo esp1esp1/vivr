@@ -423,7 +423,7 @@ static void test_apply(const char *repo_xml) {
     CHECK(u->state == UP_APPLIED && g_mem[FP_CAVE_VA + 0x10] == 0xcc, "Cave: %d %s", u->state, u->why);
     { /* and its line is among the ranges frame generation keeps clear of (up_written_ranges, cave.inc) */
         uint32_t va[64], len[64];
-        const int n = up_written_ranges(va, len, 64);
+        const int n = up_written_ranges(0, UINT32_MAX, va, len, 64);
         int seen = 0;
         for (int i = 0; i < n; i++)
             seen |= va[i] == FP_CAVE_VA + 0x10 && len[i] == 1;
