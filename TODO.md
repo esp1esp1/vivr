@@ -216,11 +216,17 @@ To do:
   owner's OK.
 - One patch site, in the VR set (`GP_VR_SET`) with its own row; console test in rain.
 
-## PS VR2 room setup restore
+## Known issue: the PS VR2 room setup backup is lost with the room
 
 The loader copies the room setup (`/system_data/priv/vrtracker2/nobackup`: map, boundary) to `/data/vivr/ps5-fg-vr-room/`
-at each start when it changed. Nothing writes it back. A restore writes a system folder: build it only when the owner
-asks, run it only on their word (it may not take if the system discards the files on purpose).
+at each start when it changed (`vr_room_backup`, `native/one/ps5fg.c`). Nothing writes it back. After a console crash on
+2026-12-07 the system lost the room. The next start after the tracker held a new set replaced the only copy of the old
+one, so the backup fails exactly when it is needed. The owner ran room setup again.
+- Fix: keep the previous set beside the current one (rotate before overwriting), or never overwrite a set by a newer
+  one without the owner's say.
+- A restore writes a system folder (PS5Upload refuses it, so it takes a small payload; PS5Upload's `write-bytes` takes
+  at most 256 KiB, so the 19.7 MB map goes up in parts). Build it only when the owner asks; run it only on their word,
+  with the game closed (the system may discard the files on purpose).
 
 ## Merge upstream v0.9 when it is released
 
