@@ -1,5 +1,5 @@
-"""Gap fill variants of vrstereo.comp for score.py: the tree's vrstereo.comp with its hole fill (the MIRROR branch and
-the BLUR branch) replaced by a snippet from this folder, and helpers.glsl put in front of main().
+"""Gap fill variants of vrstereo.comp for score.py: the tree's vrstereo.comp with its hole fills (the trial fills, MIRROR
+and BLUR) replaced by a snippet from this folder, and helpers.glsl put in front of main().
 
   python3 -I native/tools/replay/variants/make.py <out-dir> [<name> ...]    every *.glsl but helpers.glsl by default
 
@@ -14,7 +14,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TREE = os.path.join(HERE, "..", "..", "..", "m3b3", "vrstereo.comp")
-START = "    if (hole != 0.0 && (pc.flags & 8u) != 0u)\n"
+START = "    if (hole != 0.0 && fill != 0u)\n"
 END = "    else\n    {\n        const float fw = fovea(ray);\n"
 MAIN = "\nvoid main()\n"
 

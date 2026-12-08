@@ -4,8 +4,8 @@ The gaps ("halos") beside near objects: one eye sees background the game frame n
 (`native/m3b3/vrstereo.comp`, the `hole != 0.0` branch) has to make something up. Today it has two fills: BLUR (the
 default, `flags` bit 3 clear: a 16-point patch 2..14 eye px into the far surface, +-12 4K rows) and MIRROR (bit 3,
 `ps5-fg-vr-fill-mirror`: the far surface reflected about the edge by `hole_d`). The tester plays with MIRROR. This
-note tries other fills on the PC replay (`native/tools/replay/README.md`) and scores them. Nothing here changes the
-module: the variants are replay-only.
+note tries other fills on the PC replay (`native/tools/replay/README.md`) and scores them. The variants are replay-only; the
+ones picked for a headset A/B are in the module behind trial switches (the last section), off by default.
 
 ## How to run it again
 
@@ -138,12 +138,61 @@ For a headset A/B against the tester's MIRROR:
 
 If neither beats MIRROR in the headset, BLUR stays the steadiest; blur8 gets most of it at half BLUR's points.
 
-Selecting them on the console (not wired): `flags` has no free bit (bits 0-7 are taken, 8-31 are lift, lens matching
-and edge fade), but `pc.phase` bits 8-15 are unused in the eye phases (`vr.inc` `vr_pair_phase`: the phase number,
-bits 4-7 and the tag in 16-31). A switch file `/data/vivr/ps5-fg-vr-fill-soft` (read next to `VR_FILL_MIRROR_FLAG` in
-`vr.inc`) could set phase bit 8, and vrstereo.comp take the cone branch when bit 8 is set (bit 3 deciding mirror /
-blur otherwise), or the menu's Gaps row become BLUR / MIRROR / SOFT. Bit 9 for grade-mb if both go to the headset.
+## Second round: the cone sized by the gap, and a spiral (2026-12-08)
 
-Foveation: the periphery's 2x2 blocks (phase 3) already run the fill once per four pixels, so a 9-point fill costs
-about 2.25 points per periphery pixel there; using the 1-point MIRROR outside the fovea is the cheap option if the
-cost shows up. The replay ran with foveation off, so these scores are the fovea's.
+Same method, same sets; `mirror=tree:8` first for the mask. cone-xl's rows reproduced to the last digit.
+
+- **conegap** (`variants/conegap.glsl`): the 3 x 3 grid spaced 0.25 x the gap's whole width (fe x (near - far)) +
+  0.5 x `hole_d`, at most 24 eye px, so a thin outline gap stays close to the mirror and a wide one gets a wide soft
+  fill.
+- **conerot** (`variants/conerot.glsl`): cone-xl's radius with its 9 points on a fixed golden-angle spiral (radius
+  sqrt((k + 0.5) / 9), equal weights) instead of the grid, no per-frame jitter.
+
+| variant | spot1 | spot2 | spot3 | spot4 | spot5 | spot6 | spot7 | spots mean | spots >24 % | synth-a flicker | synth-a truth (>24 %) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| mirror | 3.70 | 5.17 | 5.71 | 7.00 | 2.63 | 4.12 | 2.87 | 4.46 | 3.29 | 28.08 | 33.98 (57.90) |
+| cone-xl | 2.31 | 3.52 | 2.90 | 4.16 | 1.62 | 3.08 | 1.96 | 2.79 | 1.52 | 20.71 | 29.17 (51.84) |
+| conegap | 2.34 | 3.43 | 3.01 | 4.28 | 1.70 | 3.04 | 2.12 | 2.85 | 1.52 | 19.73 | 28.74 (51.62) |
+| conerot | 2.22 | 3.51 | 2.59 | 4.24 | 1.53 | 3.09 | 1.92 | **2.73** | 1.51 | 21.87 | 30.35 (52.79) |
+
+- **conerot** has the lowest flicker of the texture-keeping fills on the captures (2.73, 2 % under cone-xl; 4 of 7
+  sets lower), a little worse on synth-a. The diagonal X streaks are gone (spot4's water): in their place a diffuse,
+  swirly haze with faint curved arcs, less structured. No new artifact seen in the crops. It went in as the fifth
+  trial fill (`cone-rot`).
+- **conegap** is the steadiest and closest to the truth on synth-a, but a little worse than cone-xl on the captures,
+  keeps the X streaks (it is the grid) and, softening the whole width of a wide gap, shows a vertical seam where the
+  fill meets the sharp background (spot4). Not wired.
+
+Crops: `/tmp/gapfill/compare2-spot<N>.png` (mirror, cone-xl, conerot, conegap).
+
+## On the console: trial switches (wired 2026-12-08)
+
+`vrstereo.comp` has the fills of the recommendation and the two next to them, chosen by `pc.phase` bits 8-10 in the eye
+phases (1 and 3: one fill in the fovea and the periphery). `vr.inc` reads a switch file for each next to
+`VR_FILL_MIRROR_FLAG`, live; the first present in this order wins, none = today's behaviour (`ps5-fg-vr-fill-mirror`
+decides blur or mirror):
+
+| order | switch (`/data/vivr/`) | fill | `FILL_*` |
+|---|---|---|---|
+| 1 | `ps5-fg-vr-fill-conexl` | cone-xl | 1 |
+| 2 | `ps5-fg-vr-fill-conewide` | cone-wide | 2 |
+| 3 | `ps5-fg-vr-fill-grade` | grade (grade-mb) | 3 |
+| 4 | `ps5-fg-vr-fill-mix50` | mix50 | 4 |
+| 5 | `ps5-fg-vr-fill-conerot` | cone-rot (conerot) | 5 |
+
+- `/data/vivr/ps5-vr.txt` logs `fill: <name>` (`cone-xl`, `cone-wide`, `grade`, `mix50`, `cone-rot`, or `blur` /
+  `mirror` with none) at the start and on each change. A capture (`vrcap`) records the bits, so a replay of it shows
+  the fill that was on.
+- The five share one loop of 9 points, kept a loop (`[[dont_unroll]]`): the shader went from 24909 to 26549 SPIR-V
+  words. A copy per fill would have grown the code the game's heap compiles (vrstereo.comp `main`'s comment: the heap
+  ran out once).
+- The tree's fills replay bit for bit as the scored variants (spot4, last block, all five: 0 words differ).
+- Cost per hole pixel, against MIRROR's 1 point (`disparity()` + 1 `frame_at`): 9 nearest-texel depth loads + 10
+  `frame_at` (the fallback is read always) - in HDR 9 + 40 texel loads, against MIRROR's 1-9 + 4 and BLUR's 16-144 + 64.
+  Only hole pixels pay (3-6 % of the eye pixels on the captures, plus the rest of their 64-thread waves). A guess, not
+  measured: the warp pass is ~2.9 ms a block for 6 passes; if a hole pixel's fill costs about as much as its warp,
+  5 % holes x 8 more points is a few tenths of a ms a block at most. Read the VR log's `block:` times with a switch on
+  and off.
+- In the periphery's 2x2 blocks the fill runs once per block (a quarter of the cost there); the 1-point MIRROR
+  outside the fovea is the cheap option if the cost shows. The replays ran with foveation off: the scores are the
+  fovea's.

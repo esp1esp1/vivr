@@ -72,6 +72,13 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_HOLD_FLAG VIVR_DIR "ps5-fg-vr-hold" /* frames a thin line's stereo depth is held when the raster misses it, live */
 #define VR_HOLD_DEFAULT 3u
 #define VR_FILL_MIRROR_FLAG VIVR_DIR "ps5-fg-vr-fill-mirror" /* exists: holes beside near objects mirror the background (else blur it: the default since v0.2.0, owner 2026-12-06), live */
+/* the gap fills on trial (vrstereo.comp FILL_*, pc.phase bits 8-10 in phases 1 and 3; docs/vr-gapfill.md), live. The
+ * first present in this order wins; none = VR_FILL_MIRROR_FLAG decides (blur or mirror) */
+#define VR_FILL_CONEXL_FLAG VIVR_DIR "ps5-fg-vr-fill-conexl"
+#define VR_FILL_CONEWIDE_FLAG VIVR_DIR "ps5-fg-vr-fill-conewide"
+#define VR_FILL_GRADE_FLAG VIVR_DIR "ps5-fg-vr-fill-grade"
+#define VR_FILL_MIX50_FLAG VIVR_DIR "ps5-fg-vr-fill-mix50"
+#define VR_FILL_CONEROT_FLAG VIVR_DIR "ps5-fg-vr-fill-conerot"
 #define VR_GRAB_FLAG VIVR_DIR "ps5-fg-vr-grab"
 #define VR_SETTLE_US UINT64_C(2000000) /* least time from EnableVrMode to the first flip: the link retrains ~1 s */
 #define VR_LOG VIVR_DIR "ps5-vr.txt"
@@ -532,6 +539,7 @@ static volatile float g_vr_cap = VR_CAP_DEFAULT;
 static volatile float g_vr_steady = VR_STEADY_DEFAULT; /* VR_STEADY_FLAG (mvfg.comp PASS 1); 1 = off */
 static volatile uint32_t g_vr_hold = VR_HOLD_DEFAULT;  /* VR_HOLD_FLAG (mvfg.comp PASS 1); 0 = off */
 static volatile bool g_vr_fill_mirror = false;         /* VR_FILL_MIRROR_FLAG: vrstereo.comp flags bit 3 */
+static volatile uint32_t g_vr_fill = 0u;              /* VR_FILL_*_FLAG: vrstereo.comp FILL_* (pc.phase bits 8-10) */
 static volatile bool g_vr_fovea_show = false;          /* VR_FOVEATE_SHOW_FLAG: vrstereo.comp flags bit 7 */
 static volatile bool g_vr_tilt = true;                 /* not VR_TILT_OFF_FLAG: the baseline follows the head's roll */
 static volatile bool g_vr_fp_start = true;              /* not VR_FP_START_OFF_FLAG: vr_fp_tick presses into first person */
@@ -3657,7 +3665,8 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
     /* the mark pass: UI over the world in front while the UI layer is mapped (vrstereo.comp ui_disparity) */
     const uint32_t ui_front = g_vr_ui_depth && g_vr_ui_mapped && !g_vr_paused ? 64u : 0u;
     vr_pair_phase(cmd, pc, 0u | ui_front | (tag << 16), (pc.rw + 7u) / 8u, (pc.rh + 7u) / 8u, BLK_MARK);
-    const uint32_t show = g_vr_ui_show && g_vr_ui_mapped ? 128u : 0u; /* vrstereo.comp: the UI tinted green */
+    const uint32_t show = (g_vr_ui_show && g_vr_ui_mapped ? 128u : 0u) | /* vrstereo.comp: the UI tinted green */
+                          (g_vr_fill << 8);                                /* and the gap fill on trial */
     vr_pair_phase(cmd, pc, 1u | turned | guide | show | (tag << 16), eye_gx, eye_gy, BLK_PAIR); /* the eye images; the bands are black already */
     /* the periphery's 2x2 blocks, a thread each, when the say header's fovea word is on (vrstereo.comp main). Always
      * dispatched: the word and g_vr_foveate_deg change apart, and without it phase 1 would leave those blocks unwritten.
@@ -5690,6 +5699,34 @@ static bool vr_poll_flag(void)
     {
         g_vr_fill_mirror = mirror;
         flog(VR_LOG, "stereo: holes beside near objects %s\n", mirror ? "mirror the background" : "blur the background");
+    }
+    { /* the gap fill on trial: the first switch present (VR_FILL_CONEXL_FLAG's comment) */
+        static const struct
+        {
+            const char *path, *name;
+            uint32_t fill;
+        } fills[] = {{VR_FILL_CONEXL_FLAG, "cone-xl", 1u},
+                     {VR_FILL_CONEWIDE_FLAG, "cone-wide", 2u},
+                     {VR_FILL_GRADE_FLAG, "grade", 3u},
+                     {VR_FILL_MIX50_FLAG, "mix50", 4u},
+                     {VR_FILL_CONEROT_FLAG, "cone-rot", 5u}};
+        static int logged = -1;
+        uint32_t fill = 0u;
+        const char *name = mirror ? "mirror" : "blur";
+        for (const auto &f : fills)
+            if (sw_on(f.path))
+            {
+                fill = f.fill;
+                name = f.name;
+                break;
+            }
+        g_vr_fill = fill;
+        const int key = fill != 0u ? (int)fill + 1 : (mirror ? 1 : 0); /* the fill drawn, logged once a change */
+        if (key != logged)
+        {
+            logged = key;
+            flog(VR_LOG, "fill: %s\n", name);
+        }
     }
     if (!g_vr_grab_armed && sw_on(VR_GRAB_FLAG))
         vr_grab_arm();
