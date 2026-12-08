@@ -825,7 +825,7 @@ static uint32_t g_vr_eye_h = 2160u; /* multiple of 8 */
 static uint32_t g_vr_guard = 384u;  /* a black band before, between and after the eye images, multiple of 32 */
 static uint32_t g_vr_tex_w = 4992u; /* 2*eye_w + 3*guard, a multiple of 64 (vr_tsharp linear rows) */
 static size_t g_vr_eye_bytes = 0;   /* one slot: tex_w * eye_h * 4 */
-static size_t g_vr_land_bytes = 0;  /* phase 0's marks: 2 * eye_w * eye_h * 4 */
+static size_t g_vr_land_bytes = 0;  /* phase 0's marks: 2 * eye_w * eye_h * 4, then the pair's fovea word */
 static uint64_t g_vr_stereo_blocks = 0;
 
 /* The window's facing (radians: yaw about +Y, then pitch about +X). Fixed in the room while the head looks within the
@@ -1134,7 +1134,7 @@ static void vr_compute_eye_geom(float s)
         g_vr_tex_w = 2u * g_vr_eye_w + 3u * g_vr_guard;
     }
     g_vr_eye_bytes = (size_t)g_vr_tex_w * g_vr_eye_h * 4u;
-    g_vr_land_bytes = (size_t)2u * g_vr_eye_w * g_vr_eye_h * 4u;
+    g_vr_land_bytes = ((size_t)2u * g_vr_eye_w * g_vr_eye_h + 1u) * 4u; /* + the pair's fovea word (vrstereo.comp) */
 }
 
 /* log the free direct memory: the sum of all free extents and the largest, 2 MiB aligned. sceKernelAvailableDirectMemorySize

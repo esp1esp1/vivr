@@ -90,7 +90,8 @@ layout(set = 0, binding = 1, rgba16f) uniform readonly image2D dep; // .z = reve
 layout(std430, set = 0, binding = 2) writeonly buffer Eye { uint w[]; } eye;
 layout(std430, set = 0, binding = 3) readonly buffer Tags { uint tag[4]; } tags;
 layout(std430, set = 0, binding = 4) buffer Land { uint v[]; } land; // phase 0's marks: 2 x eye_w x eye_h, the pair's
-                                                                      // tag << 16 | disparity in 1/128 eye px
+                                                                      // tag << 16 | disparity in 1/128 eye px; then
+                                                                      // the pair's fovea word (fovea_word)
 layout(set = 0, binding = 5, r32f) uniform readonly image2D stabz;
 layout(set = 0, binding = 6, r32f) uniform image2D dmap; // phase 0: each depth texel's disparity (eye px), for phase 1
 // the banner: h[0] 1 = shown; h[1] its centre's tangent x in the left eye (the right eye's is minus that: the
@@ -157,10 +158,14 @@ vec4 gaze_at(vec3 ray)
 }
 // foveation (vr.inc vr_gaze_poll; the say header's word 7: x, y tangents, 12 bits each, t x 512 + 2048; bits 24-31
 // the radius in degrees, 0 = off): 1 within that many degrees of where the eyes look, 0 past 4 more. Out there the
-// frame is read bilinear and not sharpened, and the warp runs for one pixel of each 2x2 block (main, phase 3)
+// frame is read bilinear and not sharpened, and the warp runs for one pixel of each 2x2 block (main, phase 3).
+// The word as phase 0 copied it for this pair, after the marks: the gaze thread rewrites the say header's every refresh,
+// and phases 1 and 3 each reading it live could see two gazes - blocks only the second fovea covered were drawn by
+// neither and kept the slot's picture of 7 frames before (review 2026-12-08, from the code; not seen on console)
+uint fovea_word() { return land.v[2u * ew() * eh()]; }
 float fovea(vec3 ray)
 {
-    const uint w = say.h[7];
+    const uint w = fovea_word();
     const float r = float(w >> 24u);
     if (r == 0.0)
         return 1.0;
@@ -594,6 +599,8 @@ void main()
     const uint phase = pc.phase & 3u;
     if (phase == 0u)
     {
+        if (gl_GlobalInvocationID.x == 0u && gl_GlobalInvocationID.y == 0u)
+            land.v[2u * ew() * eh()] = say.h[7]; // this pair's fovea (fovea_word)
         splat();
         return;
     }
@@ -612,7 +619,7 @@ void main()
     // 2026-12-09: 3.0 ms a block with foveation off, at 15 and at 20 degrees alike). One copy of it, no loop around it:
     // called from four places, or once in a loop over the block, the game's heap ran out compiling this shader
     // (console 2026-12-09, twice: radv_shader_spirv_to_nir, nir_opt_copy_prop_vars)
-    const bool blk = phase == 3u, fov = (say.h[7] >> 24u) != 0u;
+    const bool blk = phase == 3u, fov = (fovea_word() >> 24u) != 0u;
     if (blk && !fov)
         return;
     const uvec2 o = blk ? g * 2u : g;
@@ -759,8 +766,9 @@ void main()
         // hidden behind it (2 px out: the edge's own pixels carry the nearer surface's anti-aliased colour), so the
         // band carries on the background's texture - neighbouring hole pixels take neighbouring columns - where the
         // blur below read as a "transparent border" (console 2026-12-05). Onto a nearer surface: the edge's pixel.
+        // One fetch, at the chosen point.
         const vec2 qm = q0 + (mm + hole * (hole_d + 2.0) - ex) * dv;
-        c = disparity(qm) <= hole_cut ? frame_at(qm) : frame_at(q);
+        c = frame_at(disparity(qm) <= hole_cut ? qm : q);
     }
     else if (hole != 0.0)
     {
@@ -769,7 +777,9 @@ void main()
         // (console 2026-12-02: "distracting"). The game jitters its projection for its anti-aliasing (P20/P21 +-0.5 render px
         // a frame, the depth's edges with it, not the colour's): a narrow patch tied to the edge took other columns
         // each frame and the band "jiggled"; the wide one moves ~1/14 of that. Samples on the nearer surface are
-        // left out; no sharpening.
+        // left out (a weight of 0, not a branch: a fetch under a branch cannot go out before the depth test above it,
+        // so the 16 taps were likely 16 waits in a row; weighted, the loads can go out together - review 2026-12-08,
+        // not yet measured); no sharpening.
         const float cols[4] = float[4](2.0, 5.0, 9.0, 14.0), rows[4] = float[4](-12.0, -4.0, 4.0, 12.0);
         const vec2 across = vec2(-dv.y, dv.x) / e2s; // 4K px, unit: the baseline's normal (rows when level)
         vec4 sum = vec4(0.0);
@@ -778,11 +788,9 @@ void main()
             for (int i = 0; i < 4; ++i)
             {
                 const vec2 qs = q0 + (mm + hole * cols[i] - ex) * dv + rows[j] * across;
-                if (disparity(qs) <= hole_cut)
-                {
-                    sum += frame_at(qs);
-                    n += 1.0;
-                }
+                const float w = disparity(qs) <= hole_cut ? 1.0 : 0.0;
+                sum += frame_at(qs) * w;
+                n += w;
             }
         c = n > 0.0 ? sum / n : frame_at(q);
     }
