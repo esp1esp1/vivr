@@ -1,0 +1,146 @@
+# VR stereo replay
+
+Runs VIVR's eye pass (`native/m3b3/vrstereo.comp`) on a PC, on real frames captured on the console, so a change to
+how the gaps beside near objects are filled (or anything else in the pass) can be looked at and scored without a
+headset session per try. Built on upstream's replay tool (Swordpdf/ps5-mvfg PR #215, `replay_mvfg.cpp`); the
+capture and the stereo replay are this repo's.
+
+- `replay.py`: capture, build, run, check.
+- `replay_vrstereo.cpp`: the host. It runs the module's own SPIR-V (`build.sh` checks it word for word against
+  `vrstereo_spv.h` and `mvfg_classic_spv.h`) on lavapipe.
+- `synth.py`: a synthetic set with the true eye images, to score fills against the truth.
+- `score.py`: several `vrstereo.comp` variants side by side, scored inside the holes.
+
+## Setup (PC)
+
+- Docker. The first `replay.py build` makes the image `vivr-replay` (`Dockerfile`: `mvfg-build:latest` plus
+  lavapipe).
+- Python 3 with numpy and Pillow (`/usr/bin/python3` on Ubuntu has both through apt).
+- `native/tools/local.json`: `"host"` (the console's IP) and `"ftp_port"` (the console's FTP server, default 2120).
+  Only `capture` uses the console.
+
+Sets live in `native/m3b3/runs/vr-<name>/` (gitignored). The build lives in `native/tools/replay/build/`.
+
+## Capture (on the console, with the tester)
+
+Needs a build with `vrcap.inc` (this branch), the game running in VR with the headset on, and VR eye pairs running.
+
+1. Stand where the gaps show. Good scenes:
+   - a pole, a lamp post or a sign post about 1 m away, with a far background behind it;
+   - inside a car: the frame, the wheel and the seats against the street;
+   - foliage, branches or a fence against the sky or a far wall;
+   - walking slowly past parked cars or posts. Motion gives the flicker score two frames to compare.
+2. Hold still or keep walking; the capture takes 3 consecutive real frames (about 0.1 s).
+3. On the PC: `python3 -I native/tools/replay/replay.py capture <name>`. It creates `/data/vivr/ps5-fg-vr-capture`,
+   waits for `vrcap: saved` in `/data/vivr/ps5-vr.txt` (up to 90 s), deletes the switch, downloads
+   `/data/vivr/ps5-vrcap-*` and prepares the set.
+
+What it costs:
+
+- **Off** (no switch, the default): one cached switch check per worker poll (0.5 s) and one atomic load per real eye
+  pair.
+- **On**: about 245 MB of GPU-visible memory while armed (3 x 53 MB + 86 MB at PSSR 45 % on a Pro, eye scale 1.40).
+  It is freed after the save. There is one extra copy dispatch per frame for 3 frames, and a write of ~250 MB to
+  `/data/vivr`, which can hitch the game for a moment.
+- Give up: if no 3 consecutive frames ran in 30 s, the VR log says `vrcap: no 3 real frames in a row` and nothing is
+  saved.
+
+For `check` (below) to match the console closely, capture with the UI out of the way:
+`/data/vivr/ps5-fg-vr-hud-off` and `/data/vivr/ps5-fg-vr-ui-depth-off`, no banner, menu closed. The UI layer is not
+captured.
+
+The capture files stay in `/data/vivr/` (`ps5-vrcap-0..2.bin`, `ps5-vrcap-eye.bin`, `ps5-vrcap-index.txt`). The next
+capture overwrites them; delete them when done.
+
+## Run
+
+```bash
+R=native/tools/replay
+python3 -I $R/replay.py list
+python3 -I $R/replay.py run <name>                       # the last block: out/base-2-L.png, -R.png, -holes.png
+python3 -I $R/replay.py run <name> --block all --tag mirror --flags 8
+python3 -I $R/replay.py run <name> --comp /path/to/vrstereo.comp --tag mine
+python3 -I $R/replay.py run <name> --crop 900,1200,600,400
+python3 -I $R/replay.py check <name>                     # the console's own eye texture against the replay
+```
+
+How a run is set up:
+
+- **Push constants**: the capture's, with what is not captured taken out:
+  - the UI layer, HUD boxes, the banner and the panel (`flags` bits 1 and 6, `phase0` bit 6, `phase1` bits 4 and 7,
+    `stab` bit 1);
+  - the head pose is fixed to identity;
+  - foveation is off (fovea word 0).
+- **Options**:
+  - `--console` keeps all of them as captured;
+  - `--fovea console|hex`, `--flags` / `--not` (hex OR / clear);
+  - `--set field=value` for any push constant (`replay.VR_FIELDS`), `phase0`, `phase1`, `fovea`, `hud`, or
+    `prep.<field>`.
+- **Phases**: one pair runs as on the console: 2 (clear), 0 (marks, disparity map), 1 (eye pair), 3 (periphery).
+  Bindings are as `vr_record_pair` sets them; overlay, panel, hands and UI images are empty.
+- **Depth**: by default the replay uses the VR generator's dilated depth and steadied depth as captured, bit for
+  bit. `--prep` makes them instead with the generator's PASS 1 (`mvfg_classic.comp`, the module's SPIR-V) from the
+  captured snapshot, and prints how many words match the capture:
+  - the dilated depth matches 100 % (it uses no history);
+  - the steadied depth differs where the console's history held a depth step (the replay has no history). Synthetic
+    sets always use `--prep`.
+- **Hole mask** (`-holes.png`, red): the eye pixels that took the hole branch. The replay runs a second copy of the
+  pass with one side write (`build.sh` "probe"; its eye texture is checked word for word against the module's).
+- **Speed**: about 6 to 7 s per block. Runs are deterministic: byte-identical across runs and lavapipe thread counts.
+- `--stereo` is accepted and changes nothing: every run is stereo.
+
+`check` replays the last block with the console's push constants and compares it with the eye texture the console
+drew. On a synthetic-made capture it gave 99.97 % of words equal. Expect differences where the console drew UI.
+
+## Score gap fills
+
+```bash
+python3 -I $R/score.py /tmp/vrscore base=tree mirror=tree:8 mine=/path/to/vrstereo.comp [-- <set> ...]
+```
+
+- **Variants**: each is `name=<vrstereo.comp | tree>[:<flags OR hex>[:<flags clear hex>]]`.
+- **Sets**: every prepared set (or those named after `--`), every block, every variant.
+- **Mask**: the first variant's hole mask, so put one whose source has the probe's anchors first.
+- **Output**: `scores.csv`, plus `sheet-<set>.png` with the densest 384 px of holes, per variant, left eye then right
+  eye.
+
+Columns (luma levels 0..255, means over blocks):
+
+| Column | What |
+|---|---|
+| `holes` | the share of eye pixels in the mask (%) |
+| `diff`, `diff24` | the mean difference from the first variant inside the mask; the share over 24 levels |
+| `flicker`, `flicker24` | the change of each hole pixel against the previous frame's eye image at the same background point. Motion-compensated with the game's motion 8 eye px into the far surface. Only pixels that are holes in both frames and whose far surface the previous frame also saw |
+| `floor` | the same change in the 4K frames themselves at those points: the game's own change (lighting, TAA) |
+| `pairs` | how many pixels `flicker` counted per frame pair |
+| `truth`, `truth24` | synthetic sets: the error against the true eye images inside the mask |
+
+On a synthetic set:
+
+- a `(truth)` row scores the true images as a variant;
+- flicker counts only the mask pixels that truly are holes.
+
+On `synth-a` (2026-12-08), flicker was blur 20.6, mirror 28.1 and truth 5.3 (floor 0.2). Truth was 36.7 for blur
+and 34.0 for mirror.
+
+## Synthetic set
+
+```bash
+python3 -I $R/synth.py make synth-a       # a wall at 40 m, a pole at 1.2 m, a box, twigs; 3 frames, camera 5 cm/frame
+python3 -I $R/replay.py run synth-a --block all --tag base
+python3 -I $R/synth.py score synth-a base # holes / true holes / rest against the truth
+```
+
+Outside the holes the replayed eyes match the truth within 0.4 levels on average (0.2 % of pixels over 24, at
+edges).
+
+## Left out
+
+- **The game's UI layer, the banner, the menu panel and the hands** are not captured. Runs draw no UI. `check`
+  differs where the console drew any.
+- **Generated (in-between) frames' eye pairs** are not captured: only real frames' pairs (`vr_record_pair` with
+  `gen < 0`). The gap fill is the same code for both.
+- **The steadied depth's history**: `--prep` starts without it (see Run). The captured depth is exact.
+- **Upstream's flat replays** (`replay_mvfg.cpp`'s MOTION / FSR3 paths) were not brought over. VIVR's generator
+  shaders differ from upstream's, and this tool is for the eye pass.
+- **Lens matching**: `flicker` assumes flags bits 16-23 = 0, the default.
