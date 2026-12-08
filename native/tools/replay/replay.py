@@ -206,14 +206,17 @@ def read_push(bd):
     return b
 
 
-def write_push(path, b, prep):
-    """the host's push.txt for one replay of a block"""
+def write_push(path, b, prep, hist=None):
+    """the host's push.txt for one replay of a block; hist: (render px per history texel, age max, the last block's
+    history prefix relative to the repository or "-")"""
     with open(path, "w") as f:
         f.write(f"rw {b['rw']} rh {b['rh']}\nsrc {b['src'][0]} {b['src'][1]}\n")
         f.write("vr " + " ".join(f"{w:08x}" for w in encode(b["vr"], VR_FIELDS, VR_FLOATS)) + "\n")
         f.write(f"phase0 {b['phase0']:08x}\nphase1 {b['phase1']:08x}\nfovea {b['fovea']:08x}\nhud {b['hud']:08x}\n")
         f.write("prep " + ("1 " + " ".join(f"{w:08x}" for w in encode(b["prep"], PREP_FIELDS, PREP_FLOATS)) if prep
                            else "0") + "\n")
+        if hist:
+            f.write(f"hist {hist[0]} {hist[1]} {hist[2]}\n")
 
 
 def write_console_txt(bd, b, hdr):
@@ -365,11 +368,18 @@ def settings(b, a):
     return b
 
 
-def replay_block(bd, b, out, spv, prep=False, probe=True, threads=None):
-    """one replay of a block: <out>.eye (+ .holes with the probe; + .dil .stabz with prep). The stderr lines"""
-    push = out + ".push.txt"
-    write_push(push, b, prep)
+# the history fill prototype (variants/history.comp, docs/vr-gapfill.md): render px per history texel (REPLAY_HIST_SCALE
+# 2 = half the render size), frames kept (history-fill.glsl HIST_AGE_MAX must match)
+HIST_SCALE, HIST_AGE_MAX = int(os.environ.get("REPLAY_HIST_SCALE", "1")), 30
+
+
+def replay_block(bd, b, out, spv, prep=False, probe=True, threads=None, hist_prev=None):
+    """one replay of a block: <out>.eye (+ .holes with the probe; + .dil .stabz with prep). The stderr lines.
+    hist_prev: run the history pass first (<out>.hist, .histz), from the last block's replay prefix, or "-" (none)"""
     rel = lambda p: os.path.relpath(p, REPO).replace(os.sep, "/")  # noqa: E731
+    push = out + ".push.txt"
+    hist = (HIST_SCALE, HIST_AGE_MAX, hist_prev if hist_prev == "-" else rel(hist_prev)) if hist_prev else None
+    write_push(push, b, prep, hist)
     env = {"LP_NUM_THREADS": str(threads)} if threads else {}
     r = docker(f"{BUILD}/replay_vrstereo", rel(bd), rel(push), spv, rel(out), *(["probe"] if probe else []), env=env)
     if r.returncode:

@@ -121,6 +121,7 @@ Columns (luma levels 0..255, means over blocks):
 | `seam_bg`, `seam_obj` | the luma jump between a gap's end pixel and the real pixel beside it along the row, at the background's end and the near object's |
 | `edge_bg`, `edge_obj` | the same jump one pixel further out, in the real picture |
 | `truth`, `truth24` | synthetic sets: the error against the true eye images inside the mask |
+| `flicker_last`, `truth_last` | the same for the last frame pair / block only (a history fill has no history in block 0) |
 
 On a synthetic set:
 
@@ -133,10 +134,17 @@ and 34.0 for mirror.
 Fill variants (`variants/`: `make.py` swaps a snippet in for the fill, `compare.py` labels the sheets) and their scores
 on the captures: `docs/vr-gapfill.md`. The captures were taken with MIRROR on, so the blur is `tree:0:8` there.
 
+The history fill prototype (`variants/history.comp` + `history-fill.glsl`, the `hist-*` snippets; docs/vr-gapfill.md
+"History fill"): a variant that declares the history's binding is replayed with `history.comp` run before each block's
+eye pass, block 0 from nothing and each next block from the last one's history (`push.txt` `hist`, `<out>.hist`).
+`REPLAY_HIST_SCALE=2` keeps it at half the render size.
+
 ## Synthetic set
 
 ```bash
 python3 -I $R/synth.py make synth-a       # a wall at 40 m, a pole at 1.2 m, a box, twigs; 3 frames, camera 5 cm/frame
+python3 -I $R/synth.py make synth-b --frames 12 --step 0.01            # a slow walk, 12 frames
+python3 -I $R/synth.py make synth-c --frames 16 --step 0.02 --sway 10  # swaying left and right, 16 frames
 python3 -I $R/replay.py run synth-a --block all --tag base
 python3 -I $R/synth.py score synth-a base # holes / true holes / rest against the truth
 ```

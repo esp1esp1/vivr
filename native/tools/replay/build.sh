@@ -4,6 +4,7 @@
 #   vrstereo.comp      -> vrstereo.spv        (gen_vrstereo_spv_h.sh: glslangValidator -V --target-env vulkan1.1, spirv-val)
 #   the same + a probe -> vrstereo_probe.spv  (binding 11: the eye pixels taking the hole branch; replay only)
 #   mvfg_classic.comp  -> mvfgc1.spv          (gen_mvfg_spv_h.sh, -DPASS=1: the VR generator's prep, for synthetic sets)
+#   variants/history.comp -> history.spv      (the history fill prototype, docs/vr-gapfill.md; replay only)
 #   replay_vrstereo.cpp -> replay_vrstereo
 # VRSTEREO_COMP=<file> compiles that vrstereo.comp instead of the tree's, into VRSTEREO_OUT (replay.py --comp).
 # REPLAY_ROOT: the repository (default /work, the image's mount); VULKAN_INC: Vulkan headers if the host has none.
@@ -49,7 +50,8 @@ open(sys.argv[2], "w").write(s)
 EOF
 [ -f "$SO/vrstereo_probe.comp" ] && glsl "$SO/vrstereo_probe.spv" "$SO/vrstereo_probe.comp"
 glsl "$O/mvfgc1.spv" native/m3b3/mvfg_classic.comp -DPASS=1
-[ "$SO" = "$O" ] || cp "$O/mvfgc1.spv" "$SO/" # replay_vrstereo takes it from the vrstereo.spv's folder (--prep)
+glsl "$O/history.spv" native/tools/replay/variants/history.comp # the history fill prototype (push.txt "hist")
+[ "$SO" = "$O" ] || cp "$O/mvfgc1.spv" "$O/history.spv" "$SO/" # replay_vrstereo takes them from the vrstereo.spv's folder
 # the console's modules? (the tree's sources only: the committed headers are compiled from them)
 python3 - "$SO/vrstereo.spv" "$SRC" "$O/mvfgc1.spv" <<'PY'
 import re, struct, sys

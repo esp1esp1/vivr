@@ -289,3 +289,182 @@ Chosen: both ends, each at most half the gap; SOFT = 4 eye px, SOFTER = 8 (vrste
   `edges hard` in `/data/vivr/ps5-vr.txt` on each change.
 - With edges HARD the shader draws as before: spot4 replayed with mirror and with cone-xl, 0 words differ from
   1d6c5d4's shader. SPIR-V: 27185 words (26549 at 1d6c5d4, 24909 before the trial fills: +2.4 % / +9.1 %).
+
+## History fill (2026-12-08)
+
+A temporal fill, after SuperDepth3D's "Memory Infill" (a half-size RGBA16F history of covered background, moved with
+the motion, 8 s age limit, YCoCg neighbourhood clamp, falloff blend): a gap shows the background the game frame
+itself showed at that place in earlier frames, moved along with the game's motion vectors. Replay only: nothing in the
+module changes.
+
+### Design (as prototyped)
+
+- **The history lives in the game frame's space** (render texels, `variants/history.comp`), so the eye pass needs no
+  head pose for it. One pass per real frame, before its eye pairs. Per texel, on the depth the eye pass warps with
+  (the dilated or steadied depth, not the snapshot's raw one):
+  - **far surface here**: the frame itself (age 0);
+  - **beside a nearer texel** (1 texel across or along): nothing. The frame's edge pixels carry the nearer surface's
+    colour (anti-aliasing, TAA, a depth edge a texel off the colour's); stored as background they came back as a
+    flickering halo in thin gaps (the first try: spot1 flicker 2.76 against cone-xl's 2.31);
+  - **covered by a nearer surface whose gap can reach it** (a farther texel along the baseline within half the
+    disparity step, 16 reads at 2 .. 45 render px each way): the last history at this point of the background,
+    moved with **the farther texel's motion** (the background's, not the near object's), bilinear over the texels that
+    held something farther, one frame older; nothing past the age limit (30 frames = 1 s);
+  - anything else: the frame.
+- **The fill** (`variants/history-fill.glsl`, `hist-*.glsl`): at a gap pixel, the history at the far surface's own
+  hidden point (the edge `mm`, `hole_d` back behind it: the mirror's sample reflected), 4 texels bilinear, each kept
+  only if it is from an earlier frame (age >= 1: age 0 at a hidden point is the edge's own pixel), not past the age
+  limit and at the far surface's disparity (within a quarter of the step to the nearer one). Confidence = the kept
+  bilinear weight x (1 - age / 30); blended over the spatial fill (cone-xl, or mirror in `hist-mirror`). 8 loads.
+- `hist-clamp` also clamps the history (YCoCg) to the box of cone-xl's 9 far-surface taps, widened by a quarter.
+- `hist-only` (diagnostic): the history alone, magenta where it has nothing.
+
+Run it again:
+
+```bash
+R=native/tools/replay
+python3 -I $R/synth.py make synth-b --frames 12 --step 0.01            # walking slowly past the pole, 12 frames
+python3 -I $R/synth.py make synth-c --frames 16 --step 0.02 --sway 10  # swaying left and right, 16 frames
+python3 -I $R/variants/make.py /tmp/historyfill/comp hist-cone hist-clamp hist-mirror hist-only cone-xl
+python3 -I $R/score.py /tmp/historyfill/hist mirror=tree:8 hist-cone=/tmp/historyfill/comp/hist-cone.comp ...
+```
+
+score.py turns the history on for a variant that declares it (block 0 from nothing, each next block from the last);
+`flicker_last` / `truth_last` are the last pair / block only (block 0 never has history).
+
+### Scores
+
+Real captures, flicker (as above; the blur / mirror / cone-xl rows reproduce the table above exactly):
+
+| variant | spot1 | spot2 | spot3 | spot4 | spot5 | spot6 | spot7 | spots mean |
+|---|---|---|---|---|---|---|---|---|
+| mirror | 3.70 | 5.17 | 5.71 | 7.00 | 2.63 | 4.12 | 2.87 | 4.46 |
+| blur | 1.89 | 2.40 | 1.66 | 2.67 | 1.20 | 2.34 | 1.66 | 1.97 |
+| cone-xl | 2.31 | 3.52 | 2.90 | 4.16 | 1.62 | 3.08 | 1.96 | 2.79 |
+| hist-cone | 2.32 | 3.52 | 2.90 | 4.17 | 1.62 | 3.09 | 1.97 | 2.80 |
+| hist-clamp | 2.31 | 3.52 | 2.90 | 4.16 | 1.62 | 3.09 | 1.97 | 2.80 |
+| hist-mirror | 3.71 | 5.15 | 5.71 | 7.01 | 2.63 | 4.12 | 2.88 | 4.46 |
+
+**The real captures cannot show it**: the history fill is its spatial fill there, to 0.01. A history only has
+background to give where the near object moved against the background, and in these captures it hardly did: the
+tester stood still or turned. Across depth steps (8 render px apart, depth ratio > 2) the motion differs by a median
+of 0.00 .. 0.08 render px a frame (90th percentile 0.03 .. 0.64, spot2 the most), against gaps of 5 .. 20 render px.
+Turning the camera moves near and far alike and uncovers nothing; only moving (walking, driving) does.
+
+Synthetic sets (flicker / truth error; "last" = the last pair / block):
+
+| variant | synth-a flicker | truth | truth last | synth-b flicker | last | truth | truth last | synth-c flicker | last | truth | truth last |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| mirror | 28.08 | 33.98 | 40.65 | 40.01 | 39.33 | 38.26 | 39.73 | 30.94 | 23.32 | 38.45 | 24.25 |
+| blur | 20.64 | 36.66 | 37.50 | 21.20 | 20.32 | 36.03 | 34.31 | 18.08 | 19.65 | 35.22 | 35.43 |
+| cone-xl | 20.71 | 29.17 | 33.50 | 20.91 | 18.23 | 32.72 | 33.90 | 18.70 | 21.45 | 33.15 | 23.62 |
+| **hist-cone** | **5.37** | **18.84** | **19.41** | **13.82** | **9.14** | **19.89** | **18.95** | **9.72** | **7.59** | **17.38** | **11.50** |
+| hist-clamp | 17.81 | 21.13 | 21.95 | 16.06 | 11.35 | 22.87 | 22.63 | 12.60 | 13.36 | 21.21 | 13.97 |
+| hist-mirror | 6.98 | 21.57 | 23.53 | 26.31 | 21.53 | 23.34 | 22.50 | 14.68 | 9.90 | 20.52 | 11.53 |
+| hist-cone, half size | 5.36 | 19.22 | 19.98 | 14.23 | 10.00 | 22.00 | 22.64 | 9.95 | 6.59 | 19.45 | 13.78 |
+| (truth) | 5.26 | 0 | 0 | 1.21 | 0.60 | 0 | 0 | 1.28 | 0.21 | 0 | 0 |
+
+synth-a walks at 5 cm a frame (3 frames), synth-b at 1 cm (12), synth-c sways +-3.2 cm with a 10-frame period (16).
+The flicker of a synthetic set counts only true holes; its truth error is over the whole mask, block 0 included.
+
+Where the history has something, it is close to the truth; how much of the gaps it covers is the whole question.
+The hole mask's true holes per eye, the share the history covers and the error on those pixels
+(`/tmp/historyfill/tools/coverage.py`, not committed):
+
+| set, blocks | left eye covered | right eye covered | error there: history | cone-xl |
+|---|---|---|---|---|
+| synth-a, 1-2 | 95, 86 % | 26, 21 % | 0.3 .. 1.6 | 30 .. 37 |
+| synth-b, 3-11 | 85 .. 99 % | 15 .. 27 % | 1.3 .. 5.4 | 28 .. 45 |
+| synth-c, 1-15 | 20 .. 97 % | 3 .. 100 % | 0.8 .. 8.1 | 21 .. 45 |
+
+- **Only the leading side of a moving object has history.** Walking right, the pole slides left over the wall: the
+  wall behind its left edge was in view a frame ago (the left eye's gap: covered), the wall behind its right edge has
+  been hidden all along (the right eye's gap: cone-xl). The right eye's 15-27 % are the twigs' and the box's gaps. In
+  the sway both sides take turns. So in a steady walk one eye's gap is right and the other's is a guess: a
+  difference between the eyes the spatial fills do not have (they guess in both).
+- **It builds up over frames**: at 1 cm a frame the pole moves ~6.5 render px against the wall and the left eye's gap
+  is ~20 render px wide, so coverage went 20, 53, 93 % over blocks 1-3. At walking speed (synth-a, 5 cm) one frame is
+  enough.
+- After the sway turns, coverage of the side that stops leading drops (synth-c blocks 5-8, left eye 20-30 %): texels
+  deeper behind the edge than the gap's reach are written over with the nearer surface's colour as the pole moves on,
+  so the way back finds them gone. Keeping every covered texel until its age runs out would fix it (it needs the
+  background's motion from further away).
+- **The clamp hurts** (hist-clamp, synth-a flicker 17.8 against 5.4): the box of nine taps moves with the gap and
+  clips a correct history to whatever the visible far surface holds. Leave it out; the depth test and the age limit
+  do the ghost rejection.
+- **Half size** (`REPLAY_HIST_SCALE=2`, 864 x 486) keeps most of it on the synthetic sets but added flicker on the
+  real ones (spot2 3.72, spot4 4.27, against 3.52, 4.16): one history texel spans 2 render texels, and the 1-texel edge
+  test lets edge colour in. It needs a 2-texel edge test (not tried).
+
+### What it looks like
+
+`/tmp/historyfill/compare-<set>.png` (holes, mirror, cone-xl, hist-cone, hist-only, blur; the densest holes of the
+last block, left eye then right; not committed, `score.py` + the merge script remake them). On the synthetic sets
+hist-cone's leading gap is the wall carrying on behind the pole with its own pattern (no copy, no smear); the trailing
+gap is cone-xl's. hist-only shows the trailing gap magenta. On the captures hist-cone and cone-xl look the same; hist-only
+is magenta in every wide gap.
+
+### Cost (estimates: the console was not used)
+
+- **Memory**: two histories (ping-pong: the pass reads the last one at other places than it writes). As prototyped,
+  RGBA16F + R32F = 12 bytes a texel: 2 x 20 MB at PSSR 45 % (1728 x 972), 2 x 44 MB at the generator's 2560 x 1440
+  maximum. Packed into one RG32UI (R11G11B10 colour, half-float depth, 8-bit age): 2 x 13 MB, 2 x 29 MB; at half
+  size 2 x 3.4 MB, 2 x 7.4 MB.
+- **The history pass**: one thread a texel, 8 x 8 groups: 216 x 122 groups at PSSR 45 % (108 x 61 at half size). Up to
+  ~20 depth reads (2 each with the steadied depth; after phase 0 they could be 1 `dmap` read each), 1 motion read,
+  then 8 history reads or 1 frame read, 2 writes. On lavapipe, warmed up, it took 16-22 ms against 155 ms for one
+  eye pair (phases 2, 0, 1, 3, foveation off): 10-14 % of a pair, 3 % at half size. Scaled to the console's ~1 ms a
+  pair: **~0.1-0.15 ms a block** at render size, ~0.03 ms at half size; by memory traffic (~70 MB) about the same.
+- **The fill**: 8 loads per gap pixel on top of the spatial fill (1-6.5 % of the eye pixels are gaps): small next to
+  the warp. With a branch that skips the spatial fill at full confidence it is cheaper than cone-xl alone there.
+
+### Cuts and resets
+
+The history must start again whenever the motion from the last real frame to this one is not there:
+
+- **A camera cut**: mvfg_classic.comp PASS 0 tags the snapshot slot `seq | CUT` (`0x40000000`; vr.inc marks the snap
+  turn and the game's cut bits, VR log `snap: ... marked cuts`); `STALE` (`0x80000000`) in menus. The eye pass binds
+  the same tags buffer (binding 3), so the history pass can test `tags.tag[slot_of(seq)] == seq` (no CUT, no STALE)
+  and `tags.tag[slot_of(seq - 1)] & ~CUT == seq - 1` (the last block ran) as the resolve (PASS 6 / 7) does, and set history.comp's
+  reset bit (flags bit 1) otherwise.
+- **The generator's resets** (`g_vr_plan_resets`, a skipped block, VR starting, the render size changing): vr.inc
+  keeps the seq it last wrote the history for and sets the reset bit unless it is `seq - 1`.
+- A missed reset is limited by the depth test (a history at another depth is not used) and the 1 s age limit.
+
+### Open risks
+
+- **No real evidence yet.** Everything for it is synthetic: flat surfaces, exact motion and depth, no TAA, no
+  lighting. The captures show only that it is neutral when nothing moves (and that edge colour has to be kept out).
+- **Motion vectors**: the background's motion is taken from the farthest texel within reach; wrong where the game's
+  motion is (foliage, water, particles, transparent surfaces), and where two background layers move differently.
+- **Resampling blur**: every frame is a bilinear resample of the last; 30 frames of it soften the history (fine for a
+  gap fill, a reason not to raise the age limit toward SuperDepth3D's 8 s).
+- **One-sided**: in a steady walk or drive one eye's gap is right and the other's a guess.
+- **Generated frames**: the eye pairs of the in-between frames look into B's history: the hidden point has to be moved
+  to B's time with the background's motion (`dep.xy` at the mirror's sample, as `depth_at` does for the steadied
+  depth). Not prototyped (the replay has real frames only).
+- **HDR**: the history holds the unpacked 10-bit values (as the other fills blend them); fine in PQ for a fill.
+
+### Worth porting?
+
+**Not yet.** On the synthetic walks it is the only fill near the truth (gap flicker 5-14 against cone-xl's 18-21,
+truth error 17-20 against 29-33, ~1-5 levels where it covers), at a modest cost (~0.1 ms a block, 13-40 MB). But the
+7 real captures cannot tell whether play gives it anything: they have no parallax motion. Before porting, take
+captures with motion and score them with this prototype (3 frames are enough at walking speed, synth-a):
+
+1. walking sideways past a post or a pole about 1 m away;
+2. driving, with the A-pillar or the mirror against the street;
+3. walking forward past parked cars.
+
+Port if hist-cone clearly beats cone-xl there (say 20 % less flicker) and the history covers a fair share of the
+holes (`hist-only`). A port is ~7 files:
+
+- new `native/m3b3/vrhist.comp` (history.comp reading the snapshot ring, slot `seq % 3`, stride 2560, and the tags
+  for the reset) with its `gen_vrhist_spv_h.sh` and `vrhist_spv_h.h` (a separate module: vrstereo.comp is already near
+  the compiler's heap limit, its header comment);
+- `vr.inc`: the two history images (packed RG32UI), a pipeline and descriptor set, one dispatch per real frame before
+  the real pair in `vr_record_pair`, the reset bit, a switch file (e.g. `ps5-fg-vr-fill-history`, read next to
+  `VR_FILL_MIRROR_FLAG`, or a phase bit as for `fill-soft` above);
+- `vrstereo.comp` + `vrstereo_spv.h`: two bindings, `hist_at` and the blend in the hole branch, the generated frames'
+  move to B's time;
+- `docs/SETTINGS.md` for the switch (and the menu's Gaps row if it goes there).

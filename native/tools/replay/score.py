@@ -30,12 +30,16 @@ Per set and variant (means over the blocks; luma levels 0..255):
            pixel next to it, at the background's end (the left end in the left eye, the right end in the right eye)
            and at the near object's; edge_bg / edge_obj: the same jump one pixel further out, inside the real picture
            (the same in every variant): what a step there looks like where nothing was filled
+  flicker_last, truth_last  the same for the last frame pair / block only: a history fill (below) has no history in
+           block 0, so its steady state is the last block's
   truth    synthetic sets only: the mean error against the true eye image inside the mask, and the share over 24 (%).
            A synthetic set also gets a row "(truth)": the true eye images scored as a variant. Its flicker is the
            steadiest a fill can be there (not 0: edges' anti-aliasing, far surfaces at other depths than the one
            measured). On a synthetic set flicker counts only the mask's pixels that truly are holes (synth.py
            disoccluded): the ~8 % of the mask where the true image shows the nearer surface change with it, and the
            truth's flicker came out 27 there against 5 without them (synth-a, 2026-12-08)
+A variant whose vrstereo.comp declares the history fill's binding (variants/history-fill.glsl, "hist;") is replayed
+with the history pass (variants/history.comp) first: block 0 from nothing, each next block from the last one's.
 Writes <out-dir>/scores.csv and a sheet per set (the last block): per variant, the densest 384 x 384 eye px of holes,
 left eye then right eye, the mask (red) beside the first variant's row; a row per variant, in order.
 """
@@ -190,15 +194,21 @@ def score_set(d, variants, out_dir, rows):
     base_holes = {}
     for vi, (vname, comp, opts) in enumerate(variants):
         spv = replay.build(comp, quiet=True)
+        hist = comp is not None and "hist;" in open(comp).read()
         for k, bd in enumerate(blocks):
             b = replay.settings(replay.read_push(bd), opts)
             b["phase1"] |= int(opts.phase1_or, 16)
             out = os.path.join(tmp, f"{vname}-{k}")
-            replay.replay_block(bd, b, out, spv, prep=not os.path.exists(os.path.join(bd, "dil.bin")), probe=vi == 0)
+            last = os.path.join(tmp, f"{vname}-{k - 1}") if k else "-"
+            replay.replay_block(bd, b, out, spv, prep=not os.path.exists(os.path.join(bd, "dil.bin")), probe=vi == 0,
+                                hist_prev=last if hist else None)
             L, R, holes = replay.load_eyes(out, b["vr"])
             for ext in (".eye", ".holes", ".push.txt"):  # ~90 MB each at the default eye size: only the arrays are kept
                 if os.path.exists(out + ext):
                     os.remove(out + ext)
+            for ext in (".hist", ".histz"):  # the last block's history, once this one's is made
+                if k and os.path.exists(last + ext):
+                    os.remove(last + ext)
             rgb = np.concatenate([L, R], 1)
             eyes[vname, k] = (luma(rgb), rgb)
             if vi == 0:
@@ -249,7 +259,7 @@ def score_set(d, variants, out_dir, rows):
         r.update(holes=mean(hp), diff=mean(df), diff24=mean(d24), flicker=mean(fm), flicker24=mean(f24), floor=mean(fl),
                  pairs=f"{np.mean(fn):.0f}" if fn else "",
                  seam_bg=mean(sb), seam_obj=mean(so), edge_bg=mean(rb), edge_obj=mean(ro),
-                 truth=mean(tr), truth24=mean(t24))
+                 truth=mean(tr), truth24=mean(t24), flicker_last=mean(fm[-1:]), truth_last=mean(tr[-1:]))
         rows.append(r)
         print("  " + " ".join(f"{k} {v}" for k, v in r.items() if k != "set" and v != ""), flush=True)
     # the sheet: the last block, the densest holes

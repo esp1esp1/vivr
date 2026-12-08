@@ -4,6 +4,7 @@ eye's position (what the eyes would really see), for three frames of a sideways 
 against the true eye image inside the holes, and the replay's eyes checked against the truth outside them.
 
   python3 -I native/tools/replay/synth.py make <name> [--eye-scale 1.4] [--render 1728x972] [--step 0.05]
+                                                [--frames 3] [--sway <period frames>]
   python3 -I native/tools/replay/replay.py run <name> --block all --tag base
   python3 -I native/tools/replay/synth.py score <name> <tag> [<tag> ...]
 
@@ -16,6 +17,9 @@ sharpening off (the truth is not sharpened), the window's edge fade off, the hea
 VR generator's PASS 1 makes the dilated and the steadied depth from the snapshot (replay.py runs it for a set without
 dil.bin), with no history (the first block of a session).
 It is not the game: no TAA jitter, no lighting, no anti-aliased edges.
+--frames makes a longer walk (the history fill, docs/vr-gapfill.md, needs frames to build its history); --sway P
+makes the camera sway instead, x = step x P / (2 pi) x sin(2 pi k / P) (the same top speed), so both sides of each
+object are uncovered in turn. The camera positions go to cams.txt.
 """
 import argparse
 import os
@@ -106,9 +110,12 @@ def cmd_make(a):
     rx, ry = np.meshgrid((np.arange(rw) + 0.5) * sx, (np.arange(rh) + 0.5) * sy)
     os.makedirs(d, exist_ok=True)
     open(os.path.join(d, "step.txt"), "w").write(f"{a.step}\n")
+    cams = [a.step * a.sway / (2 * np.pi) * np.sin(2 * np.pi * k / a.sway) if a.sway else a.step * k
+            for k in range(a.frames)]
+    open(os.path.join(d, "cams.txt"), "w").write("".join(f"{c:.9f}\n" for c in cams))
     txr, tyr = window_tangents(rx.astype(np.float32), ry.astype(np.float32))
-    for k in range(3):
-        cx = a.step * k
+    for k in range(a.frames):
+        cx = cams[k]
         bd = os.path.join(d, "in", str(k))
         os.makedirs(bd, exist_ok=True)
         rgb, _ = trace(cx, tx4, ty4)
@@ -116,10 +123,10 @@ def cmd_make(a):
         (q[..., 0] | (q[..., 1] << 8) | (q[..., 2] << 16) | np.uint32(255 << 24)).astype(np.uint32).tofile(
             os.path.join(bd, "frame.words"))
         Image.fromarray(q.astype(np.uint8)).save(os.path.join(d, f"frame-{k}.png"))
-        # the snapshot (render size): depth near / z, motion to the previous frame (the camera was step to the left:
-        # a point at depth z sat step / z further right in tangent), in render px
+        # the snapshot (render size): depth near / z, motion to the previous frame (the camera was dx to the left:
+        # a point at depth z sat dx / z further right in tangent), in render px
         _, zr = trace(cx, txr, tyr)
-        mvx = (a.step / zr) / TW * (0.5 * W4) / sx if k > 0 else np.zeros_like(zr)
+        mvx = ((cx - cams[k - 1]) / zr) / TW * (0.5 * W4) / sx if k > 0 else np.zeros_like(zr)
         snap = np.empty((rh, rw, 2), np.uint32)
         snap[..., 0] = pack_half2(mvx.astype(np.float32), np.zeros_like(zr))
         snap[..., 1] = (NEAR / zr).astype(np.float32).view(np.uint32)
@@ -168,7 +175,9 @@ def disoccluded(d, k):
         return np.load(path)
     b = replay.read_push(os.path.join(d, "in", str(k)))
     ew, eh, _, _ = replay.geometry(b["vr"])
-    cx = float(open(os.path.join(d, "step.txt")).read()) * k
+    cams = os.path.join(d, "cams.txt")
+    cx = (float(open(cams).read().split()[k]) if os.path.exists(cams)
+          else float(open(os.path.join(d, "step.txt")).read()) * k)
     out = []
     for e in range(2):
         ex, ey = eye_rays(e, ew, eh)
@@ -204,7 +213,7 @@ def score(d, tag, k):
 def cmd_score(a):
     d = replay.run_dir(a.name)
     for tag in a.tags:
-        for k in range(3):
+        for k in range(len(replay.block_dirs(d))):
             if not os.path.exists(os.path.join(d, "out", f"{tag}-{k}.eye")):
                 continue
             res, err, hole = score(d, tag, k)
@@ -222,6 +231,8 @@ p.add_argument("name")
 p.add_argument("--eye-scale", type=float, default=1.4, help="vr.inc VR_EYE_SCALE_DEFAULT")
 p.add_argument("--render", default="1728x972", help="the render size (PSSR 45 %% on a Pro: 1728x972)")
 p.add_argument("--step", type=float, default=0.05, help="metres the camera moves right each frame")
+p.add_argument("--frames", type=int, default=3, help="frames (blocks)")
+p.add_argument("--sway", type=float, default=0, help="sway with this period (frames) instead of walking")
 p.set_defaults(fn=cmd_make)
 p = sp.add_parser("score")
 p.add_argument("name")
