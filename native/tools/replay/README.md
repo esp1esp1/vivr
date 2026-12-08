@@ -134,10 +134,12 @@ and 34.0 for mirror.
 Fill variants (`variants/`: `make.py` swaps a snippet in for the fill, `compare.py` labels the sheets) and their scores
 on the captures: `docs/vr-gapfill.md`. The captures were taken with MIRROR on, so the blur is `tree:0:8` there.
 
-The history fill prototype (`variants/history.comp` + `history-fill.glsl`, the `hist-*` snippets; docs/vr-gapfill.md
-"History fill"): a variant that declares the history's binding is replayed with `history.comp` run before each block's
-eye pass, block 0 from nothing and each next block from the last one's history (`push.txt` `hist`, `<out>.hist`).
-`REPLAY_HIST_SCALE=2` keeps it at half the render size.
+The history fill (`ps5-fg-vr-fill-history`, the module's `vrhist.comp`; docs/vr-gapfill.md "History fill"): a variant
+with phase1-or bit 2 (`tree:0:0:104` = CONE-XL + history) is replayed with `vrhist.comp` run before each block's eye
+pass, as `vrhist_record` runs it, block 0 from nothing and each next block from the last one's history (`push.txt`
+`hist`, `<out>.hist` + `.hstate`); the host prints the share of the sampled hole pixels it covered, as the VR log's
+`history:` line. `replay.py run` clears phase1 bits 2 and 3 unless `--console`. The probe's hole marks are binding 13
+(11 and 12 are the history's).
 
 ## Synthetic set
 

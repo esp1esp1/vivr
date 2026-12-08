@@ -8,8 +8,8 @@ Writes <out-dir>/<name>.comp. A snippet is the fill's "if (hole != 0.0) { ... c 
 dv (4K px per eye px along it), hole (+-1: the direction into the far surface), hole_cut (the edge's disparity),
 hole_d (how far behind the edge the far surface's own pixel is, eye px), shown (the far surface's disparity), fe
 (this eye's share of the disparity, signed), q (the edge point, 4K px), e2s. docs/vr-gapfill.md has the results.
-A hist-* snippet (the history fill) also gets history-fill.glsl in front of main(): its bindings 12 and 13 need
-replay.py's history (history.comp, run before the eye pass; score.py turns it on for a comp that declares them).
+The history fill (in the tree's vrstereo.comp after the fills, pc.phase bit 2) stays over any snippet: score.py's
+phase1-or 4 turns it on.
 """
 import os
 import sys
@@ -27,15 +27,13 @@ def make(name):
     assert s.count(START) == 1 and s.count(END) == 1 and s.count(MAIN) == 1
     snip = open(os.path.join(HERE, f"{name}.glsl")).read().rstrip("\n") + "\n"
     helpers = open(os.path.join(HERE, "helpers.glsl")).read()
-    if name.startswith("hist-"):
-        helpers += open(os.path.join(HERE, "history-fill.glsl")).read()
     s = s[:i] + snip + s[j:]
     return s.replace(MAIN, "\n" + helpers + MAIN)
 
 
 def main():
     out = sys.argv[1]
-    names = sys.argv[2:] or sorted(f[:-5] for f in os.listdir(HERE) if f.endswith(".glsl") and f not in ("helpers.glsl", "history-fill.glsl"))
+    names = sys.argv[2:] or sorted(f[:-5] for f in os.listdir(HERE) if f.endswith(".glsl") and f != "helpers.glsl")
     os.makedirs(out, exist_ok=True)
     for n in names:
         p = os.path.join(out, f"{n}.comp")

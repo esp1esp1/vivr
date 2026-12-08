@@ -591,6 +591,8 @@ struct vr_stereo_push
     float tg;                            // the pair's content time (1 = the real frame)
     uint32_t eye_geom; // packed eye geometry: bits 0-9 eye_w/32, 10-19 eye_h/8, 20-29 guard/32 (tex_w = 2*eye_w + 3*guard)
 };
+/* this block's push constants (vr_record_begin), shared by its pairs (vr_record_pair) and the history pass (vrhist.inc) */
+static vr_stereo_push g_vr_block_pc;
 static VkPipeline g_vr_st_pipe = VK_NULL_HANDLE;
 static VkPipelineLayout g_vr_st_layout = VK_NULL_HANDLE;
 static VkDescriptorSetLayout g_vr_st_dsl = VK_NULL_HANDLE;
@@ -1185,6 +1187,7 @@ static uint64_t vr_log_free_dmem(const char *when)
 #include "vrcap.inc" /* the VR stereo replay capture (/data/vivr/ps5-fg-vr-capture; native/tools/replay) */
 
 /* the eye-pair pass, its buffer and its descriptor sets (after mvfg_init: it reads the generator's images) */
+#include "vrhist.inc" /* the history gap fill (/data/vivr/ps5-fg-vr-fill-history; docs/vr-gapfill.md) */
 static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
 {
     if (!g_fg_ready)
@@ -1194,9 +1197,9 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     }
     const VkDescriptorType CS = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, ST = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                            SB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    const VkDescriptorType types[11] = {CS, ST, SB, SB, SB, ST, ST, SB, SB, CS, SB};
-    VkDescriptorSetLayoutBinding b[11] = {};
-    for (uint32_t i = 0; i < 11; i++)
+    const VkDescriptorType types[13] = {CS, ST, SB, SB, SB, ST, ST, SB, SB, CS, SB, ST, SB};
+    VkDescriptorSetLayoutBinding b[13] = {};
+    for (uint32_t i = 0; i < 13; i++)
     {
         b[i].binding = i;
         b[i].descriptorType = types[i];
@@ -1204,7 +1207,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         b[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     }
     VkDescriptorSetLayoutCreateInfo lci = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    lci.bindingCount = 11;
+    lci.bindingCount = 13;
     lci.pBindings = b;
     VkPushConstantRange range = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(vr_stereo_push)};
     VkPipelineLayoutCreateInfo pci = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -1411,10 +1414,11 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
                              : "built in, not this setup's",
              g_vr_ui_view ? "ok" : "FAILED: no HUD in view");
     }
+    ok = ok && vrhist_init(device, allocator); /* bindings 11 and 12: a stand-in image and the state words */
     VkDescriptorPool pool = VK_NULL_HANDLE;
     if (ok)
     {
-        VkDescriptorPoolSize ps[3] = {{CS, 14}, {ST, 21}, {SB, 42}};
+        VkDescriptorPoolSize ps[3] = {{CS, 14}, {ST, 28}, {SB, 49}};
         VkDescriptorPoolCreateInfo ci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         ci.maxSets = 7;
         ci.poolSizeCount = 3;
@@ -1442,6 +1446,8 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         w.buffer(eye, VR_PANEL_WORDS * 4u, panel_off);
         w.image(CS, g_vr_ui_view ? g_vr_ui_view : src, g_fg_sampler); /* without the UI view: never read (stab bit 1) */
         w.buffer(eye, VR_HANDS_WORDS * 4u, hands_off);
+        w.image(ST, g_vrhist_stand_in); /* vrhist_setup points it at the history */
+        w.buffer(g_vrhist_state, 64);
         w.commit(device);
         return s;
     };
@@ -3315,8 +3321,7 @@ static vr_plan vr_plan_block(uint64_t now)
     return p;
 }
 
-/* this block's push constants (vr_record_begin), shared by its pairs (vr_record_pair), and the next frame's number */
-static vr_stereo_push g_vr_block_pc;
+/* the next frame's number (g_vr_block_pc: this block's push constants, by vr_stereo_push) */
 static uint64_t g_vr_next_frame = 0;
 
 /* the worker, in the generator's block after its round (has_gens), VR mode on: the window's size, the head pose the
@@ -3673,7 +3678,8 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
     const uint32_t ui_front = g_vr_ui_depth && g_vr_ui_mapped && !g_vr_paused ? 64u : 0u;
     vr_pair_phase(cmd, pc, 0u | ui_front | (tag << 16), (pc.rw + 7u) / 8u, (pc.rh + 7u) / 8u, BLK_MARK);
     const uint32_t show = (g_vr_ui_show && g_vr_ui_mapped ? 128u : 0u) | /* vrstereo.comp: the UI tinted green */
-                          (g_vr_fill << 8) | (g_vr_edges << 11);           /* the gap fill, its edges */
+                          (g_vr_fill << 8) | (g_vr_edges << 11) |          /* the gap fill, its edges */
+                          g_vrhist_phase;                                    /* the history fill (vrhist.inc) */
     vr_pair_phase(cmd, pc, 1u | turned | guide | show | (tag << 16), eye_gx, eye_gy, BLK_PAIR); /* the eye images; the bands are black already */
     /* the periphery's 2x2 blocks, a thread each, when the say header's fovea word is on (vrstereo.comp main). Always
      * dispatched: the word and g_vr_foveate_deg change apart, and without it phase 1 would leave those blocks unwritten.
@@ -5744,6 +5750,7 @@ static bool vr_poll_flag(void)
                 flog(VR_LOG, "fill: %s, edges hard\n", name);
         }
     }
+    vrhist_poll();
     if (!g_vr_grab_armed && sw_on(VR_GRAB_FLAG))
         vr_grab_arm();
     char lt[16];

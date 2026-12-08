@@ -55,7 +55,8 @@ layout(push_constant) uniform PC
                   // periphery tinted red (a check that it follows the eyes); bits 8-15: the eye images' gamma - 1,
                   // hundredths (0 = as the game shows it); bits 16-23: lens matching, hundredths (0 = rectilinear);
                   // bits 24-31: the window's edges fade to black over this many tenths of a degree
-    uint phase;   // bits 0-1: 0 mark where each depth texel lands, 1 the eye pair, 2 clear the marks; bit 4: the window's
+    uint phase;   // bits 0-1: 0 mark where each depth texel lands, 1 the eye pair, 2 clear the marks; bit 2 (phases 1, 3):
+                  // the history fill (binding 11), bit 3 its half; bit 4: the window's
                   // turned edges; bit 5: edge-guided depth; bit 6 (phase 0): UI over the world in front (ui_disparity);
                   // bit 7 (phases 1, 3): the UI tinted green (a check of what ui_disparity counts as UI); bits 8-10
                   // (phases 1, 3): the gap fill on trial (FILL_*; 0 = flags bit 3's blur or mirror); bits 11-15
@@ -97,6 +98,12 @@ layout(std430, set = 0, binding = 4) buffer Land { uint v[]; } land; // phase 0'
                                                                       // the pair's fovea word (fovea_word)
 layout(set = 0, binding = 5, r32f) uniform readonly image2D stabz;
 layout(set = 0, binding = 6, r32f) uniform image2D dmap; // phase 0: each depth texel's disparity (eye px), for phase 1
+// the history fill's background history (pc.phase bit 2, vrhist.comp: two halves, bit 3 picks one) and its state words
+// (vrhist.comp's header: [5] [6] the sampled gap pixels and those it covered). Without the switch: another image and
+// buffer, never read
+layout(set = 0, binding = 11, rg32ui) uniform readonly uimage2D hist;
+layout(std430, set = 0, binding = 12) buffer HistState { uint w[8]; } hst;
+const float HIST_AGE = 30.0; // vrhist.comp's
 // the banner: h[0] 1 = shown; h[1] its centre's tangent x in the left eye (the right eye's is minus that: the
 // disparity of ~1 m); h[2] the centre's tangent y (up); h[3], h[4] the half extents in tangents; h[5], h[6] the
 // bitmap's size; from h[8] its texels, two a word: premultiplied grey (bits 0-7) and alpha (bits 8-15)
@@ -867,6 +874,46 @@ void main()
             const vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-5)), 0.0, 1.0));
             const vec3 wgt = amp * (-fw / mix(8.0, 5.0, clamp(pc.sharp, 0.0, 1.0)));
             c.rgb = clamp((c.rgb + (n + so + we + ea) * wgt) / (1.0 + 4.0 * wgt), 0.0, 1.0);
+        }
+    }
+    // THE HISTORY FILL (pc.phase bit 2, vr.inc VR_FILL_HISTORY_FLAG; docs/vr-gapfill.md "History fill"): over the fill
+    // above, the background the frame itself showed at the far surface's hidden point (the edge, hole_d behind it) in
+    // earlier frames (vrhist.comp), where it holds a surface at the far surface's disparity (within a quarter of the
+    // step to the nearer one), not this frame's (age 0 there is the edge's own pixel), blended in by its confidence
+    // (the kept bilinear weight x (1 - age / HIST_AGE)). A generated frame looks at B's time: the point moved by the
+    // background's motion (dep.xy at the mirror's sample, as depth_at moves the steadied depth). Every 8th pixel each
+    // way of phase 1 counts into hst.w[5] / [6] for the log. 4 texel loads
+    if (hole != 0.0 && (pc.phase & 4u) != 0u)
+    {
+        vec2 qh = q0 + (mm - hole * hole_d - ex) * dv;
+        if (pc.tg < 1.0)
+            qh -= (1.0 - pc.tg) * imageLoad(dep, texel_at(q0 + (mm + hole * (hole_d + 2.0) - ex) * dv)).xy *
+                  vec2(pc.sx, pc.sy);
+        const vec2 g = qh / vec2(pc.sx, pc.sy) - 0.5;
+        const ivec2 i0 = ivec2(floor(g)), last = ivec2(int(pc.rw) - 1, int(pc.rh) - 1);
+        const ivec2 half_o = ivec2(0, (pc.phase & 8u) != 0u ? imageSize(hist).y / 2 : 0);
+        const vec2 f = g - vec2(i0);
+        const float tol = 0.5 * (hole_cut - shown) + 1.0;
+        vec3 hsum = vec3(0.0);
+        float hn = 0.0, conf = 0.0;
+        [[dont_unroll]] for (int j = 0; j < 4; ++j)
+        {
+            const uvec2 v = imageLoad(hist, clamp(i0 + ivec2(j & 1, j >> 1), ivec2(0), last) + half_o).xy;
+            const float age = float(v.y & 255u), hz = uintBitsToFloat(v.y & ~255u);
+            const float hd = hz > 0.0 ? min(pc.k * hz / pc.near_z, pc.cap) : 0.0;
+            const float w = ((j & 1) != 0 ? f.x : 1.0 - f.x) * ((j >> 1) != 0 ? f.y : 1.0 - f.y) *
+                            (age >= 1.0 && age < HIST_AGE && hd <= hole_cut && abs(hd - shown) <= tol ? 1.0 : 0.0);
+            hsum += vec3(uvec3(v.x, v.x >> 10u, v.x >> 20u) & 1023u) * (w / 1023.0);
+            hn += w;
+            conf += w * (1.0 - age / HIST_AGE);
+        }
+        if (hn > 0.0)
+            c.rgb = mix(c.rgb, hsum / hn, conf);
+        if (!blk && (o.x & 7u) == 0u && (o.y & 7u) == 0u)
+        {
+            atomicAdd(hst.w[5], 1u);
+            if (hn > 0.0)
+                atomicAdd(hst.w[6], 1u);
         }
     }
     // the gap's edges (pc.phase bits 11-15: the width, eye px; 0 = hard): every fill stood out as a box at the gap's

@@ -207,8 +207,8 @@ def read_push(bd):
 
 
 def write_push(path, b, prep, hist=None):
-    """the host's push.txt for one replay of a block; hist: (render px per history texel, age max, the last block's
-    history prefix relative to the repository or "-")"""
+    """the host's push.txt for one replay of a block; hist (with phase1 bit 2): the last block's history prefix
+    relative to the repository, or "-" (none)"""
     with open(path, "w") as f:
         f.write(f"rw {b['rw']} rh {b['rh']}\nsrc {b['src'][0]} {b['src'][1]}\n")
         f.write("vr " + " ".join(f"{w:08x}" for w in encode(b["vr"], VR_FIELDS, VR_FLOATS)) + "\n")
@@ -216,7 +216,7 @@ def write_push(path, b, prep, hist=None):
         f.write("prep " + ("1 " + " ".join(f"{w:08x}" for w in encode(b["prep"], PREP_FIELDS, PREP_FLOATS)) if prep
                            else "0") + "\n")
         if hist:
-            f.write(f"hist {hist[0]} {hist[1]} {hist[2]}\n")
+            f.write(f"hist {hist}\n")
 
 
 def write_console_txt(bd, b, hdr):
@@ -340,14 +340,15 @@ def cmd_build(a):
 def settings(b, a):
     """a block's push constants for a replay: the console's, with what the replay cannot reproduce taken out (below),
     then --flags / --not / --set. Without --console: no UI layer bits (it is not captured; the replay's is
-    transparent), no HUD boxes, no banner / panel (flags bits 1, 6; phase0 bit 6; phase1 bits 4, 7; stab bit 1),
+    transparent), no HUD boxes, no banner / panel (flags bits 1, 6; phase0 bit 6; phase1 bits 4, 7; stab bit 1), no
+    history fill (phase1 bits 2, 3: it needs the blocks before; score.py's phase1-or 4 runs it over the set),
     the head pose fixed (rot = identity) and foveation off (fovea word 0) unless --fovea."""
     b = {**b, "vr": dict(b["vr"]), "prep": dict(b["prep"])}
     vr = b["vr"]
     if not a.console:
         vr["flags"] &= ~(2 | 64)
         b["phase0"] &= ~64
-        b["phase1"] &= ~(16 | 128)
+        b["phase1"] &= ~(4 | 8 | 16 | 128)
         vr["stab"] &= ~2
         for i in range(9):
             vr[f"rot{i}"] = 1.0 if i % 4 == 0 else 0.0
@@ -368,17 +369,13 @@ def settings(b, a):
     return b
 
 
-# the history fill prototype (variants/history.comp, docs/vr-gapfill.md): render px per history texel (REPLAY_HIST_SCALE
-# 2 = half the render size), frames kept (history-fill.glsl HIST_AGE_MAX must match)
-HIST_SCALE, HIST_AGE_MAX = int(os.environ.get("REPLAY_HIST_SCALE", "1")), 30
-
-
 def replay_block(bd, b, out, spv, prep=False, probe=True, threads=None, hist_prev=None):
     """one replay of a block: <out>.eye (+ .holes with the probe; + .dil .stabz with prep). The stderr lines.
-    hist_prev: run the history pass first (<out>.hist, .histz), from the last block's replay prefix, or "-" (none)"""
+    hist_prev (with phase1 bit 2, the history fill): the last block's replay prefix (its .hist, .hstate), or "-"
+    (none)"""
     rel = lambda p: os.path.relpath(p, REPO).replace(os.sep, "/")  # noqa: E731
     push = out + ".push.txt"
-    hist = (HIST_SCALE, HIST_AGE_MAX, hist_prev if hist_prev == "-" else rel(hist_prev)) if hist_prev else None
+    hist = (hist_prev if hist_prev == "-" else rel(hist_prev)) if hist_prev else None
     write_push(push, b, prep, hist)
     env = {"LP_NUM_THREADS": str(threads)} if threads else {}
     r = docker(f"{BUILD}/replay_vrstereo", rel(bd), rel(push), spv, rel(out), *(["probe"] if probe else []), env=env)

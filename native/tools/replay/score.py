@@ -38,8 +38,8 @@ Per set and variant (means over the blocks; luma levels 0..255):
            measured). On a synthetic set flicker counts only the mask's pixels that truly are holes (synth.py
            disoccluded): the ~8 % of the mask where the true image shows the nearer surface change with it, and the
            truth's flicker came out 27 there against 5 without them (synth-a, 2026-12-08)
-A variant whose vrstereo.comp declares the history fill's binding (variants/history-fill.glsl, "hist;") is replayed
-with the history pass (variants/history.comp) first: block 0 from nothing, each next block from the last one's.
+A variant with phase1-or bit 2 (4: the history fill, vr.inc vrhist.inc) is replayed with the history pass
+(native/m3b3/vrhist.comp) first: block 0 from nothing, each next block from the last one's.
 Writes <out-dir>/scores.csv and a sheet per set (the last block): per variant, the densest 384 x 384 eye px of holes,
 left eye then right eye, the mask (red) beside the first variant's row; a row per variant, in order.
 """
@@ -194,7 +194,7 @@ def score_set(d, variants, out_dir, rows):
     base_holes = {}
     for vi, (vname, comp, opts) in enumerate(variants):
         spv = replay.build(comp, quiet=True)
-        hist = comp is not None and "hist;" in open(comp).read()
+        hist = (int(opts.phase1_or, 16) & 4) != 0
         for k, bd in enumerate(blocks):
             b = replay.settings(replay.read_push(bd), opts)
             b["phase1"] |= int(opts.phase1_or, 16)
@@ -206,7 +206,7 @@ def score_set(d, variants, out_dir, rows):
             for ext in (".eye", ".holes", ".push.txt"):  # ~90 MB each at the default eye size: only the arrays are kept
                 if os.path.exists(out + ext):
                     os.remove(out + ext)
-            for ext in (".hist", ".histz"):  # the last block's history, once this one's is made
+            for ext in (".hist", ".hstate"):  # the last block's history, once this one's is made
                 if k and os.path.exists(last + ext):
                     os.remove(last + ext)
             rgb = np.concatenate([L, R], 1)

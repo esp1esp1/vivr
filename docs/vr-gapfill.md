@@ -294,8 +294,9 @@ Chosen: both ends, each at most half the gap; SOFT = 4 eye px, SOFTER = 8 (vrste
 
 A temporal fill, after SuperDepth3D's "Memory Infill" (a half-size RGBA16F history of covered background, moved with
 the motion, 8 s age limit, YCoCg neighbourhood clamp, falloff blend): a gap shows the background the game frame
-itself showed at that place in earlier frames, moved along with the game's motion vectors. Replay only: nothing in the
-module changes.
+itself showed at that place in earlier frames, moved along with the game's motion vectors. Prototyped on the replay
+(`variants/history.comp`, `history-fill.glsl`, `hist-*.glsl`: commit `6791705`, branch `history-fill`), then ported into
+the module behind a switch ("Port" below), which replaced the prototype's files.
 
 ### Design (as prototyped)
 
@@ -319,17 +320,16 @@ module changes.
 - `hist-clamp` also clamps the history (YCoCg) to the box of cone-xl's 9 far-surface taps, widened by a quarter.
 - `hist-only` (diagnostic): the history alone, magenta where it has nothing.
 
-Run it again:
+Run it again (the module's port; the prototype's scores below were taken at `6791705`):
 
 ```bash
 R=native/tools/replay
 python3 -I $R/synth.py make synth-b --frames 12 --step 0.01            # walking slowly past the pole, 12 frames
 python3 -I $R/synth.py make synth-c --frames 16 --step 0.02 --sway 10  # swaying left and right, 16 frames
-python3 -I $R/variants/make.py /tmp/historyfill/comp hist-cone hist-clamp hist-mirror hist-only cone-xl
-python3 -I $R/score.py /tmp/historyfill/hist mirror=tree:8 hist-cone=/tmp/historyfill/comp/hist-cone.comp ...
+python3 -I $R/score.py /tmp/historyfill/port conexl=tree:0:0:100 conexl-hist=tree:0:0:104 mirror=tree:8 mirror-hist=tree:8:0:4
 ```
 
-score.py turns the history on for a variant that declares it (block 0 from nothing, each next block from the last);
+score.py turns the history on for a variant with phase1-or bit 2 (block 0 from nothing, each next block from the last);
 `flicker_last` / `truth_last` are the last pair / block only (block 0 never has history).
 
 ### Scores
@@ -468,3 +468,53 @@ holes (`hist-only`). A port is ~7 files:
 - `vrstereo.comp` + `vrstereo_spv.h`: two bindings, `hist_at` and the blend in the hole branch, the generated frames'
   move to B's time;
 - `docs/SETTINGS.md` for the switch (and the menu's Gaps row if it goes there).
+
+### Port: in the module behind a switch (2026-12-08, for a headset test)
+
+The tester approved a headset test before captures with motion exist. `/data/vivr/ps5-fg-vr-fill-history` (live;
+absent = off = the gap-fill build's behaviour, word for word) turns it on over whichever fill the Gaps row picks, and
+the Gap edges blend runs after it.
+
+- **`native/m3b3/vrhist.comp`** (`gen_vrhist_spv_h.sh`, `vrhist_spv.h`; 4773 SPIR-V words): the prototype's
+  `history.comp` at render size, reading the snapshot ring (slot `seq % 3`, stride 2560) and the tags. The history
+  is one RG32UI image of two halves (block `seq` writes half `seq & 1`, reads the other): colour 10:10:10, depth
+  float bits with the age in the low 8 bits (255 = nothing).
+- **`vrstereo.comp`** (27185 -> 28799 words, +1614: the blend ~1300, the generated frames' move to B's time 172, the
+  log's counters 147): bindings 11 (the history) and 12 (state words), `pc.phase` bit 2 = on, bit 3 = the half. The
+  blend sits after the fills and before the Gap edges; 4 texel loads (the prototype's 8: one packed image).
+  Generated frames: the hidden point moved by `(1 - tg) x dep.xy` at the mirror's sample, as `depth_at` does.
+- **`native/m3b3/vrhist.inc`** (included by `vr.inc`): off = one cached switch look per VR poll and one bool per
+  block; no dispatch, no history memory (an 8x8 stand-in image and a 64-byte state buffer from VR start). The first
+  switch-on (on the worker, which records the blocks) makes the history for the live render size (2 x 13.4 MB at
+  PSSR 45 %, 1728 x 972; at most 2 x 29.5 MB), its pipeline and 3 sets, and points the 7 stereo sets' binding 11 at
+  it (this driver reads a set's descriptors when a dispatch is recorded, `ps5vk_descriptor_set.c`, so the blocks
+  already recorded keep the stand-in). Switching off keeps the memory until the game closes. One dispatch per
+  headset block, after `vr_record_begin`, before the pairs (none while frozen), then a compute barrier.
+- **Starting again**, on the GPU (no CPU write into a late buffer, vrcap.inc's rule): B's snapshot tag not exactly
+  `seq` (CUT: camera cuts, STALE: menus, or not snapshotted), the other half's state word not `seq - 1` (a skipped or
+  unrecorded block), another render size; from vrhist.inc on the first block after switching on and while paused
+  (`g_vr_paused`). Plus the 1 s age limit and the depth test, as prototyped.
+- **The VR log**: `history: on (...)` / `history: off (...)` on each change; `history: buffers for render WxH (N KiB),
+  pass and sets in N ms -> ready`; while on, every second `history: on, N resets, covered X % of hole pixels (N
+  sampled) in the last second` (every 64th gap pixel of phase 1, both eyes, all pairs); `history: render ... is larger
+  than its buffers' ...` if the render size grows past the allocation (skipped while it is).
+- **vrcap**: the switch is in the captured `phase1` (bits 2, 3). `replay.py` clears them unless `--console`;
+  score.py's phase1-or `4` runs the module's `vrhist.comp` chained over a set (README "VR stereo").
+
+The port scores as the prototype did (flicker / truth error, means over the blocks; `/tmp/historyfill/port/score`):
+
+| set | CONE-XL | + history | CONE-XL, edges 4 | + history | MIRROR | + history | truth's own flicker |
+|---|---|---|---|---|---|---|---|
+| spot1 | 2.31 | 2.32 | 2.71 | 2.72 | 3.70 | 3.71 | |
+| spot4 | 4.16 | 4.17 | 4.59 | 4.59 | 7.00 | 7.01 | |
+| synth-a | 20.71 / 29.17 | 5.41 / 18.83 | 33.37 / 27.64 | 30.96 / 20.67 | 28.08 / 33.98 | 7.01 / 21.57 | 5.26 |
+| synth-b | 20.91 / 32.72 | 13.82 / 19.89 | 21.56 / 30.75 | 16.22 / 21.26 | 40.01 / 38.26 | 26.31 / 23.33 | 1.21 |
+| synth-c | 18.70 / 33.15 | 9.72 / 17.38 | 19.51 / 31.15 | 13.12 / 19.23 | 30.94 / 38.45 | 14.68 / 20.52 | 1.28 |
+
+The replay's `history: covered` line (the same count as the log's): synth-a ~60 % of the sampled gap pixels per
+block after the first (both eyes: the leading eye's gaps nearly all, the trailing eye's few), spot1 2-5 %. With Gap
+edges on, the history helps less on the synthetic sets (synth-a flicker 31 against 5 without edges): the edge blend
+fades its ends toward the frame's pixels. Worth trying both ways in the headset.
+
+With the switch off the eye images are the gap-fill build's (`f820014`) word for word: spot1, spot4 and synth-b,
+first and last block, with the replay's settings, `--console`, CONE-XL, MIRROR + edges 6, CONE-XL + edges 6.

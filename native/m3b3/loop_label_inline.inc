@@ -1846,6 +1846,8 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
         {
             stereo = true;
             uint32_t gi = 0;
+            if (!g_vr_freeze)
+                vrhist_record(cmd, seq); /* the history fill's pass, while switched on (vrhist.inc) */
             /* frozen (vr.inc VR_FREEZE_FLAG): a headset block without pairs - none queued, no slot written - so the VR
              * thread keeps showing the last pair with its own pose */
             for (uint32_t i = 0; i < plan.n && !g_vr_freeze; i++)

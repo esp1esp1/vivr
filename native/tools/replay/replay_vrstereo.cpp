@@ -15,14 +15,17 @@
 //   8 panel   the menu panel: nothing shown
 //   9 ui      the game's UI layer: transparent (3840x2160 RGBA8 of 0)
 //  10 hands   the controllers: none drawn
-// With a probe module (replay.py: vrstereo.comp with a binding 11 that marks the eye pixels taking the hole branch),
+//  11 hist    the history fill's history (rg32ui, rw x 2 rh; without it 8x8, never read)
+//  12 hstate  its state words (vrhist.comp's header), 0 to start
+// With a probe module (replay.py: vrstereo.comp with a binding 13 that marks the eye pixels taking the hole branch),
 // the same dispatches run again on fresh marks, its eye texture compared word for word with the console module's.
 // With "prep 1" in push.txt, dep and stabz are first made by mvfg_classic.comp PASS 1 (prep) from B's snapshot, with
 // that pass's push constants (its history images start at 0).
-// With "hist <hs> <age_max> <prev>" in push.txt (the history fill prototype, docs/vr-gapfill.md): variants/history.comp
-// (history.spv) first makes this frame's background history from B's snapshot, the frame and the last block's history
-// (<prev>.hist rgba16f + <prev>.histz r32f, hw x hh = render / hs rounded up; "-" = none, a reset), into <out>.hist /
-// .histz; the eye pass gets it at bindings 12 and 13 (binding 11 is the probe's, bound for both).
+// With phase1 bit 2 (the history fill, vr.inc vrhist.inc, docs/vr-gapfill.md): vrhist.comp (vrhist.spv) first, as
+// vrhist_record runs it, from B's snapshot (snap.bin) in ring slot seq % 3, the frame and the last block's history
+// ("hist <prev prefix>" in push.txt: <prev>.hist + <prev>.hstate; none or "-": from nothing, a reset), into <out>.hist
+// (rw x 2 rh, 8 bytes a texel) and <out>.hstate (the 8 state words after the pair); phase1 bit 3 = seq & 1 (its half).
+// B's snapshot tag (tags[seq % 3]) is set to seq: the captures hold no camera cuts' tags.
 //
 // usage: replay_vrstereo <in-dir> <push.txt> <spv-dir> <out-prefix> [probe]
 //   in-dir:  frame.words (3840x2160 uint32); dil.bin (rw x rh half4) + stabz.bin (rw x rh float), or with prep:
@@ -30,10 +33,10 @@
 //   push.txt "rw <rw> rh <rh>", "src <w> <h>" (the frame image's size: its rows past 2160 are 0), "vr <32 hex words>"
 //            (vr_stereo_push), "phase0 <hex>", "phase1 <hex>", "fovea <hex>", "hud <hex>",
 //            "prep <0|1> [<26 hex words> (fg_push_c)]"
-//   spv-dir: vrstereo.spv, with probe vrstereo_probe.spv, with prep mvfgc1.spv
+//   spv-dir: vrstereo.spv, with probe vrstereo_probe.spv, with prep mvfgc1.spv, with the history vrhist.spv
 //   writes:  <out>.eye (the eye texture), with probe <out>.holes (2 eye_w x eye_h words, both eyes side by side: 0, or
 //            for a pixel that took the hole branch 0x80000000 | y << 16 | x, where it looks into the frame, 4K px),
-//            with prep <out>.dil, <out>.stabz (what PASS 1 made, rw x rh), with hist <out>.hist, <out>.histz
+//            with prep <out>.dil, <out>.stabz (what PASS 1 made, rw x rh), with the history <out>.hist, <out>.hstate
 #include <vulkan/vulkan.h>
 #include <cstdio>
 #include <cstdlib>
@@ -411,19 +414,19 @@ int main(int argc, char **argv)
         }
     }
     const uint32_t rw = size[0], rh = size[1];
-    /* "hist <hs> <age_max> <prev prefix | ->" */
-    uint32_t hist_hs = 0;
-    float hist_age = 0.0f;
-    std::string hist_prev;
+    /* the history fill (phase1 bit 2): "hist <prev prefix | ->" */
+    const bool hist_on = (phase1 & 4u) != 0u;
+    std::string hist_prev = "-";
     {
         const size_t at = ("\n" + text).find("\nhist ");
         char prevp[1024] = {};
-        if (at != std::string::npos && sscanf(text.c_str() + at, "hist %u %f %1023s", &hist_hs, &hist_age, prevp) != 3)
+        if (at != std::string::npos && sscanf(text.c_str() + at, "hist %1023s", prevp) != 1)
         {
-            fprintf(stderr, "push.txt: hist <hs> <age_max> <prev prefix | ->\n");
+            fprintf(stderr, "push.txt: hist <prev prefix | ->\n");
             return 1;
         }
-        hist_prev = prevp;
+        if (at != std::string::npos)
+            hist_prev = prevp;
     }
     if (src_wh[0] != W4 || src_wh[1] < H4 || src_wh[1] > 4096)
     {
@@ -509,19 +512,10 @@ int main(int argc, char **argv)
 
     const VkDescriptorType ST = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, SB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                            CS = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    /* vr_stereo_init's layout; the probe's binding 11 (its hole marks) after */
-    std::vector<VkDescriptorType> stereo_types = {CS, ST, SB, SB, SB, ST, ST, SB, SB, CS, SB};
+    /* vr_stereo_init's layout; the probe's binding 13 (its hole marks) after */
+    const std::vector<VkDescriptorType> stereo_types = {CS, ST, SB, SB, SB, ST, ST, SB, SB, CS, SB, ST, SB};
     std::vector<VkDescriptorType> probe_types = stereo_types;
     probe_types.push_back(SB);
-    if (hist_hs)
-    { /* 11 the probe's (bound for both), 12 + 13 the history */
-        stereo_types = probe_types;
-        for (auto *t : {&stereo_types, &probe_types})
-        {
-            t->push_back(ST);
-            t->push_back(ST);
-        }
-    }
 
     Img src = make_img(VK_FORMAT_R8G8B8A8_UNORM, W4, src_wh[1], 4), ui = make_img(VK_FORMAT_R8G8B8A8_UNORM, W4, H4, 4);
     Img dep = make_img(VK_FORMAT_R16G16B16A16_SFLOAT, RW, RH, 8), stabz = make_img(VK_FORMAT_R32_SFLOAT, RW, RH, 4);
@@ -584,47 +578,54 @@ int main(int argc, char **argv)
         submit(cb);
         return std::vector<uint32_t>((uint32_t *)eye.p, (uint32_t *)eye.p + eye_words);
     };
+    /* the history fill: its image (rw x 2 rh: two halves, vrhist.inc), state words, and pass (vrhist_record) */
+    const uint32_t seq = vr[0];
+    Img hist = hist_on ? make_img(VK_FORMAT_R32G32_UINT, rw, 2u * rh, 8) : make_img(VK_FORMAT_R32G32_UINT, 8, 8, 8);
+    to_general(hist);
+    Buf hstate = make_buf(64);
+    memset(hstate.p, 0, 64);
     std::vector<Bind> binds = {{&src}, {&dep}, {nullptr, &eye}, {nullptr, &tags}, {nullptr, &land}, {&stabz}, {&dmap},
-                               {nullptr, &say}, {nullptr, &panel}, {&ui}, {nullptr, &hands}};
-    if (hist_hs)
-    { /* the history pass (variants/history.comp), before the pairs */
-        const uint32_t hw = (rw + hist_hs - 1u) / hist_hs, hh = (rh + hist_hs - 1u) / hist_hs;
-        static Img hp, hpz, hn, hnz;
-        hp = make_img(VK_FORMAT_R16G16B16A16_SFLOAT, hw, hh, 8), hpz = make_img(VK_FORMAT_R32_SFLOAT, hw, hh, 4);
-        hn = make_img(VK_FORMAT_R16G16B16A16_SFLOAT, hw, hh, 8), hnz = make_img(VK_FORMAT_R32_SFLOAT, hw, hh, 4);
-        for (Img *im : {&hp, &hpz, &hn, &hnz})
-            to_general(*im);
-        const bool reset = hist_prev == "-";
+                               {nullptr, &say}, {nullptr, &panel}, {&ui}, {nullptr, &hands}, {&hist}, {nullptr, &hstate}};
+    if (hist_on)
+    {
+        bool reset = hist_prev == "-";
         if (!reset)
         {
-            upload(hp, read_file(hist_prev + ".hist", (size_t)hw * hh * 8).data(), hw, hh);
-            upload(hpz, read_file(hist_prev + ".histz", (size_t)hw * hh * 4).data(), hw, hh);
+            const std::vector<char> hp = read_file(hist_prev + ".hist"), st = read_file(hist_prev + ".hstate", 64);
+            reset = hp.size() != (size_t)rw * rh * 16u; /* another render size */
+            if (!reset)
+            {
+                upload(hist, hp.data(), rw, 2u * rh);
+                memcpy(hstate.p, st.data(), 64);
+            }
         }
-        static Buf snapb;
-        snapb = make_buf((size_t)rw * rh * 8);
+        Buf snapb = make_buf((size_t)RN * 8 * 3);
         const std::vector<char> sn = read_file(in + "/snap.bin", (size_t)rw * rh * 8);
-        memcpy(snapb.p, sn.data(), sn.size());
-        Pass hpass = make_pass(spv + "/history.spv", {CS, SB, ST, ST, ST, ST, ST, ST}, 14 * 4);
-        uint32_t hpc[14];
-        float e2s = (float)W4 / (float)ew;
-        hpc[0] = rw, hpc[1] = rh, hpc[2] = hw, hpc[3] = hh;
+        for (uint32_t y = 0; y < rh; y++)
+            memcpy((char *)snapb.p + ((size_t)(seq % 3u) * RN + (size_t)y * RW) * 8, sn.data() + (size_t)y * rw * 8,
+                   (size_t)rw * 8);
+        ((uint32_t *)tags.p)[seq % 3u] = seq; /* B's snapshot, clean (no cut, no menu) */
+        Pass hpass = make_pass(spv + "/vrhist.spv", {CS, SB, SB, SB, ST, ST, ST}, 11 * 4);
+        uint32_t hpc[11];
+        const float e2s = (float)W4 / (float)ew;
+        hpc[0] = seq, hpc[1] = rw, hpc[2] = rh, hpc[3] = rh;
         memcpy(&hpc[4], &vr[4], 5 * 4); /* sx sy near_z k cap */
         memcpy(&hpc[9], &e2s, 4);
-        hpc[10] = (vr[9] & 1u) | (reset ? 2u : 0u) | ((vr[29] & 1u) ? 4u : 0u); /* HDR, reset, stab bit 0 */
-        memcpy(&hpc[11], &hist_age, 4);
-        hpc[12] = rw, hpc[13] = hist_hs;
-        VkDescriptorSet hs = make_set(hpass, {{&src}, {nullptr, &snapb}, {&hp}, {&hpz}, {&hn}, {&hnz}, {&dep}, {&stabz}});
+        hpc[10] = (vr[9] & 1u) | ((vr[29] & 1u) << 1) | (reset ? 4u : 0u); /* HDR, steadied depth, start again */
+        VkDescriptorSet hs = make_set(hpass, {{&src}, {nullptr, &snapb}, {nullptr, &tags}, {nullptr, &hstate}, {&hist},
+                                              {&dep}, {&stabz}});
+        const uint32_t resets0 = ((uint32_t *)hstate.p)[4];
         const auto t0 = std::chrono::steady_clock::now();
         VkCommandBuffer cb = begin();
-        run(cb, hpass, hs, hpc, sizeof(hpc), (hw + 7u) / 8u, (hh + 7u) / 8u);
+        run(cb, hpass, hs, hpc, sizeof(hpc), (rw + 7u) / 8u, (rh + 7u) / 8u);
         submit(cb);
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-        const std::vector<char> hc = download(hn, hw, hh), hz = download(hnz, hw, hh);
+        const std::vector<char> hc = download(hist, rw, 2u * rh);
         write_file(outp + ".hist", hc.data(), hc.size());
-        write_file(outp + ".histz", hz.data(), hz.size());
-        fprintf(stderr, "history: %ux%u (render / %u), age max %.0f, %s; pass %.1f ms (lavapipe)\n", hw, hh, hist_hs, hist_age,
-                reset ? "reset" : "from the last block", ms);
-        binds.insert(binds.end(), {{nullptr, &holes}, {&hn}, {&hnz}});
+        fprintf(stderr, "history: %s (%u resets); pass %.1f ms (lavapipe)\n",
+                ((uint32_t *)hstate.p)[4] != resets0 ? "started again" : "from the last block", ((uint32_t *)hstate.p)[4],
+                ms);
+        phase1 = (phase1 & ~8u) | ((seq & 1u) << 3); /* vrhist_record's g_vrhist_phase: the half it wrote */
     }
     Pass st = make_pass(spv + "/vrstereo.spv", stereo_types, sizeof(vr));
     const auto tp0 = std::chrono::steady_clock::now();
@@ -632,13 +633,19 @@ int main(int argc, char **argv)
     fprintf(stderr, "pair: %.1f ms (lavapipe)\n",
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tp0).count());
     write_file(outp + ".eye", out.data(), out.size() * 4);
+    if (hist_on)
+    {
+        const uint32_t *w = (const uint32_t *)hstate.p;
+        write_file(outp + ".hstate", w, 64);
+        fprintf(stderr, "history: covered %.1f %% of the sampled hole pixels (%u of %u, every 64th of phase 1)\n",
+                w[5] ? 100.0 * (double)w[6] / (double)w[5] : 0.0, w[6], w[5]);
+    }
     fprintf(stderr, "eye pair %ux%u per eye (texture %ux%u), render %ux%u, flags %08x, phase0 %08x, phase1 %08x, stab %08x, "
                     "fovea %08x%s\n",
             ew, eh, tex_w, eh, rw, rh, vr[9], phase0, phase1, vr[29], fovea, prep_on ? ", depth made by PASS 1" : "");
     if (probe)
     {
-        if (!hist_hs)
-            binds.push_back({nullptr, &holes});
+        binds.push_back({nullptr, &holes});
         Pass pr = make_pass(spv + "/vrstereo_probe.spv", probe_types, sizeof(vr));
         const std::vector<uint32_t> again = pair(pr, make_set(pr, binds));
         size_t differ = 0, marked = 0;
