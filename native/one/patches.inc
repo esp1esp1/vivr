@@ -394,17 +394,35 @@ static int gp_vr_res(int model, char *id, size_t cap, int say) {
  *                                   on the PS5 preset); none = off (rt-sun-off under the Pro tier);
  *   /data/vivr/ps5-fg-vr-bvh        the BVH quality: "2" (bvh-base under the Pro tier; the PS5 preset's own), "3"
  *                                   (bvh-pro on the PS5 preset; the Pro tier's own); none = 0, LOW (bvh-low, the
- *                                   presets BALANCED and PERFORMANCE: owner 2026-12-06).
+ *                                   presets BALANCED and PERFORMANCE: owner 2026-12-06);
+ *   /data/vivr/ps5-fg-vr-gi         "2" = global illumination at the Pro's High (gi-pro on the PS5 preset), "1" = the
+ *                                   PS5 preset's Medium (gi-base under the Pro tier); none = the tier's own, nothing
+ *                                   patched (a setup from before the row keeps its picture);
+ *   /data/vivr/ps5-fg-vr-alpha      the same for shadow alpha (alpha-pro, alpha-base). GI and alpha go through the
+ *                                   settings hooks (patches/make_xml.py settings_hook), as the sun shadow map does.
  * No source sets the Pro's fields apart (one tier read picks all nine: patches/make_xml.py), so each row patches its
- * readers. The menu's QUALITY (all three at the Pro's) is the game's own Pro preset, nothing patched; BALANCED and
+ * readers. The menu's QUALITY (all five at the Pro's) is the game's own Pro preset, nothing patched; BALANCED and
  * PERFORMANCE (none) the PS5 preset alone */
 #define GP_VR_RT_SUN_FLAG VIVR_DIR "ps5-fg-vr-rt-sun"
 #define GP_VR_BVH_FLAG VIVR_DIR "ps5-fg-vr-bvh"
+#define GP_VR_GI_FLAG VIVR_DIR "ps5-fg-vr-gi"
+#define GP_VR_ALPHA_FLAG VIVR_DIR "ps5-fg-vr-alpha"
 struct gp_vr_pro {
-    int tier, sun, bvh;
+    int tier, sun, bvh, gi, alpha; /* gi, alpha: 2 PRO, 1 BASE, 0 none (the tier's own) */
 };
+/* a GI / shadow alpha row's file: 1 or 2, else 0 */
+static int gp_vr_pro_q(const char *path) {
+    int v = 0;
+    FILE *f = fopen(path, "r");
+    if (f) {
+        if (fscanf(f, "%d", &v) != 1 || (v != 1 && v != 2))
+            v = 0;
+        fclose(f);
+    }
+    return v;
+}
 static struct gp_vr_pro gp_vr_pro_read(void) {
-    struct gp_vr_pro p = {0, 0, 0};
+    struct gp_vr_pro p = {0, 0, 0, 0, 0};
     struct stat st;
     p.tier = stat(GP_VR_PRO_TIER_FLAG, &st) == 0;
     FILE *b = fopen(GP_VR_BVH_FLAG, "r");
@@ -419,6 +437,8 @@ static struct gp_vr_pro gp_vr_pro_read(void) {
             p.sun = 0;
         fclose(f);
     }
+    p.gi = gp_vr_pro_q(GP_VR_GI_FLAG);
+    p.alpha = gp_vr_pro_q(GP_VR_ALPHA_FLAG);
     return p;
 }
 /* whether one of the Pro settings' patches is wanted (vp: they apply at this launch) */
@@ -433,11 +453,20 @@ static int gp_vr_pro_want(const char *id, int vp, struct gp_vr_pro p) {
         return vp && !p.tier && p.bvh == 3;
     if (strcmp(id, "bvh-base") == 0)
         return vp && p.tier && p.bvh == 2;
+    if (strcmp(id, "gi-pro") == 0)
+        return vp && !p.tier && p.gi == 2;
+    if (strcmp(id, "gi-base") == 0)
+        return vp && p.tier && p.gi == 1;
+    if (strcmp(id, "alpha-pro") == 0)
+        return vp && !p.tier && p.alpha == 2;
+    if (strcmp(id, "alpha-base") == 0)
+        return vp && p.tier && p.alpha == 1;
     return 0;
 }
 static int gp_is_vr_pro(const char *id) {
     return strcmp(id, "rt-sun-pro") == 0 || strcmp(id, "rt-sun-off") == 0 || strcmp(id, "bvh-pro") == 0 ||
-           strcmp(id, "bvh-base") == 0;
+           strcmp(id, "bvh-base") == 0 || strcmp(id, "gi-pro") == 0 || strcmp(id, "gi-base") == 0 ||
+           strcmp(id, "alpha-pro") == 0 || strcmp(id, "alpha-base") == 0;
 }
 /* a GPU headroom patch on a site the Pro settings decide (the same bytes): BVH quality always - bvh-low is the RT
  * detail row's LOW (0; the default of BALANCED and PERFORMANCE), 2 / 3 its BASE / PRO - and the sun shadow map with
@@ -505,14 +534,17 @@ int one_patch_game(int pid) {
     const int pro = gp_on("pro-mode") && model == GP_MODEL_PRO && !keep;
     /* the VR graphics page's Pro settings (gp_vr_pro_read): at a VR launch with PSSR live (a PS5 Pro) */
     const int vp = vr && vr_pssr && pssr_live;
-    struct gp_vr_pro vpro = {0, 0, 0};
+    struct gp_vr_pro vpro = {0, 0, 0, 0, 0};
     if (vp)
         vpro = gp_vr_pro_read();
     if (vp && !said)
-        out("game patches: VR launch: Pro settings - graphics tier %s, ray-traced sun shadows %s, BVH quality %s\n",
+        out("game patches: VR launch: Pro settings - graphics tier %s, ray-traced sun shadows %s, BVH quality %s, "
+            "GI %s, shadow alpha %s\n",
             vpro.tier ? "PRO (the game's Pro preset, no PS5 preset)" : "base (the PS5 preset)",
             vpro.sun == 2 ? "PRO (tier 2)" : vpro.sun == 1 ? "LOW (tier 1)" : "off",
-            vpro.bvh == 3 ? "PRO (3)" : vpro.bvh == 2 ? "base (2)" : "LOW (0)");
+            vpro.bvh == 3 ? "PRO (3)" : vpro.bvh == 2 ? "base (2)" : "LOW (0)",
+            vpro.gi == 2 ? "PRO (High)" : vpro.gi == 1 ? "base (Medium)" : "the tier's own",
+            vpro.alpha == 2 ? "PRO (High)" : vpro.alpha == 1 ? "base (Medium)" : "the tier's own");
     for (int i = 0; i < GP_COUNT; i++) {
         const char *id = GP_PATCHES[i].id;
         want[i] = gp_on(id);

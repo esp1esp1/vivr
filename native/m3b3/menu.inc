@@ -840,6 +840,10 @@ static const mvr_num MVR_NUM[] = {
     /* Pro settings (native/one/patches.inc gp_vr_pro): ray-traced sun shadows OFF (no switch) / LOW "1" / PRO "2" */
     {IT_VRRTSUN, VIVR_DIR "ps5-fg-vr-rt-sun", 0.0f, 3, {0.0f, 1.0f, 2.0f}},
     {IT_VRBVH, VIVR_DIR "ps5-fg-vr-bvh", 0.0f, 3, {0.0f, 2.0f, 3.0f}},
+    /* GI and shadow alpha BASE "1" / PRO "2"; no switch = the Pro graphics tier's own, nothing patched (mvr_read
+     * shows it: PRO under the tier, else BASE), so a setup from before these rows keeps its picture */
+    {IT_VRGI, VIVR_DIR "ps5-fg-vr-gi", -1.0f, 2, {1.0f, 2.0f}},
+    {IT_VRALPHA, VIVR_DIR "ps5-fg-vr-alpha", -1.0f, 2, {1.0f, 2.0f}},
     /* the steering wheel, set by the launcher (native/auto/wheel_usb.inc): no switch = its defaults, 30 % / 20 % */
     {IT_WHRUMBLE, WHEEL_RUMBLE_FLAG, 30.0f, 7, {0.0f, 10.0f, 20.0f, 30.0f, 50.0f, 75.0f, 100.0f}},
     {IT_WHSPRING, WHEEL_SPRING_FLAG, 20.0f, 7, {0.0f, 10.0f, 20.0f, 25.0f, 35.0f, 50.0f, 100.0f}},
@@ -910,14 +914,16 @@ static void mvr_upscaler_picked(int v)
     }
 }
 /* the VR graphics page's presets (a PS5 Pro): PSSR (the PSSR row's value), the Pro graphics tier, ray-traced sun
- * shadows, BVH (the RT detail row: 0 LOW, 1 BASE, 2 PRO). QUALITY and EXTREME (the Pro's in all, at 52 / 60 %) are the
+ * shadows, BVH (the RT detail row: 0 LOW, 1 BASE, 2 PRO), GI and shadow alpha (0 BASE, 1 PRO). QUALITY and EXTREME (the Pro's in all, at 52 / 60 %) are the
  * game's own Pro preset; the others the PS5 preset with BVH LOW (owner 2026-12-06: "i want bvh turned down again",
  * after BASE on 12-06). EXTREME: owner 2026-12-07, "make it above quality" */
 static const struct
 {
-    int pssr, tier, sun, bvh;
-} MVR_GPRESETS[4] = {
-    {0 /* 35 % */, 0, 0, 0}, {2 /* 45 % */, 0, 0, 0}, {3 /* 52 % */, 1, 2, 2}, {4 /* 60 % */, 1, 2, 2}};
+    int pssr, tier, sun, bvh, gi, alpha;
+} MVR_GPRESETS[4] = {{0 /* 35 % */, 0, 0, 0, 0, 0},
+                     {2 /* 45 % */, 0, 0, 0, 0, 0},
+                     {3 /* 52 % */, 1, 2, 2, 1, 1},
+                     {4 /* 60 % */, 1, 2, 2, 1, 1}};
 #define MVR_GPRESET_CUSTOM 4
 /* the preset the rows make, CUSTOM when none: a row changed by itself makes it CUSTOM, and only its own setting
  * changes */
@@ -927,7 +933,8 @@ static int mvr_gpreset(void)
         return MVR_GPRESET_CUSTOM;
     for (int k = 0; k < MVR_GPRESET_CUSTOM; k++)
         if (g_ival[IT_VRPPSSR] == MVR_GPRESETS[k].pssr && g_ival[IT_VRPROTIER] == MVR_GPRESETS[k].tier &&
-            g_ival[IT_VRRTSUN] == MVR_GPRESETS[k].sun && g_ival[IT_VRBVH] == MVR_GPRESETS[k].bvh)
+            g_ival[IT_VRRTSUN] == MVR_GPRESETS[k].sun && g_ival[IT_VRBVH] == MVR_GPRESETS[k].bvh &&
+            g_ival[IT_VRGI] == MVR_GPRESETS[k].gi && g_ival[IT_VRALPHA] == MVR_GPRESETS[k].alpha)
             return k;
     return MVR_GPRESET_CUSTOM;
 }
@@ -945,6 +952,8 @@ static void mvr_gpreset_apply(int k)
     g_ival[IT_VRPROTIER] = MVR_GPRESETS[k].tier;
     g_ival[IT_VRRTSUN] = MVR_GPRESETS[k].sun;
     g_ival[IT_VRBVH] = MVR_GPRESETS[k].bvh;
+    g_ival[IT_VRGI] = MVR_GPRESETS[k].gi;
+    g_ival[IT_VRALPHA] = MVR_GPRESETS[k].alpha;
 }
 /* Reset to defaults: a Pro's BALANCED (a base PS5's render resolution AUTO), draw distance FULL, volumetrics and GPU
  * headroom AUTO - the VR graphics page's rows */
@@ -990,6 +999,10 @@ static void mvr_read(void)
     g_ival[IT_VRPUPS] = g_ival[IT_VRPPSSR] < MD_IT[IT_VRPPSSR].nvals ? 1 : 0;
     for (const auto &r : MVR_ON)
         g_ival[r.id] = sw_on(r.path) ? 1 : 0;
+    static const int GI_ALPHA[2] = {IT_VRGI, IT_VRALPHA}; /* no switch: the tier's own (MVR_NUM) */
+    for (const int id : GI_ALPHA)
+        if (g_ival[id] == MD_IT[id].nvals)
+            g_ival[id] = g_ival[IT_VRPROTIER];
     const int vn = sw_text(VR_FLAG, t, sizeof(t)); /* no file = "auto" */
     g_ival[IT_VRSIZE] = 1;
     if (vn >= 0 && strcmp(t, "auto") != 0)
