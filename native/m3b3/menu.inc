@@ -983,6 +983,16 @@ static void mvr_put(const char *path, const char *text)
     else if (n < 0 || strcmp(t, text) != 0)
         sw_set_text(path, text);
 }
+/* GI and shadow alpha with no switch: the row shows the Pro graphics tier's value and follows the tier row (the pad
+ * thread, mvr_tier_picked) until a value of its own is picked; mvr_write keeps the switch absent while it does */
+static const int MVR_TIER_ROWS[2] = {IT_VRGI, IT_VRALPHA};
+static bool g_mvr_tier_own[2];
+static void mvr_tier_picked(int tier)
+{
+    for (int k = 0; k < 2; k++)
+        if (g_mvr_tier_own[k])
+            g_ival[MVR_TIER_ROWS[k]] = tier;
+}
 static void mvr_read(void)
 {
     char t[SW_TEXT_MAX];
@@ -999,10 +1009,13 @@ static void mvr_read(void)
     g_ival[IT_VRPUPS] = g_ival[IT_VRPPSSR] < MD_IT[IT_VRPPSSR].nvals ? 1 : 0;
     for (const auto &r : MVR_ON)
         g_ival[r.id] = sw_on(r.path) ? 1 : 0;
-    static const int GI_ALPHA[2] = {IT_VRGI, IT_VRALPHA}; /* no switch: the tier's own (MVR_NUM) */
-    for (const int id : GI_ALPHA)
-        if (g_ival[id] == MD_IT[id].nvals)
+    for (int k = 0; k < 2; k++) /* no switch: the tier's own (MVR_NUM) */
+    {
+        const int id = MVR_TIER_ROWS[k];
+        g_mvr_tier_own[k] = g_ival[id] == MD_IT[id].nvals;
+        if (g_mvr_tier_own[k])
             g_ival[id] = g_ival[IT_VRPROTIER];
+    }
     const int vn = sw_text(VR_FLAG, t, sizeof(t)); /* no file = "auto" */
     g_ival[IT_VRSIZE] = 1;
     if (vn >= 0 && strcmp(t, "auto") != 0)
@@ -1056,6 +1069,13 @@ static void mvr_write(void)
         g_mvr_last[r.id] = v;
         if (v < 0 || v >= r.n)
             continue;
+        const int own = r.id == IT_VRGI ? 0 : r.id == IT_VRALPHA ? 1 : -1;
+        if (own >= 0 && g_mvr_tier_own[own])
+        {
+            if (v == g_ival[IT_VRPROTIER])
+                continue; /* still the tier's own: no switch */
+            g_mvr_tier_own[own] = false;
+        }
         snprintf(s, sizeof(s), "%g", (double)r.v[v]);
         mvr_put(r.path, r.v[v] == mvr_dflt(r) ? nullptr : s);
     }
@@ -2372,6 +2392,8 @@ static void menu_input(uint32_t b, uint64_t now)
 #if G6_VR
         if (id == IT_VRPUPS)
             mvr_upscaler_picked(next);
+        if (id == IT_VRPROTIER)
+            mvr_tier_picked(next);
 #endif
     }
     g_menu_values++;
