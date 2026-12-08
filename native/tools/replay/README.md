@@ -102,8 +102,10 @@ drew. On a synthetic-made capture it gave 99.97 % of words equal. Expect differe
 python3 -I $R/score.py /tmp/vrscore base=tree mirror=tree:8 mine=/path/to/vrstereo.comp [-- <set> ...]
 ```
 
-- **Variants**: each is `name=<vrstereo.comp | tree>[:<flags OR hex>[:<flags clear hex>[:<phase1 OR hex>]]]`;
-  phase1 bits 8-10 pick a trial fill, 11-15 the gap edges' width (`docs/vr-gapfill.md`).
+- **Variants**: each is `name=<vrstereo.comp | tree>[:<flags OR hex>[:<flags clear hex>[:<phase1 OR hex>[:<band>]]]]`;
+  phase1 bits 8-10 pick a trial fill, 11-15 the gap edges' width (these replace the capture's: captures since
+  2026-12-08 have a fill and edges set), `band` the gap band's width (0-3 eye px, `eye_geom` bits 30-31;
+  `docs/vr-gapfill.md`).
 - **Sets**: every prepared set (or those named after `--`), every block, every variant.
 - **Mask**: the first variant's hole mask, so put one whose source has the probe's anchors first.
 - **Output**: `scores.csv`, plus `sheet-<set>.png` with the densest 384 px of holes, per variant, left eye then right
@@ -121,6 +123,8 @@ Columns (luma levels 0..255, means over blocks):
 | `seam_bg`, `seam_obj` | the luma jump between a gap's end pixel and the real pixel beside it along the row, at the background's end and the near object's |
 | `edge_bg`, `edge_obj` | the same jump one pixel further out, in the real picture |
 | `truth`, `truth24` | synthetic sets: the error against the true eye images inside the mask |
+| `line_bg`, `line_obj`, `line_ref` | a line along the gap's ends: the strongest 1-2 px ridge (a pixel brighter or darker than both beside it, by the smaller step) among the gap's last pixel and the 4 real ones past it, at the background's end and the object's; `line_ref` the same 8 px further out, in the real picture |
+| `flicker_end` | `flicker` of the 3 real pixels past each end of the mask (where a band fills, and the line is) |
 | `flicker_last`, `truth_last` | the same for the last frame pair / block only (a history fill has no history in block 0) |
 
 On a synthetic set:
@@ -133,6 +137,9 @@ and 34.0 for mirror.
 
 Fill variants (`variants/`: `make.py` swaps a snippet in for the fill, `compare.py` labels the sheets) and their scores
 on the captures: `docs/vr-gapfill.md`. The captures were taken with MIRROR on, so the blur is `tree:0:8` there.
+
+The gap band (`ps5-fg-vr-fill-band`, `docs/vr-gapfill.md` "Gap band") is in the push constants' `eye_geom` bits
+30-31: a capture keeps the band it was taken with (`replay.py run --set eye_geom=...` changes it).
 
 The history fill (`ps5-fg-vr-fill-history`, the module's `vrhist.comp`; docs/vr-gapfill.md "History fill"): a variant
 with phase1-or bit 2 (`tree:0:0:104` = CONE-XL + history) is replayed with `vrhist.comp` run before each block's eye

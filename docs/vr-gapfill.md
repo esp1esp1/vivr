@@ -518,3 +518,163 @@ fades its ends toward the frame's pixels. Worth trying both ways in the headset.
 
 With the switch off the eye images are the gap-fill build's (`f820014`) word for word: spot1, spot4 and synth-b,
 first and last block, with the replay's settings, `--console`, CONE-XL, MIRROR + edges 6, CONE-XL + edges 6.
+
+## Gap band (2026-12-08)
+
+The tester in the headset (console 2026-12-08): a single very contrasty line along one edge of a gap beside a near
+object (a pole, the stop sign), whatever the Gaps fill and Gap edges, drawing the eye more than any fill; Gap edges SOFT
+helped a little standing still, not in motion. And with the history fill, "raindrops in a puddle" in the gaps, also
+standing completely still (the VR log: the history covered 33-45 % of gap pixels for 40 s with nothing moving).
+
+### What the line is
+
+Measured on the captures (spot1-7, walk1-5 taken walking past the pole with history on, show1-4 taken by the tester of
+what looked bad; analysis scripts not committed):
+
+- **The colour edge is wider than a texel and not where the depth's step is.** Over 32481 horizontal depth steps
+  (depth ratio > 2, 3 texels steady each side) on spot1, spot3, spot5, spot7, walk1 and walk5, the frame's luma across
+  the raw snapshot's step, 0 = the near surface's colour, 1 = the far one's: -1 4K px 0.14, at the step 0.46, +1 0.81,
+  +2 0.94, +3 0.97 (medians); in 10 % of steps the far side is still at 0.49 / 0.65 / 0.83 2 / 3 / 4 4K px out. The
+  colour's 50 % point sits at the step on average (+0.1 4K px) but from -1.6 to +1.8 (10th / 90th percentile): the
+  game's jitter moves the depth, not the TAA-resolved colour. 24 % of steps overshoot past the far colour (sharpening
+  halos).
+- **The eye pass warps with the steadied depth**, whose step lands from a texel inside the colour edge to 3 past it:
+  near side ending at the raw step -1 texel (19 %), 0 (32 %), +1 (35 %), +2 (9 %), +3 (5 %); a texel is 2.2 4K px,
+  1.5 eye px. (The dilated depth alone: +1 in 87 %.)
+- So a 1-2 eye px strip of the edge's mixed colour goes with the wrong surface. In the eye images (spot1, block 2,
+  MIRROR as captured), the first real pixel past each end of a gap is a ridge (brighter or darker than both pixels
+  beside it) of 18 (background's end) and 17 (object's end) luma levels against 6-9 three to seven pixels further out;
+  12 and 11 against 2-4 with the sharpening off, so it is in the picture, and CAS makes it stronger. At the
+  background's end that pixel is pulled toward the object's colour (median 0.2 of the way, over 0.25 in 47 % of the
+  ends): **the object's outline left behind on the background, separated from the object by the gap**. At the
+  object's end it is half background (0.52): the background strip the depth carries with the object.
+- In the crops it is the background's end that shows: a thin dark line in the sky beside the gap, a ghost of the
+  trunk's or the post's edge (`/tmp/edgeband/show2-L.png`: the palm trunk against the sky, left eye, 4x; `show4-L.png`:
+  the shelter's post; not committed). Which eye shows it depends on where the steadied step sits on that edge, so it
+  is often one edge of one gap. SOFT / SOFTER edges blend toward the object's pixel 2 px in, which is the mixed colour:
+  the object's end gets its own line (the `line_obj` column below: 18.6 hard, 25.6 SOFT).
+
+The new score columns (`score.py`, README "Score gap fills"): `line_bg` / `line_obj`, the strongest 1-2 px ridge
+among the gap's last pixel and the 4 real pixels past it at each end; `line_ref` the same in the real picture 8 px
+further out (what the picture's own texture gives); `flicker_end` the flicker of the 3 real pixels past each end.
+
+### The band
+
+`vrstereo.comp` main, step 4 (`pc.eye_geom` bits 30-31: `pc.phase` has no bit left), after the gap is found: within
+`band` eye px of a depth step whose gap opens in this eye, both sides become gap - the far surface's pixels (the
+gap's far end moves `band` px out, where every fill then starts) and the near surface's (the object loses that strip
+on its gap side, which the dilated depth had added to it). Not where either surface is thinner than two bands plus a
+pixel (wires, twigs, fence slats keep their pixels and their lines). It composes with every fill, Gap edges (the
+object's end blends toward its pixel past the band) and the history (it reads the far surface's hidden point as
+before). Per pixel: 2 nearest-texel depth loads; a band pixel 5 more (3 halvings to place the step, 2 width checks).
+
+Which side: a band on one side only fixes that side's line (cone-wide, band 2: `bg2` / `obj2`). Both are needed.
+
+Means over the 16 real captures (spot1-7, walk1-5, show1-4; CONE-WIDE, edges hard; luma levels):
+
+| variant | line_bg | line_obj | line_ref | flicker | flicker24 | flicker_end | seam_bg | seam_obj |
+|---|---|---|---|---|---|---|---|---|
+| no band | 19.64 | 18.22 | 11.97 | 6.76 | 6.77 | 10.02 | 21.19 | 31.69 |
+| band 1 | 14.46 | 17.34 | 11.89 | 6.45 | 6.41 | 9.90 | 15.37 | 21.65 |
+| **band 2** | **10.57** | **13.78** | 11.89 | **6.30** | 6.11 | **8.61** | 15.50 | 19.20 |
+| band 3 | 9.63 | 12.43 | 11.90 | 6.26 | 6.04 | 8.12 | 15.99 | 19.74 |
+| band 2, background side only | 10.54 | 18.18 | 11.96 | 6.37 | 6.20 | 9.07 | 15.75 | 33.33 |
+| band 2, object side only | 19.62 | 13.67 | 11.90 | 6.70 | 6.69 | 9.60 | 21.14 | 18.14 |
+
+Every fill and Gap edges, band 2 against none (means over spot1, spot4, walk5, show1, show4):
+
+| fill | line_bg | line_obj | flicker | flicker_end |
+|---|---|---|---|---|
+| MIRROR | 22.41 -> 11.48 | 18.61 -> 13.36 | 6.33 -> 5.79 | 7.48 -> 6.48 |
+| BLUR | 20.81 -> 9.36 | 18.56 -> 12.52 | 3.46 -> 3.02 | 7.53 -> 5.71 |
+| CONE-XL | 21.79 -> 10.68 | 18.85 -> 13.39 | 4.19 -> 3.78 | 7.50 -> 5.97 |
+| CONE-ROT | 21.85 -> 10.70 | 18.78 -> 13.14 | 4.19 -> 3.72 | 7.50 -> 6.00 |
+| GRADE | 21.83 -> 10.49 | 19.11 -> 12.68 | 4.40 -> 3.82 | 7.50 -> 6.04 |
+| MIX | 21.50 -> 10.23 | 18.36 -> 12.69 | 4.30 -> 3.86 | 7.47 -> 5.89 |
+| CONE-WIDE, edges SOFT | 22.22 -> 10.66 | 25.57 -> 14.32 | 5.09 -> 4.33 | 7.48 -> 5.39 |
+| CONE-WIDE, edges SOFTER | 22.32 -> 10.64 | 25.76 -> 13.74 | 5.34 -> 4.47 | 7.49 -> 5.21 |
+
+- Band 2 brings the background's line down to the real picture's own ridges (10.6 against `line_ref` 11.9) and the
+  object's most of the way (13.8). Band 3 is a little lower again; 2 is the default (an empty switch file): less of the
+  object taken, less to fill.
+- The flicker in the gaps drops a little with every fill (the fill no longer starts on the edge's colour), and the
+  real pixels past the ends flicker less (`flicker_end` 10.0 -> 8.6; spot1 6.6 -> 2.6).
+- On synth-a (exact edges, no jitter: nothing to fix) the band only costs: truth error 30.3 -> 32.3 (CONE-WIDE). Its
+  object line drops to the truth's own (14.8 -> 3.5, truth 3.5): the synthetic object's anti-aliased edge.
+- With the band off, the eye images are 6442688's word for word (spot1, spot5, show4: CONE-XL; MIRROR + edges 6).
+
+Crops (`/tmp/edgeband/`, not committed): `show2-L.png` and `show4-L.png` (left eye, the hole mask, no band, band 2,
+...; `show4-L.png` also SOFTER without and with band 2), `show4-R.png`, `spot1-R-band.png` (bands 0-3),
+`spot1-L-sign.png`; the score sheets `A/sheet-<set>.png`, `B/sheet-<set>.png`.
+
+### History: what the speckle was, and the fix
+
+The history pass (`vrhist.comp`) stored a far texel's frame colour unless a nearer texel was 1 texel away, and a
+covered texel took the last frame's history there. Standing still, the jitter moves the steadied step back and forth
+over 1-3 texels: a texel in that band is background one frame (stored, with the edge's colour, the measurement above:
+1 texel is not enough) and covered the next (kept, age 1 and up, for up to 30 frames), so a random set of the hidden
+points behind each edge held edge colour, read back into scattered gap pixels each frame. Replaying spot1 (standing
+still) as a loop of its 3 frames (the jitter of 3 frames, nothing moving), CONE-WIDE + history, the coverage grows
+2.4, 5.7, 10.4, 14.4, 16.7 % over 12 frames (the console's 33-45 % after longer), and the same frame filled 3 frames
+apart differs by 0.69 luma levels on average, 0.6 % of gap pixels by more than 24: the speckle (no history: 0).
+
+Now (`vrhist.comp`, with the history on, no switch of its own):
+
+- **A 2-texel edge**: a far texel with a nearer one within 2 texels does not store this frame's colour.
+- **Stable**: a stored texel counts the frames in a row it was the far surface at the point its motion came from
+  (word y bits 8-11; the depth keeps 20 bits); a covered texel takes a visible one only once it was background 3
+  frames in a row (`STABLE`).
+- **Kept beside the step**: an edge texel keeps what was stored there before, one frame older, instead of nothing -
+  else a step moving toward a texel wiped it just before covering it (synth-b, band 2: the history's gain fell from 8
+  to 4 levels without this).
+
+| spot1 still, after 12 frames | covered | speckle (mean) | over 24 levels | changed > 2 |
+|---|---|---|---|---|
+| 6442688 | 16.7 % | 0.69 | 0.61 % | 6.6 % |
+| now, band off | 2.2 % | 0.23 | 0.25 % | 1.9 % |
+| now, band 2 | 2.9 % | 0.17 | 0.12 % | 1.6 % |
+
+The cost, in motion (synthetic sets: truth error over all blocks / the last block; CONE-XL):
+
+| set | no history | 6442688's history | now | band 2, no history | band 2 + history |
+|---|---|---|---|---|---|
+| synth-b (walk, 12 frames) | 32.72 / 33.90 | 19.89 / 18.95 | 25.55 / 22.16 | 35.98 / 38.97 | 27.76 / 24.37 |
+| synth-c (sway, 16 frames) | 33.15 / 23.62 | 17.38 / 11.50 | 23.40 / 16.14 | 36.97 / 25.95 | 25.82 / 16.20 |
+
+The stability needs 3 frames before a revealed background can be used, and the 2-texel edge drops the 2 texels next
+to the step; the synthetic sets have exact edges and no jitter, so they show only that cost. In the last block it is
+3 (synth-b) to 5 (synth-c) levels of the 12-15 the history gains. Worth it for a fill that no longer speckles when
+nothing moves.
+
+The walking captures (walk1, walk5, show3: 6-11 render px a frame of motion difference across depth steps; walk2, walk4
+partly; walk3 none) have parallax, but 3 frames are too few for this history: block 0 starts it from nothing and the
+stability needs 3 frames before anything counts. Replaying block 0 more times first does not stand in for the frames
+before (its motion points into a frame the replay does not have). They are fine for the band's scores (above).
+
+### Cost
+
+- **SPIR-V**: `vrstereo.comp` 28799 -> 30201 words (+4.9 %, the band);
+  `vrhist.comp` 4773 -> 5630. The band's loads are nearest-texel (`dmap_near`), not `disparity()`: with edge guide on
+  that is 4 + 5 reads and a copy of its code each call. The eye pass compiles in our own arena since the heap ran out
+  (vr.inc vr_stereo_init), not the game's.
+- **The band** (lavapipe, show4, 3 runs each way): the eye pair 2094 ms off, 2108 ms with band 2: +0.7 %, inside the
+  runs' own spread (+-20 ms). On the console's ~2.9 ms of eye pass a block, a few hundredths of a ms; off, nothing (one
+  shift of a push constant).
+- **The history pass**: +22 % on lavapipe (110 -> 136 ms; 4 more depth reads a texel for the 2-texel edge, 1 motion
+  and 1 history read for the stability). The console measured +0.45 ms a block for the history (marks stage 0.50 ->
+  0.92 ms, 2026-12-08) against the 0.1-0.15 estimated; if the pass is most of that, ~+0.1 ms more.
+- **Cheaper history** (not done): the pass's cost is its ~20 depth reads (2 loads each: `dep` and `stabz`) a texel
+  over the whole render (1.68 M texels at PSSR 45 %). At half size (864 x 486) that is a quarter: ~0.1 ms instead of
+  ~0.4. The prototype's half size let edge colour in with a 1-texel edge; a half-size texel is 2 render texels, so its
+  1-texel edge is now's 2-texel one. Needs the eye pass's 4 history taps at half the resolution and a re-score of
+  synth-b / synth-c.
+
+### On the console
+
+- `/data/vivr/ps5-fg-vr-fill-band` (live): absent = off, the eye images as before; empty = 2; `1` .. `3` that width.
+  Menu: VR 3D & head > Gap band (OFF / 1 PX / 2 PX / 3 PX). Stick turns moved to More head & ride for it.
+- VR log (`/data/vivr/ps5-vr.txt`): `fill band: 2 eye px beside depth steps filled with the gap` / `fill band: off` on
+  each change.
+- A capture (`vrcap`) has the band in its `eye_geom` (bits 30-31): `replay.py run` replays it as taken.
+- The history's changes are on with the history (no switch of their own): the log's `history: on, ... covered X %`
+  should now stay near 0-3 % standing still.

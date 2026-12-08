@@ -85,6 +85,11 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_FILL_EDGES_FLAG VIVR_DIR "ps5-fg-vr-fill-edges"
 #define VR_FILL_EDGES_SOFT 4u
 #define VR_FILL_EDGES_SOFTER 8u
+/* the gap band (vrstereo.comp main step 4, pc.eye_geom bits 30-31: the eye px beside a depth step whose gap opens in
+ * that eye are filled with the gap, so no line of the edge's mixed colour is left at its ends), live: absent = off,
+ * empty = VR_FILL_BAND_DEFAULT, a number 1 .. 3 = that width (0 = off). docs/vr-gapfill.md "Gap band" */
+#define VR_FILL_BAND_FLAG VIVR_DIR "ps5-fg-vr-fill-band"
+#define VR_FILL_BAND_DEFAULT 2u
 #define VR_GRAB_FLAG VIVR_DIR "ps5-fg-vr-grab"
 #define VR_SETTLE_US UINT64_C(2000000) /* least time from EnableVrMode to the first flip: the link retrains ~1 s */
 #define VR_LOG VIVR_DIR "ps5-vr.txt"
@@ -547,6 +552,14 @@ static volatile uint32_t g_vr_hold = VR_HOLD_DEFAULT;  /* VR_HOLD_FLAG (mvfg.com
 static volatile bool g_vr_fill_mirror = false;         /* VR_FILL_MIRROR_FLAG: vrstereo.comp flags bit 3 */
 static volatile uint32_t g_vr_fill = 0u;              /* VR_FILL_*_FLAG: vrstereo.comp FILL_* (pc.phase bits 8-10) */
 static volatile uint32_t g_vr_edges = 0u; /* VR_FILL_EDGES_FLAG: the gap edges' blend, eye px (pc.phase bits 11-15) */
+static volatile uint32_t g_vr_band = 0u;  /* VR_FILL_BAND_FLAG: the gap band, eye px (pc.eye_geom bits 30-31) */
+/* VR_FILL_BAND_FLAG's text (nullptr or empty: the default) -> its width, 0 .. 3 */
+static uint32_t vr_band_width(const char *t)
+{
+    char *end = nullptr;
+    const long v = t ? strtol(t, &end, 10) : 0;
+    return !t || end == t ? VR_FILL_BAND_DEFAULT : v < 1 ? 0u : v > 3 ? 3u : (uint32_t)v;
+}
 static volatile bool g_vr_fovea_show = false;          /* VR_FOVEATE_SHOW_FLAG: vrstereo.comp flags bit 7 */
 static volatile bool g_vr_tilt = true;                 /* not VR_TILT_OFF_FLAG: the baseline follows the head's roll */
 static volatile bool g_vr_fp_start = true;              /* not VR_FP_START_OFF_FLAG: vr_fp_tick presses into first person */
@@ -589,13 +602,15 @@ struct vr_stereo_push
     float white;   // HDR output: the nits shown as white (vrstereo.comp hdr_to_sdr)
     uint32_t stab; // bit 0: the block's steadied depth (mvfg.inc g_fg_stab_z) is read
     float tg;                            // the pair's content time (1 = the real frame)
-    uint32_t eye_geom; // packed eye geometry: bits 0-9 eye_w/32, 10-19 eye_h/8, 20-29 guard/32 (tex_w = 2*eye_w + 3*guard)
+    uint32_t eye_geom; // packed eye geometry: bits 0-9 eye_w/32, 10-19 eye_h/8, 20-29 guard/32 (tex_w = 2*eye_w + 3*guard);
+                       // bits 30-31 the gap band (g_vr_band; pc.phase has no bit left)
 };
 /* this block's push constants (vr_record_begin), shared by its pairs (vr_record_pair) and the history pass (vrhist.inc) */
 static vr_stereo_push g_vr_block_pc;
 static VkPipeline g_vr_st_pipe = VK_NULL_HANDLE;
 static VkPipelineLayout g_vr_st_layout = VK_NULL_HANDLE;
 static VkDescriptorSetLayout g_vr_st_dsl = VK_NULL_HANDLE;
+#define VR_ST_BINDINGS 13u /* vrstereo.comp's bindings 0 .. 12 (13 is the replay's probe) */
 static VkDescriptorSet g_vr_st_gen[2][2] = {}; /* [generation][output set] */
 static VkDescriptorSet g_vr_st_real[3] = {};   /* [frame count % 3] */
 /* THE HUD PULLED INTO VIEW (vrstereo.comp hud_at). The game draws its whole UI into its own 3840x2160 RGBA8 layer
@@ -1197,9 +1212,12 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     }
     const VkDescriptorType CS = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, ST = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                            SB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    const VkDescriptorType types[13] = {CS, ST, SB, SB, SB, ST, ST, SB, SB, CS, SB, ST, SB};
-    VkDescriptorSetLayoutBinding b[13] = {};
-    for (uint32_t i = 0; i < 13; i++)
+    /* every binding is written by one fg_writer (make_set below), which holds FG_WRITER_MAX: a 13th dropped at 12 left
+     * the eye pass unwritten and the driver refused every headset block (2026-12-08) */
+    static_assert(VR_ST_BINDINGS <= FG_WRITER_MAX, "the eye pass's bindings do not fit one fg_writer");
+    const VkDescriptorType types[VR_ST_BINDINGS] = {CS, ST, SB, SB, SB, ST, ST, SB, SB, CS, SB, ST, SB};
+    VkDescriptorSetLayoutBinding b[VR_ST_BINDINGS] = {};
+    for (uint32_t i = 0; i < VR_ST_BINDINGS; i++)
     {
         b[i].binding = i;
         b[i].descriptorType = types[i];
@@ -1207,7 +1225,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         b[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     }
     VkDescriptorSetLayoutCreateInfo lci = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    lci.bindingCount = 13;
+    lci.bindingCount = VR_ST_BINDINGS;
     lci.pBindings = b;
     VkPushConstantRange range = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(vr_stereo_push)};
     VkPipelineLayoutCreateInfo pci = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -1448,6 +1466,11 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         w.buffer(eye, VR_HANDS_WORDS * 4u, hands_off);
         w.image(ST, g_vrhist_stand_in); /* vrhist_setup points it at the history */
         w.buffer(g_vrhist_state, 64);
+        if (w.n != VR_ST_BINDINGS)
+        {
+            flog(VR_LOG, "stereo: the eye pass's set has %u of its %u bindings written\n", (unsigned)w.n, VR_ST_BINDINGS);
+            return (VkDescriptorSet)VK_NULL_HANDLE;
+        }
         w.commit(device);
         return s;
     };
@@ -3570,7 +3593,7 @@ static bool vr_record_begin(uint64_t seq)
                 dlog(VR_LOG, "vehicle: none\n");
         }
     }
-    pc.eye_geom = (g_vr_eye_w / 32u) | ((g_vr_eye_h / 8u) << 10) | ((g_vr_guard / 32u) << 20);
+    pc.eye_geom = (g_vr_eye_w / 32u) | ((g_vr_eye_h / 8u) << 10) | ((g_vr_guard / 32u) << 20) | (g_vr_band << 30);
     if (head_cam)
     { /* the window is the view drawn: no turn */
         for (int i = 0; i < 9; i++)
@@ -5737,8 +5760,18 @@ static bool vr_poll_flag(void)
         const int en = vr_read_text(VR_FILL_EDGES_FLAG, et, sizeof(et));
         const long ev = en > 0 ? strtol(et, nullptr, 10) : 0;
         const uint32_t edges = en < 0 ? 0u : ev >= 1 && ev <= 31 ? (uint32_t)ev : VR_FILL_EDGES_SOFT;
+        const int bn = vr_read_text(VR_FILL_BAND_FLAG, et, sizeof(et));
+        const uint32_t band = bn < 0 ? 0u : vr_band_width(bn == 0 ? nullptr : et);
         g_vr_fill = fill;
         g_vr_edges = edges;
+        if (band != g_vr_band)
+        {
+            g_vr_band = band;
+            if (band)
+                flog(VR_LOG, "fill band: %u eye px beside depth steps filled with the gap\n", (unsigned)band);
+            else
+                flog(VR_LOG, "fill band: off\n");
+        }
         /* the fill drawn and its edges, logged once a change */
         const int key = (fill != 0u ? (int)fill + 1 : (mirror ? 1 : 0)) | (int)(edges << 8);
         if (key != logged)

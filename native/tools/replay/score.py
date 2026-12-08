@@ -1,12 +1,13 @@
 """Score VR stereo hole fills (vrstereo.comp variants) on every VR set at once, inside the holes only.
 
   python3 -I native/tools/replay/score.py <out-dir> <name>=<vrstereo.comp | tree>[:<flags-or hex>[:<flags-not hex>
-                                          [:<phase1-or hex>]]] ...
+                                          [:<phase1-or hex>[:<band>]]]] ...
                                           [-- <set> ...]
 
 A variant is a vrstereo.comp ("tree" = this tree's) and push-constant flags OR'd in and cleared, as replay.py run
 --comp --flags --not (flags bit 3, 8: holes mirror the background instead of blurring it), and bits OR'd into the eye
-phases' word (phase1: the trial fill in bits 8-10, the gap edges' width in 11-15). The sets are VR captures
+phases' word (phase1: the trial fill in bits 8-10, the gap edges' width in 11-15; these two replace the capture's),
+and the gap band's width (eye px, 0-3: eye_geom bits 30-31). The sets are VR captures
 (replay.py capture) and synthetic sets (synth.py make) in native/m3b3/runs/vr-<set>/; with none named, all of them.
 Every block of every set is replayed with every variant, as replay.py run does (the console's push constants, no UI,
 the head pose fixed, foveation off). The hole mask of a block is the FIRST variant's: the eye pixels that took the
@@ -30,6 +31,11 @@ Per set and variant (means over the blocks; luma levels 0..255):
            pixel next to it, at the background's end (the left end in the left eye, the right end in the right eye)
            and at the near object's; edge_bg / edge_obj: the same jump one pixel further out, inside the real picture
            (the same in every variant): what a step there looks like where nothing was filled
+  line_bg, line_obj  a line along the mask's ends: at each end of a gap (rows), the strongest ridge among the last
+           gap pixel and the 4 real pixels past it - a pixel (or two) brighter or darker than both pixels beside it,
+           by the smaller of the two steps (luma levels; 0 where it is a ramp). A band (below) fills those pixels: the
+           mask stays the first variant's. line_ref: the same 8 px further out, in the real picture (every variant's)
+  flicker_end  flicker (above) of the 3 real pixels past each end of the mask, moved with the gap's far surface
   flicker_last, truth_last  the same for the last frame pair / block only: a history fill (below) has no history in
            block 0, so its steady state is the last block's
   truth    synthetic sets only: the mean error against the true eye image inside the mask, and the share over 24 (%).
@@ -61,16 +67,16 @@ CROP = 384
 
 
 class Opts:  # replay.settings' arguments for a variant
-    def __init__(self, f_or, f_not, p_or="0"):
+    def __init__(self, f_or, f_not, p_or="0", band="0"):
         self.console, self.fovea, self.set = False, None, None
-        self.flags, self.not_flags, self.phase1_or = f_or, f_not, p_or
+        self.flags, self.not_flags, self.phase1_or, self.band = f_or, f_not, p_or, int(band)
 
 
 def parse_variant(s):
     name, _, rest = s.partition("=")
     parts = rest.split(":")
     comp = None if parts[0] == "tree" else os.path.abspath(parts[0])
-    return name, comp, Opts(*(parts[1:4] + ["0"] * (4 - len(parts))))
+    return name, comp, Opts(*(parts[1:5] + ["0"] * (5 - len(parts))))
 
 
 def luma(rgb):
@@ -171,6 +177,61 @@ def seams(lum, mask):
     return mean(out["bg"][0]), mean(out["obj"][0]), mean(out["bg"][1]), mean(out["obj"][1])
 
 
+def run_ends(mask, out=6):
+    """per eye, the ends of the mask's runs along the rows with `out` real pixels past them: (eye, row, end x, step
+    outward: -1 left end / +1 right end, background end?)"""
+    ew = mask.shape[1] // 2
+    res = []
+    for e in range(2):
+        m = mask[:, e * ew:(e + 1) * ew]
+        d = np.diff(np.pad(m.astype(np.int8), ((0, 0), (1, 1))), axis=1)
+        for v, step in ((1, -1), (-1, 1)):
+            y, x = np.nonzero(d == v)
+            x = x if step < 0 else x - 1  # the run's end pixel
+            ok = (x - out - 8 >= 0) & (x + out + 8 < ew)
+            y, x = y[ok], x[ok]
+            ok = m[y, x - step]  # 2 gap px at least
+            for j in range(1, out + 1):
+                ok &= ~m[y, np.clip(x + step * j, 0, ew - 1)]
+            y, x = y[ok], x[ok]
+            # the background beside a near object: left of it in the left eye, right of it in the right
+            res.append((e, y, x + e * ew, step, bool((step < 0) == (e == 0))))
+    return res
+
+
+def ridge(v):
+    """v: profiles (n x k) from the gap outward; the strongest 1 or 2 px ridge centred on positions 1 .. k - 3"""
+    best = np.zeros(v.shape[0], np.float32)
+    for p in range(1, v.shape[1] - 2):
+        a, b = v[:, p] - v[:, p - 1], v[:, p] - v[:, p + 1]
+        best = np.maximum(best, np.where(a * b > 0, np.minimum(np.abs(a), np.abs(b)), 0))
+        c = 0.5 * (v[:, p] + v[:, p + 1])
+        a, b = c - v[:, p - 1], c - v[:, p + 2]
+        best = np.maximum(best, np.where(a * b > 0, np.minimum(np.abs(a), np.abs(b)), 0))
+    return best
+
+
+def lines(lum, ends):
+    """(line_bg, line_obj, line_ref) over run_ends(): the last gap pixel and 5 past it, and 8 px further out"""
+    out = {"bg": [], "obj": [], "ref": []}
+    for e, y, x, step, bg in ends:
+        v = np.stack([lum[y, x + step * (j - 2)] for j in range(8)], 1)  # 2 gap px (the second is the end), 6 out
+        r = ridge(v[:, 1:])
+        out["bg" if bg else "obj"].append(r)
+        out["ref"].append(ridge(np.stack([lum[y, x + step * (j + 8)] for j in range(7)], 1)))
+    mean = lambda a: float(np.concatenate(a).mean()) if sum(x.size for x in a) else float("nan")  # noqa: E731
+    return mean(out["bg"]), mean(out["obj"]), mean(out["ref"])
+
+
+def end_ring(holes, ends, n=3):
+    """hole words (as the probe's) on the n real pixels past each end, the end pixel's word: what flicker() reads"""
+    r = np.zeros_like(holes)
+    for e, y, x, step, bg in ends:
+        for j in range(1, n + 1):
+            r[y, x + step * j] = holes[y, x]
+    return r
+
+
 def densest(mask):
     """the top left of the CROP x CROP window holding most of the mask (on a 64 px grid)"""
     h, w = mask.shape
@@ -197,7 +258,9 @@ def score_set(d, variants, out_dir, rows):
         hist = (int(opts.phase1_or, 16) & 4) != 0
         for k, bd in enumerate(blocks):
             b = replay.settings(replay.read_push(bd), opts)
-            b["phase1"] |= int(opts.phase1_or, 16)
+            # the fill and the edges (bits 8-15) are the variant's, not the capture's (later captures have them set)
+            b["phase1"] = (b["phase1"] & ~0xff00) | int(opts.phase1_or, 16)
+            b["vr"]["eye_geom"] = (b["vr"]["eye_geom"] & 0x3fffffff) | (opts.band << 30)
             out = os.path.join(tmp, f"{vname}-{k}")
             last = os.path.join(tmp, f"{vname}-{k - 1}") if k else "-"
             replay.replay_block(bd, b, out, spv, prep=not os.path.exists(os.path.join(bd, "dil.bin")), probe=vi == 0,
@@ -228,14 +291,19 @@ def score_set(d, variants, out_dir, rows):
         fholes = {k: np.where(synth.disoccluded(d, k), h, 0).astype(np.uint32) for k, h in base_holes.items()}
     else:
         fholes = base_holes
+    ends = {k: run_ends(h != 0) for k, h in base_holes.items()}
+    rings = {k: end_ring(h, ends[k]) for k, h in base_holes.items()}
     for vname in names:
         r = {"set": name, "variant": vname, "blocks": len(blocks)}
         hp, df, d24, fm, f24, fl, fn, tr, t24 = [], [], [], [], [], [], [], [], []
         sb, so, rb, ro = [], [], [], []
+        lb, lo, lr, fe = [], [], [], []
         for k, bd in enumerate(blocks):
             m = base_holes[k] != 0
             hp.append(m.mean() * 100)
             for lst, v in zip((sb, so, rb, ro), seams(eyes[vname, k][0], m)):
+                lst.append(v)
+            for lst, v in zip((lb, lo, lr), lines(eyes[vname, k][0], ends[k])):
                 lst.append(v)
             if m.any():
                 dd = np.abs(eyes[vname, k][0] - eyes[first, k][0])[m]
@@ -249,6 +317,10 @@ def score_set(d, variants, out_dir, rows):
                     f24.append(f[1])
                     fl.append(f[2])
                     fn.append(f[3])
+                f = flicker(eyes[vname, k][0], eyes[vname, k - 1][0], rings[k], rings[k - 1], bd,
+                            replay.read_push(bd), blocks[k - 1])
+                if f:
+                    fe.append(f[0])
             tp = os.path.join(d, f"truth-{k}.npy")
             if os.path.exists(tp) and m.any():
                 inside = np.load(os.path.join(d, f"inside-{k}.npy"))
@@ -259,6 +331,7 @@ def score_set(d, variants, out_dir, rows):
         r.update(holes=mean(hp), diff=mean(df), diff24=mean(d24), flicker=mean(fm), flicker24=mean(f24), floor=mean(fl),
                  pairs=f"{np.mean(fn):.0f}" if fn else "",
                  seam_bg=mean(sb), seam_obj=mean(so), edge_bg=mean(rb), edge_obj=mean(ro),
+                 line_bg=mean(lb), line_obj=mean(lo), line_ref=mean(lr), flicker_end=mean(fe),
                  truth=mean(tr), truth24=mean(t24), flicker_last=mean(fm[-1:]), truth_last=mean(tr[-1:]))
         rows.append(r)
         print("  " + " ".join(f"{k} {v}" for k, v in r.items() if k != "set" and v != ""), flush=True)

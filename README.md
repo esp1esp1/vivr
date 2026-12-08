@@ -216,7 +216,7 @@ front of you as a panel with a green **VR** mark. Most rows apply at once; graph
 | Page | Rows |
 |---|---|
 | **VR picture** | Dark-area lift, HDR white (with HDR on), Edge fade, Eye resolution, HUD in view (OFF / NEAR / MID / EDGE), UI in front |
-| **VR 3D & head** | 3D strength, Nearest depth, Gaps, Screen size, Wide 3rd person, Stick turns, Head turns camera, More head & ride: Head in generated frames, First-person start, Run direction, Tilt stereo |
+| **VR 3D & head** | 3D strength, Nearest depth, Gaps, Gap edges, Gap band, Screen size, Head turns camera, More head & ride: Stick turns, Wide 3rd person, Head in generated frames, First-person start, Run direction, Tilt stereo |
 | **VR eyes** | Foveation (OFF, 5° – 20°), Foveation type (EYE TRACKED / STATIONARY), Gaze ring, Gaze height |
 | **VR aim** | Aim follows head (OFF / AIM / GUN / SMOOTH), Aim in 3rd person, Aim zoom, Aim field of view, Aiming eye, Aim pull-back, Phone distance, Scope view |
 | **VR settings** | What this launch was, First person, Prone, Bike eye height, Car eye height, Clear picture (no vignette, dark edges, depth of field, motion blur), Exposure (fast eye adaptation), Heat haze |
