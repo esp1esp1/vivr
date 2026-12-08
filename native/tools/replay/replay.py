@@ -339,14 +339,15 @@ def settings(b, a):
     then --flags / --not / --set. Without --console: no UI layer bits (it is not captured; the replay's is
     transparent), no HUD boxes, no banner / panel (flags bits 1, 6; phase0 bit 6; phase1 bits 4, 7; stab bit 1),
     the console's gap fill back to the default blur (flags bit 3 mirror, phase1 bits 8-15 fill and edges: a variant's
-    bits are OR'd onto these), the head pose fixed (rot = identity) and foveation off (fovea word 0) unless --fovea."""
+    bits are OR'd onto these), the head pose fixed (rot = identity, no roll: stab bits 16-31, no aiming eye: stab
+    bits 2-7) and foveation off (fovea word 0) unless --fovea."""
     b = {**b, "vr": dict(b["vr"]), "prep": dict(b["prep"])}
     vr = b["vr"]
     if not a.console:
         vr["flags"] &= ~(2 | 8 | 64)
         b["phase0"] &= ~64
         b["phase1"] &= ~(16 | 128 | 0xff00)
-        vr["stab"] &= ~2
+        vr["stab"] &= 0xff01  # keeps bit 0 (steadied depth) and 8-15 (HUD pull, unused without bit 1)
         for i in range(9):
             vr[f"rot{i}"] = 1.0 if i % 4 == 0 else 0.0
         b["fovea"], b["hud"] = 0, 0
