@@ -418,7 +418,11 @@ static void vrcap_poll(void)
     const bool want = sw_on(VRCAP_FLAG);
     int st = __atomic_load_n(&g_vrcap_state, __ATOMIC_ACQUIRE);
     if (want && !g_vrcap_seen && st == VRCAP_OFF)
+    { /* st is from before the arm: going on with it would free the buffers just made (the OFF branch below) */
         vrcap_arm();
+        g_vrcap_seen = want;
+        return;
+    }
     g_vrcap_seen = want;
     if ((st == VRCAP_ARMED || st == VRCAP_RECORDED) && TSC_NS(g_vrcap_armed_tsc, tsc()) > 30000000000ull)
     {
