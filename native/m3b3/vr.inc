@@ -595,7 +595,7 @@ static VkDescriptorSet g_vr_st_real[3] = {};   /* [frame count % 3] */
  * decodes the words on every sample. ps5vk builds a descriptor when a dispatch is recorded, so the words go in before
  * the pair's dispatches and come out after them: one slot of the driver's 8 at a time, and the frame generator keeps
  * reading the same images through its own views as bytes. [0] gen 0, [1] gen 1, [2] the real frame. */
-#define VR_PHASE_HW 256u /* vrstereo.comp pc.phase bit 8: the frame is decoded by the hardware (packed()) */
+#define VR_PHASE_HW 0x8000u /* vrstereo.comp pc.phase bit 15: the frame is decoded by the hardware (packed()) */
 static VkImageView g_vr_hw_view[3] = {};
 static VkDescriptorSet g_vr_st_hw[3] = {};
 static bool g_vr_hw_ok = false;             /* the views, sets and every frame's address are usable */
