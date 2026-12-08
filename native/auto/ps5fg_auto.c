@@ -482,9 +482,13 @@ int main(void) {
         }
         /* not loaded: the reason into this log too, from the loader's report while it is still this session's (the
          * next arming moves it to LOADER_PREV) - issue #2: both reporters sent the next cycle's 6-line header. Its
-         * why: line, else (no stop: e.g. still waiting for the game world) the report's last line */
+         * why: line, else (no stop: e.g. still waiting for the game world) the report's last line. The loader notices
+         * the exit on its own poll and writes its why: line then: up to 5 s for its end first (issue #5, 2026-12-08: read
+         * as the game went, the reason was its last line so far, "mprotect ... RWX -> 0", a step that had worked) */
         char reason[240] = "";
         if (!loaded) {
+            for (int w = 0; w < 5 && !file_has(LOADER_LOG, "ps5-fg: done"); w++)
+                nap(1);
             loader_reason(reason, sizeof(reason));
             if (!reason[0])
                 loader_last_line(reason, sizeof(reason));

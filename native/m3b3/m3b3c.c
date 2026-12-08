@@ -548,12 +548,20 @@ dyn_done:
     s.run = 1;
     /* 13.00: the SetFlip hook (a_sf, the game's flip thread) allocates this device-memory pool late,
      * where a big map works and does not starve the game; the module hands it to the driver. 1.25 GiB.
-     * 0 = no pool (one/build.sh SF_POOL_BYTES=0): the driver maps its own device memory; a base PS5 has no room
-     * for a 1.25 GiB pool next to the game (docs/base-ps5-11.40). */
+     * 0 = no pool (one/build.sh SF_POOL_BYTES=0, or the one payload on a base PS5: M3B3C_BASE_PS5): the driver maps
+     * its own device memory; a base PS5 has no room for a 1.25 GiB pool next to the game (docs/base-ps5-11.40). With
+     * it, the pool took what the game's 5212 MiB block had left (~786 MiB of 914) and the game died at module
+     * start-up step 7 on every base PS5 VR launch (issues #3, #5: 13.00, 13.42, 13.60, 2026-12-07). */
 #ifndef M3B3C_SF_POOL_BYTES
 #define M3B3C_SF_POOL_BYTES 0x50000000ULL
 #endif
     s.pool_bytes = M3B3C_SF_POOL_BYTES;
+#ifdef M3B3C_BASE_PS5
+    if (s.pool_bytes && M3B3C_BASE_PS5()) {
+        s.pool_bytes = 0;
+        out("  base PS5: no device-memory pool for the flip hook (the driver maps its own memory)\n");
+    }
+#endif
     /* the module writes its own marker; open/write/close fn pointers are not used by module_start */
     s.fn_open = 0;
     s.fn_write = 0;
