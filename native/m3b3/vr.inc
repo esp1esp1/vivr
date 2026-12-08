@@ -138,6 +138,9 @@ static volatile bool g_vr_aim_ok = false; /* aiming down the sights in first per
  * laggier; a 3 degree fade was liked (6 less) */
 #define VR_EDGE_FADE_FLAG VIVR_DIR "ps5-fg-vr-edge-fade"
 #define VR_EDGE_FADE_DEFAULT 3.0f
+/* exists: HDR frames unpacked by hand in the eye pass (bilinear only), as before the hardware 10-bit read
+ * (vr_hw_prepare); live, an A/B switch */
+#define VR_HDR_HW_OFF_FLAG VIVR_DIR "ps5-fg-vr-hdr-hw-off"
 #define VR_TIMING_FLAG VIVR_DIR "ps5-fg-vr-timing" /* exists: a `timing:` line a second (vr_timing_log), live */
 #define VR_PHASE_FLAG VIVR_DIR "ps5-fg-vr-phase" /* us after the VR port's vblank each frame begins, live */
 /* exists: the eye-tracking probe (vr_gaze_poll) - Hmd2's gaze on, a `gaze:` line a second and a green ring in the
@@ -582,6 +585,19 @@ static VkPipelineLayout g_vr_st_layout = VK_NULL_HANDLE;
 static VkDescriptorSetLayout g_vr_st_dsl = VK_NULL_HANDLE;
 static VkDescriptorSet g_vr_st_gen[2][2] = {}; /* [generation][output set] */
 static VkDescriptorSet g_vr_st_real[3] = {};   /* [frame count % 3] */
+/* THE HDR FRAME READ BY THE HARDWARE (2026-12-08). With HDR output the frames hold the game's 2:10:10:10 words in
+ * R8G8B8A8 images; vrstereo.comp unpacked them by hand (4 fetches a bilinear sample, no Catmull-Rom): the warp 3.82 ms
+ * a block in HDR against ~3.0 in SDR with Catmull-Rom (console 2026-12-08, PSSR 52 %, foveation on). Here each pair
+ * reads its frame through a dummy view of ours whose raw descriptor (the driver's raw-view hook, lsfg_hdr.inc
+ * lh_words: ps5vk's own words for these images with format word 50, 2_10_10_10_UNORM) names that frame: the hardware
+ * decodes the words on every sample. ps5vk builds a descriptor when a dispatch is recorded, so the words go in before
+ * the pair's dispatches and come out after them: one slot of the driver's 8 at a time, and the frame generator keeps
+ * reading the same images through its own views as bytes. [0] gen 0, [1] gen 1, [2] the real frame. */
+#define VR_PHASE_HW 256u /* vrstereo.comp pc.phase bit 8: the frame is decoded by the hardware (packed()) */
+static VkImageView g_vr_hw_view[3] = {};
+static VkDescriptorSet g_vr_st_hw[3] = {};
+static bool g_vr_hw_ok = false;             /* the views, sets and every frame's address are usable */
+static volatile bool g_vr_hw_off = false;   /* VR_HDR_HW_OFF_FLAG */
 /* THE HUD PULLED INTO VIEW (vrstereo.comp hud_at). The game draws its whole UI into its own 3840x2160 RGBA8 layer
  * (premultiplied) and blends it onto the picture (upstream PR #138, idarius: found with its command-buffer probe). The
  * eye pass reads that layer through the game's own image descriptor, installed on a dummy view of ours (mvview.inc's
@@ -1397,9 +1413,9 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     VkDescriptorPool pool = VK_NULL_HANDLE;
     if (ok)
     {
-        VkDescriptorPoolSize ps[3] = {{CS, 14}, {ST, 21}, {SB, 42}};
+        VkDescriptorPoolSize ps[3] = {{CS, 20}, {ST, 30}, {SB, 60}}; /* 10 sets: 2 + 3 + 6 each */
         VkDescriptorPoolCreateInfo ci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        ci.maxSets = 7;
+        ci.maxSets = 10;
         ci.poolSizeCount = 3;
         ci.pPoolSizes = ps;
         ok = vkCreateDescriptorPool(device, &ci, nullptr, &pool) == VK_SUCCESS;
@@ -1433,6 +1449,22 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
             ok = (g_vr_st_gen[g][t] = make_set(g_backend->OutputView((uint32_t)g, (uint32_t)t), g_fg_lvl[g][0])) != nullptr;
     for (int r = 0; ok && r < 3; r++)
         ok = (g_vr_st_real[r] = make_set(g_backend->FrameView((uint64_t)r), g_fg_dil)) != nullptr;
+    /* the hardware 10-bit read: optional (without it HDR is unpacked by hand, as before) */
+    if (ok)
+    {
+        bool hw = true;
+        for (int i = 0; hw && i < 3; i++)
+            hw = (g_vr_hw_view[i] = mv_dummy_view(device, allocator, VK_FORMAT_R8G8B8A8_UNORM)) != VK_NULL_HANDLE &&
+                 (g_vr_st_hw[i] = make_set(g_vr_hw_view[i], i < 2 ? g_fg_lvl[i][0] : g_fg_dil)) != VK_NULL_HANDLE;
+        for (uint32_t i = 0; hw && i < 7; i++)
+        {
+            const uintptr_t a = (uintptr_t)(i < 3 ? g_backend->FrameMappedAt(i) : g_backend->OutputMapped((i - 3) / 2u, (i - 3) % 2u));
+            hw = a != 0 && (a & 0x1fffffu) == 0;
+        }
+        g_vr_hw_ok = hw;
+        flog(VR_LOG, "stereo: HDR frames decoded by the hardware: %s\n",
+             hw ? "ready (" VR_HDR_HW_OFF_FLAG " unpacks them by hand)" : "UNAVAILABLE (no view, set or 2 MB aligned mapping): unpacked by hand");
+    }
     if (ok)
     {
         g_vr_eye = (uint8_t *)mapped;
@@ -1440,7 +1472,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         g_vr_panel = (uint32_t *)((uint8_t *)mapped + panel_off);
         g_vr_hands = (uint32_t *)((uint8_t *)mapped + hands_off);
     }
-    flog(VR_LOG, "stereo: pass + %llu MiB eye buffer at %p + 7 sets -> %s\n", (unsigned long long)(eye_bytes >> 20), mapped,
+    flog(VR_LOG, "stereo: pass + %llu MiB eye buffer at %p + 7 sets (+3 for HDR) -> %s\n", (unsigned long long)(eye_bytes >> 20), mapped,
          ok ? "ready (eye pairs while VR is on and mvfg runs)" : "FAILED: flat only");
     vr_log_free_dmem("after setup"); /* the headroom left for a larger eye scale */
 }
@@ -3601,7 +3633,7 @@ static uint32_t vr_land_tag(uint64_t frame)
 static void vr_pair_phase(VkCommandBuffer cmd, vr_stereo_push &pc, uint32_t phase, uint32_t gx, uint32_t gy,
                           blk_kind kind)
 {
-    pc.phase = phase;
+    pc.phase = phase | (pc.phase & VR_PHASE_HW);
     vkCmdPushConstants(cmd, g_vr_st_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
     vkCmdDispatch(cmd, gx, gy, 1);
     g_blk_dispatches++;
@@ -3624,6 +3656,18 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
         g_fg_head.applied && !turn ? g_vr_pose_cur : vr_pose_lerp(g_vr_pose_prev, g_vr_pose_cur, t);
     vr_stereo_push pc = g_vr_block_pc;
     VkDescriptorSet set = gen >= 0 ? g_vr_st_gen[gen][target & 1u] : g_vr_st_real[g_fg_block_count % 3];
+    /* HDR: the frame through its 2_10_10_10 view (g_vr_hw_view), its words in for this pair's dispatches only */
+    const int hw = g_vr_hw_ok && g_fg_hdr && !g_vr_hw_off ? (gen >= 0 ? gen : 2) : -1;
+    if (hw >= 0)
+    {
+        const uintptr_t a = (uintptr_t)(gen >= 0 ? g_backend->OutputMapped((uint32_t)gen, target & 1u)
+                                                 : g_backend->FrameMappedAt(g_fg_block_count % 3));
+        uint32_t w[8];
+        lh_words(a, LH_FMT_2101010, w);
+        ps5vk_ps5_set_raw_view(g_vr_hw_view[hw], w);
+        set = g_vr_st_hw[hw];
+    }
+    pc.phase = hw >= 0 ? VR_PHASE_HW : 0u; /* vr_pair_phase keeps the bit in every dispatch of the pair */
     pc.slot = (uint32_t)(frame % VR_EYES);
     if (g_vr_hands)
     { /* the controllers, in this pair's render pose's frame, where they are when it shows: the pairs show a refresh
@@ -3661,6 +3705,8 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
     vr_pair_phase(cmd, pc, 3u | turned | guide | show | (tag << 16), (g_vr_eye_w + 7u) / 8u, ((g_vr_eye_h + 1u) / 2u + 7u) / 8u, BLK_PAIR);
     if (tag > VR_LAND_TAGS - VR_LAND_CLEAR_RUN)
         vr_pair_phase(cmd, pc, 2u | (tag << 16), eye_gx, eye_gy, BLK_CLEAR);
+    if (hw >= 0)
+        ps5vk_ps5_set_raw_view(g_vr_hw_view[hw], nullptr); /* recorded: the slot back to the driver's table */
     return frame;
 }
 
@@ -5772,6 +5818,13 @@ static bool vr_poll_flag(void)
     g_vr_fp_start = !sw_on(VR_FP_START_OFF_FLAG);
     g_vr_hud = !sw_on(VR_HUD_OFF_FLAG);
     g_vr_edge_guide = vr_read_number(VR_EDGE_GUIDE_FLAG, 0.0f, 0.0f, 1.0f) >= 0.5f;
+    {
+        const bool off = sw_on(VR_HDR_HW_OFF_FLAG);
+        if (off != g_vr_hw_off)
+            flog(VR_LOG, "stereo: HDR frames %s\n",
+                 off ? "unpacked by hand (" VR_HDR_HW_OFF_FLAG ")" : "decoded by the hardware (2_10_10_10 views)");
+        g_vr_hw_off = off;
+    }
     g_vr_ui_depth = !sw_on(VR_UI_DEPTH_OFF_FLAG);
     g_vr_ui_show = sw_on(VR_UI_DEPTH_SHOW_FLAG);
     vr_pssr_live_poll();

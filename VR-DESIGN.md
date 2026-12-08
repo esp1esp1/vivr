@@ -351,6 +351,11 @@ images at any head angle, scale feels true in first person).
   Owner A/B on GTA's HDR output (2026-12-07, Paper White 30, Max Brightness 2000): `-vr-white` 1000 was too dark
   and no better in the highlights (the panel's top code is the same peak either way), 400-500 beat 200; the AUTO
   rule (`vr.inc vr_white_auto`) follows the game's Paper White from that.
+- **The HDR frame read by the hardware (2026-12-08, built, not yet run on the console).** The eye pass unpacked the
+  game's 2:10:10:10 words by hand (4 fetches a bilinear sample, no Catmull-Rom): warp 3.82 ms a block in HDR against
+  ~3.0 in SDR with Catmull-Rom. Now each pair reads its frame through a dummy view whose raw descriptor is ps5vk's own
+  for that image with format word 50 (`lsfg_hdr.inc lh_words`, as LSFG's and FSR3's HDR paths), installed for the
+  pair's dispatches only (`vr.inc vr_record_pair`, pc.phase bit 8); `ps5-fg-vr-hdr-hw-off` is the old path.
 - **Dark scenes:** with GTA's SDR output (the worker logs `display buffers are 10-bit` only for HDR) the headset
   shows GTA's own picture, and dusk and interiors were "really hard to see". Raising GTA's own brightness setting was
   enough ("1.0 looks ok now"). `/data/ps5-fg-vr-gamma` (1 .. 2.5, default 1, live) lifts the headset alone: it
