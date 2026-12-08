@@ -1,5 +1,5 @@
 // replay_vrstereo.cpp - run VIVR's eye-pair pass (native/m3b3/vrstereo.comp) on the PC, on one real frame of a VR
-// capture (vrcap.inc, replay.py capture --vr) or a synthetic set (synth.py), with Mesa's CPU Vulkan driver (lavapipe).
+// capture (vrcap.inc, replay.py capture) or a synthetic set (synth.py), with Mesa's CPU Vulkan driver (lavapipe).
 // The Vulkan scaffolding is upstream's replay_mvfg.cpp (Swordpdf/ps5-mvfg PR #215, idarius).
 //
 // As vr.inc's vr_record_pair records a real frame's pair (gen < 0, tg = 1), with vr_stereo_init's bindings:

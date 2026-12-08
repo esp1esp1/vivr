@@ -49,6 +49,7 @@ open(sys.argv[2], "w").write(s)
 EOF
 [ -f "$SO/vrstereo_probe.comp" ] && glsl "$SO/vrstereo_probe.spv" "$SO/vrstereo_probe.comp"
 glsl "$O/mvfgc1.spv" native/m3b3/mvfg_classic.comp -DPASS=1
+[ "$SO" = "$O" ] || cp "$O/mvfgc1.spv" "$SO/" # replay_vrstereo takes it from the vrstereo.spv's folder (--prep)
 # the console's modules? (the tree's sources only: the committed headers are compiled from them)
 python3 - "$SO/vrstereo.spv" "$SRC" "$O/mvfgc1.spv" <<'PY'
 import re, struct, sys
