@@ -84,6 +84,9 @@ static int one_cave_compute(pid_t pid, uintptr_t base) {
         const int np = up_psp_ranges(CL_LO, CL_HI, va, len, CL_MAX_EXTRA - ne);
         for (int i = 0; i < np; i++)
             extra[ne].va = va[i], extra[ne].len = len[i], ne++;
+        if (ne >= CL_MAX_EXTRA)
+            out("code area: WARNING - %d patch lines in the code padding fill the taken list: lines past it are not kept "
+                "clear of frame generation's code\n", ne);
     }
     /* test switch /data/vivr/ps5-fg-test-cavemove: the launch hook's usual place counts as taken, so it moves as it does
      * around a baked-in mod - the moved hook can be tried on a console without one */
