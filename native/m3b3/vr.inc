@@ -1458,6 +1458,7 @@ struct vr_plan
     float t[3]; /* their times; 1 = the real frame */
 };
 static uint64_t g_vr_cursor = 0, g_vr_last_block = 0;
+static uint64_t g_vr_block_span_us = 0; /* this block's real frame after the last one's (vr_plan_block); 0: a first */
 static uint64_t g_vr_plan_resets = 0, g_vr_plan_skips = 0, g_vr_plan_locked = 0, g_vr_plan_shed = 0,
                 g_vr_plan_n[4] = {0, 0, 0, 0};
 
@@ -3241,6 +3242,7 @@ static vr_plan vr_plan_block(uint64_t now)
     vr_plan p = {};
     const uint64_t b0 = g_vr_last_block, period = NS_TO_TSC(1000000000ull / g_vr_hz);
     g_vr_last_block = now;
+    g_vr_block_span_us = b0 && now > b0 && TSC_NS(b0, now) <= 200000000ull ? TSC_NS(b0, now) / 1000u : 0u;
     if (!b0 || now <= b0 || TSC_NS(b0, now) > 200000000ull)
     { /* the first block, or after a pause: the real frame, and the grid starts a period after it */
         g_vr_plan_resets++;
@@ -3609,7 +3611,7 @@ static void vr_pair_phase(VkCommandBuffer cmd, vr_stereo_push &pc, uint32_t phas
  * per-time depth: read before the generator's next round overwrites them), or the real frame (gen < 0: its ring
  * image and the dilated snapshot), at content time t (1 = the real frame). Its number; its render pose is the
  * block's at t (g_vr_frame_pose): B's when the generator kept B's head orientation (vr_block_head). */
-static void sense_hands_fill(uint32_t *w, const vr_pose &render); /* sense.inc: the controllers in this pair's view */
+static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us); /* sense.inc: this pair's view */
 static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, float t)
 {
     const uint64_t frame = g_vr_next_frame++;
@@ -3623,9 +3625,12 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
     VkDescriptorSet set = gen >= 0 ? g_vr_st_gen[gen][target & 1u] : g_vr_st_real[g_fg_block_count % 3];
     pc.slot = (uint32_t)(frame % VR_EYES);
     if (g_vr_hands)
-    { /* the controllers, in this pair's render pose's frame: read when its pass runs, with its eye texture */
+    { /* the controllers, in this pair's render pose's frame, where they are when it shows: the pairs show a refresh
+       * apart, the real frame (t = 1) last, so a pair at t shows (1 - t) of the block's span before it */
         uint32_t *const hw = g_vr_hands + pc.slot * VR_HANDS_SLOT_WORDS;
-        sense_hands_fill(hw, g_vr_frame_pose[frame & 7u]);
+        const float early = gen >= 0 ? 1.0f - t : 0.0f;
+        sense_hands_fill(hw, g_vr_frame_pose[frame & 7u],
+                         sceKernelGetProcessTime() + VR_RENDER_AHEAD_US - (uint64_t)(early * (float)g_vr_block_span_us));
         ps5vk_flush_cpu_cache(hw, VR_HANDS_SLOT_WORDS * 4u);
     }
     pc.tg = gen >= 0 ? t : 1.0f;

@@ -58,16 +58,19 @@ static volatile uint8_t g_sense_ds_conn = 0;    /* ... its ScePadData connected 
 static volatile uint32_t g_sense_ds_reads = 0, g_sense_folds = 0;
 
 /* the controllers' poses (M3), asked of the tracker every refresh for the time the head's render pose is predicted for
- * (vr_head_publish's VR_RENDER_AHEAD_US), published with the same even / odd pair for vr_record_pair */
+ * (vr_head_publish's VR_RENDER_AHEAD_US), kept SENSE_POSE_RING deep: each eye pair takes the pose of its own display
+ * time from them (vr_record_pair -> sense_hands_fill), so the controllers move every refresh, not every game frame */
 #define SENSE_HANDS_OFF_FLAG VIVR_DIR "ps5-fg-sense-hands-off"
+#define SENSE_POSE_RING 16u
 struct sense_pose_snap
 {
-    uint64_t t; /* tsc of the reads; 0: none */
-    bool ok[2]; /* tracked */
+    uint64_t t;  /* tsc of the reads; 0: none */
+    uint64_t at; /* the process time (us) the poses are for */
+    bool ok[2];  /* tracked */
     float pos[2][3], quat[2][4];
 };
-static sense_pose_snap g_sense_p[2];
-static uint32_t g_sense_pseq = 0;
+static sense_pose_snap g_sense_p[SENSE_POSE_RING];
+static uint32_t g_sense_pseq = 0; /* the newest is g_sense_p[g_sense_pseq % SENSE_POSE_RING]; 0: none yet */
 static volatile bool g_sense_hands = true; /* not SENSE_HANDS_OFF_FLAG */
 /* sceVrTracker2GetResult for handle h at process time time_us (the head's param and result layout, vr_head_pose):
  * its answer; *tracked its +0x4 */
@@ -203,6 +206,7 @@ static void sense_tick(void)
         sense_pose_snap ps = {};
         ps.t = now;
         const uint64_t at = sceKernelGetProcessTime() + VR_RENDER_AHEAD_US;
+        ps.at = at;
         for (int k = 0; k < 2; k++)
         {
             uint32_t tracked = 0;
@@ -219,7 +223,7 @@ static void sense_tick(void)
             }
         }
         const uint32_t pq = __atomic_load_n(&g_sense_pseq, __ATOMIC_RELAXED) + 1u;
-        g_sense_p[pq & 1u] = ps;
+        g_sense_p[pq % SENSE_POSE_RING] = ps;
         __atomic_store_n(&g_sense_pseq, pq, __ATOMIC_RELEASE);
     }
 
@@ -379,14 +383,16 @@ static void sense_qrot(const float q[4], const float v[3], float o[3])
     o[2] = v[2] + q[3] * tz + (q[0] * ty - q[1] * tx);
 }
 /* M3a: the pair's hands slot (vr.inc vr_record_pair; vrstereo.comp hands_at) - each tracked controller as a sphere
- * (SENSE_BALL_R) at its pose and a pointer (SENSE_POINTER_M long) along its own -z, in the frame of the head pose this
- * pair is drawn from: x = R_render^T (p - p_render). Hmd2 then turns them with the picture, so they stay where the
- * controllers are. A marker to line the controllers up with (where the pose sits in the ring, which way -z points)
- * before they get their shapes */
+ * (SENSE_BALL_R) at its pose and a pointer (SENSE_POINTER_M long) along its own -z tipped SENSE_POINTER_DOWN, in the
+ * frame of the head pose this pair is drawn from: x = R_render^T (p - p_render). Hmd2 then turns them with the
+ * picture, so they stay where the controllers are. The poses are those for at_us (process time), between the two
+ * ring entries around it (the newest when it is later; the oldest kept when earlier). A marker to line the
+ * controllers up with before they get their shapes */
 #define SENSE_BALL_R 0.035f
 #define SENSE_POINTER_M 0.15f
 #define SENSE_POINTER_R 0.006f
-static void sense_hands_fill(uint32_t *w, const vr_pose &render)
+#define SENSE_POINTER_DOWN 15.0f /* degrees: raw -z points that much above where the hand points (owner 2026-12-07) */
+static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us)
 {
     memset(w, 0, VR_HANDS_SLOT_WORDS * 4u);
     if (!g_sense_on || !g_sense_hands || !g_vr_head_on)
@@ -394,22 +400,50 @@ static void sense_hands_fill(uint32_t *w, const vr_pose &render)
     const uint32_t n = __atomic_load_n(&g_sense_pseq, __ATOMIC_ACQUIRE);
     if (!n)
         return;
-    const sense_pose_snap p = g_sense_p[n & 1u];
-    if (!p.t || TSC_NS(p.t, tsc()) > 200000000ull)
+    /* b: the oldest entry at or after at_us (the newest when none is); a: the one before it */
+    uint32_t bi = n;
+    while (bi > 1u && n - (bi - 1u) < SENSE_POSE_RING - 1u && g_sense_p[(bi - 1u) % SENSE_POSE_RING].at >= at_us)
+        bi--;
+    const sense_pose_snap &b = g_sense_p[bi % SENSE_POSE_RING];
+    const sense_pose_snap &a = g_sense_p[(bi > 1u ? bi - 1u : bi) % SENSE_POSE_RING];
+    if (!b.t || TSC_NS(b.t, tsc()) > 200000000ull)
         return;
+    const float f = b.at > a.at && at_us > a.at ? (at_us >= b.at ? 1.0f : (float)(at_us - a.at) / (float)(b.at - a.at))
+                                                : 1.0f;
     const float ci[4] = {-render.quat[0], -render.quat[1], -render.quat[2], render.quat[3]};
     const float ipd = g_vr_ipd_mm * 0.001f;
     memcpy(&w[1], &ipd, 4);
     static const uint32_t COLOUR[2] = {0xffff9040u, 0xff3090ffu}; /* RGBA8, red low: left blue, right orange */
+    const float dn = SENSE_POINTER_DOWN * 3.14159265f / 180.0f;
+    const float FWD[3] = {0.0f, -sinf(dn), -cosf(dn)};
     for (int k = 0; k < 2; k++)
     {
-        if (!p.ok[k])
+        if (!b.ok[k] && !a.ok[k])
             continue;
-        const float v[3] = {p.pos[k][0] - render.pos[0], p.pos[k][1] - render.pos[1], p.pos[k][2] - render.pos[2]};
-        static const float FWD[3] = {0.0f, 0.0f, -1.0f};
+        /* the pose at at_us: a to b by f (position straight, orientation nlerp on the near side); one of them alone
+         * when the other was not tracked */
+        const float g = !a.ok[k] ? 1.0f : !b.ok[k] ? 0.0f : f;
+        float pos[3], q[4];
+        const float dot = a.quat[k][0] * b.quat[k][0] + a.quat[k][1] * b.quat[k][1] + a.quat[k][2] * b.quat[k][2] +
+                          a.quat[k][3] * b.quat[k][3];
+        const float sb = dot < 0.0f ? -g : g;
+        float l = 0.0f;
+        for (int i = 0; i < 4; i++)
+        {
+            q[i] = a.quat[k][i] * (1.0f - g) + b.quat[k][i] * sb;
+            l += q[i] * q[i];
+        }
+        l = sqrtf(l);
+        if (l < 1e-6f)
+            continue;
+        for (int i = 0; i < 4; i++)
+            q[i] /= l;
+        for (int i = 0; i < 3; i++)
+            pos[i] = a.pos[k][i] * (1.0f - g) + b.pos[k][i] * g;
+        const float v[3] = {pos[0] - render.pos[0], pos[1] - render.pos[1], pos[2] - render.pos[2]};
         float c[3], fw[3], hf[3];
         sense_qrot(ci, v, c);
-        sense_qrot(p.quat[k], FWD, fw);
+        sense_qrot(q, FWD, fw);
         sense_qrot(ci, fw, hf);
         const float r = SENSE_BALL_R, pr = SENSE_POINTER_R;
         const float tip[3] = {c[0] + SENSE_POINTER_M * hf[0], c[1] + SENSE_POINTER_M * hf[1], c[2] + SENSE_POINTER_M * hf[2]};
