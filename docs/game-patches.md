@@ -43,6 +43,7 @@ Game patch id (`/data/vivr/ps5-fg-patch-<id>`) to its section.
 - `vignette-off` — [No vignette](#no-vignette-vignette-off)
 - `darkedges-off` — [No dark edges](#no-dark-edges-darkedges-off)
 - `dof-off` — [No depth of field](#no-depth-of-field-dof-off)
+- `sharpen-off` — [Game sharpening off](#game-sharpening-off-sharpen-off)
 - `exposure-fast` — [Fast exposure adaptation](#fast-exposure-adaptation-exposure-fast)
 - `stealth-expo-off` — [No stealth exposure](#no-stealth-exposure-stealth-expo-off)
 - `prone` — [Prone](#prone-prone)
@@ -452,6 +453,35 @@ measurement.
 
 **Status:** on by itself at a VR launch; no standalone console line recorded.
 
+## Game sharpening off (sharpen-off)
+
+**Purpose.** In VR the picture is sharpened three times: PSSR's texture LOD bias (-2.15 at PSSR 45 %, the bias patch
+is out above 40 %), the game's own sharpening pass on the 4K frame, and the eye pairs' contrast-adaptive sharpening
+(`ps5-fg-vr-sharp`) after the warp. The game's pass runs before the eye warp resamples the frame, so its ringing is
+stretched with the picture; this patch leaves the headset's sharpening as the only one. The game's menu has no
+sharpening row.
+
+**Evidence** (static, the dumped eboot, 2026-12-08). The settings peek read `SharpenEnabled` (+0xd74, VI-Patch issue
+#42's table) = 1 and `SharpenIntensity` (+0xd78) = 1.0 on a PS5 Pro (launch with BALANCED, PSSR 45 %).
+
+- The settings apply calls 0x2d932e0 at 0x4373e27 with rdi = the settings block + 0xc18; it copies
+  `mov al,[rdi+0x15c]` (+0xd74) into the byte 0xc30e53f (issue #42's global for SharpenEnabled).
+- That byte has one reader, 0x3c4c3d7: `cmp byte [0xc30e53f],1` / `jne 0x3c4ca4b` skips a 0x670-byte block when it
+  is not 1, which is the game's own path with the setting off.
+- Just before the copy, 0x4373e1f calls 0x4371250, which writes the block (issue #42 lists +0xd74's write at
+  0x4371553), so a settings hook on +0xd74 could be overwritten; the copy is patched instead.
+- 0x2d932e0 has two more callers (0x2d93462, 0x68b1ada); all of them copy the setting, so the global stays 0.
+
+**Patch.** `sharpen_off`, one line: 0x2d932e0 `8a875c010000` (`mov al,[rdi+0x15c]`) -> `b00090909090` (`mov al,0`,
+nops). No cave, no data read. Not in the VR set: a switch, `/data/vivr/ps5-fg-patch-sharpen-off`. Risk: the skipped
+block was not read instruction by instruction; it is the path the game takes with the setting off.
+
+**Ruled out.** `SharpenIntensity` (+0xd78) as a strength to lower: no reader found (issue #42 lists none either). The
+float the reader also tests (0xc30e544, > 0) is stored from another object's +0x2a4 at 0x668fb35, not from the
+settings.
+
+**Status:** not tested on the console yet.
+
 ## Fast exposure adaptation (exposure-fast)
 
 **Purpose.** Eyes adjust to bright and dark scenes in about 0.2 s instead of about 1.5 s.
@@ -595,6 +625,7 @@ Learned while finding the patches above; runtime addresses, 01.002.001.
 | 0x583150 | called after `cmp [reg], <effect hash>` | a check that an effect is playing [INFERENCE] |
 | 0xe0d9134 | camManager switch behaviour | 0 / "fade" 0x6e9c2bb6 / 0xcd2c2f6a; tested at 0x146db41 and 0xb9a301 |
 | 0xe4e7650 | the cached "is this a PS5 Pro" byte (VA 0xe0e7650) | the PSSR availability stub's one answer, cached once; 56 callers set it, ~100 places read it (quality tier, memory, PSSR). `ps5-preset` moves 22 of the readers to a byte reading 0; `pro-mode` leaves it alone (make_xml.py; d4f05fd) |
+| 0xc30e53f | the game's sharpening on (byte) | copied from settings +0xd74 by 0x2d932e0 (called from the settings apply at 0x4373e27); one reader, 0x3c4c3d7, which skips the sharpening when it is not 1. `sharpen-off` |
 | 0x9367550 | PSSR availability check's PLT stub | `pssr-off` writes `31c0c3` (xor eax,eax; ret) over it, what the 13.00 backport writes; found by fp_solve from the backport's FP_HASH (08cd050) |
 | 0x66e5ee0 / 0x66e5f1a | PSSR resolver / its "PSSR available" set (VA 0x62e5ee0 / 0x62e5f1a) | sets bit 0x10 of the capability mask 0xb7d212c (VA 0xb3d212c), or byte `[rbx],0x10`; `pro-mode` NOPs the set at 0x66e5f1a so only the upscaler choice falls back, the rest stays Pro (d4f05fd) |
 | 0x66e6b90 | the PSSR upscaler's vtable (VA 0x62e6b90) | `+0x58` = `PSSR::GetRenderDimensions`; multiplies the output size by the preset scale at 0x66e6c07 (every render-size query). `pssr-NN` jumps from 0x66e6bc5 to the scale stub |

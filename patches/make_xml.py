@@ -239,6 +239,12 @@ dark_edges_off = [(0x068b7466, "c5f81005fe2b2e07", "c5f81005e2767c03"),
                   (0x068b7559, "c5f8c605822b2e074c", "c5f8c6057ef67d034c")]
 # depth of field off: its quality byte 2 -> 0. ZiZc3.
 dof_off = [(0x044252bb, "02", "00")]
+# the game's own sharpening off: the settings apply (its call at 0x4373e27, rdi = the settings block + 0xc18) copies
+# SharpenEnabled (+0xd74, VI-Patch issue #42) into one global byte (0xc30e53f) whose only reader, 0x3c4c3d7, skips the
+# sharpening when it is not 1. The copy loads 0 instead (mov al,[rdi+0x15c] -> mov al,0): the game as with the setting
+# off, which its menu does not offer. SharpenIntensity (+0xd78) has no reader found. esp1esp1, traced statically
+# 2026-12-08.
+sharpen_off = [(0x02d932e0, "8a875c010000", "b00090909090")]
 # eye adaptation in ~0.2 s instead of ~1.5 s: the timecycle's adaptation step multiplier loaded as 5.0 (0.65). nayr.
 exposure_fast = [(0x068b546e, "c5fa1005ca4d2e07", "c5fa1005ea4d5f03")]
 # crouching (stealth) leaves exposure alone: the post-FX modifier pass applies the timecycle modifier SPOTMETER_stealth
@@ -306,6 +312,7 @@ variants = [
   ("No vignette", "Removes the dark corners when driving fast or aiming. On by itself at a VR launch.", "ZiZc3", vignette_off),
   ("No dark edges", "Removes the dark shading at the top, bottom and sides of the screen (not the vignette: use both). On by itself at a VR launch.", "OverkillLabs3", dark_edges_off),
   ("No depth of field", "Turns off the depth of field blur, so the background stays sharp. On by itself at a VR launch.", "ZiZc3", dof_off),
+  ("Game sharpening off", "Turns off the game's own sharpening pass, so the headset's sharpening (VR graphics) is the only one. Experimental.", "esp1esp1", sharpen_off),
   ("Fast exposure adaptation", "Eyes adjust to bright and dark scenes in about 0.2 s instead of about 1.5 s. On by itself at a VR launch.", "nayr", exposure_fast),
   ("No stealth exposure", "Crouching no longer changes the exposure (the stealth look: darker by day, brighter at night). On by itself at a VR launch.", "nayr", stealth_expo_off),
   ("Prone (double-tap Circle)", "Stand still and double-tap Circle to lie down (from standing or crouched); double-tap again to get up. On by itself at a VR launch.", "nayr", prone),
@@ -360,7 +367,7 @@ if len(sys.argv) > 3:
            "First person (": "fp-toggle", "First person FOV": "fp-fov-vr",
            "Render 1368": "res-1368", "Render 1344": "res-1344",
            "Render 1296": "res-1296", "Render 1116": "res-1116", "Render 1080": "res-1080", "Render 720": "res-720",
-           "No vignette": "vignette-off", "No dark edges": "darkedges-off", "No depth of field": "dof-off",
+           "No vignette": "vignette-off", "No dark edges": "darkedges-off", "No depth of field": "dof-off", "Game sharpening off": "sharpen-off",
            "Fast exposure": "exposure-fast", "No stealth exposure": "stealth-expo-off", "Prone": "prone", "No motion blur (full)": "noblur-full",
            "No camera-cut blink": "blink-off",
            "Low volumetrics": "vol-low", "No RT shadows": "rtshadows-off", "Low BVH": "bvh-low",
