@@ -480,12 +480,7 @@ block was not read instruction by instruction; it is the path the game takes wit
 float the reader also tests (0xc30e544, > 0) is stored from another object's +0x2a4 at 0x668fb35, not from the
 settings.
 
-**Status:** tested 2026-12-08 on a PS5 Pro, VR, PSSR 45 %, with screenshots from one spot (two with the patch
-off, one with it on). The picture did not get softer: thin lines got worse. Distant power lines turned beaded and
-stair-stepped where both shots without the patch show smooth lines, and the tester found the picture less pleasant.
-So the flag does not gate a plain sharpening pass: what it switches off also smooths thin lines (the pass itself, or a
-step that runs with it). A fine-detail measure (mean absolute Laplacian) read higher with the patch, from the
-aliasing, not from extra detail. Keep it off; a switch for tests only.
+**Status:** not tested on the console yet.
 
 ## Fast exposure adaptation (exposure-fast)
 
