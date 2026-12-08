@@ -136,7 +136,8 @@ enum
     IT_VRBVH,     /* BVH quality LOW / BASE / PRO (0 / 2 / 3): /data/vivr/ps5-fg-vr-bvh (none = 0) */
     IT_VRGI,      /* GI BASE / PRO (Medium / High): /data/vivr/ps5-fg-vr-gi "1" / "2" (none = the Pro tier's own) */
     IT_VRALPHA,   /* Shadows BASE / PRO: /data/vivr/ps5-fg-vr-alpha "1" / "2" (none = the Pro tier's own); PRO on the PS5
-                   * preset is shadow alpha High + the softest filter + a 4096 sun map (patches.inc gp_vr_pro_want) */
+                   * preset is shadow alpha High + the softest filter + a 4096 sun map (not with RT sun PRO's 1536;
+                   * patches.inc gp_vr_pro_want); under the tier PRO is the tier's own */
     IT_VRGRESET,  /* VR graphics: Reset to defaults (menu.inc mvr_graphics_reset) */
     IT_VRPVOL,    /* volumetrics AUTO / NORMAL / LOW: the VR set's vol-low, out of GPU headroom (menu.inc VRP_GROUPS) */
     IT_DISC1,     /* the disclaimer page (13): shown at the menu's first opening until accepted (menu.inc) */
@@ -380,7 +381,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"☀", "GI", 2, {"BASE", "PRO"},
      "Global illumination: BASE is the PS5's (Medium), PRO\nthe Pro's (High), light bounced further.", false, true},
     {"☀", "Shadows", 2, {"BASE", "PRO"},
-     "BASE the PS5's. PRO: foliage and fence shadows High,\nsun map 4096 and the softest filter (ps5-mvfg #228).", false, true},
+     "BASE the PS5's. PRO: foliage shadows High, softest\nfilter, sun map 4096 (not with Pro tier / RT sun PRO).", false, true},
     {"↻", "Reset to defaults", 0, {},
      "Cross: back to BALANCED (PSSR 45%, no Pro settings),\nfull draw distance, volumetrics and headroom AUTO."},
     {"▦", "Volumetrics", 3, {"AUTO", "NORMAL", "LOW"},

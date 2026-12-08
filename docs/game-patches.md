@@ -367,7 +367,7 @@ sun shadow map" below. BVH quality is settings `+0xcbc` (read at 0x437444f, funn
   value; `bvh(q)` shares 0x437444f with `bvh-low`.
   The VR-launch logic leaves a GPU-headroom patch out where a Pro row owns the same site (`gp_vr_pro_owns`, 987c6d2):
   BVH always (`bvh-low` goes in exactly when RT detail is LOW, whatever its switches), the sun shadow map with RT sun
-  PRO or under the Pro tier.
+  PRO, Shadows PRO or under the Pro tier.
 - `sun_map`, GI, shadow alpha and the soft filter have their settings hooks' code at 0x93694c0..0x9369537 (below); the
   rest has no cave. The VR
   rows are applied by the payload at a VR launch with PSSR live, deciding `ps5-preset` too (`gp_vr_pro_*`,
@@ -580,7 +580,8 @@ Measured as a group, not individually. Console 2026-12-04 (`docs/vr-tests.md`, c
 (2026-12-05, PSSR 52 %): 48 % of frames late without vs 65 % with — within the run-to-run swing. Over four launches
 they made no measurable difference to head-turn hitches (`native/one/patches.inc`, `docs/vr-tests.md`).
 
-**Patch.** As above, no cave. VR set. Menu rows: `vol-low` is VR patches > Volumetrics (`VRP_GROUPS` `IT_VRPVOL`, AUTO /
+**Patch.** As above; no cave, except `shadows-1280`, whose settings hook has its code in the padding at 0x93694e0
+(`sun_map`, above). VR set. Menu rows: `vol-low` is VR patches > Volumetrics (`VRP_GROUPS` `IT_VRPVOL`, AUTO /
 NORMAL / LOW); the other four are VR patches > GPU headroom (`VRP_GROUPS` `IT_VRPHEAD`, AUTO / OFF / ON). A PS5 Pro
 leaves the GPU-headroom four (and `vol-low`) out of a VR launch by default (`gp_vr_pro_out`), unless
 `/data/vivr/ps5-fg-patch-<id>-on` (the row's ON), because the PS5 preset already lacks most of what they cut, and "No

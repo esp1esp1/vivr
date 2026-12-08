@@ -554,7 +554,9 @@ int one_patch_game(int pid) {
             vpro.sun == 2 ? "PRO (tier 2)" : vpro.sun == 1 ? "LOW (tier 1)" : "off",
             vpro.bvh == 3 ? "PRO (3)" : vpro.bvh == 2 ? "base (2)" : "LOW (0)",
             vpro.gi == 2 ? "PRO (High)" : vpro.gi == 1 ? "base (Medium)" : "the tier's own",
-            vpro.alpha == 2 ? (vpro.tier ? "PRO (the tier's own)" : "PRO (alpha High, filter 12, sun map 4096)")
+            vpro.alpha == 2 ? (vpro.tier       ? "PRO (the tier's own)"
+                               : vpro.sun == 2 ? "PRO (alpha High, filter 12; the sun map RT sun PRO's 1536)"
+                                               : "PRO (alpha High, filter 12, sun map 4096)")
             : vpro.alpha == 1 ? "base (alpha Medium)" : "the tier's own");
     for (int i = 0; i < GP_COUNT; i++) {
         const char *id = GP_PATCHES[i].id;
