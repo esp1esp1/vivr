@@ -6013,9 +6013,9 @@ static void vr_hdr_hint(void)
     if (g_fg_hdr && !s_said_hdr && t - s_hdr_since >= NS_TO_TSC(VR_HDR_HINT_NS))
     {
         s_said_hdr = true;
-        flog(VR_LOG, "VR: the game outputs HDR - the headset is told it shows sharper with HDR off\n");
-        vr_say_show("HDR is on. The headset can't show HDR: VR is sharper and lighter with it off|"
-                    "Settings > Screen and Video > Video Output > HDR",
+        flog(VR_LOG, "VR: the game outputs HDR - the headset is told it is tone-mapped, and where its brightness is\n");
+        vr_say_show("HDR is on: tone-mapped for the headset|"
+                    "Brightness: VR picture > HDR white (AUTO follows the game's Paper White)",
                     8000000000ull);
     }
     else if (!g_fg_hdr_voted && !s_said_unsure && t - s_since >= NS_TO_TSC(10000000000ull))
