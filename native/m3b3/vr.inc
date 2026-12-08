@@ -1199,6 +1199,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
                            SB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     const VkDescriptorType types[13] = {CS, ST, SB, SB, SB, ST, ST, SB, SB, CS, SB, ST, SB};
     VkDescriptorSetLayoutBinding b[13] = {};
+    FG_LAYOUT_FITS(b);
     for (uint32_t i = 0; i < 13; i++)
     {
         b[i].binding = i;

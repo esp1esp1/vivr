@@ -110,6 +110,7 @@ static bool vrcap_pipeline(void)
                            SB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     const VkDescriptorType types[9] = {CS, ST, ST, SB, SB, SB, SB, SB, SB};
     VkDescriptorSetLayoutBinding b[9] = {};
+    FG_LAYOUT_FITS(b);
     for (uint32_t i = 0; i < 9; i++)
     {
         b[i].binding = i;

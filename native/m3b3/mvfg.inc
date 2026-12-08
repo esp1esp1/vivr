@@ -285,10 +285,17 @@ static VkBuffer fg_buffer(VmaAllocator allocator, VkDeviceSize bytes, bool mappe
     return buffer;
 }
 
+/* fg_writer's capacity (below) and the compile-time check of a set layout's binding array against it */
+#define FG_WRITER_MAX 16u
+#define FG_LAYOUT_FITS(b)                                                                                              \
+    static_assert(sizeof(b) / sizeof((b)[0]) <= FG_WRITER_MAX, "a set layout written through fg_writer holds more "  \
+                                                               "bindings than FG_WRITER_MAX (mvfg.inc)")
+
 /* a pass: its set layout (the given descriptor types at bindings 0..n-1), the shared push-constant range, the pipeline */
 static bool fg_pass(VkDevice device, int pass, const VkDescriptorType *types, uint32_t n)
 {
     VkDescriptorSetLayoutBinding b[8] = {};
+    FG_LAYOUT_FITS(b);
     for (uint32_t i = 0; i < n; i++)
     {
         b[i].binding = i;
@@ -354,8 +361,19 @@ static bool fgc_pass(VkDevice device, int pass)
 /* descriptor writing: up to FG_WRITER_MAX bindings of one set (more are dropped: the arrays never overflow). A dropped
  * write leaves a binding the shader reads unwritten, and the driver then refuses every dispatch of that pipeline and
  * the whole block (2026-12-08: the eye pass's 13th binding, the history state, at 12 - no eye pairs at all). The most
- * now: the eye pass's 13 (vr.inc vr_stereo_init). */
-#define FG_WRITER_MAX 16u
+ * now: the eye pass's 13 (vr.inc vr_stereo_init). Every set layout written through fg_writer checks its binding array
+ * with FG_LAYOUT_FITS at compile time; a drop at run time is logged once (ps5-worker.txt). */
+static void fg_writer_dropped(VkDescriptorSet set, uint32_t n)
+{
+    static bool s_logged = false;
+    if (s_logged)
+        return;
+    s_logged = true;
+    flog(VIVR_DIR "ps5-worker.txt",
+         "fg_writer: BINDING %u OF SET %#llx DROPPED (FG_WRITER_MAX %u) - the driver refuses this pass: raise "
+         "FG_WRITER_MAX (mvfg.inc)\n",
+         n, (unsigned long long)(uintptr_t)set, FG_WRITER_MAX);
+}
 struct fg_writer
 {
     VkWriteDescriptorSet w[FG_WRITER_MAX];
@@ -371,7 +389,7 @@ struct fg_writer
     void image(VkDescriptorType type, VkImageView view, VkSampler sampler = VK_NULL_HANDLE)
     {
         if (n >= FG_WRITER_MAX)
-            return;
+            return fg_writer_dropped(set, n);
         ii[n] = {sampler, view, VK_IMAGE_LAYOUT_GENERAL};
         w[n] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         w[n].dstSet = set;
@@ -384,7 +402,7 @@ struct fg_writer
     void buffer(VkBuffer b, VkDeviceSize bytes, VkDeviceSize offset = 0)
     {
         if (n >= FG_WRITER_MAX)
-            return;
+            return fg_writer_dropped(set, n);
         bi[n] = {b, offset, bytes};
         w[n] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         w[n].dstSet = set;

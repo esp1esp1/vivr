@@ -70,6 +70,7 @@ static bool vrhist_setup(uint32_t rw, uint32_t rh)
                            SB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     const VkDescriptorType types[7] = {CS, SB, SB, SB, ST, ST, ST};
     VkDescriptorSetLayoutBinding b[7] = {};
+    FG_LAYOUT_FITS(b);
     for (uint32_t i = 0; i < 7; i++)
     {
         b[i].binding = i;
