@@ -596,12 +596,45 @@ static void test_psp_ranges(void) {
         printf("note: could not remove %s\n", g_dir);
 }
 
+/* more entries than the list holds (UP_MAX): the rest counted as left out (ps5-mvfg issue #228: they were dropped
+ * with only "(the list is full)" in the log) */
+static void test_full(void) {
+    snprintf(g_dir, sizeof(g_dir), "/tmp/up-full-XXXXXX");
+    if (!mkdtemp(g_dir)) {
+        CHECK(0, "mkdtemp");
+        return;
+    }
+    snprintf(g_psp, sizeof(g_psp), "%s/none.xml", g_dir);
+    snprintf(g_ours, sizeof(g_ours), "%s/patches", g_dir);
+    mkdir(g_ours, 0777);
+    const int n = UP_MAX + 5;
+    char *x = malloc((size_t)n * 200 + 200);
+    size_t at = (size_t)sprintf(x, "<Patch><TitleID><ID>PPSA38500</ID></TitleID>\n");
+    for (int i = 0; i < n; i++)
+        at += (size_t)sprintf(x + at, "<Metadata Name=\"E%d\" AppVer=\"01.002.001\"><PatchList><Line Type=\"bytes\" "
+                                      "Address=\"%#x\" Value=\"90\"/></PatchList></Metadata>\n",
+                              i, 0x500000 + 16 * i);
+    strcpy(x + at, "</Patch>\n");
+    char p[400];
+    snprintf(p, sizeof(p), "%s/big.xml", g_ours);
+    put(p, x);
+    free(x);
+    up_load();
+    CHECK(up_n == UP_MAX && up_dropped == 5, "a full list: %d kept, %d left out (%d, 5 expected)", up_n, up_dropped,
+          UP_MAX);
+    char cmd[400];
+    snprintf(cmd, sizeof(cmd), "rm -rf '%s'", g_dir);
+    if (system(cmd) != 0)
+        printf("note: could not remove %s\n", g_dir);
+}
+
 int main(int argc, char **argv) {
     const char *repo_xml = argc > 1 ? argv[1] : "patches/PPSA38500.xml";
     test_repo_xml(repo_xml);
     test_edges();
     test_apply(repo_xml);
     test_psp_ranges();
+    test_full();
     printf("%s (%d failure%s)\n", g_fail ? "FAIL" : "PASS", g_fail, g_fail == 1 ? "" : "s");
     return g_fail ? 1 : 0;
 }

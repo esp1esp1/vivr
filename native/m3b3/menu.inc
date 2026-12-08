@@ -157,7 +157,7 @@ static bool menu_screen_120(void)
  * (mx_build_rows, mx_pad). ---- */
 #define MX_LIST VIVR_DIR "ps5-fg-xml-list.txt"
 #define MX_PSP_SETTINGS "/data/user/patches/xml_prospero/!_settings.xml"
-#define MX_MAX 64
+#define MX_MAX 96 /* native/one/user_patches.inc UP_MAX */
 #define MX_FIT 7 /* entries on one screen; more than that: MX_PER a screen and "More patches" */
 #define MX_PER 6
 struct mx_entry
