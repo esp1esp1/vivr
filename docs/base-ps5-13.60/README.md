@@ -27,17 +27,24 @@ All rates are the module's own telemetry (`/data/ps5-lsfg-run.txt`); display out
 4. **Firmware row (`13.60`):**
    - `v0.2` prebuilt `baseps5.elf` did not yet include the `13.60` row in `fw_profiles.h`; rebuilding the loader from `main` (which includes PR #21's `13.60` row) with `MODULE_FROM=baseps5.elf` works out of the box.
 
-## VR on a base PS5 (issues #3, #5, #6, 2026-12-07)
+## VR on the late recipe: base PS5s, and Pros off 13.60's native recipe (issues #3, #5, #6, 2026-12-07/08)
 
 Releases up to v0.2.2 were one build with the flip hook's 1.25 GiB device-memory pool. On a base PS5 that pool took
 most of what the game's 5212 MiB block leaves (`SetFlip-hook ... sf_pool_rc 0 ... pool_base 0x20a000000`), and every
 VR launch died during the module's start-up (`module: game gone`, `last step marker: '7'`; SIGILL at rip 0 on screen):
 13.00 (#5), 13.42 (#5), 13.60 (#3). A tester's base PS5 on 10.40 built with `SF_POOL_BYTES=0` loaded fine (#6).
+v0.2.3 left the pool out on a base PS5 only; a PS5 Pro on 13.40 (#3, the generic recipe, PSSR 45 % kept) then died
+the same way: 1020 MiB free after the game's 5212 MiB block, a ~910 MiB late pool, the game gone after step 7. The
+late pool keeps 80 MiB for the game and nothing for VR; only 13.60's native recipe (a Pro with the game's own eboot)
+places its pool early and shrinks the TileHeap, so only it had VR's memory.
 
-- **No pool on a base PS5:** the one payload decides at run time (`one_base_ps5`, direct memory below 12.75 GiB): the
-  module loader logs `module:   base PS5: no device-memory pool for the flip hook`, and 13.60's native (Pro) recipe is
-  never picked there.
-- **TileHeap 4700 MiB at a base PS5's VR launch** (the game check, `checks.inc`): with 5212 MiB, #6 measured 32 MiB free
-  when the VR thread makes the eye images - stereo failed at every scale and the reprojection buffer with `0x80020023`.
-  At 4700 MiB 544 MiB was free: eye images at scale 1.10 (2112x2376), 90 Hz, 8283 frames, no pose failures. Loader line:
-  `game check: base PS5, VR launch: TileHeap 5212 -> 4700 MiB`. Flat launches keep 5212.
+Since v0.2.4, on every recipe but the native one:
+
+- **No late pool on a base PS5 or at a VR launch** (`patches.inc` `one_no_pool`, `m3b3c.c`): the module loader logs
+  `module:   no device-memory pool for the flip hook (a base PS5)` or `(a VR launch: ...)`; the driver maps its own
+  memory. A base PS5 never picks 13.60's native (Pro) recipe. Flat launches on a Pro keep the pool.
+- **The TileHeap as the native recipe has it at a VR launch** (the game check, `checks.inc`): 4700 MiB, 4060 with
+  PSSR kept. With 5212 MiB, #6 measured 32 MiB free when the VR thread makes the eye images - stereo failed at every
+  scale and the reprojection buffer with `0x80020023`; at 4700 MiB 544 MiB: eye images at scale 1.10 (2112x2376),
+  90 Hz, 8283 frames, no pose failures. Loader line: `game check: VR launch: TileHeap 5212 -> 4700 MiB` (or `-> 4060
+  MiB (PSSR kept; ...)`).
