@@ -112,9 +112,9 @@ class Console:
         with self._ftp() as f, open(dest, "wb") as out:
             f.retrbinary("RETR " + src, out.write, blocksize=1 << 20)
 
-    def put_empty(self, path):
+    def put(self, path, text=""):
         with self._ftp() as f:
-            f.storbinary("STOR " + path, io.BytesIO(b""))
+            f.storbinary("STOR " + path, io.BytesIO(text.encode()))
 
     def delete(self, path):
         with self._ftp() as f:
@@ -264,7 +264,7 @@ def cmd_capture(a):
     os.makedirs(d, exist_ok=True)
     con = Console()
     start = con.size(VR_LOG)
-    con.put_empty(SWITCH)
+    con.put(SWITCH, a.parts or "")
     print("armed", time.strftime("%H:%M:%S"), "- waiting for 'vrcap: saved' in", VR_LOG, flush=True)
     try:
         for _ in range(a.wait):
@@ -280,6 +280,10 @@ def cmd_capture(a):
             sys.exit(f"no capture in {a.wait} s (a build with vrcap.inc, the game running in VR?)")
     finally:
         con.delete(SWITCH)
+    if a.parts:
+        print("\n".join(ln for ln in log.splitlines() if "vrcap:" in ln))
+        print(f"bisect capture ({a.parts}) done; not fetched")
+        return
     print("saved; fetching", flush=True)
     index = con.read(f"{VIVR}/ps5-vrcap-index.txt")
     open(os.path.join(d, "ps5-vrcap-index.txt"), "w").write(index)
@@ -493,6 +497,8 @@ sp = ap.add_subparsers(dest="cmd", required=True)
 p = sp.add_parser("capture")
 p.add_argument("name")
 p.add_argument("--wait", type=int, default=90, help="seconds to wait for the console (default 90)")
+p.add_argument("--parts", help="bisect: what the console copies - frame, depth, snap, eye (comma-separated), or "
+               "nodispatch; logged, not fetched (vrcap.inc)")
 p.set_defaults(fn=cmd_capture)
 p = sp.add_parser("build")
 p.add_argument("--comp")

@@ -44,6 +44,10 @@ What it costs:
   `/data/vivr`, which can hitch the game for a moment.
 - Give up: if no 3 consecutive frames ran in 30 s, the VR log says `vrcap: no 3 real frames in a row` and nothing is
   saved.
+- The arm logs each buffer's mapping and protection (`vrcap: buffer 0 at ...`); it refuses memory the CPU cannot read
+  or the GPU cannot write. The CPU never writes the buffers (vrcap.inc, the header: that store crashed the game).
+- Bisecting a crash: `capture <name> --parts <words>` writes the words into the switch and only reports the log lines.
+  `nodispatch` arms and records with no copy; `frame`, `depth`, `snap`, `eye` (comma-separated) copy only those.
 
 For `check` (below) to match the console closely, capture with the UI out of the way:
 `/data/vivr/ps5-fg-vr-hud-off` and `/data/vivr/ps5-fg-vr-ui-depth-off`, no banner, menu closed. The UI layer is not

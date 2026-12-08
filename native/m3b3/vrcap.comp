@@ -10,6 +10,8 @@
 //   then rw x rh      its steadied depth (binding 2, r32f), float bits
 //   then rw x rh x 2  B's snapshot (binding 3, mvfg_classic.comp PASS 0's ring slot: the game's motion half2, depth bits)
 // and with pc.eye_n, the pair's eye texture (binding 5, slot words from pc.eye_base) into binding 7.
+// pc.parts picks what is copied (vrcap.inc, the switch file's words): 1 the frame, 2 the dilated and steadied depth,
+// 4 the snapshot, 8 the eye texture; the header always.
 // A thread per word index i (the grid is 4096 threads wide).
 #extension GL_EXT_samplerless_texture_functions : require
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -24,6 +26,7 @@ layout(push_constant) uniform PC
     uint land_last; // the fovea word's index in land (2 x eye_w x eye_h)
     uint eye_base;  // the pair's eye texture in binding 5, in words
     uint eye_n;     // its words; 0: not copied
+    uint parts;     // what is copied: 1 frame, 2 depth, 4 snapshot, 8 eye texture
 } pc;
 
 layout(set = 0, binding = 0) uniform sampler2D src;
@@ -39,22 +42,28 @@ layout(std430, set = 0, binding = 8) readonly buffer Tags { uint tag[4]; } tags;
 void main()
 {
     const uint i = gl_GlobalInvocationID.y * GRID_W + gl_GlobalInvocationID.x;
-    if (i < W4 * H4)
+    if ((pc.parts & 1u) != 0u && i < W4 * H4)
         o.w[HDR + i] = packUnorm4x8(texelFetch(src, ivec2(int(i % W4), int(i / W4)), 0));
     const uint rn = pc.rw * pc.rh;
     if (i < rn)
     {
         const ivec2 r = ivec2(int(i % pc.rw), int(i / pc.rw));
-        const vec4 d = imageLoad(dil, r);
         const uint b = HDR + W4 * H4;
-        o.w[b + 2u * i] = packHalf2x16(d.xy);
-        o.w[b + 2u * i + 1u] = packHalf2x16(d.zw);
-        o.w[b + 2u * rn + i] = floatBitsToUint(imageLoad(stabz, r).x);
-        const uvec2 s = snap.px[pc.snap_base + uint(r.y) * MAX_RW + uint(r.x)];
-        o.w[b + 3u * rn + 2u * i] = s.x;
-        o.w[b + 3u * rn + 2u * i + 1u] = s.y;
+        if ((pc.parts & 2u) != 0u)
+        {
+            const vec4 d = imageLoad(dil, r);
+            o.w[b + 2u * i] = packHalf2x16(d.xy);
+            o.w[b + 2u * i + 1u] = packHalf2x16(d.zw);
+            o.w[b + 2u * rn + i] = floatBitsToUint(imageLoad(stabz, r).x);
+        }
+        if ((pc.parts & 4u) != 0u)
+        {
+            const uvec2 s = snap.px[pc.snap_base + uint(r.y) * MAX_RW + uint(r.x)];
+            o.w[b + 3u * rn + 2u * i] = s.x;
+            o.w[b + 3u * rn + 2u * i + 1u] = s.y;
+        }
     }
-    if (i < pc.eye_n)
+    if ((pc.parts & 8u) != 0u && i < pc.eye_n)
         oe.w[i] = eye.w[pc.eye_base + i];
     if (i == 0u)
     {

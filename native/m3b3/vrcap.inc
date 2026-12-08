@@ -10,7 +10,18 @@
  * buffers, allocated at the arm for the live render size (at PSSR 45 % on a Pro, 1728x972: 3 x 53 MB + 86 MB at eye
  * scale 1.40) and freed after the save. The writer thread (mvview.inc mv_writer) saves VIVR_DIR ps5-vrcap-<i>.bin,
  * ps5-vrcap-eye.bin and ps5-vrcap-index.txt and logs "vrcap: saved" in ps5-vr.txt.
- * Off (no switch): one cached switch look per worker poll (0.5 s) and one atomic load per real pair. */
+ * Off (no switch): one cached switch look per worker poll (0.5 s) and one atomic load per real pair.
+ *
+ * The CPU never writes the capture buffers (2026-12-08, console): they are allocated late, after VR's eye buffer has
+ * taken the driver's pool, so they come from the kernel - and the worker's first CPU store into them, the header word
+ * this file used to clear before each dispatch, died with SIGSEGV inside vr_record_pair (both attempts on a Pro: exit
+ * 0x8b = 128 + 11, the backtrace through the signal trampoline into worker_frame's call of vr_record_pair(-1); the
+ * GPU then stalled on the dead worker's copy flag, which looked like a GPU hang). The dispatch writes the header's seq
+ * and the check compares it with the block's (seqs only grow, so a word left from before never matches); the arm
+ * logs each buffer's mapping and protection (sceKernelQueryMemoryProtection), and no capture starts on memory the
+ * CPU cannot read or the GPU cannot write.
+ * Bisecting: words in the switch file limit the copy - frame, depth, snap, eye (any of them; none = all), or
+ * nodispatch (arm and record with no copy at all, nothing saved): `replay.py capture <name> --parts <words>`. */
 #include "vrcap_spv.h"
 #define VRCAP_FLAG VIVR_DIR "ps5-fg-vr-capture"
 #define VRCAP_N 3u
@@ -34,7 +45,15 @@ static VkDevice g_vrcap_dev = VK_NULL_HANDLE;
 static VmaAllocator g_vrcap_vma = VK_NULL_HANDLE;
 struct vrcap_push /* vrcap.comp's push constants */
 {
-    uint32_t seq, rw, rh, snap_base, land_last, eye_base, eye_n;
+    uint32_t seq, rw, rh, snap_base, land_last, eye_base, eye_n, parts;
+};
+enum /* vrcap.comp pc.parts */
+{
+    VRCAP_FRAME = 1,
+    VRCAP_DEPTH = 2,
+    VRCAP_SNAP = 4,
+    VRCAP_EYE = 8,
+    VRCAP_ALL = 15
 };
 struct vrcap_slot
 {
@@ -55,6 +74,8 @@ static uint32_t *g_vrcap_eye_map = nullptr;
 static uint32_t g_vrcap_n = 0, g_vrcap_rw = 0, g_vrcap_rh = 0, g_vrcap_tries = 0;
 static size_t g_vrcap_bytes = 0;
 static uint64_t g_vrcap_armed_tsc = 0;
+static uint32_t g_vrcap_parts = VRCAP_ALL; /* the switch file's words (vrcap_mode) */
+static bool g_vrcap_nodispatch = false;
 static bool marker_reached(uint64_t seq); /* loop_label_inline.inc: block seq's chain has run on the GPU */
 
 static void vrcap_init(VkDevice device, VmaAllocator allocator) /* vr_stereo_init: what the arm will need */
@@ -149,6 +170,57 @@ static uint32_t *vrcap_buffer(size_t bytes, VkBuffer *buf, VmaAllocation *alloc)
     return (uint32_t *)info.pMappedData;
 }
 
+/* the switch file's words: what the dispatch copies (none = all), or nodispatch; a folder or an empty file = all */
+static void vrcap_mode(void)
+{
+    char text[128];
+    g_vrcap_parts = 0;
+    g_vrcap_nodispatch = false;
+    if (sw_read_file(VRCAP_FLAG, text, sizeof(text)) > 0)
+        for (char *t = strtok(text, " ,\t\r\n"); t; t = strtok(nullptr, " ,\t\r\n"))
+        {
+            if (!strcmp(t, "frame"))
+                g_vrcap_parts |= VRCAP_FRAME;
+            else if (!strcmp(t, "depth"))
+                g_vrcap_parts |= VRCAP_DEPTH;
+            else if (!strcmp(t, "snap"))
+                g_vrcap_parts |= VRCAP_SNAP;
+            else if (!strcmp(t, "eye"))
+                g_vrcap_parts |= VRCAP_EYE;
+            else if (!strcmp(t, "nodispatch"))
+                g_vrcap_nodispatch = true;
+            else if (strcmp(t, "all"))
+                flog(VR_LOG, "vrcap: '%s' in the switch file is not frame, depth, snap, eye, all or nodispatch - "
+                             "left out\n", t);
+        }
+    if (!g_vrcap_parts)
+        g_vrcap_parts = VRCAP_ALL;
+}
+
+/* where a capture buffer is mapped and how (sceKernelQueryMemoryProtection, dcbprobe.inc): false when the CPU cannot
+ * read it all or the GPU cannot write it; logged when `what` is given */
+static bool vrcap_probe(const void *p, size_t bytes, const char *what)
+{
+    if (!sceKernelQueryMemoryProtection)
+    {
+        if (what)
+            flog(VR_LOG, "vrcap: %s at %p, %zu bytes: protection unknown (no sceKernelQueryMemoryProtection)\n", what,
+                 p, bytes);
+        return true;
+    }
+    void *start = nullptr, *end = nullptr;
+    uint32_t prot = 0;
+    const int rc = sceKernelQueryMemoryProtection(const_cast<void *>(p), &start, &end, &prot);
+    const bool whole = rc == 0 && (uintptr_t)start <= (uintptr_t)p && (uintptr_t)p + bytes <= (uintptr_t)end;
+    const bool ok = whole && (prot & 1u) != 0 && (prot & 0x20u) != 0; /* CPU read, GPU write */
+    if (what || !ok)
+        flog(VR_LOG, "vrcap: %s at %p, %zu bytes: mapping %p..%p, rc 0x%x, protection 0x%x (CPU %s%s, GPU %s%s)%s\n",
+             what ? what : "buffer", p, bytes, start, end, (unsigned)rc, prot, (prot & 1u) ? "r" : "-",
+             (prot & 2u) ? "w" : "-", (prot & 0x10u) ? "r" : "-", (prot & 0x20u) ? "w" : "-",
+             ok ? "" : whole ? " - NOT usable (the CPU reads it, the GPU writes it)" : " - NOT one mapping");
+    return ok;
+}
+
 /* the switch appeared: buffers for the live render size, their sets, and armed */
 static void vrcap_arm(void)
 {
@@ -165,6 +237,7 @@ static void vrcap_arm(void)
         return;
     }
     const uint64_t t0 = tsc();
+    vrcap_mode();
     g_vrcap_bytes = ((size_t)VRCAP_HDR + (size_t)FG_OW * FG_OH + (size_t)rw * rh * 5u) * 4u;
     bool ok = true;
     for (uint32_t i = 0; ok && i < VRCAP_N; i++)
@@ -204,14 +277,34 @@ static void vrcap_arm(void)
         vrcap_free();
         return;
     }
+    for (uint32_t i = 0; ok && i <= VRCAP_N; i++)
+    {
+        char what[24];
+        if (i < VRCAP_N)
+            snprintf(what, sizeof(what), "buffer %u", i);
+        else
+            snprintf(what, sizeof(what), "eye buffer");
+        ok = vrcap_probe(i < VRCAP_N ? (const void *)g_vrcap[i].map : (const void *)g_vrcap_eye_map,
+                         i < VRCAP_N ? g_vrcap_bytes : g_vr_eye_bytes, what);
+    }
+    if (!ok)
+    {
+        flog(VR_LOG, "vrcap: buffers the CPU cannot read or the GPU cannot write - FAILED, no capture\n");
+        vrcap_free();
+        return;
+    }
     g_vrcap_rw = rw;
     g_vrcap_rh = rh;
     g_vrcap_n = 0;
     g_vrcap_tries = 0;
     g_vrcap_armed_tsc = tsc();
     __atomic_store_n(&g_vrcap_state, VRCAP_ARMED, __ATOMIC_RELEASE);
-    flog(VR_LOG, "vrcap: armed - %u real frames in a row at render %ux%u (%u x %zu + %zu bytes, %llu ms)\n", VRCAP_N, rw,
-         rh, VRCAP_N, g_vrcap_bytes, g_vr_eye_bytes, (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull));
+    flog(VR_LOG, "vrcap: armed - %u real frames in a row at render %ux%u (%u x %zu + %zu bytes, %llu ms), copying%s%s%s%s%s\n",
+         VRCAP_N, rw, rh, VRCAP_N, g_vrcap_bytes, g_vr_eye_bytes, (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull),
+         g_vrcap_nodispatch ? " nothing (nodispatch)" : "", !g_vrcap_nodispatch && (g_vrcap_parts & VRCAP_FRAME) ? " frame" : "",
+         !g_vrcap_nodispatch && (g_vrcap_parts & VRCAP_DEPTH) ? " depth" : "",
+         !g_vrcap_nodispatch && (g_vrcap_parts & VRCAP_SNAP) ? " snap" : "",
+         !g_vrcap_nodispatch && (g_vrcap_parts & VRCAP_EYE) ? " eye" : "");
 }
 
 /* vr_record_pair, the real frame's pair just recorded (the worker): this block into the next slot */
@@ -262,17 +355,20 @@ static void vrcap_record(VkCommandBuffer cmd, const vr_stereo_push &pc, uint32_t
     cp.snap_base = (pc.seq % 3u) * FG_RW * FG_RH; /* mvfg_classic.comp PASS 1: slot_of(pc.seq) */
     cp.land_last = 2u * g_vr_eye_w * g_vr_eye_h;
     cp.eye_base = pc.slot * (uint32_t)(g_vr_eye_bytes / 4u);
-    cp.eye_n = last ? (uint32_t)(g_vr_eye_bytes / 4u) : 0u;
-    size_t n = (size_t)FG_OW * FG_OH;
+    cp.eye_n = last && (g_vrcap_parts & VRCAP_EYE) ? (uint32_t)(g_vr_eye_bytes / 4u) : 0u;
+    cp.parts = g_vrcap_parts;
+    size_t n = (g_vrcap_parts & VRCAP_FRAME) ? (size_t)FG_OW * FG_OH : (size_t)g_vrcap_rw * g_vrcap_rh;
     if (cp.eye_n > n)
         n = cp.eye_n;
-    s.map[0] = 0u; /* the dispatch writes the seq: a chain that never ran leaves 0 */
-    ps5vk_flush_cpu_cache(s.map, 64);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vrcap_pipe);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vrcap_layout, 0, 1, &s.set[s.ring], 0, nullptr);
-    vkCmdPushConstants(cmd, g_vrcap_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(cp), &cp);
-    vkCmdDispatch(cmd, VRCAP_GRID / 8u, (uint32_t)((n + VRCAP_GRID * 8u - 1u) / (VRCAP_GRID * 8u)), 1);
-    g_blk_dispatches++;
+    /* no CPU store into s.map here (the header of this file): the dispatch writes the seq the check looks for */
+    if (!g_vrcap_nodispatch)
+    {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vrcap_pipe);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vrcap_layout, 0, 1, &s.set[s.ring], 0, nullptr);
+        vkCmdPushConstants(cmd, g_vrcap_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(cp), &cp);
+        vkCmdDispatch(cmd, VRCAP_GRID / 8u, (uint32_t)((n + VRCAP_GRID * 8u - 1u) / (VRCAP_GRID * 8u)), 1);
+        g_blk_dispatches++;
+    }
     g_vrcap_n = c + 1u;
     if (last)
         __atomic_store_n(&g_vrcap_state, VRCAP_RECORDED, __ATOMIC_RELEASE);
@@ -283,7 +379,21 @@ static void vrcap_check(void)
 {
     if (!marker_reached(g_vrcap[VRCAP_N - 1u].seq))
         return;
+    if (g_vrcap_nodispatch)
+    {
+        flog(VR_LOG, "vrcap: saved nothing (nodispatch) - blocks %llu..%llu recorded and ran without the copy\n",
+             (unsigned long long)g_vrcap[0].seq, (unsigned long long)g_vrcap[VRCAP_N - 1u].seq);
+        __atomic_store_n(&g_vrcap_state, VRCAP_OFF, __ATOMIC_RELEASE);
+        return;
+    }
     uint32_t bad = 0;
+    for (uint32_t i = 0; i < VRCAP_N; i++)
+        if (!vrcap_probe(g_vrcap[i].map, 64, nullptr))
+        {
+            flog(VR_LOG, "vrcap: buffer %u no longer readable - giving up\n", i);
+            __atomic_store_n(&g_vrcap_state, VRCAP_OFF, __ATOMIC_RELEASE);
+            return;
+        }
     for (uint32_t i = 0; i < VRCAP_N; i++)
     {
         ps5vk_flush_cpu_cache(g_vrcap[i].map, 64);
