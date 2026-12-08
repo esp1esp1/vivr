@@ -58,8 +58,9 @@ layout(push_constant) uniform PC
     uint phase;   // bits 0-1: 0 mark where each depth texel lands, 1 the eye pair, 2 clear the marks; bit 4: the window's
                   // turned edges; bit 5: edge-guided depth; bit 6 (phase 0): UI over the world in front (ui_disparity);
                   // bit 7 (phases 1, 3): the UI tinted green (a check of what ui_disparity counts as UI); bits 8-10
-                  // (phases 1, 3): the gap fill on trial (FILL_*; 0 = flags bit 3's blur or mirror); bits 16-31:
-                  // the pair's tag, which its marks carry
+                  // (phases 1, 3): the gap fill on trial (FILL_*; 0 = flags bit 3's blur or mirror); bits 11-15
+                  // (phases 1, 3): the gap edges' blend, its width in eye px (0 = hard); bits 16-31: the pair's tag,
+                  // which its marks carry
     float tw;     // the window's half-width tangent (16:9)
     float out_l, in_l, out_r, in_r, top, bottom; // the headset's tangents per eye: temple, nose, up, down
     float rot[9]; // the head's frame to the window's, rows (x right, y up, -z ahead)
@@ -603,6 +604,9 @@ void put(uvec2 o, bool blk, uint w)
 #define FILL_GRADE 3u     // the mirror beside the far surface, a light blur patch at the nearer one's edge
 #define FILL_MIX50 4u     // half the mirror, half the light blur patch
 #define FILL_CONE_ROT 5u  // FILL_CONE_XL's radius, 9 points on a golden-angle spiral (no diagonal streaks)
+// THE GAP EDGES (pc.phase bits 11-15, vr.inc VR_FILL_EDGES_FLAG): blended toward the real pixels beside the gap
+#define EDGE_OBJ 1.0  // the near object's side's blend width, a share of the background side's (0: none)
+#define EDGE_FRAC 0.5 // each blend at most this share of the gap's width (0: no limit)
 
 void main()
 {
@@ -864,6 +868,25 @@ void main()
             const vec3 wgt = amp * (-fw / mix(8.0, 5.0, clamp(pc.sharp, 0.0, 1.0)));
             c.rgb = clamp((c.rgb + (n + so + we + ea) * wgt) / (1.0 + 4.0 * wgt), 0.0, 1.0);
         }
+    }
+    // the gap's edges (pc.phase bits 11-15: the width, eye px; 0 = hard): every fill stood out as a box at the gap's
+    // ends, where it meets the real picture (tester 2026-12-08, spot1's poles). Over the last eye px before each end
+    // the fill fades into the real pixel there: the background's, 2 px past the edge (its own pixel carries the nearer
+    // surface's anti-aliasing), where the far surface's hidden pixel is hole_d from the edge; the near object's edge
+    // pixel, 2 px into it, at the gap's other end, its width fe x (near - far) (near = 2 cut - far). Two fetches
+    const float edge_px = float((pc.phase >> 11u) & 31u);
+    if (hole != 0.0 && edge_px > 0.0)
+    {
+        const float gap = abs(fe) * 2.0 * max(hole_cut - shown, 0.0);
+        const float ewd = max(EDGE_FRAC > 0.0 ? min(EDGE_FRAC * gap, edge_px) : edge_px, 1e-3);
+        float ka = clamp(1.0 - hole_d / ewd, 0.0, 1.0);
+        float kb = EDGE_OBJ > 0.0 ? clamp(1.0 - max(gap - hole_d, 0.0) / max(EDGE_OBJ * ewd, 1e-3), 0.0, 1.0) : 0.0;
+        const float kt = max(ka + kb, 1.0); // a gap narrower than two blends: shares
+        ka /= kt;
+        kb /= kt;
+        const vec4 ca = frame_at(q0 + (mm + hole * 2.0 - ex) * dv);
+        const vec4 cb = EDGE_OBJ > 0.0 ? frame_at(q0 + (mm - hole * 2.0 - ex) * dv) : ca;
+        c = c * (1.0 - ka - kb) + ca * ka + cb * kb;
     }
     // the check (pc.phase bit 7, vr.inc VR_UI_DEPTH_SHOW_FLAG): where the frame shown here has UI, tinted green
     if ((pc.phase & 128u) != 0u && textureLod(ui, q / vec2(float(SRC_W), float(SRC_H)), 0.0).a > 0.1)

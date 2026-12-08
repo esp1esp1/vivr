@@ -102,7 +102,8 @@ drew. On a synthetic-made capture it gave 99.97 % of words equal. Expect differe
 python3 -I $R/score.py /tmp/vrscore base=tree mirror=tree:8 mine=/path/to/vrstereo.comp [-- <set> ...]
 ```
 
-- **Variants**: each is `name=<vrstereo.comp | tree>[:<flags OR hex>[:<flags clear hex>]]`.
+- **Variants**: each is `name=<vrstereo.comp | tree>[:<flags OR hex>[:<flags clear hex>[:<phase1 OR hex>]]]`;
+  phase1 bits 8-10 pick a trial fill, 11-15 the gap edges' width (`docs/vr-gapfill.md`).
 - **Sets**: every prepared set (or those named after `--`), every block, every variant.
 - **Mask**: the first variant's hole mask, so put one whose source has the probe's anchors first.
 - **Output**: `scores.csv`, plus `sheet-<set>.png` with the densest 384 px of holes, per variant, left eye then right
@@ -117,6 +118,8 @@ Columns (luma levels 0..255, means over blocks):
 | `flicker`, `flicker24` | the change of each hole pixel against the previous frame's eye image at the same background point. Motion-compensated with the game's motion 8 eye px into the far surface. Only pixels that are holes in both frames and whose far surface the previous frame also saw |
 | `floor` | the same change in the 4K frames themselves at those points: the game's own change (lighting, TAA) |
 | `pairs` | how many pixels `flicker` counted per frame pair |
+| `seam_bg`, `seam_obj` | the luma jump between a gap's end pixel and the real pixel beside it along the row, at the background's end and the near object's |
+| `edge_bg`, `edge_obj` | the same jump one pixel further out, in the real picture |
 | `truth`, `truth24` | synthetic sets: the error against the true eye images inside the mask |
 
 On a synthetic set:

@@ -850,7 +850,7 @@ static const struct
 {
     int id;
     const char *path;
-} MVR_ON[] = {{IT_VRFILTER, VR_BILINEAR_FLAG}, {IT_VRGAPS, VR_FILL_MIRROR_FLAG}, {IT_VRHEAD, VR_HEAD_OFF_FLAG},
+} MVR_ON[] = {{IT_VRFILTER, VR_BILINEAR_FLAG}, {IT_VRHEAD, VR_HEAD_OFF_FLAG},
               {IT_VRRAW, VR_HEAD_RAW_FLAG},     {IT_VRGAZE, VR_GAZE_FLAG},
               {IT_VRMOVE, VR_MOVE_HEAD_FLAG}, {IT_VRTILT, VR_TILT_OFF_FLAG}, {IT_VRFP, VR_FP_START_OFF_FLAG},
               {IT_VRSCOPE, VR_SCOPE_FLAG}, {IT_VRPROTIER, VIVR_DIR "ps5-fg-vr-pro-tier"},
@@ -867,6 +867,35 @@ static const char *const MVR_AIM[4] = {"0", "2", "6", nullptr};
 static const char *const MVR_AIM3[5] = {"same", nullptr, "2", "6", "7"};
 /* Aiming eye: VR_AIM_EYE_FLAG absent = RIGHT, "left" = LEFT, "both" = BOTH (vr.inc: off) */
 static const char *const MVR_AIMEYE[3] = {nullptr, "left", "both"};
+/* Gaps: a switch file per fill, the row's value's present and the others removed. BLUR = none, MIRROR =
+ * VR_FILL_MIRROR_FLAG (as before); the trial fills' files win over it in vr.inc's order (vr_poll_flag), which reading
+ * them back follows, so a file made by hand shows as the fill drawn */
+static const char *const MVR_GAPS[7] = {nullptr,
+                                        VR_FILL_MIRROR_FLAG,
+                                        VR_FILL_CONEWIDE_FLAG,
+                                        VR_FILL_CONEXL_FLAG,
+                                        VR_FILL_CONEROT_FLAG,
+                                        VR_FILL_GRADE_FLAG,
+                                        VR_FILL_MIX50_FLAG};
+static const int MVR_GAPS_ORDER[5] = {3, 2, 5, 6, 4}; /* vr.inc's: cone-xl, cone-wide, grade, mix50, cone-rot */
+/* Gap edges: VR_FILL_EDGES_FLAG absent = HARD, SOFT / SOFTER = their widths (eye px); another width = OTHER */
+static int mvr_gaps_read(void)
+{
+    for (const int v : MVR_GAPS_ORDER)
+        if (sw_on(MVR_GAPS[v]))
+            return v;
+    return sw_on(VR_FILL_MIRROR_FLAG) ? 1 : 0;
+}
+static int mvr_edges_read(void)
+{
+    char t[SW_TEXT_MAX];
+    const int n = sw_text(VR_FILL_EDGES_FLAG, t, sizeof(t));
+    const long w = n > 0 ? strtol(t, nullptr, 10) : 0;
+    return n < 0                                    ? 0
+           : n == 0 || w == (long)VR_FILL_EDGES_SOFT ? 1 /* empty: vr.inc's SOFT */
+           : w == (long)VR_FILL_EDGES_SOFTER         ? 2
+                                                     : 3;
+}
 /* Screen size: VR_FLAG's text while VR is on ("auto" and a scale of the game's field of view) */
 static const char *const MVR_SIZE[3] = {"auto0.9", "auto", "auto1.1"};
 static int g_mvr_last[IT_COUNT]; /* the values last read or written */
@@ -1016,6 +1045,8 @@ static void mvr_read(void)
                         : !strcmp(h, "6")               ? 3
                         : !strcmp(h, "7")               ? 4
                                                         : 5;
+    g_ival[IT_VRGAPS] = mvr_gaps_read();
+    g_ival[IT_VRGAPEDGE] = mvr_edges_read();
     const int ae = sw_text(VR_AIM_EYE_FLAG, h, sizeof(h));
     g_ival[IT_VRAIMEYE] = ae < 0 ? 0 : !strcmp(h, "left") ? 1 : !strcmp(h, "both") ? 2 : 0;
     if (sw_on(VR_HUD_OFF_FLAG))
@@ -1066,6 +1097,18 @@ static void mvr_write(void)
     {
         g_mvr_last[IT_VRAIM3] = g_ival[IT_VRAIM3];
         mvr_put(VR_HEAD_AIM_3P_FLAG, MVR_AIM3[g_ival[IT_VRAIM3]]);
+    }
+    if (g_ival[IT_VRGAPS] != g_mvr_last[IT_VRGAPS] && g_ival[IT_VRGAPS] >= 0 && g_ival[IT_VRGAPS] < 7)
+    {
+        g_mvr_last[IT_VRGAPS] = g_ival[IT_VRGAPS];
+        for (int v = 1; v < 7; v++)
+            sw_set(MVR_GAPS[v], v == g_ival[IT_VRGAPS]);
+    }
+    if (g_ival[IT_VRGAPEDGE] != g_mvr_last[IT_VRGAPEDGE] && g_ival[IT_VRGAPEDGE] >= 0 && g_ival[IT_VRGAPEDGE] < 3)
+    {
+        g_mvr_last[IT_VRGAPEDGE] = g_ival[IT_VRGAPEDGE];
+        snprintf(s, sizeof(s), "%u", g_ival[IT_VRGAPEDGE] == 1 ? VR_FILL_EDGES_SOFT : VR_FILL_EDGES_SOFTER);
+        mvr_put(VR_FILL_EDGES_FLAG, g_ival[IT_VRGAPEDGE] == 0 ? nullptr : s);
     }
     if (g_ival[IT_VRAIMEYE] != g_mvr_last[IT_VRAIMEYE] && g_ival[IT_VRAIMEYE] >= 0 && g_ival[IT_VRAIMEYE] < 3)
     {

@@ -79,6 +79,12 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_FILL_GRADE_FLAG VIVR_DIR "ps5-fg-vr-fill-grade"
 #define VR_FILL_MIX50_FLAG VIVR_DIR "ps5-fg-vr-fill-mix50"
 #define VR_FILL_CONEROT_FLAG VIVR_DIR "ps5-fg-vr-fill-conerot"
+/* the gap edges blended into the real picture beside them (vrstereo.comp, pc.phase bits 11-15: the width in eye px),
+ * live: absent = HARD (no blend), empty = SOFT, a number = that width (1 .. 31 eye px; the menu's SOFTER writes
+ * VR_FILL_EDGES_SOFTER) */
+#define VR_FILL_EDGES_FLAG VIVR_DIR "ps5-fg-vr-fill-edges"
+#define VR_FILL_EDGES_SOFT 4u
+#define VR_FILL_EDGES_SOFTER 8u
 #define VR_GRAB_FLAG VIVR_DIR "ps5-fg-vr-grab"
 #define VR_SETTLE_US UINT64_C(2000000) /* least time from EnableVrMode to the first flip: the link retrains ~1 s */
 #define VR_LOG VIVR_DIR "ps5-vr.txt"
@@ -540,6 +546,7 @@ static volatile float g_vr_steady = VR_STEADY_DEFAULT; /* VR_STEADY_FLAG (mvfg.c
 static volatile uint32_t g_vr_hold = VR_HOLD_DEFAULT;  /* VR_HOLD_FLAG (mvfg.comp PASS 1); 0 = off */
 static volatile bool g_vr_fill_mirror = false;         /* VR_FILL_MIRROR_FLAG: vrstereo.comp flags bit 3 */
 static volatile uint32_t g_vr_fill = 0u;              /* VR_FILL_*_FLAG: vrstereo.comp FILL_* (pc.phase bits 8-10) */
+static volatile uint32_t g_vr_edges = 0u; /* VR_FILL_EDGES_FLAG: the gap edges' blend, eye px (pc.phase bits 11-15) */
 static volatile bool g_vr_fovea_show = false;          /* VR_FOVEATE_SHOW_FLAG: vrstereo.comp flags bit 7 */
 static volatile bool g_vr_tilt = true;                 /* not VR_TILT_OFF_FLAG: the baseline follows the head's roll */
 static volatile bool g_vr_fp_start = true;              /* not VR_FP_START_OFF_FLAG: vr_fp_tick presses into first person */
@@ -3666,7 +3673,7 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
     const uint32_t ui_front = g_vr_ui_depth && g_vr_ui_mapped && !g_vr_paused ? 64u : 0u;
     vr_pair_phase(cmd, pc, 0u | ui_front | (tag << 16), (pc.rw + 7u) / 8u, (pc.rh + 7u) / 8u, BLK_MARK);
     const uint32_t show = (g_vr_ui_show && g_vr_ui_mapped ? 128u : 0u) | /* vrstereo.comp: the UI tinted green */
-                          (g_vr_fill << 8);                                /* and the gap fill on trial */
+                          (g_vr_fill << 8) | (g_vr_edges << 11);           /* the gap fill, its edges */
     vr_pair_phase(cmd, pc, 1u | turned | guide | show | (tag << 16), eye_gx, eye_gy, BLK_PAIR); /* the eye images; the bands are black already */
     /* the periphery's 2x2 blocks, a thread each, when the say header's fovea word is on (vrstereo.comp main). Always
      * dispatched: the word and g_vr_foveate_deg change apart, and without it phase 1 would leave those blocks unwritten.
@@ -5720,12 +5727,21 @@ static bool vr_poll_flag(void)
                 name = f.name;
                 break;
             }
+        char et[SW_TEXT_MAX];
+        const int en = vr_read_text(VR_FILL_EDGES_FLAG, et, sizeof(et));
+        const long ev = en > 0 ? strtol(et, nullptr, 10) : 0;
+        const uint32_t edges = en < 0 ? 0u : ev >= 1 && ev <= 31 ? (uint32_t)ev : VR_FILL_EDGES_SOFT;
         g_vr_fill = fill;
-        const int key = fill != 0u ? (int)fill + 1 : (mirror ? 1 : 0); /* the fill drawn, logged once a change */
+        g_vr_edges = edges;
+        /* the fill drawn and its edges, logged once a change */
+        const int key = (fill != 0u ? (int)fill + 1 : (mirror ? 1 : 0)) | (int)(edges << 8);
         if (key != logged)
         {
             logged = key;
-            flog(VR_LOG, "fill: %s\n", name);
+            if (edges)
+                flog(VR_LOG, "fill: %s, edges soft (%u eye px)\n", name, (unsigned)edges);
+            else
+                flog(VR_LOG, "fill: %s, edges hard\n", name);
         }
     }
     if (!g_vr_grab_armed && sw_on(VR_GRAB_FLAG))

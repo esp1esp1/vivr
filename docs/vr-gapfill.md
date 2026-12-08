@@ -196,3 +196,96 @@ decides blur or mirror):
 - In the periphery's 2x2 blocks the fill runs once per block (a quarter of the cost there); the 1-point MIRROR
   outside the fovea is the cheap option if the cost shows. The replays ran with foveation off: the scores are the
   fovea's.
+
+## Gap edges (2026-12-08)
+
+The tester: every fill often shows as a box or a cutout, its boundary standing out more than its middle (spot1's poles
+in the right eye). The edge blend is a modifier on top of any fill: near each end of the gap the fill fades into the
+real pixel there - at the background's end the far surface's pixel 2 eye px past the edge (as the mirror's first
+sample), at the near object's end the object's edge pixel 2 px into it. Where a hole pixel is across the gap is known
+from what the cones use: `hole_d` eye px from the background's end, the gap `fe x (near - far)` wide. Two fetches per
+hole pixel (one with the background's end only).
+
+Variant names: `m-` mirror, `b-` blur, `cxl-` cone-xl; `A4` the background's end only, 4 eye px; `AB2/4/6` both ends,
+fixed widths; `ABf` both, 0.25 of the gap's width at most 8; `AB4h` / `AB8h` both, 4 / 8 eye px at most half the gap
+(what went in); `A4B2h` 4 px at the background's end and 2 at the object's.
+
+Seam (new in score.py, luma levels): the jump between a gap's end pixel and the real pixel beside it along the row,
+at the background's end (`seam bg`) and the near object's (`seam obj`); the last row is the same jump one pixel further
+out, inside the real picture: what a step there looks like where nothing was filled. Lower is smoother; the real
+picture's own step is the floor, and at the object's end a real outline is expected. Flicker as before.
+
+| variant | flicker | >24 % | seam bg | seam obj | synth flicker | synth truth | synth seam bg | synth seam obj |
+|---|---|---|---|---|---|---|---|---|
+| mirror | 4.46 | 3.29 | 20.9 | 30.9 | 28.08 | 33.98 | 9.7 | 32.8 |
+| m-A4 | 4.36 | 3.19 | 19.7 | 31.6 | 27.39 | 33.32 | 7.6 | 32.8 |
+| m-AB2 | 4.48 | 3.24 | 22.2 | 23.3 | 40.25 | 32.75 | 8.3 | 20.3 |
+| m-AB4 | 4.26 | 2.98 | 22.6 | 23.3 | 42.55 | 31.31 | 7.6 | 20.5 |
+| m-AB6 | 4.11 | 2.81 | 22.7 | 23.4 | 42.90 | 29.86 | 7.3 | 20.7 |
+| m-ABf | 4.33 | 3.04 | 21.1 | 24.1 | 39.68 | 32.19 | 8.1 | 20.4 |
+| m-AB4h | 4.37 | 3.09 | 21.2 | 23.5 | 42.21 | 31.70 | 7.7 | 20.4 |
+| m-AB8h | 4.17 | 2.85 | 21.2 | 23.5 | 42.19 | 30.97 | 7.6 | 20.5 |
+| m-A4B2h | 4.48 | 3.25 | 20.9 | 24.2 | 38.95 | 32.56 | 7.7 | 20.4 |
+| blur | 1.97 | 0.87 | 24.7 | 33.3 | 20.64 | 36.66 | 21.3 | 24.8 |
+| b-A4 | 2.15 | 0.96 | 19.9 | 32.0 | 20.61 | 34.61 | 9.4 | 24.8 |
+| b-AB2 | 2.42 | 1.20 | 22.1 | 23.3 | 27.64 | 34.52 | 12.2 | 18.3 |
+| b-AB4 | 2.48 | 1.20 | 22.3 | 23.2 | 29.17 | 32.47 | 9.4 | 19.6 |
+| b-AB6 | 2.57 | 1.26 | 22.4 | 23.4 | 29.31 | 30.75 | 8.2 | 20.1 |
+| b-ABf | 2.61 | 1.36 | 22.9 | 25.8 | 28.75 | 33.43 | 12.0 | 19.3 |
+| b-AB4h | 2.56 | 1.28 | 22.2 | 24.5 | 29.23 | 32.90 | 9.8 | 19.5 |
+| b-AB8h | 2.75 | 1.44 | 22.2 | 24.6 | 29.72 | 32.03 | 9.4 | 20.0 |
+| b-A4B2h | 2.51 | 1.28 | 22.1 | 25.6 | 27.08 | 33.76 | 9.8 | 18.3 |
+| cxl | 2.79 | 1.52 | 20.7 | 31.8 | 20.71 | 29.17 | 9.7 | 28.9 |
+| cxl-A4 | 2.85 | 1.53 | 19.6 | 32.3 | 20.05 | 28.53 | 7.6 | 29.0 |
+| cxl-AB2 | 3.08 | 1.72 | 21.9 | 23.3 | 31.22 | 28.35 | 8.2 | 19.8 |
+| cxl-AB4 | 3.06 | 1.64 | 22.3 | 23.3 | 33.37 | 27.29 | 7.6 | 20.4 |
+| cxl-AB6 | 3.07 | 1.62 | 22.4 | 23.4 | 33.60 | 26.21 | 7.3 | 20.6 |
+| cxl-ABf | 3.14 | 1.76 | 20.7 | 24.4 | 31.43 | 28.52 | 8.1 | 20.1 |
+| cxl-AB4h | 3.13 | 1.73 | 20.9 | 23.7 | 33.37 | 27.64 | 7.7 | 20.3 |
+| cxl-AB8h | 3.18 | 1.75 | 20.9 | 23.7 | 33.65 | 27.52 | 7.6 | 20.4 |
+| cxl-A4B2h | 3.13 | 1.77 | 20.6 | 24.5 | 30.19 | 28.14 | 7.7 | 19.9 |
+| (truth) | - | - | - | - | 5.26 | 0 | 6.1 | 9.0 |
+| (real picture 1 px out) | - | - | 18.4 | 21.6 | - | - | 5.0 | 20.7 |
+
+What the numbers say:
+
+- **The object's end** is where the boxes are: its seam drops from 31-33 to 23-24 with any both-ends blend, close to
+  the real picture's 21.6. The background's end changes little for the mirror and the cones (their first sample is
+  already the pixel there: 20.7-20.9 against 18.4), but BLUR's drops from 24.7 to 19.9 with the background's end alone.
+- **Thin gaps** (most of the boundary pixels are 1-4 px wide outline gaps): fixed widths both ends mixed the two ends'
+  colours across the whole gap and made the background's seam worse (20.9 to 22.6). Capping each blend at half the gap
+  (`h`) fixes that: the seam at the background's end stays at the fill's own and a thin gap becomes a ramp from the
+  background to the object.
+- **Truth on synth-a** improves with every both-ends blend (cone-xl 29.2 to 27.5, mirror 34.0 to 31.0, blur 36.7 to
+  32.0): the synthetic mask's object end has pixels that truly show the object.
+- **Flicker** is the cost. On the captures: mirror 4.46 to 4.37 / 4.17 (steadier), cone-xl 2.79 to 3.13 / 3.18, blur
+  1.97 to 2.56 / 2.75 (SOFT / SOFTER). On synth-a it rises a lot (cone-xl 20.7 to 33.4, mirror 28 to 42): the object's
+  colour moves with the object, and the synthetic score counts only true holes, where it does not belong. The
+  background's end alone (`A4`) costs no flicker but leaves the object's end as it was.
+
+What they look like (`/tmp/gapfill/edges-spot1.png` right eye, `edges-spot5.png`, `edges-spot7.png`: 256 eye px
+around the densest holes, shown 2x; not committed): the hard vertical line where a fill meets the picture softens
+over a few pixels; the fill's middle does not change. SOFTER's 8 px reads as a soft-edged band rather than a box
+beside spot1's poles. On spot5's fence and spot7 the larger "cutout" is something else: the gap's boundary is a
+staircase, blocks ~50 eye rows tall where the edge found by the fixed-point steps jumps from one depth texel to the
+next along a slanted edge, and every fill (BLUR's tone, MIRROR's copied column) changes at each step. The edge blend
+does not touch that, nor does edge-guided depth (`pc.phase` bit 5: tried on spot5, `edges-guide-spot5.png`, the steps
+stay). A smoother edge position along the gap is the next thing to try for the box look.
+
+Chosen: both ends, each at most half the gap; SOFT = 4 eye px, SOFTER = 8 (vrstereo.comp `EDGE_OBJ` 1.0,
+`EDGE_FRAC` 0.5; vr.inc `VR_FILL_EDGES_SOFT` / `_SOFTER`). Off by default (HARD).
+
+## On the console: Gaps and Gap edges in the menu (2026-12-08)
+
+- **Gaps** (VR 3D & head): BLUR / MIRROR / CONE-W / CONE-XL / CONE-R / GRADE / MIX50. Each value is its own switch
+  file, as before: BLUR = none, MIRROR = `ps5-fg-vr-fill-mirror`, the others `ps5-fg-vr-fill-conewide`, `-conexl`,
+  `-conerot`, `-grade`, `-mix50`. Picking one writes its file and removes the other five. Reading back follows vr.inc's
+  order (cone-xl, cone-wide, grade, mix50, cone-rot, then mirror), so files made by hand still work and the row shows
+  the fill drawn. An old setup with only `ps5-fg-vr-fill-mirror` is MIRROR.
+- **Gap edges** (the row below): HARD (no `ps5-fg-vr-fill-edges`) / SOFT (`4`) / SOFTER (`8`); an empty file is SOFT,
+  another width shows OTHER and stays until the row changes.
+- The page holds 8 rows, so **Wide 3rd person** moved from VR 3D & head to the head & ride page (More).
+- `pc.phase` bits 11-15 carry the width (0 = HARD) in the eye phases 1 and 3; `fill: <name>, edges soft (N eye px)` /
+  `edges hard` in `/data/vivr/ps5-vr.txt` on each change.
+- With edges HARD the shader draws as before: spot4 replayed with mirror and with cone-xl, 0 words differ from
+  1d6c5d4's shader. SPIR-V: 27185 words (26549 at 1d6c5d4, 24909 before the trial fills: +2.4 % / +9.1 %).

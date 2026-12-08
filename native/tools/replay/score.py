@@ -1,10 +1,12 @@
 """Score VR stereo hole fills (vrstereo.comp variants) on every VR set at once, inside the holes only.
 
-  python3 -I native/tools/replay/score.py <out-dir> <name>=<vrstereo.comp | tree>[:<flags-or hex>[:<flags-not hex>]] ...
+  python3 -I native/tools/replay/score.py <out-dir> <name>=<vrstereo.comp | tree>[:<flags-or hex>[:<flags-not hex>
+                                          [:<phase1-or hex>]]] ...
                                           [-- <set> ...]
 
 A variant is a vrstereo.comp ("tree" = this tree's) and push-constant flags OR'd in and cleared, as replay.py run
---comp --flags --not (flags bit 3, 8: holes mirror the background instead of blurring it). The sets are VR captures
+--comp --flags --not (flags bit 3, 8: holes mirror the background instead of blurring it), and bits OR'd into the eye
+phases' word (phase1: the trial fill in bits 8-10, the gap edges' width in 11-15). The sets are VR captures
 (replay.py capture) and synthetic sets (synth.py make) in native/m3b3/runs/vr-<set>/; with none named, all of them.
 Every block of every set is replayed with every variant, as replay.py run does (the console's push constants, no UI,
 the head pose fixed, foveation off). The hole mask of a block is the FIRST variant's: the eye pixels that took the
@@ -24,6 +26,10 @@ Per set and variant (means over the blocks; luma levels 0..255):
   floor    the same change in the 4K frames themselves at those far surface points (frame k against frame k-1 at
            the point + its motion, 8 eye px into the far surface from the edge): what the game's own picture changes
            there (lighting, TAA, textures finer than the motion's precision); a fill can hardly be steadier than that
+  seam_bg, seam_obj  the luma jump across the mask's ends along the rows: between a gap's last pixel and the real
+           pixel next to it, at the background's end (the left end in the left eye, the right end in the right eye)
+           and at the near object's; edge_bg / edge_obj: the same jump one pixel further out, inside the real picture
+           (the same in every variant): what a step there looks like where nothing was filled
   truth    synthetic sets only: the mean error against the true eye image inside the mask, and the share over 24 (%).
            A synthetic set also gets a row "(truth)": the true eye images scored as a variant. Its flicker is the
            steadiest a fill can be there (not 0: edges' anti-aliasing, far surfaces at other depths than the one
@@ -51,16 +57,16 @@ CROP = 384
 
 
 class Opts:  # replay.settings' arguments for a variant
-    def __init__(self, f_or, f_not):
+    def __init__(self, f_or, f_not, p_or="0"):
         self.console, self.fovea, self.set = False, None, None
-        self.flags, self.not_flags = f_or, f_not
+        self.flags, self.not_flags, self.phase1_or = f_or, f_not, p_or
 
 
 def parse_variant(s):
     name, _, rest = s.partition("=")
     parts = rest.split(":")
     comp = None if parts[0] == "tree" else os.path.abspath(parts[0])
-    return name, comp, parts[1] if len(parts) > 1 else "0", parts[2] if len(parts) > 2 else "0"
+    return name, comp, Opts(*(parts[1:4] + ["0"] * (4 - len(parts))))
 
 
 def luma(rgb):
@@ -139,6 +145,28 @@ def flicker(cur, prev, holes_c, holes_p, bd, b, bd_prev):
     return float(d.mean()), float((d > 24).mean() * 100), float(fl.mean()), int(both.sum())
 
 
+def seams(lum, mask):
+    """(bg jump, obj jump, bg ref, obj ref): the mean luma jump between a gap's end pixel and the real pixel beside it
+    along the row, at the background's end and the object's, and the jump one pixel further out"""
+    ew = mask.shape[1] // 2
+    out = {"bg": ([], []), "obj": ([], [])}
+    for e in range(2):
+        m, lu = mask[:, e * ew:(e + 1) * ew], lum[:, e * ew:(e + 1) * ew]
+        # left ends: m[x] and not m[x - 1]; right ends: m[x] and not m[x + 1] (x - 2 / x + 2 inside the eye)
+        ly, lx = np.nonzero(m[:, 2:] & ~m[:, 1:-1])
+        lx = lx + 2
+        ry, rx = np.nonzero(m[:, :-2] & ~m[:, 1:-1])
+        left = (np.abs(lu[ly, lx] - lu[ly, lx - 1]), np.abs(lu[ly, lx - 1] - lu[ly, lx - 2]))
+        right = (np.abs(lu[ry, rx] - lu[ry, rx + 1]), np.abs(lu[ry, rx + 1] - lu[ry, rx + 2]))
+        # the background beside a near object: left of it in the left eye, right of it in the right
+        bg, obj = (left, right) if e == 0 else (right, left)
+        for k, v in (("bg", bg), ("obj", obj)):
+            out[k][0].append(v[0])
+            out[k][1].append(v[1])
+    mean = lambda a: float(np.concatenate(a).mean()) if sum(x.size for x in a) else float("nan")  # noqa: E731
+    return mean(out["bg"][0]), mean(out["obj"][0]), mean(out["bg"][1]), mean(out["obj"][1])
+
+
 def densest(mask):
     """the top left of the CROP x CROP window holding most of the mask (on a 64 px grid)"""
     h, w = mask.shape
@@ -160,10 +188,11 @@ def score_set(d, variants, out_dir, rows):
     os.makedirs(tmp, exist_ok=True)
     eyes = {}  # (variant, k) -> luma of both eyes side by side, rgb
     base_holes = {}
-    for vi, (vname, comp, f_or, f_not) in enumerate(variants):
+    for vi, (vname, comp, opts) in enumerate(variants):
         spv = replay.build(comp, quiet=True)
         for k, bd in enumerate(blocks):
-            b = replay.settings(replay.read_push(bd), Opts(f_or, f_not))
+            b = replay.settings(replay.read_push(bd), opts)
+            b["phase1"] |= int(opts.phase1_or, 16)
             out = os.path.join(tmp, f"{vname}-{k}")
             replay.replay_block(bd, b, out, spv, prep=not os.path.exists(os.path.join(bd, "dil.bin")), probe=vi == 0)
             L, R, holes = replay.load_eyes(out, b["vr"])
@@ -192,9 +221,12 @@ def score_set(d, variants, out_dir, rows):
     for vname in names:
         r = {"set": name, "variant": vname, "blocks": len(blocks)}
         hp, df, d24, fm, f24, fl, fn, tr, t24 = [], [], [], [], [], [], [], [], []
+        sb, so, rb, ro = [], [], [], []
         for k, bd in enumerate(blocks):
             m = base_holes[k] != 0
             hp.append(m.mean() * 100)
+            for lst, v in zip((sb, so, rb, ro), seams(eyes[vname, k][0], m)):
+                lst.append(v)
             if m.any():
                 dd = np.abs(eyes[vname, k][0] - eyes[first, k][0])[m]
                 df.append(dd.mean())
@@ -216,6 +248,7 @@ def score_set(d, variants, out_dir, rows):
         mean = lambda v: f"{np.mean(v):.2f}" if v else ""  # noqa: E731
         r.update(holes=mean(hp), diff=mean(df), diff24=mean(d24), flicker=mean(fm), flicker24=mean(f24), floor=mean(fl),
                  pairs=f"{np.mean(fn):.0f}" if fn else "",
+                 seam_bg=mean(sb), seam_obj=mean(so), edge_bg=mean(rb), edge_obj=mean(ro),
                  truth=mean(tr), truth24=mean(t24))
         rows.append(r)
         print("  " + " ".join(f"{k} {v}" for k, v in r.items() if k != "set" and v != ""), flush=True)
@@ -229,7 +262,7 @@ def score_set(d, variants, out_dir, rows):
         x0 += side * ew
         tiles.append((y0, x0))
     rows_img = []
-    for vi, (vname, _, _, _) in enumerate(variants):
+    for vi, (vname, _, _) in enumerate(variants):
         rgb = eyes[vname, k][1]
         parts = [rgb[y0:y0 + CROP, x0:x0 + CROP] for y0, x0 in tiles]
         if vi == 0:
