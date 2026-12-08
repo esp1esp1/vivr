@@ -199,6 +199,11 @@
       <Line Type="bytes" Address="0x044252bb" Value="00" />
     </PatchList>
   </Metadata>
+  <Metadata Title="the game" Name="Game sharpening off" Note="Turns off the game's own sharpening pass, so the headset's sharpening (VR graphics) is the only one. Experimental." Author="esp1esp1" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x02d932e0" Value="b00090909090" />
+    </PatchList>
+  </Metadata>
   <Metadata Title="the game" Name="Fast exposure adaptation" Note="Eyes adjust to bright and dark scenes in about 0.2 s instead of about 1.5 s. On by itself at a VR launch." Author="nayr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x068b546e" Value="c5fa1005ea4d5f03" />
