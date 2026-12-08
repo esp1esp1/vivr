@@ -302,7 +302,7 @@ static const md_item MD_IT[IT_COUNT] = {
      "Your eyes raised on motorbikes, scooters and bicycles\n(first person). The wheel's + / - adjust one ride."},
     {"⇥", "Car eye height", 7, {"-10 CM", "-5 CM", "OFF", "+5 CM", "+10 CM", "+15 CM", "+20 CM", "OTHER"},
      "Your eyes raised in cars, vans and boats (first\nperson). The wheel's + / - adjust one ride."},
-    {"☰", "More head & ride", 0, {}, "Head in generated frames, first-person start, run\ndirection, tilt stereo."},
+    {"☰", "More head & ride", 0, {}, "Wide 3rd person, head in generated frames,\nfirst-person start, run direction, tilt stereo."},
     {"◉", "VR eyes", 0, {}, "Foveation and its type (eye tracked or the middle),\nthe eye tracker's gaze ring and its height."},
     {"◈", "Foveation", 5, {"OFF", "5°", "10°", "15°", "20°", "OTHER"},
      "Full sharpness this far around where you look (the\nmiddle if untracked); cheaper beyond. Applies at once."},

@@ -6,13 +6,15 @@
  * fill a gap from it where it has the background the frame showed there earlier, over the Gaps row's fill.
  *  - Off (no switch, the default): one cached switch look per VR poll (0.5 s) and one bool per block; no dispatch,
  *    no history memory. The stereo sets' binding 11 holds an 8x8 stand-in image (never read) and binding 12 a 64-byte
- *    state buffer, both made at VR start.
+ *    state buffer, both made at VR start. If either can't be made, the history fill is off for the session and the
+ *    stereo sets get other valid objects there (never read either: pc.phase bit 2 stays clear), so the eye pairs run.
  *  - The first switch-on allocates the history for the live render size: one RG32UI image, render width x 2 render
  *    heights (8 bytes a texel and half: 2 x 13.4 MB at PSSR 45 % on a Pro, 1728x972; at most 2 x 29.5 MB at 2560x1440),
  *    its pipeline and 3 descriptor sets, on the worker (the thread that records the blocks), and points the stereo
  *    sets' binding 11 at it. Kept until the game closes: switching off stops the dispatch, not the memory (freeing
  *    memory a block in flight may still read needs the blocks' markers; not worth it for a trial switch).
- *  - A render size larger than the one allocated (the live PSSR switch only goes down) skips the history: logged once.
+ *  - A render size larger than the one allocated (the live PSSR switch only goes down) skips the history: logged once,
+ *    and the per-second line says "skipped" while it is.
  *  - Starting again (vrhist.comp's header): on the GPU from the snapshot tags (CUT / STALE: camera cuts, menus) and
  *    the state words (a block skipped or not run, another render size); from here with pc.flags bit 2 on the first
  *    block after switching on and while paused (vr_record_begin's g_vr_paused: wheels, the pause menu).
@@ -29,6 +31,7 @@ struct vrhist_push /* vrhist.comp's push constants */
 static volatile bool g_vrhist_want = false;  /* the switch (vr_poll_flag, the VR thread) */
 static volatile bool g_vrhist_ready = false; /* the history and its pass made (the worker) */
 static bool g_vrhist_failed = false, g_vrhist_was_on = false, g_vrhist_big_logged = false;
+static volatile uint32_t g_vrhist_skips = 0u; /* blocks skipped for a render larger than the history (the worker) */
 static uint32_t g_vrhist_phase = 0u; /* this block's pc.phase bits for its pairs: 4 | half << 3, or 0 */
 static uint32_t g_vrhist_w = 0u, g_vrhist_h = 0u;
 static VkDevice g_vrhist_dev = VK_NULL_HANDLE;
@@ -43,8 +46,10 @@ static VkDescriptorSetLayout g_vrhist_dsl = VK_NULL_HANDLE;
 static VkDescriptorSet g_vrhist_set[3] = {}; /* by the block's frame ring image (g_fg_block_count % 3) */
 
 /* vr_stereo_init, before its sets: the state buffer (binding 12; the GPU writes it, the CPU only reads) and binding
- * 11's stand-in (the format the shader declares) */
-static bool vrhist_init(VkDevice device, VmaAllocator allocator)
+ * 11's stand-in (the format the shader declares). Every binding the eye pass declares must be written (an unwritten
+ * one made the driver refuse every headset block, 2026-12-08), so a failure here only turns the history fill off: the
+ * sets then get stand_img / stand_buf (other valid objects, never read while pc.phase bit 2 is clear) */
+static void vrhist_init(VkDevice device, VmaAllocator allocator, VkImageView stand_img, VkBuffer stand_buf)
 {
     g_vrhist_dev = device;
     g_vrhist_vma = allocator;
@@ -52,13 +57,17 @@ static bool vrhist_init(VkDevice device, VmaAllocator allocator)
     g_vrhist_state = fg_buffer(allocator, 64, true, &map);
     g_vrhist_state_map = (uint32_t *)map;
     g_vrhist_stand_in = fg_image(device, allocator, 8, 8, VK_FORMAT_R32G32_UINT);
-    if (!g_vrhist_state || !map || !g_vrhist_stand_in)
-    {
-        flog(VR_LOG, "history: no state buffer or stand-in image\n");
-        g_vrhist_failed = true;
-        return false;
-    }
-    return true;
+    if (g_vrhist_state && map && g_vrhist_stand_in)
+        return;
+    flog(VR_LOG, "history: no state buffer (%d) or stand-in image (%d) - the history fill stays off, the eye pairs "
+                 "run without it\n",
+         g_vrhist_state && map ? 1 : 0, g_vrhist_stand_in ? 1 : 0);
+    g_vrhist_failed = true;
+    g_vrhist_state_map = nullptr;
+    if (!g_vrhist_state)
+        g_vrhist_state = stand_buf;
+    if (!g_vrhist_stand_in)
+        g_vrhist_stand_in = stand_img;
 }
 
 /* the first switch-on (the worker): the history for render rw x rh, the pass, its sets; binding 11 of the stereo
@@ -70,6 +79,7 @@ static bool vrhist_setup(uint32_t rw, uint32_t rh)
                            SB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     const VkDescriptorType types[7] = {CS, SB, SB, SB, ST, ST, ST};
     VkDescriptorSetLayoutBinding b[7] = {};
+    FG_LAYOUT_FITS(b);
     for (uint32_t i = 0; i < 7; i++)
     {
         b[i].binding = i;
@@ -112,7 +122,12 @@ static bool vrhist_setup(uint32_t rw, uint32_t rh)
         ok = vkCreateComputePipelines(g_vrhist_dev, VK_NULL_HANDLE, 1, &ci, nullptr, &g_vrhist_pipe) == VK_SUCCESS;
     }
     lsfg_heap_scope(-1);
-    VkImageView img = ok ? fg_image(g_vrhist_dev, g_vrhist_vma, rw, 2u * rh, VK_FORMAT_R32G32_UINT) : VK_NULL_HANDLE;
+    if (module)
+        vkDestroyShaderModule(g_vrhist_dev, module, nullptr); /* the pipeline holds what it needs */
+    VkImage img_image = VK_NULL_HANDLE;
+    VmaAllocation img_alloc = VK_NULL_HANDLE;
+    VkImageView img = ok ? fg_image(g_vrhist_dev, g_vrhist_vma, rw, 2u * rh, VK_FORMAT_R32G32_UINT, &img_image, &img_alloc)
+                         : VK_NULL_HANDLE;
     ok = ok && img != VK_NULL_HANDLE;
     VkDescriptorSetLayout layouts[3] = {g_vrhist_dsl, g_vrhist_dsl, g_vrhist_dsl};
     if (ok)
@@ -159,6 +174,25 @@ static bool vrhist_setup(uint32_t rw, uint32_t rh)
         g_vrhist_w = rw;
         g_vrhist_h = rh;
     }
+    else
+    { /* a partial setup: nothing of it was recorded or bound to the stereo sets yet, so all of it goes */
+        if (img)
+            vkDestroyImageView(g_vrhist_dev, img, nullptr);
+        if (img_image)
+            vmaDestroyImage(g_vrhist_vma, img_image, img_alloc);
+        if (g_vrhist_pipe)
+            vkDestroyPipeline(g_vrhist_dev, g_vrhist_pipe, nullptr);
+        if (pool)
+            vkDestroyDescriptorPool(g_vrhist_dev, pool, nullptr); /* its sets with it */
+        if (g_vrhist_layout)
+            vkDestroyPipelineLayout(g_vrhist_dev, g_vrhist_layout, nullptr);
+        if (g_vrhist_dsl)
+            vkDestroyDescriptorSetLayout(g_vrhist_dev, g_vrhist_dsl, nullptr);
+        g_vrhist_pipe = VK_NULL_HANDLE;
+        g_vrhist_layout = VK_NULL_HANDLE;
+        g_vrhist_dsl = VK_NULL_HANDLE;
+        memset(g_vrhist_set, 0, sizeof(g_vrhist_set));
+    }
     flog(VR_LOG, "history: buffers for render %ux%u (%llu KiB), pass and sets in %llu ms -> %s\n", rw, rh,
          (unsigned long long)((uint64_t)rw * rh * 16u >> 10), (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull),
          ok ? "ready" : "FAILED: the history fill stays off");
@@ -189,6 +223,7 @@ static void vrhist_record(VkCommandBuffer cmd, uint64_t seq)
                  g_vrhist_w, g_vrhist_h);
         g_vrhist_big_logged = true;
         g_vrhist_was_on = false;
+        g_vrhist_skips = g_vrhist_skips + 1u;
         return;
     }
     vrhist_push hp = {};
@@ -223,7 +258,7 @@ static void vrhist_record(VkCommandBuffer cmd, uint64_t seq)
 static void vrhist_poll(void)
 {
     const bool want = !g_vrhist_failed && sw_on(VR_FILL_HISTORY_FLAG);
-    static uint32_t s_last[3] = {}, s_ticks = 0;
+    static uint32_t s_last[3] = {}, s_ticks = 0, s_skips = 0;
     static bool s_base = false;
     if (want != g_vrhist_want)
     {
@@ -236,12 +271,19 @@ static void vrhist_poll(void)
         return;
     ps5vk_flush_cpu_cache(g_vrhist_state_map, 64); /* the GPU wrote it */
     const uint32_t now[3] = {g_vrhist_state_map[4], g_vrhist_state_map[5], g_vrhist_state_map[6]};
+    const uint32_t skips = g_vrhist_skips;
     if (s_base)
     {
         const uint32_t resets = now[0] - s_last[0], holes = now[1] - s_last[1], covered = now[2] - s_last[2];
-        flog(VR_LOG, "history: on, %u resets, covered %.1f %% of hole pixels (%u sampled) in the last second\n", resets,
-             holes ? 100.0 * (double)covered / (double)holes : 0.0, holes);
+        if (skips != s_skips)
+            flog(VR_LOG, "history: on but skipped in %u blocks of the last second (the render is larger than its "
+                         "buffers' %ux%u)\n",
+                 skips - s_skips, g_vrhist_w, g_vrhist_h);
+        else
+            flog(VR_LOG, "history: on, %u resets, covered %.1f %% of hole pixels (%u sampled) in the last second\n",
+                 resets, holes ? 100.0 * (double)covered / (double)holes : 0.0, holes);
     }
+    s_skips = skips;
     memcpy(s_last, now, sizeof(s_last));
     s_base = true;
 }

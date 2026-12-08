@@ -79,9 +79,10 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_FILL_GRADE_FLAG VIVR_DIR "ps5-fg-vr-fill-grade"
 #define VR_FILL_MIX50_FLAG VIVR_DIR "ps5-fg-vr-fill-mix50"
 #define VR_FILL_CONEROT_FLAG VIVR_DIR "ps5-fg-vr-fill-conerot"
-/* the gap edges blended into the real picture beside them (vrstereo.comp, pc.phase bits 11-15: the width in eye px),
- * live: absent = HARD (no blend), empty = SOFT, a number = that width (1 .. 31 eye px; the menu's SOFTER writes
- * VR_FILL_EDGES_SOFTER) */
+/* the gap edges blended into the real picture beside them (vrstereo.comp, pc.phase bits 11-14: the width in eye px;
+ * bit 15 is HDR's), live: absent or 0 = HARD (no blend), empty = SOFT, a number = that width (1 .. 15 eye px; the
+ * menu's SOFTER writes VR_FILL_EDGES_SOFTER), anything else (over 15, negative, not a number) = SOFT. vr_edges_width
+ * reads it for both the eye pass and the menu, so the two agree */
 #define VR_FILL_EDGES_FLAG VIVR_DIR "ps5-fg-vr-fill-edges"
 #define VR_FILL_EDGES_SOFT 4u
 #define VR_FILL_EDGES_SOFTER 8u
@@ -90,6 +91,26 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
  * empty = VR_FILL_BAND_DEFAULT, a number 1 .. 3 = that width (0 = off). docs/vr-gapfill.md "Gap band" */
 #define VR_FILL_BAND_FLAG VIVR_DIR "ps5-fg-vr-fill-band"
 #define VR_FILL_BAND_DEFAULT 2u
+/* the width (eye px, 0 = HARD) from VR_FILL_EDGES_FLAG's text: n = sw_text's result (< 0: no file), t its text */
+static uint32_t vr_edges_width(int n, const char *t)
+{
+    if (n < 0)
+        return 0u;
+    char *end = nullptr;
+    const long v = n > 0 ? strtol(t, &end, 10) : 0;
+    if (n == 0 || end == t) /* empty, or no number */
+        return VR_FILL_EDGES_SOFT;
+    return v == 0 ? 0u : v >= 1 && v <= 15 ? (uint32_t)v : VR_FILL_EDGES_SOFT;
+}
+/* the width (eye px, 0 = off) from VR_FILL_BAND_FLAG's text: n = sw_text's result (< 0: no file), t its text */
+static uint32_t vr_band_width(int n, const char *t)
+{
+    if (n < 0)
+        return 0u;
+    char *end = nullptr;
+    const long v = n > 0 ? strtol(t, &end, 10) : 0;
+    return n == 0 || end == t ? VR_FILL_BAND_DEFAULT : v < 1 ? 0u : v > 3 ? 3u : (uint32_t)v;
+}
 #define VR_GRAB_FLAG VIVR_DIR "ps5-fg-vr-grab"
 #define VR_SETTLE_US UINT64_C(2000000) /* least time from EnableVrMode to the first flip: the link retrains ~1 s */
 #define VR_LOG VIVR_DIR "ps5-vr.txt"
@@ -551,15 +572,8 @@ static volatile float g_vr_steady = VR_STEADY_DEFAULT; /* VR_STEADY_FLAG (mvfg.c
 static volatile uint32_t g_vr_hold = VR_HOLD_DEFAULT;  /* VR_HOLD_FLAG (mvfg.comp PASS 1); 0 = off */
 static volatile bool g_vr_fill_mirror = false;         /* VR_FILL_MIRROR_FLAG: vrstereo.comp flags bit 3 */
 static volatile uint32_t g_vr_fill = 0u;              /* VR_FILL_*_FLAG: vrstereo.comp FILL_* (pc.phase bits 8-10) */
-static volatile uint32_t g_vr_edges = 0u; /* VR_FILL_EDGES_FLAG: the gap edges' blend, eye px (pc.phase bits 11-15) */
+static volatile uint32_t g_vr_edges = 0u; /* VR_FILL_EDGES_FLAG: the gap edges' blend, eye px (pc.phase bits 11-14) */
 static volatile uint32_t g_vr_band = 0u;  /* VR_FILL_BAND_FLAG: the gap band, eye px (pc.eye_geom bits 30-31) */
-/* VR_FILL_BAND_FLAG's text (nullptr or empty: the default) -> its width, 0 .. 3 */
-static uint32_t vr_band_width(const char *t)
-{
-    char *end = nullptr;
-    const long v = t ? strtol(t, &end, 10) : 0;
-    return !t || end == t ? VR_FILL_BAND_DEFAULT : v < 1 ? 0u : v > 3 ? 3u : (uint32_t)v;
-}
 static volatile bool g_vr_fovea_show = false;          /* VR_FOVEATE_SHOW_FLAG: vrstereo.comp flags bit 7 */
 static volatile bool g_vr_tilt = true;                 /* not VR_TILT_OFF_FLAG: the baseline follows the head's roll */
 static volatile bool g_vr_fp_start = true;              /* not VR_FP_START_OFF_FLAG: vr_fp_tick presses into first person */
@@ -1212,11 +1226,9 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     }
     const VkDescriptorType CS = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, ST = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                            SB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    /* every binding is written by one fg_writer (make_set below), which holds FG_WRITER_MAX: a 13th dropped at 12 left
-     * the eye pass unwritten and the driver refused every headset block (2026-12-08) */
-    static_assert(VR_ST_BINDINGS <= FG_WRITER_MAX, "the eye pass's bindings do not fit one fg_writer");
     const VkDescriptorType types[VR_ST_BINDINGS] = {CS, ST, SB, SB, SB, ST, ST, SB, SB, CS, SB, ST, SB};
     VkDescriptorSetLayoutBinding b[VR_ST_BINDINGS] = {};
+    FG_LAYOUT_FITS(b);
     for (uint32_t i = 0; i < VR_ST_BINDINGS; i++)
     {
         b[i].binding = i;
@@ -1432,7 +1444,8 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
                              : "built in, not this setup's",
              g_vr_ui_view ? "ok" : "FAILED: no HUD in view");
     }
-    ok = ok && vrhist_init(device, allocator); /* bindings 11 and 12: a stand-in image and the state words */
+    if (ok) /* bindings 11 and 12: a stand-in image and the state words; failing, other valid ones (history off) */
+        vrhist_init(device, allocator, g_fg_stab_z, g_fg_tags);
     VkDescriptorPool pool = VK_NULL_HANDLE;
     if (ok)
     {
@@ -5757,11 +5770,8 @@ static bool vr_poll_flag(void)
                 break;
             }
         char et[SW_TEXT_MAX];
-        const int en = vr_read_text(VR_FILL_EDGES_FLAG, et, sizeof(et));
-        const long ev = en > 0 ? strtol(et, nullptr, 10) : 0;
-        const uint32_t edges = en < 0 ? 0u : ev >= 1 && ev <= 31 ? (uint32_t)ev : VR_FILL_EDGES_SOFT;
-        const int bn = vr_read_text(VR_FILL_BAND_FLAG, et, sizeof(et));
-        const uint32_t band = bn < 0 ? 0u : vr_band_width(bn == 0 ? nullptr : et);
+        const uint32_t edges = vr_edges_width(vr_read_text(VR_FILL_EDGES_FLAG, et, sizeof(et)), et);
+        const uint32_t band = vr_band_width(vr_read_text(VR_FILL_BAND_FLAG, et, sizeof(et)), et);
         g_vr_fill = fill;
         g_vr_edges = edges;
         if (band != g_vr_band)

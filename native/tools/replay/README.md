@@ -39,9 +39,12 @@ What it costs:
 
 - **Off** (no switch, the default): one cached switch check per worker poll (0.5 s) and one atomic load per real eye
   pair.
-- **On**: about 245 MB of GPU-visible memory while armed (3 x 53 MB + 86 MB at PSSR 45 % on a Pro, eye scale 1.40).
-  It is freed after the save. There is one extra copy dispatch per frame for 3 frames, and a write of ~250 MB to
-  `/data/vivr`, which can hitch the game for a moment.
+- **On**: about 286 MB of GPU-visible memory while armed (3 x 66.8 MB + 86 MB at PSSR 45 % on a Pro, eye scale
+  1.40). It is freed after the save, once the last recorded frame has run on the GPU. The arm allocates it in the
+  worker's poll (the `vrcap: armed` line gives the time), then one extra copy dispatch per frame for 3 frames. The
+  ~286 MB write to `/data/vivr` runs on the writer thread, not in the game's frame (`vrcap: saved ... in N ms`).
+- It needs the writer thread (`mvview: writer thread ... create 0` in `ps5-worker.txt`); without it the arm refuses.
+- A switch left from an earlier session (a crash, a stopped `capture`) is deleted when frame generation loads.
 - Give up: if no 3 consecutive frames ran in 30 s, the VR log says `vrcap: no 3 real frames in a row` and nothing is
   saved.
 - The arm logs each buffer's mapping and protection (`vrcap: buffer 0 at ...`); it refuses memory the CPU cannot read
@@ -73,7 +76,9 @@ How a run is set up:
 - **Push constants**: the capture's, with what is not captured taken out:
   - the UI layer, HUD boxes, the banner and the panel (`flags` bits 1 and 6, `phase0` bit 6, `phase1` bits 4 and 7,
     `stab` bit 1);
-  - the head pose is fixed to identity;
+  - the console's gap fill: back to the default blur (`flags` bit 3 mirror, `phase1` bits 8-15 fill and edges), so
+    `--flags`, `--set phase1=...` and score.py's variant bits pick the fill whatever the capture had;
+  - the head pose is fixed: rotation identity, no head roll and no aiming eye (`stab` bits 2-7 and 16-31);
   - foveation is off (fovea word 0).
 - **Options**:
   - `--console` keeps all of them as captured;
@@ -103,7 +108,7 @@ python3 -I $R/score.py /tmp/vrscore base=tree mirror=tree:8 mine=/path/to/vrster
 ```
 
 - **Variants**: each is `name=<vrstereo.comp | tree>[:<flags OR hex>[:<flags clear hex>[:<phase1 OR hex>[:<band>]]]]`;
-  phase1 bits 8-10 pick a trial fill, 11-15 the gap edges' width (these replace the capture's: captures since
+  phase1 bits 8-10 pick a trial fill, 11-14 the gap edges' width (bit 15 is HDR's) (these replace the capture's: captures since
   2026-12-08 have a fill and edges set), `band` the gap band's width (0-3 eye px, `eye_geom` bits 30-31;
   `docs/vr-gapfill.md`).
 - **Sets**: every prepared set (or those named after `--`), every block, every variant.

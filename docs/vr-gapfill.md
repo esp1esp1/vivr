@@ -18,8 +18,10 @@ R=native/tools/replay
 
 - `variants/make.py` puts a snippet (`variants/<name>.glsl`) in place of the tree's two fill branches, and
   `variants/helpers.glsl` in front of `main()`. A variant then ignores flags bit 3.
-- **Blur needs `tree:0:8`**: the captures were taken with MIRROR on (flags bit 3 set), so `blur=tree` replays the
-  mirror. (The first run here made that mistake; the blur rows below are from a second run with the bit cleared.)
+- The captures were taken with MIRROR on (flags bit 3 set). The scores below were made when the replay kept that bit,
+  so `blur=tree` replayed the mirror and blur needed `tree:0:8` (the first run made that mistake; the blur rows are
+  from a second run with the bit cleared). `replay.settings` now clears the captured gap fill (flags bit 3, phase1
+  bits 8-15) before a variant's bits go on: `blur=tree` is blur, and `tree:0:8` still works.
 - `compare.py` makes a labelled image per set from score.py's sheets: the hole mask and the named variants, both eyes,
   the densest 384 px of holes of the last block.
 
@@ -181,8 +183,9 @@ decides blur or mirror):
 | 5 | `ps5-fg-vr-fill-conerot` | cone-rot (conerot) | 5 |
 
 - `/data/vivr/ps5-vr.txt` logs `fill: <name>` (`cone-xl`, `cone-wide`, `grade`, `mix50`, `cone-rot`, or `blur` /
-  `mirror` with none) at the start and on each change. A capture (`vrcap`) records the bits, so a replay of it shows
-  the fill that was on.
+  `mirror` with none) at the start and on each change. A capture (`vrcap`) records the bits; a replay shows the fill
+  that was on only with `replay.py run --console` (without it the replay picks the fill: `--set phase1=...`, score.py's
+  variants).
 - The five share one loop of 9 points, kept a loop (`[[dont_unroll]]`): the shader went from 24909 to 26549 SPIR-V
   words. A copy per fill would have grown the code the game's heap compiles (vrstereo.comp `main`'s comment: the heap
   ran out once).
@@ -285,7 +288,7 @@ Chosen: both ends, each at most half the gap; SOFT = 4 eye px, SOFTER = 8 (vrste
 - **Gap edges** (the row below): HARD (no `ps5-fg-vr-fill-edges`) / SOFT (`4`) / SOFTER (`8`); an empty file is SOFT,
   another width shows OTHER and stays until the row changes.
 - The page holds 8 rows, so **Wide 3rd person** moved from VR 3D & head to the head & ride page (More).
-- `pc.phase` bits 11-15 carry the width (0 = HARD) in the eye phases 1 and 3; `fill: <name>, edges soft (N eye px)` /
+- `pc.phase` bits 11-14 carry the width (0 = HARD, at most 15; bit 15 is HDR's since PR #7) in the eye phases 1 and 3; `fill: <name>, edges soft (N eye px)` /
   `edges hard` in `/data/vivr/ps5-vr.txt` on each change.
 - With edges HARD the shader draws as before: spot4 replayed with mirror and with cone-xl, 0 words differ from
   1d6c5d4's shader. SPIR-V: 27185 words (26549 at 1d6c5d4, 24909 before the trial fills: +2.4 % / +9.1 %).
@@ -420,6 +423,11 @@ is magenta in every wide gap.
 
 ### Cuts and resets
 
+The prototype's plan, below; the port does it differently (all on the GPU, see "Starting again" under "Port"): no seq
+kept on the CPU and no reset bit from vr.inc for a skipped block or a size change, but `vrhist.comp` comparing the
+state words it wrote (the seq and render size of each half) with this block's, and B's snapshot tag with `seq`; vr.inc
+sets the reset bit (`pc.flags` bit 2) only on the first block after switching on and while paused.
+
 The history must start again whenever the motion from the last real frame to this one is not there:
 
 - **A camera cut**: mvfg_classic.comp PASS 0 tags the snapshot slot `seq | CUT` (`0x40000000`; vr.inc marks the snap
@@ -497,7 +505,12 @@ the Gap edges blend runs after it.
 - **The VR log**: `history: on (...)` / `history: off (...)` on each change; `history: buffers for render WxH (N KiB),
   pass and sets in N ms -> ready`; while on, every second `history: on, N resets, covered X % of hole pixels (N
   sampled) in the last second` (every 64th gap pixel of phase 1, both eyes, all pairs); `history: render ... is larger
-  than its buffers' ...` if the render size grows past the allocation (skipped while it is).
+  than its buffers' ...` if the render size grows past the allocation (once), and while it is, every second
+  `history: on but skipped in N blocks of the last second ...` in place of the covered line.
+- **A failure at VR start** (the 8x8 stand-in or the state buffer not made): `history: no state buffer (..) or
+  stand-in image (..) - the history fill stays off`; the stereo sets get the steadied depth image and the tags buffer
+  at bindings 11 and 12 (never read with `pc.phase` bit 2 clear), so the eye pairs still run. A failed first
+  switch-on (`-> FAILED: the history fill stays off`) frees what it made.
 - **vrcap**: the switch is in the captured `phase1` (bits 2, 3). `replay.py` clears them unless `--console`;
   score.py's phase1-or `4` runs the module's `vrhist.comp` chained over a set (README "VR stereo").
 
@@ -601,7 +614,8 @@ Every fill and Gap edges, band 2 against none (means over spot1, spot4, walk5, s
   real pixels past the ends flicker less (`flicker_end` 10.0 -> 8.6; spot1 6.6 -> 2.6).
 - On synth-a (exact edges, no jitter: nothing to fix) the band only costs: truth error 30.3 -> 32.3 (CONE-WIDE). Its
   object line drops to the truth's own (14.8 -> 3.5, truth 3.5): the synthetic object's anti-aliased edge.
-- With the band off, the eye images are 6442688's word for word (spot1, spot5, show4: CONE-XL; MIRROR + edges 6).
+- With the band off, the eye images are 6442688's word for word (spot1, spot5, show4: CONE-XL; MIRROR + edges 6), and
+  de9175c's after the merge and the edges' narrowing to bits 11-14 (those, and CONE-WIDE + edges 8).
 
 Crops (`/tmp/edgeband/`, not committed): `show2-L.png` and `show4-L.png` (left eye, the hole mask, no band, band 2,
 ...; `show4-L.png` also SOFTER without and with band 2), `show4-R.png`, `spot1-R-band.png` (bands 0-3),

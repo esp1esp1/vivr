@@ -6,11 +6,11 @@
 
 A variant is a vrstereo.comp ("tree" = this tree's) and push-constant flags OR'd in and cleared, as replay.py run
 --comp --flags --not (flags bit 3, 8: holes mirror the background instead of blurring it), and bits OR'd into the eye
-phases' word (phase1: the trial fill in bits 8-10, the gap edges' width in 11-15; these two replace the capture's),
+phases' word (phase1: the trial fill in bits 8-10, the gap edges' width in 11-14 (bit 15 is HDR's, kept as captured); these two replace the capture's),
 and the gap band's width (eye px, 0-3: eye_geom bits 30-31). The sets are VR captures
 (replay.py capture) and synthetic sets (synth.py make) in native/m3b3/runs/vr-<set>/; with none named, all of them.
 Every block of every set is replayed with every variant, as replay.py run does (the console's push constants, no UI,
-the head pose fixed, foveation off). The hole mask of a block is the FIRST variant's: the eye pixels that took the
+the console's gap fill and edges cleared before a variant's bits go on, the head pose fixed, foveation off). The hole mask of a block is the FIRST variant's: the eye pixels that took the
 hole branch (the replay's probe), so every variant is measured on the same pixels.
 
 Per set and variant (means over the blocks; luma levels 0..255):
@@ -258,8 +258,8 @@ def score_set(d, variants, out_dir, rows):
         hist = (int(opts.phase1_or, 16) & 4) != 0
         for k, bd in enumerate(blocks):
             b = replay.settings(replay.read_push(bd), opts)
-            # the fill and the edges (bits 8-15) are the variant's, not the capture's (later captures have them set)
-            b["phase1"] = (b["phase1"] & ~0xff00) | int(opts.phase1_or, 16)
+            # the fill and the edges (bits 8-14) are the variant's, not the capture's (later captures have them set)
+            b["phase1"] = (b["phase1"] & ~0x7f00) | int(opts.phase1_or, 16)
             b["vr"]["eye_geom"] = (b["vr"]["eye_geom"] & 0x3fffffff) | (opts.band << 30)
             out = os.path.join(tmp, f"{vname}-{k}")
             last = os.path.join(tmp, f"{vname}-{k - 1}") if k else "-"
