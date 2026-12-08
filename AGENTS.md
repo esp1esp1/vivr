@@ -177,6 +177,11 @@ Log lines are written as sentences on purpose: grep them for the quoted text abo
   `G6_MVFG=1` (VR built in), `TESTER=1` (no `Lossless.dll`), `VARIANT=120`.
 - Test changes on the console with the owner: deploy with the game closed, then ask for one specific action per step
   and read the matching log line, rather than asking whether "it works".
+- Parallel work: one git worktree and branch per workstream (the release line here; larger features on their own
+  branch, merged in when done). Commit only your own files, by path. The build scripts stage sources at fixed `/tmp`
+  paths (`setup.sh`: `/tmp/sense.inc`, `/tmp/vr.inc`, `/tmp/g6mod/...`), so two builds at once mix each other's files
+  into one ELF: run one build at a time across all worktrees (a lock around the build command). The console holds one
+  build: deploys go one at a time, and a staged ELF's name says which branch it came from.
 - Open work and where it stands: `TODO.md` (rain streaks, the room setup backup known issue, the v0.9 merge, start-up refresh
   noise). Upstream changes that could buy VR frame time, with a test plan: `docs/upstream-v09-frame-time.md`. A/B
   tests run with the owner in the headset (method, what the logs miss, results): `docs/vr-tests.md`. How each game
