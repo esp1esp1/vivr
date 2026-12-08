@@ -127,6 +127,9 @@ On a synthetic set:
 On `synth-a` (2026-12-08), flicker was blur 20.6, mirror 28.1 and truth 5.3 (floor 0.2). Truth was 36.7 for blur
 and 34.0 for mirror.
 
+Fill variants (`variants/`: `make.py` swaps a snippet in for the fill, `compare.py` labels the sheets) and their scores
+on the captures: `docs/vr-gapfill.md`. The captures were taken with MIRROR on, so the blur is `tree:0:8` there.
+
 ## Synthetic set
 
 ```bash

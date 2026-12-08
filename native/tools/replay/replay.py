@@ -15,6 +15,7 @@ REPLAY_NATIVE=1 runs on this PC without Docker (glslangValidator, spirv-val, g++
 lavapipe named by VK_DRIVER_FILES).
 """
 import argparse
+import fcntl
 import ftplib
 import hashlib
 import io
@@ -319,7 +320,9 @@ def build(comp=None, quiet=False):
     if not NATIVE and subprocess.run(["docker", "image", "inspect", IMAGE], capture_output=True).returncode != 0:
         subprocess.run(["docker", "build", "-t", IMAGE, HERE], check=True)
     sub, env = stereo_spv(comp)
-    r = docker("bash", "native/tools/replay/build.sh", env=env)
+    with open("/tmp/vivr-build.lock", "w") as lock:  # one build at a time across the worktrees (AGENTS.md "Build")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        r = docker("bash", "native/tools/replay/build.sh", env=env)
     if r.returncode or not quiet:
         sys.stdout.write(r.stdout + r.stderr)
     if r.returncode:
