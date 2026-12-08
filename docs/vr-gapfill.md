@@ -728,6 +728,6 @@ switch-on in our arena. Lavapipe: the pair 2090 ms -> 2220-2280 ms with the pass
 mask reads). Not measured on the console; if it scales like the eye pass (~2.9 ms a block) that is ~0.2 ms a block:
 read the VR log's `block:` times with the switches on and off. Off: one bool a pair, no dispatch.
 
-Switches `ps5-fg-vr-fill-aa`, `ps5-fg-vr-fill-rows` (live; menu VR 3D & head > More > Gap AA / Gap rows); the VR log
+Switches `ps5-fg-vr-fill-aa`, `ps5-fg-vr-fill-rows` (live; menu VR 3D & head > More > Gap AA / Gap rows; History, the history fill, is there too and Tilt stereo moved to VR picture); the VR log
 says `fill aa: Gap AA on, Gap rows off - each end placed from +-3 eye rows, drawn by coverage` on each change.
 `replay.py run ... --set gapaa=1|2|3`.

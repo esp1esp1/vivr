@@ -88,6 +88,7 @@ enum
     IT_VRGAPBAND, /* the gap band: vr.inc VR_FILL_BAND_FLAG */
     IT_VRGAPAA,   /* Gap AA: vrgapaa.inc VR_FILL_AA_FLAG */
     IT_VRGAPROWS, /* Gap rows: vrgapaa.inc VR_FILL_ROWS_FLAG */
+    IT_VRHIST,    /* the history gap fill: vrhist.inc VR_FILL_HISTORY_FLAG */
     IT_VRSIZE,
     IT_VRWIDE, /* the least field of view outside first person: VR_MIN_FOV_FLAG (vr.inc vr_cam_hook) */
     IT_VRTURN, /* the camera's turns: VR_TURN_FLAG (vr.inc vr_block_head) */
@@ -292,6 +293,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "The gaps' boundaries anti-aliased: no small stair\nsteps along them. Applies at once."},
     {"≈", "Gap rows", 2, {"OFF", "ON"},
      "A gap's boundary along a slanted edge kept slanted,\nnot in big steps. Applies at once."},
+    {"≈", "History", 2, {"OFF", "ON"},
+     "Gaps show the background seen there in earlier\nframes, where it was. More GPU time. At once."},
     {"▣", "Screen size", 3, {"90%", "100%", "110%", "OTHER"},
      "The screen against the game's field of view: 100% is\ntrue size. Applies at once."},
     {"▣", "Wide 3rd person", 4, {"OFF", "60°", "70°", "80°", "OTHER"},
@@ -621,12 +624,13 @@ static void md_build_pages(const md_state &s)
     pic[npic++] = IT_VRSCALE;
     pic[npic++] = IT_VRHUD;
     pic[npic++] = IT_VRUIDEPTH;
+    pic[npic++] = IT_VRTILT; /* from the head & ride page, for the gap rows (2026-12-08) */
     /* eight rows at most (MD_MAX_ITEMS): the rest of the head's on page 9 */
     static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRGAPEDGE, IT_VRGAPBAND, IT_VRSIZE, IT_VRHEAD, IT_VRMORE};
     /* Head dead zone stays OFF, on no page (its /data switch still works); Bike eye height is on VR settings. Wide 3rd
-     * person moved here for Gap edges, Stick turns for Gap band; Gap AA and Gap rows are here for want of room there
-     * (2026-12-08) */
-    static const int RIDE[] = {IT_VRTURN, IT_VRWIDE, IT_VRRAW, IT_VRFP, IT_VRMOVE, IT_VRTILT, IT_VRGAPAA, IT_VRGAPROWS};
+     * person moved here for Gap edges, Stick turns for Gap band; Gap AA, Gap rows and History are here for want of room
+     * there, and Tilt stereo moved to VR picture for them (2026-12-08) */
+    static const int RIDE[] = {IT_VRTURN, IT_VRWIDE, IT_VRRAW, IT_VRFP, IT_VRMOVE, IT_VRGAPAA, IT_VRGAPROWS, IT_VRHIST};
     static const int PERIPH[] = {IT_WHRUMBLE, IT_WHSPRING, IT_WHDEAD, IT_WHPUSH, IT_WHWIN};
     /* STATIONARY foveation: no eye tracking, so no gaze rows */
     int eyes[4], neyes = 0;
