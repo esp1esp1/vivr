@@ -376,3 +376,22 @@ half of the CPU path's late flips. The beach is light: QUALITY fitted there with
 yet about the club, where BALANCED already left ~1 ms of the frame. The hand-in stayed at ~27.5 ms with the larger
 resolution and the Pro tier, so it follows the game's frame pacing more than its GPU time [INFERENCE]; the
 still-on-GPU share and game gaps are the measures of GPU load.
+
+## 2026-12-08: stereo-tidy's eye shader vs the one before it (perf-ab build)
+
+**Setup.** Test build `perf-ab` (`d841cee`, not for release) carries both eye shaders: the SPIR-V committed at
+`0cfc80e` (OLD) and stereo-tidy's (NEW, `05766c5`: the fovea read from phase 0's snapshot, the 16-tap hole blur
+weighted instead of a branch per tap, the mirror fetched once). The live switch `/data/vivr/ps5-fg-vr-ab-oldst` picks
+the pipeline per block; CPU side, bindings and dispatches are the same. `/tmp/perfab-run.sh` (not in the repo) toggled
+A B A B A B, 20 s windows, 4 s settle, nothing shown in the headset. PS5 Pro, PSSR 45 %, foveation default, timing
+log on. The headset lay on a table (nobody wearing it): flips stayed at 90.9 a second, so that works for GPU timing.
+
+| Shader | Warp (phases 1 + 3) | Marks (phase 0) | First to last stamp |
+|---|---|---|---|
+| OLD, 3 windows | 2.661 ms (spread 0.002) | 0.945 | 5.856 (spread 0.010) |
+| NEW, 3 windows | 2.691 ms (spread 0.003) | 0.949 | 5.887 (spread 0.003) |
+
+**What it shows.** NEW is 0.03 ms a block slower, in every window, beyond the spread between repeats: 05766c5 is not
+a speed-up. The likely cost is the weighted blur doing all 16 taps where the branch skipped some; the fovea snapshot
+fixes a read race between phases and is kept for that. Not split further: a fills-only A/B would separate the two if
+optimisations are looked at again.
