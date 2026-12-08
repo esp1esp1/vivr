@@ -359,9 +359,10 @@ sun shadow map" below. BVH quality is settings `+0xcbc` (read at 0x437444f, funn
   tier's own, nothing patched. `shadows-1280` is left out under Shadows PRO (`gp_vr_pro_owns`).
 - `soft-fast` (2026-12-08): `rtshadows-off`'s third line until then (0x4374350, the settings apply's read of `+0xd70`
   -> 0, filter 2; HSgod's `low_shadows` level 2 part, taken with level 3 as published, never measured on its own). The
-  loader puts it in exactly when `rtshadows-off` goes in, and leaves it out under Shadows PRO, whose write that read
-  would undo. Ps5-mvfg PR #248's row text for Soft Shadows says higher filtering is grainier and that frame generation
-  makes it worse (not checked here).
+  loader puts it in exactly when `rtshadows-off` goes in (also when a VR launch leaves `rtshadows-off` to a PS Patch
+  System entry switched on over it), and leaves it out under Shadows PRO, whose write that read would undo. Ps5-mvfg
+  PR #248's row text for Soft Shadows says higher filtering is grainier and that frame generation makes it worse (not
+  checked here).
 - `sun_map(q)` writes the quality into the settings block (below) — the same code as `shadows-1280`, with another
   value; `bvh(q)` shares 0x437444f with `bvh-low`.
   The VR-launch logic leaves a GPU-headroom patch out where a Pro row owns the same site (`gp_vr_pro_owns`, 987c6d2):

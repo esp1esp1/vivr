@@ -506,6 +506,7 @@ int one_patch_game(int pid) {
     static int said; /* this can run more than once for one launch (0 = not readable yet): say it once */
     const int vr = gp_vr_launch(pid);
     char vr_on[400] = "", vr_off[200] = "", vr_pro_out[120] = "", vr_res[16] = "";
+    int rts_psp = 0; /* "No RT shadows" left to the PS Patch System at this VR launch: counts as on for soft-fast */
     const int vr_pssr = vr && gp_vr_res(model, vr_res, sizeof(vr_res), !said);
     const int keep = gp_keep_pssr() || vr_pssr;
     g_gp_keep_pssr = keep && model != GP_MODEL_BASE; /* the game check's (checks.inc) */
@@ -722,6 +723,7 @@ int one_patch_game(int pid) {
                     out("game patches: VR launch: \"%s\" left to the PS Patch System (its \"%s\" is switched on over "
                         "it)\n", GP_PATCHES[i].name, psp);
                 list = NULL;
+                rts_psp |= strcmp(id, "rtshadows-off") == 0;
             } else {
                 want[i] = 1;
                 list = vr_on, cap = sizeof(vr_on);
@@ -749,8 +751,9 @@ int one_patch_game(int pid) {
         }
         n += want[i];
     }
-    /* the fast soft-shadow filter (soft-fast, rtshadows-off's third line until 2026-12-08): in with No RT shadows, out
-     * when the Shadows row's PRO writes the softest filter (soft-pro: its read at the same site would undo the write) */
+    /* the fast soft-shadow filter (soft-fast, rtshadows-off's third line until 2026-12-08): in with No RT shadows (ours,
+     * or the VR set's left to the PS Patch System: its entry may not carry the filter line), out when the Shadows row's
+     * PRO writes the softest filter (soft-pro: its read at the same site would undo the write) */
     {
         int rts = -1, soft = -1;
         for (int i = 0; i < GP_COUNT; i++) {
@@ -760,7 +763,7 @@ int one_patch_game(int pid) {
                 soft = i;
         }
         if (rts >= 0 && soft >= 0) {
-            const int w = (want[rts] || want[soft]) && !gp_vr_pro_want("soft-pro", vp, vpro);
+            const int w = (want[rts] || rts_psp || want[soft]) && !gp_vr_pro_want("soft-pro", vp, vpro);
             n += w - want[soft];
             want[soft] = w;
         }
