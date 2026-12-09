@@ -891,14 +891,24 @@ void main()
             const float pm = cone ? m + g.x : k == 0 ? m : mm + hole * ((k & 1) != 0 ? 3.0 : 10.0);
             const float pr = cone ? g.y * e2s : k == 0 ? 0.0 : -12.0 + 8.0 * float((k - 1) / 2);
             const vec2 qs = q0 + (pm - ex) * dv + pr * across;
-            // left out on the nearer surface: its nearest depth texel (one load; disparity() can take 4 + 5)
-            const float ok = imageLoad(dmap, texel_at(qs)).x <= hole_cut ? 1.0 : 0.0;
-            const float w = cone && !rot ? ok * (i == 0 ? 2.0 : 1.0) * (j == 0 ? 2.0 : 1.0) : ok;
-            const vec4 fs = frame_at(qs);
-            sa += fs * (a ? w : 0.0);
-            na += a ? w : 0.0;
-            sb += fs * (a ? 0.0 : w);
-            nb += a ? 0.0 : w;
+            // left out on the nearer surface: its nearest depth texel (one load; disparity() can take 4 + 5). A branch
+            // per point: the fetch only where it counts (weighted, every point fetched, the blur below measured
+            // slower, docs/vr-tests.md 2026-12-08)
+            if (imageLoad(dmap, texel_at(qs)).x <= hole_cut)
+            {
+                const float w = cone && !rot ? (i == 0 ? 2.0 : 1.0) * (j == 0 ? 2.0 : 1.0) : 1.0;
+                const vec4 fs = frame_at(qs);
+                if (a)
+                {
+                    sa += fs * w;
+                    na += w;
+                }
+                else
+                {
+                    sb += fs * w;
+                    nb += w;
+                }
+            }
         }
         const float r = cone ? 0.0 : fill == FILL_MIX50 ? 0.5
                                    : clamp(hole_d / max(abs(fe) * 2.0 * (hole_cut - shown), 1.0), 0.0, 1.0);
@@ -911,9 +921,8 @@ void main()
         // hidden behind it (2 px out: the edge's own pixels carry the nearer surface's anti-aliased colour), so the
         // band carries on the background's texture - neighbouring hole pixels take neighbouring columns - where the
         // blur below read as a "transparent border" (console 2026-12-05). Onto a nearer surface: the edge's pixel.
-        // One fetch, at the chosen point.
         const vec2 qm = q0 + (mm + hole * (hole_d + 2.0) - ex) * dv;
-        c = frame_at(disparity(qm) <= hole_cut ? qm : q);
+        c = disparity(qm) <= hole_cut ? frame_at(qm) : frame_at(q);
     }
     else if (hole != 0.0)
     {
@@ -922,9 +931,8 @@ void main()
         // (console 2026-12-02: "distracting"). The game jitters its projection for its anti-aliasing (P20/P21 +-0.5 render px
         // a frame, the depth's edges with it, not the colour's): a narrow patch tied to the edge took other columns
         // each frame and the band "jiggled"; the wide one moves ~1/14 of that. Samples on the nearer surface are
-        // left out (a weight of 0, not a branch: a fetch under a branch cannot go out before the depth test above it,
-        // so the 16 taps were likely 16 waits in a row; weighted, the loads can go out together - review 2026-12-08,
-        // not yet measured); no sharpening.
+        // left out, a branch per tap (weighted instead, all 16 fetched, the pass measured 0.03 ms a block slower:
+        // docs/vr-tests.md 2026-12-08); no sharpening.
         const float cols[4] = float[4](2.0, 5.0, 9.0, 14.0), rows[4] = float[4](-12.0, -4.0, 4.0, 12.0);
         const vec2 across = vec2(-dv.y, dv.x) / e2s; // 4K px, unit: the baseline's normal (rows when level)
         vec4 sum = vec4(0.0);
@@ -933,9 +941,11 @@ void main()
             for (int i = 0; i < 4; ++i)
             {
                 const vec2 qs = q0 + (mm + hole * cols[i] - ex) * dv + rows[j] * across;
-                const float w = disparity(qs) <= hole_cut ? 1.0 : 0.0;
-                sum += frame_at(qs) * w;
-                n += w;
+                if (disparity(qs) <= hole_cut)
+                {
+                    sum += frame_at(qs);
+                    n += 1.0;
+                }
             }
         c = n > 0.0 ? sum / n : frame_at(q);
     }
