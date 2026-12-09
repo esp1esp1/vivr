@@ -150,6 +150,14 @@ into the DualSense in any vehicle but aircraft. With the wheel plugged in (power
    device took (the foreground user's index 1, or index 0 of the user picked at its PS button); the menu shows
    HOTAS AND WHEEL. If neither slot answers, the second device's user / slot is the lead.
 
+## Projection: a taller picture from the game (branch `projection`, c7b75db)
+
+- Quick console test 2026-12-09 at 50 %: the loader applied `proj-live`, the VR log showed "the frame drawn x1.35
+  taller at its width (89.4 degrees tall, 16:9 72.6)". The tester: promising; the HUD is stretched (expected: the game
+  draws it into the same taller pixels). 75 % and FULL not looked at yet, nor pop-in, shadows or the frame time.
+- Next: the HUD (draw the UI layer at its own 16:9 shape, or scale it back), then the thin outer band past the taller
+  picture (a dim low-detail fill, out where the eye resolves ~1.5 px/deg; mind dark scenes and bright lamps).
+
 ## Sky: little blocky squares (revisit)
 
 Owner 2026-12-05: little blocky squares in the sky when swinging the head, toward the sun. c110z (`b6cca1e`) read
