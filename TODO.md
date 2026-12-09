@@ -14,9 +14,6 @@ Built on `stack`, not yet run on the console. One commit an item; every new swit
   `post: RCAS / color switched on` / `fsr3: selected` line follows while in VR. Then unplug the headset (or switch VR
   off in the menu): within a second those lines come and the TV picture is sharpened / FSR3 runs as in flat. A flat
   launch logs neither and builds them as before.
-- B4 foveation kept under the menu panel, a banner or the gaze ring: only blocks on their rectangles (or near the
-  ring) are drawn a pixel at a time. Check the VR log's `stages` warp with the menu open against shut, same spot
-  (before: about 6.5 against 4.2 ms); the menu's and a banner's text should look as sharp as before, also off-centre.
 - B5 the VR thread's periodic lines (`running:`, `turn:`, `snap:`, `aim:`, and with `ps5-fg-vr-timing` the
   `timing:` group) are written by the housekeeping thread: same lines, same order among themselves, every 10 s as
   before. Check they still come, whole (the `running:` line is ~700 bytes), every 10 s with none missing (the queue
