@@ -726,6 +726,11 @@ static void flog(const char *path, const char *fmt, ...)
     }
 }
 
+/* a VR launch: VR on at start (no VR_OFF_FLAG) and a PS VR2 connected (vr.inc vr_hmd_present), decided once in
+ * module_start before the allocator is made. It sizes the allocator's blocks and leaves out what only a flat session
+ * runs (LSFG's passes, RCAS / colour, FSR3) */
+static bool g_vr_launch = false;
+
 /* start-up timing (console 2026-12-08: ~37 s from the module's load to frame generation running, unexplained):
  * "startup: <step> at +N ms" in the worker log, from the module's start */
 #include <time.h>
@@ -1807,13 +1812,28 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
     if (!Vulkan::LoadVulkanDeviceFunctions(device))
         return 7;
 
-    /* 2. VMA allocator */
+    /* 2. VMA allocator. A VR launch (VR on at start, headset connected: vr.inc vr_hmd_present) takes 64 MiB blocks:
+     * by default VMA's blocks on this heap (4 GiB, a "large" one) grow 32/64, 128, 256, 256 MiB (vk_mem_alloc.h
+     * 3.4.0-development, VmaBlockVector::AllocateFromBlockVector: 1/8, 1/4, 1/2 of 256 MiB while smaller than the
+     * largest block so far and at least twice the request; over half a block = its own allocation). The driver's pool
+     * never takes a block back, and the fourth block's 256 MiB did not fit the pool's last 247 MiB, so it came from the
+     * kernel with up to 227 MiB of it idle (mem-review 2026-12-09, five VR launches' addresses). Flat is unchanged */
     VmaAllocatorCreateInfo vci = {};
     vci.vulkanApiVersion = VK_API_VERSION_1_1;
     vci.flags = VMA_ALLOCATOR_CREATE_EXTERNALLY_SYNCHRONIZED_BIT;
     vci.physicalDevice = pd;
     vci.device = device;
     vci.instance = instance;
+#if G6_MVFG && G6_VR
+    {
+        struct stat vr_st;
+        g_vr_launch = stat(VR_OFF_FLAG, &vr_st) != 0 && vr_hmd_present();
+    }
+#endif
+    if (g_vr_launch)
+        vci.preferredLargeHeapBlockSize = 64ull << 20;
+    flog(VIVR_DIR "ps5-worker.txt", "vma: block size %s\n",
+         g_vr_launch ? "64 MiB (a VR launch)" : "VMA's default (256 MiB, the first ones smaller)");
     VmaAllocator allocator = VK_NULL_HANDLE;
     if (vmaCreateAllocator(&vci, &allocator) != VK_SUCCESS)
         return 8;
@@ -1856,8 +1876,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
     lsfg::ShaderModules modules;
 #if G6_MVFG
 #if G6_VR
-    struct stat vr_st;
-    const bool lsfg_wanted = stat(VR_OFF_FLAG, &vr_st) == 0 || !vr_hmd_present();
+    const bool lsfg_wanted = !g_vr_launch;
 #else
     const bool lsfg_wanted = true;
 #endif

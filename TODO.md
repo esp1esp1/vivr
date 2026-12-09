@@ -1,5 +1,13 @@
 # TODO
 
+## Batch B (2026-12-09)
+
+Built on `stack`, not yet run on the console. One commit an item; every new switch is off by default. What to check:
+
+- B1 VMA blocks of 64 MiB at a VR launch: worker log `vma: block size 64 MiB (a VR launch)` (flat: `VMA's
+  default`). The VR log's `after setup` free memory should stay near `before eye buffer` (608 MiB on the 2026-12-09
+  layout, not 352), and the worker's `menu: ... mapped 2...` should be inside the pool, not `4000720000`.
+
 ## v0.2.2 (in progress): upstream v0.10's robustness changes + the 2026-12-07 user reports
 
 Built, not yet run on the console. From upstream (v0.10 TEST, `origin/main` `fbf7729`), adapted to `/data/vivr`:
