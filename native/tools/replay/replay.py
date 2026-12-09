@@ -340,7 +340,9 @@ def cmd_build(a):
 
 
 # vrstereo.comp extras(): --set name=value -> (mask, shift) of its bits (outer: levels 1-3 bits 0-1, MAX bit 3)
-EXTRAS = {"outer": (0xb, 0), "uifix": (1, 2), "histlog": (3, 4), "histunroll": (1, 6), "ovfovea": (1, 7), "thin": (1, 21)}
+EXTRAS = {"outer": (0xb, 0), "uifix": (1, 2), "histlog": (3, 4), "histunroll": (1, 6), "ovfovea": (1, 7),
+          "fillnext": (1, 8),
+          "thin": (1, 21)}
 
 
 def settings(b, a):

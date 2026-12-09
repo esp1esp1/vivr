@@ -106,7 +106,8 @@ float proj_k() { return pc.out_r == pc.out_l || pc.out_l <= 0.0 ? 1.0 : pc.out_r
 // (outer_level); bit 2: the HUD at its own 16:9 shape (only while the UI layer is mapped and the game runs); bits 4-5:
 // the history fill's log samples every 8th (0), 16th (1) or 32nd (2) hole pixel each way (ps5-fg-vr-gapopt-histlog);
 // bit 6: the history fill's four reads unrolled (ps5-fg-vr-gapopt-histunroll); bit 7: foveation kept while an overlay
-// shows (block_full, ps5-fg-vr-overlay-fovea)
+// shows (block_full, ps5-fg-vr-overlay-fovea); bit 8: a generated pair's history fill may take age 0
+// (ps5-fg-vr-fill-next)
 // bit 21: thin objects kept from the gap band and the gap edges (band_obj, ps5-fg-vr-fill-thin)
 uint extras()
 {
@@ -898,14 +899,14 @@ bool thin_fix() { return (extras() & 0x200000u) != 0u; }
 float band_obj(float bw) { return thin_fix() ? min(bw, BAND_OBJ) : bw; }
 
 // the history fill's texel j of the bilinear four (main, THE HISTORY FILL), summed in that order
-void hist_tap(int j, ivec2 i0, ivec2 last, ivec2 half_o, vec2 f, float hole_cut, float shown, float tol,
+void hist_tap(int j, ivec2 i0, ivec2 last, ivec2 half_o, vec2 f, float hole_cut, float shown, float tol, float age_min,
               inout vec3 hsum, inout float hn, inout float conf)
 {
     const uvec2 v = imageLoad(hist, clamp(i0 + ivec2(j & 1, j >> 1), ivec2(0), last) + half_o).xy;
     const float age = float(v.y & 255u), hz = uintBitsToFloat(v.y & ~4095u); // vrhist.comp ZMASK
     const float hd = hz > 0.0 ? min(pc.k * hz / pc.near_z, pc.cap) : 0.0;
     const float w = ((j & 1) != 0 ? f.x : 1.0 - f.x) * ((j >> 1) != 0 ? f.y : 1.0 - f.y) *
-                    (age >= 1.0 && age < HIST_AGE && hd <= hole_cut && abs(hd - shown) <= tol ? 1.0 : 0.0);
+                    (age >= age_min && age < HIST_AGE && hd <= hole_cut && abs(hd - shown) <= tol ? 1.0 : 0.0);
     hsum += vec3(uvec3(v.x, v.x >> 10u, v.x >> 20u) & 1023u) * (w / 1023.0);
     hn += w;
     conf += w * (1.0 - age / HIST_AGE);
@@ -1281,8 +1282,9 @@ void main()
     // earlier frames (vrhist.comp), where it holds a surface at the far surface's disparity (within a quarter of the
     // step to the nearer one), not this frame's (age 0 there is the edge's own pixel), blended in by its confidence
     // (the kept bilinear weight x (1 - age / HIST_AGE)). A generated frame looks at B's time: the point moved by the
-    // background's motion (dep.xy at the mirror's sample, as depth_at moves the steadied depth). Every 8th pixel each
-    // way of phase 1 counts into hst.w[5] / [6] for the log. 4 texel loads
+    // background's motion (dep.xy at the mirror's sample, as depth_at moves the steadied depth); with extras() bit 8
+    // (VR_FILL_NEXT_FLAG) it may take age 0 too, B's own background, which a generated frame's gap may show plainly
+    // (batch B8). Every 8th pixel each way of phase 1 counts into hst.w[5] / [6] for the log. 4 texel loads
     if (hole != 0.0 && (pc.phase & 4u) != 0u)
     {
         vec2 qh = q0 + (mm - hole * hole_d - ex) * dv;
@@ -1294,17 +1296,18 @@ void main()
         const ivec2 half_o = ivec2(0, (pc.phase & 8u) != 0u ? imageSize(hist).y / 2 : 0);
         const vec2 f = g - vec2(i0);
         const float tol = 0.5 * (hole_cut - shown) + 1.0;
+        const float age_min = (extras() & 256u) != 0u && pc.tg < 1.0 ? 0.0 : 1.0; // VR_FILL_NEXT_FLAG
         vec3 hsum = vec3(0.0);
         float hn = 0.0, conf = 0.0;
         if ((extras() & 64u) != 0u) // the four reads in flight together (ps5-fg-vr-gapopt-histunroll, 2026-12-09)
         {
             [[unroll]] for (int j = 0; j < 4; ++j)
-                hist_tap(j, i0, last, half_o, f, hole_cut, shown, tol, hsum, hn, conf);
+                hist_tap(j, i0, last, half_o, f, hole_cut, shown, tol, age_min, hsum, hn, conf);
         }
         else
         {
             [[dont_unroll]] for (int j = 0; j < 4; ++j)
-                hist_tap(j, i0, last, half_o, f, hole_cut, shown, tol, hsum, hn, conf);
+                hist_tap(j, i0, last, half_o, f, hole_cut, shown, tol, age_min, hsum, hn, conf);
         }
         if (hn > 0.0)
             c.rgb = mix(c.rgb, hsum / hn, conf);

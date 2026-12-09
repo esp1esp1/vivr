@@ -66,6 +66,10 @@ Built on `stack`, not yet run on the console. One commit an item; every new swit
   `ps5-fg-vr-say` banner and the gaze ring stay crisp, and the picture round them turns foveated (bilinear past ~14
   degrees from where you look) instead of full. The VR log's `block:` warp ms with the menu open should drop ~2 ms.
   VR log `fovea: kept while the menu, a banner or the gaze ring shows ...`.
+- B8 `ps5-fg-vr-fill-next` (off; needs `ps5-fg-vr-fill-history`): walk sideways past a pole or a car about 1 m away,
+  the switch on against off: the trailing side's gap in the in-between frames should show the true background more
+  often, with no new 30 Hz pulse at the gap. VR log `history: generated pairs may take frame B's own background ...`;
+  the `history: ... covered X %` share should rise. Replay scores: `docs/vr-gapfill.md` "Fill from the next frame".
 
 ## v0.2.2 (in progress): upstream v0.10's robustness changes + the 2026-12-07 user reports
 

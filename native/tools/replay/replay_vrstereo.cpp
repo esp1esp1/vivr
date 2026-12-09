@@ -28,6 +28,9 @@
 // ("hist <prev prefix>" in push.txt: <prev>.hist + <prev>.hstate; none or "-": from nothing, a reset), into <out>.hist
 // (rw x 2 rh, 8 bytes a texel) and <out>.hstate (the 8 state words after the pair); phase1 bit 3 = seq & 1 (its half).
 // B's snapshot tag (tags[seq % 3]) is set to seq: the captures hold no camera cuts' tags.
+// A generated pair (synth.py make --gen): with gen.words and gendil.bin in in-dir, the pair reads them as its frame
+// (binding 0) and depth (binding 1: level 0 at time t, rw x rh half4: motion to A in render px, reversed-Z depth,
+// valid), as vr_record_pair binds a generated frame's; the history pass (and prep) before it still read B's.
 // With eye_geom bits 27-28 (Gap AA / Gap rows, vr.inc vrgapaa.inc): vrgapaa.comp (vrgapaa.spv) after phases 1 and 3,
 // as vrgapaa_end runs it: the gaps' ends smoothed, then its marks cleared.
 //
@@ -705,6 +708,18 @@ int main(int argc, char **argv)
                 ((uint32_t *)hstate.p)[4] != resets0 ? "started again" : "from the last block", ((uint32_t *)hstate.p)[4],
                 ms);
         phase1 = (phase1 & ~8u) | ((seq & 1u) << 3); /* vrhist_record's g_vrhist_phase: the half it wrote */
+    }
+    { /* a generated pair: its own frame and depth, after the history pass read B's */
+        FILE *g = fopen((in + "/gen.words").c_str(), "rb");
+        if (g)
+        {
+            fclose(g);
+            upload(src, read_file(in + "/gen.words", (size_t)W4 * H4 * 4).data(), W4, H4);
+            upload(dep, read_file(in + "/gendil.bin", (size_t)rw * rh * 8).data(), rw, rh);
+            float tg;
+            memcpy(&tg, &vr[30], 4); /* vr_stereo_push.tg */
+            fprintf(stderr, "generated pair: gen.words + gendil.bin at t %.3f\n", (double)tg);
+        }
     }
     Pass st = make_pass(spv + "/vrstereo.spv", stereo_types, sizeof(vr));
     const auto tp0 = std::chrono::steady_clock::now();

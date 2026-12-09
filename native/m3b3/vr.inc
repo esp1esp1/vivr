@@ -3814,9 +3814,11 @@ static bool vr_record_begin(uint64_t seq)
     { /* and the projection's extras XOR'd into its low 22 bits (vrstereo.comp extras(): the shader reads the nose from
        * fov[1]): bits 0-1 and 3 the outer fill's level, bit 2 the HUD at its own shape (only while the UI layer is
        * mapped), bits 4-5 the history log's sampling (ps5-fg-vr-gapopt-histlog), bit 6 its reads unrolled, bit 7
-       * foveation kept under an overlay (VR_OVERLAY_FOVEA_FLAG), bit 21 thin objects (VR_FILL_THIN_FLAG) */
+       * foveation kept under an overlay (VR_OVERLAY_FOVEA_FLAG), bit 8 the history fill's age 0 (VR_FILL_NEXT_FLAG);
+       * bit 21: thin objects kept from the band and edges (VR_FILL_THIN_FLAG) */
         const uint32_t x = (uint32_t)(g_vr_outer & 3) | (g_vr_outer & 4 ? 8u : 0u) | (g_vr_histlog << 4) |
                            (g_vr_histunroll ? 64u : 0u) | (g_vr_overlay_fovea ? 128u : 0u) |
+                           (g_vr_fill_next ? 256u : 0u) |
                            (g_vr_fill_thin ? 0x200000u : 0u) |
                            (g_vr_proj_hud && pk != 1.0f && g_vr_ui_mapped && !g_vr_paused ? 4u : 0u);
         uint32_t w;

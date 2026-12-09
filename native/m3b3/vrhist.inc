@@ -22,6 +22,11 @@
  *    share of gap pixels the history covered (every 64th gap pixel of the eye images counted on the GPU). */
 #include "vrhist_spv.h"
 #define VR_FILL_HISTORY_FLAG VIVR_DIR "ps5-fg-vr-fill-history" /* exists: the history gap fill on, live */
+/* with the history fill: a generated pair (t < 1) may also take the history's age-0 texels, frame B's own, where the
+ * hidden point moved to B's time is plainly visible in B (batch B8, vr-research 2026-12-09 item 5: B holds most of the
+ * trailing side's gap while walking sideways). vrstereo.comp extras() bit 8 (vr.inc vr_record_begin). Live */
+#define VR_FILL_NEXT_FLAG VIVR_DIR "ps5-fg-vr-fill-next"
+static volatile bool g_vr_fill_next = false;
 struct vrhist_push /* vrhist.comp's push constants */
 {
     uint32_t seq, rw, rh, half_h;
@@ -327,6 +332,14 @@ static void vrhist_poll(void)
     }
     static uint32_t s_last[3] = {}, s_ticks = 0, s_skips = 0;
     static bool s_base = false;
+    const bool next = sw_on(VR_FILL_NEXT_FLAG);
+    if (next != g_vr_fill_next)
+    {
+        g_vr_fill_next = next;
+        flog(VR_LOG, "history: generated pairs %s\n",
+             next ? "may take frame B's own background (age 0; with the history fill on)"
+                  : "take earlier frames' only");
+    }
     if (want != g_vrhist_want)
     {
         g_vrhist_want = want;
