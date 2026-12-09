@@ -161,7 +161,10 @@ into the DualSense in any vehicle but aircraft. With the wheel plugged in (power
   HUD in generated frames (the layer is the real frame's), world markers sitting nearer the middle row than their
   target by pk, the fill's look in dark scenes and toward the sun, its cost (`block:` GPU times, on vs off), and that
   the eye pass still compiles (it grew ~16 % after inlining; the game's heap ran out once at 4 copies of the warp).
-- Square pixels (a taller render, not built; static 2026-12-09). The 4K output, the display buffer and the UI layer
+- Square pixels: built in 81ee585, not on the console yet (`ps5-fg-vr-proj-square`, menu Projection > Pixels, next
+  launch; loader `SQUARE PIXELS - PSSR renders ...`, VR log `RENDER SIZE (...)`). To check in the headset: the
+  RENDER SIZE line shows the taller render, free memory `after setup`, PSSR's picture at unequal upscales, `hud:` the
+  search finds the UI layer, `block:` GPU times. The static findings behind it (a taller render, 2026-12-09). The 4K output, the display buffer and the UI layer
   can stay 3840x2160: VIVR shows the output pk tall whatever the render height, so a render Kr times taller gives the
   extra height real rows (output rows per 16:9 height 2160 / pk >= the render's 1440-ish up to pk 1.5). What it needs:
   - PSSR (`PSSR::GetRenderDimensions` 0x66e6b90, the vtable's +0x58 entry): w = (int)(scale x out_w) and
