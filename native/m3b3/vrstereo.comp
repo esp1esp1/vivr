@@ -103,7 +103,8 @@ float proj_k() { return pc.out_r == pc.out_l || pc.out_l <= 0.0 ? 1.0 : pc.out_r
 // ride in pc.in_r, the right eye's nose tangent, which is the left's (pc.in_l): XOR'd into its low 7 bits, so 0 = in_r
 // == in_l, as every frame and capture before them; the geometry reads in_l. Bits 0-1 and 3: the outer fill's level
 // (outer_level); bit 2: the HUD at its own 16:9 shape (only while the UI layer is mapped and the game runs); bits 4-5:
-// the history fill's log samples every 8th (0), 16th (1) or 32nd (2) hole pixel each way (ps5-fg-vr-gapopt-histlog)
+// the history fill's log samples every 8th (0), 16th (1) or 32nd (2) hole pixel each way (ps5-fg-vr-gapopt-histlog);
+// bit 6: the history fill's four reads unrolled (ps5-fg-vr-gapopt-histunroll)
 uint extras()
 {
     const uint x = floatBitsToUint(pc.in_r) ^ floatBitsToUint(pc.in_l);
@@ -859,6 +860,20 @@ vec3 outer_fill(vec2 t, float th, vec3 ray, float left_t, float right_t)
 #define EDGE_OBJ 1.0  // the near object's side's blend width, a share of the background side's (0: none)
 #define EDGE_FRAC 0.5 // each blend at most this share of the gap's width (0: no limit)
 
+// the history fill's texel j of the bilinear four (main, THE HISTORY FILL), summed in that order
+void hist_tap(int j, ivec2 i0, ivec2 last, ivec2 half_o, vec2 f, float hole_cut, float shown, float tol,
+              inout vec3 hsum, inout float hn, inout float conf)
+{
+    const uvec2 v = imageLoad(hist, clamp(i0 + ivec2(j & 1, j >> 1), ivec2(0), last) + half_o).xy;
+    const float age = float(v.y & 255u), hz = uintBitsToFloat(v.y & ~4095u); // vrhist.comp ZMASK
+    const float hd = hz > 0.0 ? min(pc.k * hz / pc.near_z, pc.cap) : 0.0;
+    const float w = ((j & 1) != 0 ? f.x : 1.0 - f.x) * ((j >> 1) != 0 ? f.y : 1.0 - f.y) *
+                    (age >= 1.0 && age < HIST_AGE && hd <= hole_cut && abs(hd - shown) <= tol ? 1.0 : 0.0);
+    hsum += vec3(uvec3(v.x, v.x >> 10u, v.x >> 20u) & 1023u) * (w / 1023.0);
+    hn += w;
+    conf += w * (1.0 - age / HIST_AGE);
+}
+
 void main()
 {
     const uint phase = pc.phase & 3u;
@@ -1221,16 +1236,15 @@ void main()
         const float tol = 0.5 * (hole_cut - shown) + 1.0;
         vec3 hsum = vec3(0.0);
         float hn = 0.0, conf = 0.0;
-        [[dont_unroll]] for (int j = 0; j < 4; ++j)
+        if ((extras() & 64u) != 0u) // the four reads in flight together (ps5-fg-vr-gapopt-histunroll, 2026-12-09)
         {
-            const uvec2 v = imageLoad(hist, clamp(i0 + ivec2(j & 1, j >> 1), ivec2(0), last) + half_o).xy;
-            const float age = float(v.y & 255u), hz = uintBitsToFloat(v.y & ~4095u); // vrhist.comp ZMASK
-            const float hd = hz > 0.0 ? min(pc.k * hz / pc.near_z, pc.cap) : 0.0;
-            const float w = ((j & 1) != 0 ? f.x : 1.0 - f.x) * ((j >> 1) != 0 ? f.y : 1.0 - f.y) *
-                            (age >= 1.0 && age < HIST_AGE && hd <= hole_cut && abs(hd - shown) <= tol ? 1.0 : 0.0);
-            hsum += vec3(uvec3(v.x, v.x >> 10u, v.x >> 20u) & 1023u) * (w / 1023.0);
-            hn += w;
-            conf += w * (1.0 - age / HIST_AGE);
+            [[unroll]] for (int j = 0; j < 4; ++j)
+                hist_tap(j, i0, last, half_o, f, hole_cut, shown, tol, hsum, hn, conf);
+        }
+        else
+        {
+            [[dont_unroll]] for (int j = 0; j < 4; ++j)
+                hist_tap(j, i0, last, half_o, f, hole_cut, shown, tol, hsum, hn, conf);
         }
         if (hn > 0.0)
             c.rgb = mix(c.rgb, hsum / hn, conf);

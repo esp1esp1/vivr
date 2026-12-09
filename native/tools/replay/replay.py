@@ -369,11 +369,11 @@ def settings(b, a):
             b[k] = int(v, 0)
         elif k == "proj":  # the projection's pk: fov2 = fov0 x pk (vrstereo.comp win_th), as vr_record_begin sets it
             vr["fov2"] = w2f(f2w(vr["fov0"] * float(v)))
-        elif k in ("outer", "uifix", "histlog"):  # vrstereo.comp extras(): XOR'd into fov3's low bits (outer 0-1
-            x = f2w(vr["fov3"]) ^ f2w(vr["fov1"])  # and 3, uifix bit 2, histlog 4-5: 0 every 8th, 1 16th, 2 32nd)
-            lv = int(v, 0)
+        elif k in ("outer", "uifix", "histlog", "histunroll"):  # vrstereo.comp extras(): XOR'd into fov3's low bits
+            x = f2w(vr["fov3"]) ^ f2w(vr["fov1"])  # (outer 0-1 and 3, uifix 2, histlog 4-5: 0 every 8th, 1 16th,
+            lv = int(v, 0)                          # 2 32nd; histunroll 6)
             x = ((x & ~11 | lv & 3 | (8 if lv & 4 else 0)) if k == "outer" else (x & ~4 | (4 if lv else 0))
-                 if k == "uifix" else (x & ~0x30 | (lv & 3) << 4))
+                 if k == "uifix" else (x & ~0x30 | (lv & 3) << 4) if k == "histlog" else (x & ~64 | (64 if lv else 0)))
             vr["fov3"] = w2f(f2w(vr["fov1"]) ^ x)
         elif k == "gapaa":  # vrgapaa.comp: 1 Gap AA, 2 Gap rows, 3 both (eye_geom bits 27-28)
             vr["eye_geom"] = (vr["eye_geom"] & ~0x18000000) | ((int(v, 0) & 3) << 27)

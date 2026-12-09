@@ -310,6 +310,10 @@ static volatile int g_vr_outer = 0;
  * picture is the same; the "history: ... (N sampled)" count drops 4 or 16 times. The file holds 16 or 32 */
 #define VR_GAPOPT_HISTLOG_FLAG VIVR_DIR "ps5-fg-vr-gapopt-histlog"
 static volatile uint32_t g_vr_histlog = 0u; /* 0: every 8th, 1: 16th, 2: 32nd */
+/* gap-opt trial (2026-12-09, off by default, live): the history fill's four reads in the eye pass unrolled, so they can
+ * be in flight together instead of one after the other (vrstereo.comp extras() bit 6; the same picture) */
+#define VR_GAPOPT_HISTUNROLL_FLAG VIVR_DIR "ps5-fg-vr-gapopt-histunroll"
+static volatile bool g_vr_histunroll = false;
 /* THE CAMERA'S TURN out of the generator's motion (vr_block_head): the whole turn of the drawn camera between a block's
  * real frames (the stick's, the head's, comfort's) is taken out of the motion like the head's alone was, and each
  * generated frame's window turned back by its share (vr_record_pair), its render pose the head's between A and B.
@@ -3794,8 +3798,9 @@ static bool vr_record_begin(uint64_t seq)
     pc.fov[3] = g_vr_fov[1]; /* and its nose on the left */
     { /* and the projection's extras XOR'd into its low 7 bits (vrstereo.comp extras(): the shader reads the nose from
        * fov[1]): bits 0-1 and 3 the outer fill's level, bit 2 the HUD at its own shape (only while the UI layer is
-       * mapped), bits 4-5 the history log's sampling (ps5-fg-vr-gapopt-histlog) */
+       * mapped), bits 4-5 the history log's sampling (ps5-fg-vr-gapopt-histlog), bit 6 its reads unrolled */
         const uint32_t x = (uint32_t)(g_vr_outer & 3) | (g_vr_outer & 4 ? 8u : 0u) | (g_vr_histlog << 4) |
+                           (g_vr_histunroll ? 64u : 0u) |
                            (g_vr_proj_hud && pk != 1.0f && g_vr_ui_mapped && !g_vr_paused ? 4u : 0u);
         uint32_t w;
         memcpy(&w, &pc.fov[3], sizeof(w));
@@ -6329,6 +6334,11 @@ static bool vr_poll_flag(void)
             flog(VR_LOG, "history: the log samples every %uth hole pixel each way%s\n", 8u << hs,
                  hs ? " (gap-opt trial: the sampled count drops, the share covered stays)" : "");
         g_vr_histlog = hs;
+        const bool hu = sw_on(VR_GAPOPT_HISTUNROLL_FLAG);
+        if (hu != g_vr_histunroll)
+            flog(VR_LOG, "history: the eye pass reads its four texels %s\n",
+                 hu ? "together (gap-opt trial: the loop unrolled)" : "one after the other");
+        g_vr_histunroll = hu;
     }
     g_vr_aim_fov = vr_read_number(VR_AIM_FOV_FLAG, VR_AIM_FOV_DEFAULT, 0.0f, 90.0f);
     if (!vr_active()) /* no blocks to clear it: the wrapper leaves the game's aiming alone */
