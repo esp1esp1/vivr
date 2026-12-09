@@ -2473,7 +2473,8 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         startup_stamp("generators' pipelines");
 #if G6_VR
         vr_stereo_init(device, allocator); /* step 2's eye pairs (vr.inc), from mvfg's images */
-        heap_arena_log(true);
+        if (!g_vr_eye_late) /* VR_EYE_LATE_FLAG at a flat launch: logged when the pipeline is built (vr_eye_pipe_late) */
+            heap_arena_log(true);
         vr_start(); /* the PSVR2 output (vr.inc), idle until /data/vivr/ps5-fg-vr */
 #endif
         startup_stamp("VR set up (eye buffers, output thread)");

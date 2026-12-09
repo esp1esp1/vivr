@@ -1324,6 +1324,79 @@ static uint64_t vr_log_free_dmem(const char *when)
 /* the eye-pair pass, its buffer and its descriptor sets (after mvfg_init: it reads the generator's images) */
 #include "vrhist.inc" /* the history gap fill (/data/vivr/ps5-fg-vr-fill-history; docs/vr-gapfill.md) */
 #include "vrgapaa.inc" /* Gap AA / Gap rows (/data/vivr/ps5-fg-vr-fill-aa, -rows; docs/vr-gapfill.md) */
+/* NO EYE-PASS BUILD AT A FLAT START (arena2, 2026-12-09; VR_EYE_LATE_FLAG, off by default, read at module start).
+ * The eye pass's shader is the largest we compile (37,759 words; ~25 MiB of compiler blocks on the PC, 31 MiB and two
+ * extra arenas on the console) and it was built at every start, headset or not: the flat launches of 2026-12-09
+ * died in exactly that compile. With the switch a launch that is not a VR launch (lsfg_test.cpp g_vr_launch: VR
+ * switched off, or no PS VR2 on USB) makes the set layout and the pipeline layout only - the sets need them - and
+ * leaves the pipeline out. The first time VR starts in that session (the headset plugged in, or VR switched on) the
+ * VR thread, before its first Hmd2 call, has the frame worker build it (worker_run: the worker's stack and thread, as
+ * the history's and Gap AA's first-use builds; this thread's stack is 256 KiB) inside a compile scope, and waits. Frame
+ * generation pauses for the build. If it fails the headset's libraries are never called: VR stays off for the session
+ * (a notification says so) and the game goes on on the TV as before the headset came. */
+#define VR_EYE_LATE_FLAG VIVR_DIR "ps5-fg-vr-eye-late"
+static bool g_vr_eye_late = false;          /* the pipeline was left out at start */
+static bool g_vr_eye_late_failed = false;   /* its late build failed: no VR this session (the VR thread) */
+static VkDevice g_vr_st_dev = VK_NULL_HANDLE;
+static bool worker_run(void (*fn)(void *), void *arg, uint32_t timeout_ms); /* loop_label_inline.inc */
+static void vr_notify(const char *msg);                                     /* below: a system notification */
+/* the eye pass's pipeline on g_vr_st_layout, inside a compile scope (module_start at a VR launch; else the worker) */
+static bool vr_eye_pipe_build(VkDevice device)
+{
+    const uint64_t t0 = tsc();
+    VkShaderModuleCreateInfo smi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    smi.codeSize = g_vrstereo_spv_words * 4u;
+    smi.pCode = g_vrstereo_spv;
+    VkShaderModule module = VK_NULL_HANDLE;
+    lsfg_heap_scope(1);
+    bool ok = vkCreateShaderModule(device, &smi, nullptr, &module) == VK_SUCCESS;
+    if (ok)
+    {
+        VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        ci.stage.module = module;
+        ci.stage.pName = "main";
+        ci.layout = g_vr_st_layout;
+        if (g_arena_abort_test_kib >= 0) /* lsfg_test.cpp ARENA_ABORT_TEST_FLAG: this compile is aborted on purpose */
+            lsfg_heap_abort_test(g_arena_abort_test_kib * 1024);
+        ok = vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &g_vr_st_pipe) == VK_SUCCESS;
+        lsfg_heap_abort_test(-1);
+    }
+    lsfg_heap_scope(-1);
+    flog(VR_LOG, "stereo: the eye pass's pipeline (%u words) -> %s in %llu ms%s\n", (unsigned)g_vrstereo_spv_words,
+         ok ? "built" : "NOT built", (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull),
+         !ok && lsfg_heap_compile_dead() ? ": its compile ran out of memory and was aborted (worker log `compile:`, "
+                                           VIVR_DIR "ps5-heap.txt)" : "");
+    return ok;
+}
+/* the VR thread, VR wanted and a PS VR2 on USB, before the first Hmd2 call: the pipeline left out at start. true = it
+ * is there (or the eye buffers are not, and nothing would use it); false = not now (the caller tries again) or never
+ * (g_vr_eye_late_failed) */
+static bool vr_eye_pipe_late(void)
+{
+    if (!g_vr_eye_late || g_vr_st_pipe || !g_vr_eye || !g_vr_st_dev)
+        return true;
+    flog(VR_LOG, "stereo: VR starts for the first time this session - the eye pass's pipeline is built on the frame "
+                 "worker now, before the headset's libraries are called (frame generation pauses meanwhile)\n");
+    if (!worker_run([](void *) {
+                        (void)vr_eye_pipe_build(g_vr_st_dev);
+                        heap_arena_log(true);
+                    },
+                    nullptr, 5000))
+    {
+        flog(VR_LOG, "stereo: the frame worker did not take the build within 5 s - tried again in 5 s\n");
+        return false;
+    }
+    if (g_vr_st_pipe)
+        return true;
+    g_vr_eye_late_failed = true;
+    flog(VR_LOG, "stereo: the eye pass could not be built - VR stays OFF for this session, the headset's libraries are "
+                 "not called; the game goes on on the TV (start the game with the headset connected for VR)\n");
+    vr_notify("VIVR: VR could not start.\nThe headset's picture could not be built (see " VR_LOG ").\nThe game "
+              "continues on the TV. For VR, start the game with the headset connected.");
+    return false;
+}
 static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
 {
     if (!g_fg_ready)
@@ -1352,34 +1425,22 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     pci.pSetLayouts = &g_vr_st_dsl;
     pci.pushConstantRangeCount = 1;
     pci.pPushConstantRanges = &range;
-    VkShaderModuleCreateInfo smi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-    smi.codeSize = g_vrstereo_spv_words * 4u;
-    smi.pCode = g_vrstereo_spv;
-    VkShaderModule module = VK_NULL_HANDLE;
     /* the compiler's small blocks from our own arena, not the game's heap (heap.cpp): two 2x2-periphery versions of
      * the shader ran the game's heap out at VR start (console 2026-12-09, nir_opt_copy_prop_vars) */
+    g_vr_st_dev = device;
+    {
+        struct stat late_st;
+        g_vr_eye_late = stat(VR_EYE_LATE_FLAG, &late_st) == 0 && !g_vr_launch;
+    }
     lsfg_heap_scope(1);
     bool ok = vkCreateDescriptorSetLayout(device, &lci, nullptr, &g_vr_st_dsl) == VK_SUCCESS &&
-              vkCreatePipelineLayout(device, &pci, nullptr, &g_vr_st_layout) == VK_SUCCESS &&
-              vkCreateShaderModule(device, &smi, nullptr, &module) == VK_SUCCESS;
-    if (ok)
-    {
-        VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-        ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-        ci.stage.module = module;
-        ci.stage.pName = "main";
-        ci.layout = g_vr_st_layout;
-        if (g_arena_abort_test_kib >= 0) /* lsfg_test.cpp ARENA_ABORT_TEST_FLAG: this compile is aborted on purpose */
-            lsfg_heap_abort_test(g_arena_abort_test_kib * 1024);
-        ok = vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &g_vr_st_pipe) == VK_SUCCESS;
-        lsfg_heap_abort_test(-1);
-        if (!ok)
-            flog(VR_LOG, "stereo: the eye pass's pipeline was not built%s\n",
-                 lsfg_heap_compile_dead() ? ": its compile ran out of memory and was aborted (worker log `compile:`, "
-                                            VIVR_DIR "ps5-heap.txt)" : "");
-    }
+              vkCreatePipelineLayout(device, &pci, nullptr, &g_vr_st_layout) == VK_SUCCESS;
+    if (ok && !g_vr_eye_late)
+        ok = vr_eye_pipe_build(device);
     lsfg_heap_scope(-1);
+    if (ok && g_vr_eye_late)
+        flog(VR_LOG, "stereo: the eye pass's pipeline is NOT built at this launch (not a VR launch; " VR_EYE_LATE_FLAG
+                     "): the frame worker builds it the first time VR starts, before the headset's libraries are called\n");
     /* the eye image resolution, read once at module init (a change applies at GTA's next start): bigger = sharper.
      * Hmd2 takes its 129 MiB (32 + 1 + 96) after this, at output start: leave it room (vr_log_free_dmem below) */
     vr_compute_eye_geom(vr_read_number(VR_EYE_SCALE_FLAG, VR_EYE_SCALE_DEFAULT, 1.0f, 1.5f));
@@ -6537,7 +6598,7 @@ static void *vr_thread(void *arg)
                 flog(VR_LOG, "VR: waiting for the PS VR2 (none on USB): frame generation on the TV meanwhile, the headset "
                              "libraries stay unloaded\n");
             s_waiting = flag && !hmd;
-            want = flag && hmd;
+            want = flag && hmd && !g_vr_eye_late_failed; /* VR_EYE_LATE_FLAG: its late build failed - flat for good */
             g_fg_vr_wants = want;
             vr_head_arm(want);
             vr_say_poll();
@@ -6557,6 +6618,14 @@ static void *vr_thread(void *arg)
             if (now < next_try)
             {
                 usleep(100000);
+                continue;
+            }
+            if (!vr_eye_pipe_late()) /* VR_EYE_LATE_FLAG: the eye pass's pipeline first, before any Hmd2 call */
+            {
+                want = !g_vr_eye_late_failed && want;
+                g_fg_vr_wants = want;
+                vr_head_arm(want);
+                next_try = tsc() + NS_TO_TSC(5000000000ull);
                 continue;
             }
             g_vr_state = vr_init();

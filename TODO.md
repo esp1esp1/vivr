@@ -46,6 +46,22 @@ pipelines then the eye pass; `native/m3b3/tests/run_heap_tests.sh`). One console
   the headset's output with the flat frame (`vr_output_start`: `nbuf = g_vr_eye ? VR_NBUF : VR_EYE_BASE`) - read
   from the code, never seen on the console.
 
+- **`ps5-fg-vr-eye-late`: no eye-pass build at a flat start** (`vr.inc` `vr_eye_pipe_build`, `vr_eye_pipe_late`).
+  Not runnable on the PC (module code); the build passes and the PC replay of the compiles in that order (MOTION,
+  FSR3's 17, RCAS's 2, then the eye pass, the history, Gap AA) fits as the start-up order does. Console, flat launch
+  (headset unplugged): VR log `stereo: the eye pass's pipeline is NOT built at this launch`, worker log: MOTION's
+  `heap: arena ...` line with `0 from 0 extra arenas` and no eye-pass line; free direct memory 32 MiB above a flat
+  launch without the switch (the two extra arenas never mapped; `stereo: direct memory ... (after setup)`). Then plug
+  the headset in: `stereo: VR starts for the first time this session ...`, `stereo: the eye pass's pipeline (37759
+  words) -> built in M ms` (M is the cost: frame generation pauses that long), `heap: arena after the eye pass's
+  pipeline: ...`, and VR starts as after any plug-in (the VR patches still only go in at launch). Its failure path
+  (`stereo: the eye pass could not be built - VR stays OFF for this session`, a notification, no Hmd2 call) can be
+  forced with `ps5-fg-arena-abort-test` beside it.
+- Found on the way, not changed: three pipelines are built outside any compile scope, so their compiler blocks still
+  come from the game's heap (the frame copy-in `copyin.inc`, the motion-vector view `mvview.inc` and its calibration
+  `mvcalib.inc`; small shaders). `ps5-fg-arena-abort` puts every build in a scope; without it they are as before.
+  And a flat launch still allocates the eye buffers (573 MiB at scale 1.40 in `session-1209/gapopt-flat-vr.txt`).
+
 ## Batch B (2026-12-09)
 
 Built on `stack`, not yet run on the console. One commit an item; every new switch is off by default. What to check:
