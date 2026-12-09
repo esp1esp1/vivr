@@ -48,6 +48,9 @@ Built on `stack`, not yet run on the console. One commit an item; every new swit
 - B12 a third answer: with a question from `ps5-fg-vr-say` showing, L1 + R1 + □ = UNSURE: answers file `<unix time>
   UNSURE`, VR log `answer: UNSURE`, the banner `UNSURE - sent`, the question gone. With no question, □ with L1 + R1
   held reaches the game as before.
+- B13 numbered answers: with a question showing, L1 + R1 + D-pad up / right / down / left = 1 / 2 / 3 / 4: answers
+  file `<unix time> 1` .. `4`, VR log `answer: 1`, the banner `1 - sent`, the question gone. With no question, the
+  D-pad with L1 + R1 held reaches the game as before (try it in a vehicle and on foot).
 
 ## v0.2.2 (in progress): upstream v0.10's robustness changes + the 2026-12-07 user reports
 

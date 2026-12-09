@@ -97,16 +97,19 @@ Payloads go to the console's ELF loader, typically `nc -w 3 <PS5_IP> 9021 < file
   the headset the game launches flat: TV frame generation and the normal menu, no VR patches. Plugging the headset in
   mid-game starts VR, but the VR patches only go in at launch.
 - **In-game menu:** hold the touchpad 0.6 s (or L1 + R1 + touchpad). In VR it shows in the headset.
-- **Talking to the player in the headset** (useful for guided tests): write text to `/data/vivr/ps5-fg-vr-say` (`|` =
-  new line). It shows in the headset until the tester answers (L1 + R1 + ✕ yes, ◯ no, □ unsure: `YES`, `NO`, `UNSURE`
-  with a unix time in `/data/vivr/ps5-fg-vr-answers.txt`; an answer deletes the file) or until you delete the file.
-  **Delete it when the step is done** - a plain message ("thanks", "test done") has no answer, so it stays up until you
-  do. A file left from an earlier session is removed when frame generation loads (`say: an earlier session's message
-  removed`).
+- **Talking to the player in the headset** (useful for guided tests): write text to `/data/vivr/ps5-fg-vr-say` (`|`
+  = new line). It shows in the headset until the tester answers (L1 + R1 + ✕ yes, ◯ no, □ unsure, or L1 + R1 + D-pad for
+  a choice: up 1, right 2, down 3, left 4; `YES`, `NO`, `UNSURE`, `1`-`4` with a unix time in
+  `/data/vivr/ps5-fg-vr-answers.txt`; an answer deletes the file) or until you delete the file. For a choice, say in the
+  question what each number means and which button gives it (e.g.
+  `Which is sharper?|1 (up) A|2 (right) B|3 (down) the same`). **Delete it when the step is done** - a plain message
+  ("thanks", "test done") has no answer, so it stays up until you do. A file left from an earlier session is removed
+  when frame generation loads (`say: an earlier session's message removed`).
 - **Headset messages cost frame time** (owner, 2026-12-04: everything slows until the banner has fully faded). For any
   performance measurement: show the message, delete the file, wait at least 6 s, measure, stop measuring, and only then
-  send the next message. An answer also shows a "YES/NO/UNSURE - sent" banner for 2.5 s. Countdowns are fine between
-  measurements, never during one. Read `/data/vivr/ps5-fg-vr-answers.txt` after every prompt: the player answers there.
+  send the next message. An answer also shows a "YES - sent" (or NO, UNSURE, 1-4) banner for 2.5 s. Countdowns are fine
+  between measurements, never during one. Read `/data/vivr/ps5-fg-vr-answers.txt` after every prompt: the player answers
+  there.
 
 ### How flat and VR differ (what decides each)
 

@@ -5,9 +5,10 @@
  * Circle goes back a page (closes the menu on the main page). While it is open (and while the shortcut's buttons stay
  * held) the game gets a neutral pad.
  * VR answers (vr.inc vr_say_poll; a development aid): only while the headset shows a tester's question
- * (/data/vivr/ps5-fg-vr-say) and the menu is shut, hold L1 + R1 and press Cross = YES, Circle = NO or Square = UNSURE;
- * otherwise the game gets those presses. Triangle recentres the view at any time (the head's facing becomes straight
- * ahead). The game gets a neutral pad from the chord until L1 / R1 are let go.
+ * (/data/vivr/ps5-fg-vr-say) and the menu is shut, hold L1 + R1 and press Cross = YES, Circle = NO, Square = UNSURE,
+ * or the D-pad for a number: Up 1, Right 2, Down 3, Left 4; otherwise the game gets those presses. Triangle recentres
+ * the view at any time (the head's facing becomes straight ahead). The game gets a neutral pad from the chord until
+ * L1 / R1 are let go.
  * In VR (G6_VR builds): while the headset shows our pairs the menu shows there too, as a panel in both eyes (vr.inc
  * vr_panel_show); its main page is then the VR rows (VR on / off with Cross only, the headset refresh, the VR picture and
  * VR 3D & head pages: vr.inc's switches), Tuning and Game patches - no Preset or Mode. Opening it reads the VR switches
@@ -88,12 +89,14 @@ static uint32_t g_mpad_prev = 0;     /* the handles' buttons together, at the pr
 static uint64_t g_mpad_repeat_t = 0;
 static bool g_mpad_hold = false; /* the shortcut toggled: the game gets nothing until its buttons are released */
 #if G6_VR
-/* the chord's keys: Triangle (recentre) always; Cross / Circle / Square (answers) only while a tester's question
- * shows */
+/* the chord's keys: Triangle (recentre) always; Cross / Circle / Square and the D-pad (answers) only while a tester's
+ * question shows. No other chord takes L1 + R1 + the D-pad (batch B13, 2026-12-09: the menu's is L1 + R1 + touchpad,
+ * first person R3 + D-pad right, the wheel's seat steps its own D-pad on the hotas port, wheel.inc) */
+#define VR_ANS_DPAD (MB_UP | MB_RIGHT | MB_DOWN | MB_LEFT)
 static inline uint32_t vr_chord_keys(void)
 {
-    return MB_TRIANGLE |
-           (__atomic_load_n(&g_vr_say_from_file, __ATOMIC_RELAXED) ? MB_CROSS | MB_CIRCLE | MB_SQUARE : 0u);
+    return MB_TRIANGLE | (__atomic_load_n(&g_vr_say_from_file, __ATOMIC_RELAXED)
+                              ? MB_CROSS | MB_CIRCLE | MB_SQUARE | VR_ANS_DPAD : 0u);
 }
 static inline bool vr_answer_chord(uint32_t b) /* the answer / recentre buttons held (vr.inc vr_answer_push) */
 {
@@ -2221,7 +2224,13 @@ static void menu_input(uint32_t b, uint64_t now)
         if (pressed & MB_TRIANGLE)
             __atomic_add_fetch(&g_vr_recenter_w, 1u, __ATOMIC_RELEASE);
         else
-            vr_answer_push((pressed & MB_CROSS) ? VR_ANS_YES : (pressed & MB_CIRCLE) ? VR_ANS_NO : VR_ANS_UNSURE);
+            vr_answer_push((pressed & MB_CROSS)    ? VR_ANS_YES
+                           : (pressed & MB_CIRCLE) ? VR_ANS_NO
+                           : (pressed & MB_SQUARE) ? VR_ANS_UNSURE
+                           : (pressed & MB_UP)     ? VR_ANS_1
+                           : (pressed & MB_RIGHT)  ? VR_ANS_2
+                           : (pressed & MB_DOWN)   ? VR_ANS_3
+                                                   : VR_ANS_4);
         g_mpad_hold = true; /* a neutral pad until L1 / R1 are let go, as after the menu's shortcut */
         return;
     }
@@ -2524,7 +2533,7 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
         static uint32_t s_prev_b = 0;
         if ((b & ~s_prev_b & MB_TRIANGLE) && !g_menu_open && !flying)
             g_vr_cf_tri_tsc = now;
-        if ((b & ~s_prev_b & MB_UP) && !g_menu_open && !flying)
+        if ((b & ~s_prev_b & MB_UP) && !g_menu_open && !flying && !g_mpad_hold) /* not an answer's 1 (vr_chord_keys) */
             g_vr_cf_up_tsc = now;
         s_prev_b = b;
         g_vr_cf_flying = flying;

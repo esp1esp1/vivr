@@ -928,9 +928,9 @@ static bool g_vr_warp_on = false;      /* the eye layers were registered with th
 /* the message banner (vr_say_show): the eye buffer's tail, vrstereo.comp binding 7. VR_SAY_WORDS words: a header of 8,
  * then up to VR_SAY_W x VR_SAY_H texels, two a word (premultiplied grey, alpha; the header gives the rows used).
  * VR_SAY_FLAG: a tester's text, word-wrapped ("|" breaks the line too), shown in the headset for as long as the file
- * exists; while it shows, the pad's answers (menu.inc: L1 + R1 held, Cross = YES, Circle = NO, Square = UNSURE;
- * without a question the game gets those presses) go to VR_ANSWERS_LOG as "<unix time> YES|NO|UNSURE", remove the
- * file (the question is answered) and show as "YES - sent" */
+ * exists; while it shows, the pad's answers (menu.inc: L1 + R1 held, Cross = YES, Circle = NO, Square = UNSURE, D-pad
+ * Up / Right / Down / Left = 1 / 2 / 3 / 4; without a question the game gets those presses) go to VR_ANSWERS_LOG as
+ * "<unix time> YES|NO|UNSURE|1..4", remove the file (the question is answered) and show as "YES - sent" */
 #include "menu_font.h"
 #define VR_SAY_FLAG VIVR_DIR "ps5-fg-vr-say"
 #define VR_ANSWERS_LOG VIVR_DIR "ps5-fg-vr-answers.txt"
@@ -961,8 +961,8 @@ static bool g_vr_say_from_file = false;   /* the banner shows VR_SAY_FLAG's text
 static volatile uint32_t g_vr_ans_w = 0;
 static uint32_t g_vr_ans_r = 0;
 static volatile uint8_t g_vr_ans[16]; /* VR_ANS_* */
-enum : uint8_t { VR_ANS_NO = 0, VR_ANS_YES = 1, VR_ANS_UNSURE = 2, VR_ANS_N };
-static const char *const kVrAnsNames[VR_ANS_N] = {"NO", "YES", "UNSURE"};
+enum : uint8_t { VR_ANS_NO = 0, VR_ANS_YES, VR_ANS_UNSURE, VR_ANS_1, VR_ANS_2, VR_ANS_3, VR_ANS_4, VR_ANS_N };
+static const char *const kVrAnsNames[VR_ANS_N] = {"NO", "YES", "UNSURE", "1", "2", "3", "4"};
 static void vr_answer_push(uint8_t code)
 {
     const uint32_t w = g_vr_ans_w;
