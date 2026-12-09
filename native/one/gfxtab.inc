@@ -1,6 +1,6 @@
 /* gfxtab.inc (included by ps5fg.c after cave.inc) - writes the Graphics settings tab into the game at a launch: what
  * it is, why each byte is what it is and the bytes themselves are gfxtab_build.h (V0.10 TEST 5V;
- * /data/ps5-fg/switches/patch-gfxtab).
+ * /data/vivr/ps5-fg-patch-gfxtab).
  *
  * Nothing is written unless the game holds exactly the bytes this was made from: the Account tab's block with its
  * operands, and the site of the call. The code's place is found like our other code's (cave.inc: its usual place when
@@ -14,14 +14,15 @@
 
 static int gt_wanted(void) {
     struct stat st;
-    return stat("/data/ps5-fg/switches/patch-gfxtab", &st) == 0;
+    return stat(VIVR_DIR "ps5-fg-patch-gfxtab", &st) == 0;
 }
 
-/* a test's descriptor: /data/ps5-fg/gfxtab-desc.txt, up to four hex numbers - page, id, title, pane; 0 or missing keeps
- * ours. For finding what a page needs: an existing tab's four words through this copy show the copy itself works. */
+/* a test's descriptor: /data/vivr/ps5-fg-gfxtab-desc.txt, up to four hex numbers - page, id, title, pane; 0 or missing
+ * keeps ours. For finding what a page needs: an existing tab's four words through this copy show the copy itself
+ * works. */
 static void gt_test_read(void) {
     memset(g_gt_test, 0, sizeof(g_gt_test));
-    FILE *f = fopen("/data/ps5-fg/gfxtab-desc.txt", "r");
+    FILE *f = fopen(VIVR_DIR "ps5-fg-gfxtab-desc.txt", "r");
     if (!f)
         return;
     for (int i = 0; i < 4; i++) {
@@ -137,8 +138,8 @@ static void gt_apply(pid_t pid, uintptr_t base) {
         dva = 0;
     gt_test_read();
     if (g_gt_test[0] | g_gt_test[1] | g_gt_test[2] | g_gt_test[3])
-        out("game patches: Graphics settings tab: TEST descriptor from /data/ps5-fg/gfxtab-desc.txt: %#x %#x %#x %#x (0 = "
-            "ours)\n", g_gt_test[0], g_gt_test[1], g_gt_test[2], g_gt_test[3]);
+        out("game patches: Graphics settings tab: TEST descriptor from " VIVR_DIR "ps5-fg-gfxtab-desc.txt: %#x %#x %#x %#x "
+            "(0 = ours)\n", g_gt_test[0], g_gt_test[1], g_gt_test[2], g_gt_test[3]);
     /* one piece of code: the tab's copy, the text lookup's instructions, the title fallback's */
     const uint32_t xva = g_gt_va + GT_TAB_LEN, qva = xva + GX_CODE_LEN;
     gt_build(code, g_gt_va);

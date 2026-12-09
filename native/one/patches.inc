@@ -959,9 +959,21 @@ int one_patch_game(int pid) {
         if (keep && model == GP_MODEL_BASE)
             out("PSSR: " VIVR_DIR "ps5-fg-keep-pssr is there, but a base PS5 has no PSSR - nothing changes\n");
     }
+    /* gfxtab.inc: the Graphics settings tab, written last (its code goes around the rest). Left out when the PS Patch
+     * System has an entry on over one of its sites: that writes after us, over the tab's call or jump */
+    int gfxtab = gt_wanted();
+    if (gfxtab) {
+        char psp[96];
+        if (gt_psp_over(psp, sizeof(psp))) {
+            if (!said)
+                out("game patches: Graphics settings tab: left out - the PS Patch System's \"%s\" is switched on over "
+                    "one of its places (it writes after us)\n", psp);
+            gfxtab = 0;
+        }
+    }
     said = 1;
     const int restore = pssr == GP_PSSR_RESTORE;
-    if (!n && !restore && !up_want) {
+    if (!n && !restore && !up_want && !gfxtab) {
         out("game patches: none switched on\n");
         memset(g_gp_in, 0, sizeof(g_gp_in));
         gp_write_state();
@@ -1026,6 +1038,8 @@ int one_patch_game(int pid) {
     if (restore)
         gp_pssr_restore((pid_t)pid, base);
     up_apply((pid_t)pid, base, want);
+    if (gfxtab)
+        gt_apply((pid_t)pid, base);
     if (stopped)
         for (int i = 0; i < 10; i++) {
             kill(pid, SIGCONT);

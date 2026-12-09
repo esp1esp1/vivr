@@ -137,6 +137,10 @@ been tested on one console.
   Pro-settings patch combinations are untested on the console)* (menu: VR graphics > Pro settings).
 - **PS5 Pro look** *(PS5 Pro).* Ray-traced sun shadows on the TV's base preset *(experimental)* (menu: Game patches >
   Graphics > PS5 Pro look).
+- **Graphics menu.** The game's own hidden Graphics page as the first tab, `MVFG`, of its Settings menu: its video,
+  advanced graphics and graphics settings (76 rows on a Pro), named. From ps5-mvfg *(experimental, off by default,
+  next launch; untested in the headset and not yet tested on the console with VIVR)* (menu on the TV: Game patches >
+  Graphics > Graphics menu).
 - **Volumetrics.** Volumetric fog, clouds and light shafts at normal or low quality; low saves GPU time (menu: VR
   graphics > Volumetrics — AUTO is NORMAL on a Pro, LOW on a base PS5).
 - **Draw distance.** Full, 75 % or 50 % — lower draws simpler far models for less CPU and GPU time (50 % shows

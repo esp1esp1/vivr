@@ -163,6 +163,8 @@ enum
     IT_PERIPH,    /* -> the peripherals page (MD_PERIPH_PAGE): the wheel's rows */
     IT_WHPUSH,    /* force push to start ON / OFF: /data/vivr/ps5-fg-wheel-push-start-off (wheel.inc g_eng_push) */
     IT_WHWIN,     /* windows on L3 OFF / ON, unstable: /data/vivr/ps5-fg-wheel-windows (wheel.inc g_win_on) */
+    IT_GFXTAB,    /* graphics: the game's own Graphics settings page as a tab of its Settings menu
+                   * (/data/vivr/ps5-fg-patch-gfxtab: native/one/gfxtab.inc, next launch; upstream V0.10 TEST 5V) */
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -441,6 +443,9 @@ static const md_item MD_IT[IT_COUNT] = {
      "An engine turned off with the wheel's R2 button stays\noff until R2: the gas can't restart it. At once."},
     {"▤", "Windows (unstable)", 2, {"OFF", "ON"},
      "L3 rolls the windows down / up. Unstable: the game\ncrashed after it twice, cause unknown. At once."},
+    {"☰", "Graphics menu", 2, {"OFF", "ON"},
+     "The game’s hidden Graphics page as a first tab, MVFG,\nin its Settings menu. Experimental. Applies next launch.",
+     false, true},
 };
 /* the help of the rows whose values differ most: one a value */
 static const char *const MD_MODE_HELP[6] = {
@@ -592,6 +597,7 @@ static void md_build_pages(const md_state &s)
     gfx[ng++] = IT_DRAWDIST;
     if (s.pro)
         gfx[ng++] = IT_PROLOOK;
+    gfx[ng++] = IT_GFXTAB;
     if (vr)
     {
         /* the headset: no Preset or Mode (their frame rates, 40 -> 120, are not for it: it holds the game at 30), no

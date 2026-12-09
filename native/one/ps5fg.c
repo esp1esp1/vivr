@@ -389,8 +389,31 @@ static void watch_registrations(pid_t pid, uintptr_t base, const char *when) {
 #include "mvfg_coexist.inc" /* a launch left to upstream ps5-mvfg; the PS VR2 on USB (shared with the auto-launcher) */
 static int one_cave_compute(pid_t pid, uintptr_t base); /* cave.inc: where our code goes (checks.inc asks it) */
 #include "checks.inc"
+static int gt_wanted(void);                        /* gfxtab.inc: the game's Graphics settings tab (patches.inc asks) */
+static void gt_apply(pid_t pid, uintptr_t base);
+static int gt_psp_over(char *name, size_t cap);    /* below, after gfxtab.inc */
 #include "patches.inc" /* the game patches of patches/PPSA38500.xml, applied at launch when switched on */
 #include "cave.inc"    /* v0.6: our code's place in the text padding, around other mods already there */
+/* gfxtab.inc is upstream's text (ps5-mvfg a0427e3, V0.10 TEST 5V), kept as it is there so a later one diffs cleanly:
+ * it asks for the ranges other patches write by upstream's helper names and argument order. Here they are
+ * user_patches.inc's up_written_ranges and up_psp_ranges (the PS Patch System's entries switched on there). */
+#define up_written_ranges(va, len, cap, lo, hi) up_written_ranges(lo, hi, va, len, cap)
+#define up_psp_padding_ranges(va, len, cap, lo, hi) up_psp_ranges(lo, hi, va, len, cap)
+#include "gfxtab.inc"  /* the game's own Graphics settings page as one more tab of its Settings menu */
+#undef up_written_ranges
+#undef up_psp_padding_ranges
+/* VIVR's: a PS Patch System entry switched on there over one of the tab's four hook sites (its name into name). It
+ * writes after us, over our call or jump - gfxtab.inc only sees what is in the game already - so patches.inc leaves the
+ * tab out then, as the VR set leaves a patch to it (gp_psp_over) */
+static int gt_psp_over(char *name, size_t cap) {
+    if (up_psp_touches(GT_SITE, GT_SITE + GT_SITE_LEN, name, cap) ||
+        up_psp_touches(GX_SITE, GX_SITE + GX_SITE_LEN, name, cap))
+        return 1;
+    for (int s = 0; s < GQ_SITES; s++)
+        if (up_psp_touches(GQ_SITE[s], GQ_SITE[s] + GQ_SITE_LEN, name, cap))
+            return 1;
+    return 0;
+}
 #if !ONE_60 && !ONE_CONTROL
 #include "sensors.inc" /* the stats overlay's readings (the auto-launcher's, or ours: stay_for_sensors) */
 #endif

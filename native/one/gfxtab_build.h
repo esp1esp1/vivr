@@ -1,6 +1,7 @@
 /* gfxtab_build.h (included by cave.inc and gfxtab.inc; host-tested by tests/gfxtab_test.c) - the bytes of the game's
- * own Graphics settings page as the first tab of its Settings menu (V0.10 TEST 5V; /data/ps5-fg/switches/patch-gfxtab =
- * the in-game menu's Upscaling > Graphics menu: ON, next launch). Pure: no game process here, gfxtab.inc writes them.
+ * own Graphics settings page as the first tab of its Settings menu (V0.10 TEST 5V; /data/vivr/ps5-fg-patch-gfxtab =
+ * the in-game menu's Game patches > Graphics > Graphics menu: ON, next launch). Pure: no game process here, gfxtab.inc
+ * writes them.
  *
  * THE PAGE. The game's settings code holds a whole Graphics page: a row for each member of its graphics settings (FSR
  * quality, sun and local shadow quality, global illumination, lighting, reflections, volumetrics, water, textures,
@@ -162,7 +163,7 @@ static const uint8_t GQ_SITE_ORIG[GQ_SITES][GQ_SITE_LEN] = {
 #define GT_LEN (GT_TAB_LEN + GX_CODE_LEN + GQ_CODE_LEN)
 #define GT_PREF 0x8f6b9c0u
 
-/* a test's descriptor (gfxtab.inc reads /data/ps5-fg/gfxtab-desc.txt): page, id, title, pane; 0 keeps ours */
+/* a test's descriptor (gfxtab.inc reads /data/vivr/ps5-fg-gfxtab-desc.txt): page, id, title, pane; 0 keeps ours */
 static uint32_t g_gt_test[4];
 
 /* where a byte of the block is in the copy's body (for the bytes that are copied) */

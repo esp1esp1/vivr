@@ -236,8 +236,13 @@ front of you as a panel with a green **VR** mark. Most rows apply at once; graph
 
 Without the headset the main page has the TV's rows (VR headset, Preset, Mode, Generator, Sharpness, Tuning, Game
 patches, Spawn vehicles). Game patches holds the overlay, motion blur, skip intro logos, Graphics (the TV's render
-resolution and draw distance), your own XML patches, VR settings (with VR graphics inside, to set them before a VR
-launch) and Peripherals.
+resolution and draw distance, and Graphics menu), your own XML patches, VR settings (with VR graphics inside, to set
+them before a VR launch) and Peripherals.
+
+**Graphics menu** (Game patches > Graphics): the game's own hidden Graphics page as the first tab, `MVFG`, of its
+Settings menu: its video, advanced graphics and graphics settings (76 rows on a Pro), named. Off by default,
+experimental; next launch. From ps5-mvfg; not tested in the headset, and rows that a VIVR graphics setting already
+sets do not hold ([details](docs/game-patches.md#graphics-settings-tab-gfxtab)).
 
 ### Graphics presets (PS5 Pro)
 
@@ -449,6 +454,10 @@ VIVR builds on, and took references from, these projects and people:
   of field, no motion blur, skip intro, and the render resolution patches with HSgod.
 - **[HSgod/ps5-fpsunlocker-gta6](https://github.com/HSgod/ps5-fpsunlocker-gta6)** (GPL-3.0) — the GPU headroom,
   volumetrics, BVH and sun shadow map sites.
+- **OverkillLabs3** (issue 20 of HSgod's unlocker): the names, offsets and defaults of the game's 108 graphics
+  settings and of its video settings, which the "Graphics menu" rows are named from (checked by ps5-mvfg against the
+  game's own name hashes). VI-Patch's "Unlock hidden settings" showed which function gives the game its text and where
+  the Settings tabs are added (no code included). The Graphics menu itself is ps5-mvfg's (V0.10 TEST 5V).
 - **Game patch authors:** Criminal and Raul (the PS5 preset with PSSR), OverkillLabs3 (no dark edges), NBT, EizoVoid
   and leomars32012-cyber (PSSR 35 %). Per-patch credit is in [patches/PPSA38500.xml](patches/PPSA38500.xml).
 - **[Kuroosh/vice-mod-menu-ps5](https://github.com/Kuroosh/vice-mod-menu-ps5)** — the vehicle spawner and player
