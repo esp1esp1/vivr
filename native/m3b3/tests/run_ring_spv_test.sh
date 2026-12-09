@@ -1,5 +1,6 @@
 #!/bin/bash
-# The ring's size in the generators (mvfg.inc fg_spv_sized; upstream #250's identity check, for VIVR's two generators).
+# The ring's size in the generators (mvfg.inc fg_spv_sized; upstream #250's identity check, for VIVR's two generators)
+# and in the ring's two other readers, vrhist.comp and vrcap.comp.
 # For each pass of mvfg.comp and mvfg_classic.comp and each size: (a) the source with the ring's specialization
 # constants written as plain constants of that size (at 2560x1440: the source as it was before), (b) the source as
 # built, sized by fg_spv_sized itself (extracted from mvfg.inc); both through the same spirv-opt passes, compared as
@@ -65,14 +66,14 @@ for l in lines:
         print(re.sub(r"%\d+", ren, l).strip())
 ' > "$1.dis"
 }
-# <source> <passes> <width const> <height const>
+# <source> <passes> <width const> <height const, or - (vrcap.comp: the stride only)>
 check() {
     local src=$1 npass=$2 cw=$3 ch=$4 fail=0
     for size in 2560x1440 1728x972 1344x760 1920x1080 1288x720 1728x1316 1536x1168 1728x1440 640x360; do
         local w=${size%x*} h=${size#*x}
         sed -e "s/^layout(constant_id = 0) const uint $cw = 2560u;/const uint $cw = ${w}u;/" \
             -e "s/^layout(constant_id = 1) const uint $ch = 1440u;/const uint $ch = ${h}u;/" "$HERE/$src" > "$T/a.comp"
-        grep -q "^const uint $cw = ${w}u;" "$T/a.comp" && grep -q "^const uint $ch = ${h}u;" "$T/a.comp" ||
+        grep -q "^const uint $cw = ${w}u;" "$T/a.comp" && { [ "$ch" = - ] || grep -q "^const uint $ch = ${h}u;" "$T/a.comp"; } ||
             { echo "FAIL: $src has no specialization constants $cw / $ch"; exit 1; }
         for p in $(seq 0 $((npass - 1))); do
             glslangValidator -V --target-env vulkan1.1 -DPASS=$p -o "$T/a.spv" "$T/a.comp" > "$T/log" || { cat "$T/log"; exit 1; }
@@ -100,4 +101,7 @@ check() {
 rc=0
 check mvfg.comp 10 RW RH || rc=1
 check mvfg_classic.comp 8 MAX_RW MAX_RH || rc=1
+# the ring's other readers (gaps' history fill and the VR capture): its stride and slot size, as the generators'
+check vrhist.comp 1 MAX_RW MAX_RH || rc=1
+check vrcap.comp 1 MAX_RW - || rc=1
 exit $rc

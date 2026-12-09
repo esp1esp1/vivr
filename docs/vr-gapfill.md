@@ -21,7 +21,7 @@ band) and pick a fill and a band width you like.
 | Gap rows | OFF ON | `ps5-fg-vr-fill-rows` | `pc.eye_geom` bit 28 | Gap AA and Gap rows |
 
 `pc.eye_geom`: bits 0-9 eye_w/32, 10-19 eye_h/8, 20-26 guard/32 (at most 4064 px), bit 27 Gap AA, bit 28 Gap rows,
-bits 29-31 the gap band's width in eye px (0-7). `pc.phase` and `pc.flags` have no bit left. Every capture taken so
+bits 29-31 the gap band's width in eye px (0-7). `pc.phase` and `pc.flags` have no bit left (`pc.phase` bit 15, the last, went to the HDR hardware read: `packed()`). Every capture taken so
 far has bits 27-31 clear, so it replays the same under this layout as under the earlier ones.
 
 ## How to run it again

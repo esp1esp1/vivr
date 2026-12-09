@@ -33,7 +33,11 @@
 #extension GL_EXT_control_flow_attributes : require
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
-const uint SRC_W = 3840u, SRC_H = 2160u, MAX_RW = 2560u, MAX_RH = 1440u, CUT_STALE = 0xc0000000u;
+const uint SRC_W = 3840u, SRC_H = 2160u, CUT_STALE = 0xc0000000u;
+// the generator's ring (B's snapshot) at its size: mvfg.inc g_fg_cap_w x g_fg_cap_h, written over these defaults by
+// fg_spv_sized as for mvfg_classic.comp (its MAX_RW / MAX_RH)
+layout(constant_id = 0) const uint MAX_RW = 2560u;
+layout(constant_id = 1) const uint MAX_RH = 1440u;
 const float HIST_AGE = 30.0; // frames (1 s at 30): every frame resamples the history; vrstereo.comp's HIST_AGE
 const uint STABLE = 3u;      // frames in a row as the far surface before a texel's colour may be kept (above)
 const uint ZMASK = ~4095u;   // word y's depth bits

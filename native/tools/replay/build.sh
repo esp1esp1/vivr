@@ -5,7 +5,7 @@
 #   the same + a probe -> vrstereo_probe.spv  (binding 13: the eye pixels taking the hole branch; replay only)
 #   mvfg_classic.comp  -> mvfgc1.spv          (gen_mvfg_spv_h.sh, -DPASS=1: the VR generator's prep, for synthetic sets)
 #   vrhist.comp        -> vrhist.spv          (gen_vrhist_spv_h.sh: the history fill's pass, phase1 bit 2)
-#   vrgapaa.comp       -> vrgapaa.spv         (gen_vrgapaa_spv_h.sh: Gap AA / Gap rows, eye_geom bits 28-29)
+#   vrgapaa.comp       -> vrgapaa.spv         (gen_vrgapaa_spv_h.sh: Gap AA / Gap rows, eye_geom bits 27-28)
 #   replay_vrstereo.cpp -> replay_vrstereo
 # VRSTEREO_COMP=<file> compiles that vrstereo.comp instead of the tree's, into VRSTEREO_OUT (replay.py --comp).
 # REPLAY_ROOT: the repository (default /work, the image's mount); VULKAN_INC: Vulkan headers if the host has none.

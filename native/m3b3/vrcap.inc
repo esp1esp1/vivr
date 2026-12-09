@@ -130,7 +130,8 @@ static bool vrcap_pipeline(void)
     pci.pPushConstantRanges = &range;
     VkShaderModuleCreateInfo smi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     smi.codeSize = g_vrcap_spv_words * 4u;
-    smi.pCode = g_vrcap_spv;
+    uint32_t *sized = nullptr; /* the ring's stride (mvfg.inc fg_spv_sized), as the generator's */
+    smi.pCode = fg_spv_sized(g_vrcap_spv, g_vrcap_spv_words, g_fg_cap_w, g_fg_cap_h, &sized);
     VkShaderModule module = VK_NULL_HANDLE;
     VkDescriptorPoolSize ps[3] = {{CS, VRCAP_N * 3u}, {ST, VRCAP_N * 6u}, {SB, VRCAP_N * 18u}};
     VkDescriptorPoolCreateInfo dci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
@@ -140,7 +141,7 @@ static bool vrcap_pipeline(void)
     lsfg_heap_scope(1);
     bool ok = vkCreateDescriptorSetLayout(g_vrcap_dev, &lci, nullptr, &g_vrcap_dsl) == VK_SUCCESS &&
               vkCreatePipelineLayout(g_vrcap_dev, &pci, nullptr, &g_vrcap_layout) == VK_SUCCESS &&
-              vkCreateShaderModule(g_vrcap_dev, &smi, nullptr, &module) == VK_SUCCESS &&
+              smi.pCode && vkCreateShaderModule(g_vrcap_dev, &smi, nullptr, &module) == VK_SUCCESS &&
               vkCreateDescriptorPool(g_vrcap_dev, &dci, nullptr, &g_vrcap_pool) == VK_SUCCESS;
     if (ok)
     {
@@ -152,6 +153,7 @@ static bool vrcap_pipeline(void)
         ci.layout = g_vrcap_layout;
         ok = vkCreateComputePipelines(g_vrcap_dev, VK_NULL_HANDLE, 1, &ci, nullptr, &g_vrcap_pipe) == VK_SUCCESS;
     }
+    free(sized);
     if (module)
         vkDestroyShaderModule(g_vrcap_dev, module, nullptr); /* the pipeline keeps what it needs */
     if (!ok)
@@ -284,7 +286,7 @@ static void vrcap_arm(void)
             w.image(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, src, g_fg_sampler);
             w.image(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, g_fg_dil);
             w.image(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, g_fg_stab_z);
-            w.buffer(g_fg_snap, (VkDeviceSize)FG_RW * FG_RH * 8u * 3u);
+            w.buffer(g_fg_snap, g_fg_snap_bytes); /* the ring's size (mvfg_init) */
             w.buffer(g_vr_land, g_vr_land_bytes);
             w.buffer(g_vr_eye_buf, (VkDeviceSize)g_vr_eye_bytes * VR_EYES);
             w.buffer(g_vrcap[i].buf, g_vrcap_bytes);
@@ -380,7 +382,7 @@ static void vrcap_record(VkCommandBuffer cmd, const vr_stereo_push &pc, uint32_t
     cp.seq = pc.seq;
     cp.rw = g_vrcap_rw;
     cp.rh = g_vrcap_rh;
-    cp.snap_base = (pc.seq % 3u) * FG_RW * FG_RH; /* mvfg_classic.comp PASS 1: slot_of(pc.seq) */
+    cp.snap_base = (pc.seq % 3u) * g_fg_cap_w * g_fg_cap_h; /* mvfg_classic.comp PASS 1: slot_of(pc.seq), the ring's size */
     cp.land_last = 2u * g_vr_eye_w * g_vr_eye_h;
     cp.eye_base = pc.slot * (uint32_t)(g_vr_eye_bytes / 4u);
     cp.eye_n = last && (g_vrcap_parts & VRCAP_EYE) ? (uint32_t)(g_vr_eye_bytes / 4u) : 0u;

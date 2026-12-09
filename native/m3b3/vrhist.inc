@@ -98,7 +98,8 @@ static bool vrhist_setup(uint32_t rw, uint32_t rh)
     pci.pPushConstantRanges = &range;
     VkShaderModuleCreateInfo smi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     smi.codeSize = g_vrhist_spv_words * 4u;
-    smi.pCode = g_vrhist_spv;
+    uint32_t *sized = nullptr; /* the ring's stride (mvfg.inc fg_spv_sized), as the generator's */
+    smi.pCode = fg_spv_sized(g_vrhist_spv, g_vrhist_spv_words, g_fg_cap_w, g_fg_cap_h, &sized);
     VkShaderModule module = VK_NULL_HANDLE;
     VkDescriptorPool pool = VK_NULL_HANDLE;
     VkDescriptorPoolSize ps[3] = {{CS, 3}, {ST, 9}, {SB, 9}};
@@ -109,7 +110,7 @@ static bool vrhist_setup(uint32_t rw, uint32_t rh)
     lsfg_heap_scope(1); /* the compiler's blocks from our arena, as vr_stereo_init's */
     bool ok = vkCreateDescriptorSetLayout(g_vrhist_dev, &lci, nullptr, &g_vrhist_dsl) == VK_SUCCESS &&
               vkCreatePipelineLayout(g_vrhist_dev, &pci, nullptr, &g_vrhist_layout) == VK_SUCCESS &&
-              vkCreateShaderModule(g_vrhist_dev, &smi, nullptr, &module) == VK_SUCCESS &&
+              smi.pCode && vkCreateShaderModule(g_vrhist_dev, &smi, nullptr, &module) == VK_SUCCESS &&
               vkCreateDescriptorPool(g_vrhist_dev, &dci, nullptr, &pool) == VK_SUCCESS;
     if (ok)
     {
@@ -122,6 +123,7 @@ static bool vrhist_setup(uint32_t rw, uint32_t rh)
         ok = vkCreateComputePipelines(g_vrhist_dev, VK_NULL_HANDLE, 1, &ci, nullptr, &g_vrhist_pipe) == VK_SUCCESS;
     }
     lsfg_heap_scope(-1);
+    free(sized);
     if (module)
         vkDestroyShaderModule(g_vrhist_dev, module, nullptr); /* the pipeline holds what it needs */
     VkImage img_image = VK_NULL_HANDLE;
@@ -145,7 +147,7 @@ static bool vrhist_setup(uint32_t rw, uint32_t rh)
         fg_writer w;
         w.begin(g_vrhist_set[r]);
         w.image(CS, src, g_fg_sampler);
-        w.buffer(g_fg_snap, (VkDeviceSize)FG_RW * FG_RH * 8u * 3u);
+        w.buffer(g_fg_snap, g_fg_snap_bytes); /* the ring's size (mvfg_init) */
         w.buffer(g_fg_tags, 64);
         w.buffer(g_vrhist_state, 64);
         w.image(ST, img);

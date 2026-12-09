@@ -16,13 +16,15 @@
 #extension GL_EXT_samplerless_texture_functions : require
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
-const uint W4 = 3840u, H4 = 2160u, HDR = 64u, MAX_RW = 2560u, GRID_W = 4096u;
+const uint W4 = 3840u, H4 = 2160u, HDR = 64u, GRID_W = 4096u;
+// the ring's stride: mvfg.inc g_fg_cap_w, written over this default by fg_spv_sized as for mvfg_classic.comp's MAX_RW
+layout(constant_id = 0) const uint MAX_RW = 2560u;
 
 layout(push_constant) uniform PC
 {
     uint seq;
     uint rw, rh;    // the render size the generator ran at
-    uint snap_base; // B's ring slot, in texels (slot x 2560 x 1440)
+    uint snap_base; // B's ring slot, in texels (slot x the ring's g_fg_cap_w x g_fg_cap_h)
     uint land_last; // the fovea word's index in land (2 x eye_w x eye_h)
     uint eye_base;  // the pair's eye texture in binding 5, in words
     uint eye_n;     // its words; 0: not copied
