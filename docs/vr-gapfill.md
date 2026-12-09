@@ -393,6 +393,39 @@ The flicker of a synthetic set counts only true holes; its truth error is over t
 - **Resampling blur**: every frame is a bilinear resample of the last; 30 frames of it soften the history (a reason
   not to raise the age limit).
 
+### Fill from the next frame (batch B8, 2026-12-09)
+
+`ps5-fg-vr-fill-next` (off by default; needs the History switch): in a generated pair (`pc.tg` < 1) the history fill
+may also take a texel of age 0, frame B's own background, where until now only earlier frames' (age 1 or more) count.
+A generated pair is drawn at t between A and B, so B is "the next frame" and has seen background A had not.
+`pc.stab` bit 15 (the HUD pull, bits 8-14, is at most 95, so it now masks with 0x7f); real pairs (`tg` = 1) are
+unchanged, so the switch only moves generated pairs.
+
+Scored on the replay with an ideal generator (`synth.py make ... --gen T`, `native/tools/replay/README.md`): every
+block after the first is a generated pair at t = T drawn from the in-between camera, scored against the truth there.
+History fill on, Gap edges HARD, no band; flicker / truth error (means over the blocks; lower is better):
+
+| set (T) | history | + fill-next | CONE-XL + history | + fill-next | no history |
+|---|---|---|---|---|---|
+| synth-b walk, 1 cm a frame (1/3) | 16.14 / 28.41 | 16.69 / 28.01 | 17.48 / 25.36 | 17.61 / 25.10 | 18.84 / 36.06 |
+| synth-b walk (2/3) | 17.13 / 28.44 | same | 17.12 / 25.69 | same | 20.48 / 36.15 |
+| synth-c sway (1/3) | 15.72 / 26.04 | 14.55 / 24.58 | 16.25 / 24.55 | 15.41 / 23.16 | 18.16 / 36.71 |
+| synth-c sway (2/3) | 13.27 / 25.00 | 13.27 / 24.81 | 14.88 / 23.89 | 14.88 / 23.81 | 17.42 / 35.40 |
+| 4.7 cm a frame, 8 frames (1/3) | 28.62 / 29.96 | 32.31 / 20.29 | 36.18 / 26.68 | 36.44 / 17.15 | 28.62 / 36.80 |
+| 4.7 cm a frame (2/3) | 20.85 / 25.59 | 20.85 / 23.23 | 27.78 / 21.93 | 27.78 / 19.76 | 36.03 / 32.64 |
+
+- **The truth error drops or stays**, most at walking pace and early in the pair (t = 1/3: 29.96 -> 20.29, -32 %;
+  with CONE-XL 26.68 -> 17.15). At t = 2/3 the frame is already close to B and the history covers most of it anyway.
+- **Flicker is mixed**: up at walking pace, t = 1/3 (28.62 -> 32.31) and on synth-b 1/3 (16.14 -> 16.69), down on
+  synth-c 1/3 (15.72 -> 14.55), unchanged elsewhere. B's background shows in the generated pair, then the real pair
+  takes it from the history again: the gap can change between the two kinds of pair (a 30 Hz pulse is the risk to
+  look for in the headset).
+- Ideal generator: the replay's generated frames have exact motion and depth. On the console the generator's frame
+  has its own errors at the gap, so the gain may be smaller.
+- With the switch off the eye pass is the one before (`stack`) word for word on the capture sets.
+
+Off until a headset A/B (TODO.md, Batch B).
+
 ## Gap band (2026-12-08)
 
 The tester in the headset (console 2026-12-08): a single very contrasty line along one edge of a gap beside a near

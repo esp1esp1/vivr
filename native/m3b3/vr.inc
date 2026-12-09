@@ -3792,7 +3792,7 @@ static bool vr_record_begin(uint64_t seq)
      * behind it, so vrstereo.comp's ui_menu (opaque at 3 of 8 points) missed it and its side strips were drawn again
      * inside the view, the menu's lists twice (owner 2026-12-11); the map is opaque and ui_menu still covers it */
     pc.stab = (g_fg_stab_seq == seq ? 1u : 0u) | (g_vr_hud && g_vr_ui_mapped && !g_vr_paused ? 2u : 0u) |
-              (g_vr_hud_pull << 8);
+              (g_vr_hud_pull << 8) | (g_vr_fill_next ? 0x8000u : 0u); /* the pull <= 95: bit 15 is VR_FILL_NEXT_FLAG */
     { /* the aiming eye (VR_AIM_EYE_FLAG): pc.stab bits 2-7, signed, +31 = all of the disparity in the left eye (the
        * right one sees the frame as drawn), -31 the reverse; eased over VR_AIM_EYE_EASE_NS. Not bits 16-31: tilt
        * stereo's roll is there (below), and sharing them made the picture jump side to side (console 2026-12-11) */

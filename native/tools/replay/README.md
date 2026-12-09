@@ -171,6 +171,16 @@ python3 -I $R/synth.py score synth-a base # holes / true holes / rest against th
 Outside the holes the replayed eyes match the truth within 0.4 levels on average (0.2 % of pixels over 24, at
 edges).
 
+`--gen T` (0 < T < 1) makes every block after the first a generated pair at t = T, from an ideal generator: the frame
+(`gen.words`) is drawn from the camera between the last frame's and this one's, with its motion and depth
+(`gendil.bin`); `replay_vrstereo` takes them in place of the real pair's after the history pass, as the console's
+generated pairs do, with `tg` = T. The truth is drawn from the same in-between camera. The history still advances
+from the real frames. Used for `ps5-fg-vr-fill-next` (`docs/vr-gapfill.md`, "Fill from the next frame").
+
+```bash
+python3 -I $R/synth.py make synth-wg33 --frames 8 --step 0.047 --gen 0.333333  # walking pace, pairs at t 1/3
+```
+
 ## Left out
 
 - **The game's UI layer, the banner, the menu panel and the hands** are not captured. Runs draw no UI. `check`

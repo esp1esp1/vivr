@@ -71,7 +71,8 @@ layout(push_constant) uniform PC
                   // the switch, vr.inc VR_SHARP_RCAS_FLAG; batch B7)
     float white;  // HDR output: the nits shown as the headset's white
     uint stab;    // bit 0: B's depth steadied over frames (mvfg.comp PASS 1) is in stabz; bit 1: the HUD pulled in; bits 2-7:
-                  // the aiming eye's bias (eye_share); bits 8-15: the HUD's pull; bits 16-31: baseline()'s roll
+                  // the aiming eye's bias (eye_share); bits 8-14: the HUD's pull (at most 95); bit 15: a generated
+                  // pair's history fill may take age 0 (vr.inc VR_FILL_NEXT_FLAG); bits 16-31: baseline()'s roll
     float tg;     // this pair's content time (1 = the real frame)
     uint eye_geom; // packed: bits 0-9 eye_w/32, 10-19 eye_h/8, 20-26 guard/32 (tex_w = 2*eye_w + 3*guard; at most
                    // 4064); bits 27-28 (phases 1, 3): Gap AA (27) and Gap rows (28), vrgapaa.comp's - while either is
@@ -329,7 +330,7 @@ const float HUD_STRIP_L = 720.0, HUD_STRIP_R = 880.0; // 4K px from each side: t
 // how far in (above); 0 while the sides are in view anyway (nothing is moved)
 float hud_pull()
 {
-    const uint pull_c = (pc.stab >> 8u) & 0xffu;
+    const uint pull_c = (pc.stab >> 8u) & 0x7fu; // bit 15 is the history fill's (VR_FILL_NEXT_FLAG)
     const float pull = pull_c != 0u ? float(pull_c) * 0.01 : 0.85;
     return pc.tw > pull * pc.in_l ? pull : 0.0;
 }
@@ -1243,8 +1244,9 @@ void main()
     // earlier frames (vrhist.comp), where it holds a surface at the far surface's disparity (within a quarter of the
     // step to the nearer one), not this frame's (age 0 there is the edge's own pixel), blended in by its confidence
     // (the kept bilinear weight x (1 - age / HIST_AGE)). A generated frame looks at B's time: the point moved by the
-    // background's motion (dep.xy at the mirror's sample, as depth_at moves the steadied depth). Every 8th pixel each
-    // way of phase 1 counts into hst.w[5] / [6] for the log. 4 texel loads
+    // background's motion (dep.xy at the mirror's sample, as depth_at moves the steadied depth); with pc.stab bit 15
+    // (VR_FILL_NEXT_FLAG) it may take age 0 too, B's own background, which a generated frame's gap may show plainly
+    // (batch B8). Every 8th pixel each way of phase 1 counts into hst.w[5] / [6] for the log. 4 texel loads
     if (hole != 0.0 && (pc.phase & 4u) != 0u)
     {
         vec2 qh = q0 + (mm - hole * hole_d - ex) * dv;
@@ -1256,6 +1258,7 @@ void main()
         const ivec2 half_o = ivec2(0, (pc.phase & 8u) != 0u ? imageSize(hist).y / 2 : 0);
         const vec2 f = g - vec2(i0);
         const float tol = 0.5 * (hole_cut - shown) + 1.0;
+        const float age_min = (pc.stab & 0x8000u) != 0u && pc.tg < 1.0 ? 0.0 : 1.0; // VR_FILL_NEXT_FLAG
         vec3 hsum = vec3(0.0);
         float hn = 0.0, conf = 0.0;
         [[dont_unroll]] for (int j = 0; j < 4; ++j)
@@ -1264,7 +1267,7 @@ void main()
             const float age = float(v.y & 255u), hz = uintBitsToFloat(v.y & ~4095u); // vrhist.comp ZMASK
             const float hd = hz > 0.0 ? min(pc.k * hz / pc.near_z, pc.cap) : 0.0;
             const float w = ((j & 1) != 0 ? f.x : 1.0 - f.x) * ((j >> 1) != 0 ? f.y : 1.0 - f.y) *
-                            (age >= 1.0 && age < HIST_AGE && hd <= hole_cut && abs(hd - shown) <= tol ? 1.0 : 0.0);
+                            (age >= age_min && age < HIST_AGE && hd <= hole_cut && abs(hd - shown) <= tol ? 1.0 : 0.0);
             hsum += vec3(uvec3(v.x, v.x >> 10u, v.x >> 20u) & 1023u) * (w / 1023.0);
             hn += w;
             conf += w * (1.0 - age / HIST_AGE);
