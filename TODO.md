@@ -9,9 +9,11 @@ Built on `stack`, not yet run on the console. One commit an item; every new swit
   layout, not 352), and the worker's `menu: ... mapped 2...` should be inside the pool, not `4000720000`.
 - B2 free memory after Hmd2 starts: VR log `stereo: direct memory ... (after the headset library started)`, right
   after the `reprojection:` line; about 129 MiB less than `after setup` on a Pro.
-- B3 RCAS / colour and FSR3 not built at a VR launch: worker log `post: RCAS / colour and FSR3 left out (a VR
-  launch ...)`; with `ps5-fg-rcas-*` or `ps5-fg-fsr3` present no `post: RCAS / color switched on` / `fsr3: selected`
-  line follows. A flat launch logs neither and builds them as before.
+- B3 RCAS / colour and FSR3 not built while the headset shows the game at a VR launch: worker log `post: RCAS /
+  colour and FSR3 held back while the headset shows the game ...`; with `ps5-fg-rcas-*` or `ps5-fg-fsr3` present no
+  `post: RCAS / color switched on` / `fsr3: selected` line follows while in VR. Then unplug the headset (or switch VR
+  off in the menu): within a second those lines come and the TV picture is sharpened / FSR3 runs as in flat. A flat
+  launch logs neither and builds them as before.
 - B4 foveation kept under the menu panel, a banner or the gaze ring: only blocks on their rectangles (or near the
   ring) are drawn a pixel at a time. Check the VR log's `stages` warp with the menu open against shut, same spot
   (before: about 6.5 against 4.2 ms); the menu's and a banner's text should look as sharp as before, also off-centre.
