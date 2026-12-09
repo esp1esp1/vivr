@@ -459,6 +459,10 @@ static bool submit_wait(VkCommandBuffer cmd, const char *what)
  * build; 1: the zero-copy loop, loop_label.inc + do_frame_zc.inc) and stages the matching loop
  * as /tmp/loop_label.inc. */
 #include "g6_build_config.h"
+/* a VR launch: VR on at start (no VR_OFF_FLAG) and a PS VR2 connected (vr.inc vr_hmd_present), decided once in
+ * module_start before the allocator is made. It sizes the allocator's blocks, leaves LSFG out, and holds back the
+ * flat-only RCAS / colour and FSR3 while the headset shows the game (loop_label_inline.inc g_post_hold) */
+static bool g_vr_launch = false;
 #include "loop_label.inc"
 
 /* LSFG's optical-flow scale (the motion passes' resolution; the generated frame is always 4K). 40->120 runs
@@ -725,11 +729,6 @@ static void flog(const char *path, const char *fmt, ...)
         close(fd);
     }
 }
-
-/* a VR launch: VR on at start (no VR_OFF_FLAG) and a PS VR2 connected (vr.inc vr_hmd_present), decided once in
- * module_start before the allocator is made. It sizes the allocator's blocks and leaves out what only a flat session
- * runs (LSFG's passes, RCAS / colour, FSR3) */
-static bool g_vr_launch = false;
 
 /* start-up timing (console 2026-12-08: ~37 s from the module's load to frame generation running, unexplained):
  * "startup: <step> at +N ms" in the worker log, from the module's start */
@@ -2371,6 +2370,12 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
 #if G6_MVFG
         post_rcas_defer(device, allocator); /* RCAS + color (post_rcas.inc): built when first switched on */
 #endif
+        /* a headset block never runs RCAS / colour or FSR3 (loop_label_inline.inc), yet their ~96 MiB and ~24 MB were
+         * built at a VR launch when the flat switches were on (mem-review 2026-12-09 D3): held back while the headset
+         * shows the game, built as in flat once the TV takes over (headset gone, VR switched off; g_post_hold) */
+        if (g_vr_launch)
+            flog(VIVR_DIR "ps5-worker.txt", "post: RCAS / colour and FSR3 held back while the headset shows the game "
+                                         "(a VR launch; built when switched on once the TV takes over)\n");
     }
     /* (c) install the per-flip hook. The GOT currently holds the loader payload's one-shot
      * blob hook (it restores only after this returns), so the TRUE original SetFlip comes

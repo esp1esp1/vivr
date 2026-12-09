@@ -461,6 +461,9 @@ static inline void blk_stage(blk_kind) {}
 #include "mvview.inc" /* the motion-vector view (item 45): the game's motion/depth read through its own descriptors */
 #endif
 #if G6_MVFG
+/* a VR launch's headset shows the game: RCAS / colour and FSR3 (flat only) are not built meanwhile (poll_live_switches;
+ * lsfg_test.cpp g_vr_launch). Always false in a flat launch */
+static bool g_post_hold = false;
 #include "mvfg.inc" /* motion-vector frame generation (item 51), the default generator; /data/vivr/ps5-fg-lsfg picks LSFG */
 #if G6_FSR3
 #include "fsr3.inc" /* AMD FidelityFX FSR 3.1 (OF + Frame Interpolation); /data/vivr/ps5-fg-fsr3 or menu Generator -> FSR3 */
@@ -918,6 +921,10 @@ static void poll_live_switches(void)
     }
 #if G6_MVVIEW
     mvview_poll();
+#endif
+#if G6_MVFG && G6_VR
+    if (g_vr_launch) /* two file reads a poll, only at a VR launch */
+        g_post_hold = !sw_on(VR_OFF_FLAG) && vr_hmd_present();
 #endif
 #if G6_FSR3
     fsr3_poll(); /* first: mvfg_poll follows its answer in the same poll (FSR3 off -> MOTION at once, never LSFG between) */

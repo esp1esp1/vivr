@@ -9,6 +9,9 @@ Built on `stack`, not yet run on the console. One commit an item; every new swit
   layout, not 352), and the worker's `menu: ... mapped 2...` should be inside the pool, not `4000720000`.
 - B2 free memory after Hmd2 starts: VR log `stereo: direct memory ... (after the headset library started)`, right
   after the `reprojection:` line; about 129 MiB less than `after setup` on a Pro.
+- B3 RCAS / colour and FSR3 not built at a VR launch: worker log `post: RCAS / colour and FSR3 left out (a VR
+  launch ...)`; with `ps5-fg-rcas-*` or `ps5-fg-fsr3` present no `post: RCAS / color switched on` / `fsr3: selected`
+  line follows. A flat launch logs neither and builds them as before.
 
 ## v0.2.2 (in progress): upstream v0.10's robustness changes + the 2026-12-07 user reports
 

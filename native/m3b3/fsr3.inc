@@ -673,7 +673,7 @@ static bool fsr3_active(void)
 static void fsr3_poll(void)
 {
     const bool flag = sw_on(VIVR_DIR "ps5-fg-fsr3");
-    if (flag && !g_fsr3_tried && g_fsr3_dev != VK_NULL_HANDLE)
+    if (flag && !g_fsr3_tried && g_fsr3_dev != VK_NULL_HANDLE && !g_post_hold)
     {
         g_fsr3_tried = true;
         flog(VIVR_DIR "ps5-worker.txt", "fsr3: selected - building it now (once a session; frame generation pauses "

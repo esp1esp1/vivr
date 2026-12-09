@@ -363,7 +363,7 @@ static void post_rcas_poll(void)
     const int color = sw_on(VIVR_DIR "ps5-fg-color-cinema") ? 3
                     : sw_on(VIVR_DIR "ps5-fg-color-vivid") ? 2
                     : sw_on(VIVR_DIR "ps5-fg-color-subtle") ? 1 : 0;
-    if ((rcas || color) && !g_post_tried && g_post_dev != VK_NULL_HANDLE)
+    if ((rcas || color) && !g_post_tried && g_post_dev != VK_NULL_HANDLE && !g_post_hold)
     {
         g_post_tried = true;
         flog(VIVR_DIR "ps5-worker.txt", "post: RCAS / color switched on - building it now (once a session)\n");
