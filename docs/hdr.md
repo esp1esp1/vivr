@@ -46,7 +46,7 @@ squeezed into the last quarter.
   game's menus and text at about 60 % of the panel's brightest white, leaving the rest for the sun, lights and
   reflections.
 - **The result:** however the game's HDR is set up for a TV, the headset shows the same balance between menus,
-  mid-tones and highlights. If the settings can't be read, the white is 200. A number in `ps5-fg-vr-white` (or the
+  mid-tones and highlights. If the settings can't be read, the white is 500. A number in `ps5-fg-vr-white` (or the
   menu's VR picture > HDR white) overrides AUTO.
 
 | Paper White | Game's menu white (nits) | AUTO HDR white (nits) |

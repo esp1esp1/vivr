@@ -51,7 +51,9 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_SHARP_DEFAULT 1.0f
 #define VR_WHITE_FLAG VIVR_DIR "ps5-fg-vr-white" /* HDR output: the nits shown as the headset's white, live */
 #define VR_WHITE_DEFAULT 0.0f    /* AUTO (no file, or not a number): from the game's Paper White, vr_white_auto */
-#define VR_WHITE_FALLBACK 200.0f /* AUTO when the game's settings can't be read (the old fixed default) */
+#define VR_WHITE_FALLBACK 500.0f /* AUTO when the game's settings can't be read: between AUTO's 449 and 578 at Paper
+                                  * White 30 and 50, and the tester's pick in play (2026-12-07); 200, the old fixed
+                                  * default, put the default Paper White's menus (~350 nits) in the roll-off */
 #define VR_GAMMA_FLAG VIVR_DIR "ps5-fg-vr-gamma" /* the eye images' gamma: > 1 lifts dark areas (dusk), 1 .. 2.5, live */
 #define VR_GAMMA_DEFAULT 1.0f
 /* lens-matched eye images (Hmd2's lookup tables, vr_warp_fill): 0 (rectilinear) .. 1.5. Whether Hmd2 gets the tables
