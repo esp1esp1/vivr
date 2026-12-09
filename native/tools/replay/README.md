@@ -102,6 +102,9 @@ How a run is set up:
   other only). lavapipe compiles a pipeline at its first dispatch, so with `REPLAY_WARM=1` in the environment each timed
   pass runs once before (into scratch: the outputs stay the same) and the times are the runs' alone. A pass's
   workgroup size is read from its SPIR-V, so a variant may tile otherwise.
+- **Double-buffered gap marks** (`ps5-fg-vr-gapopt-marks2`): with `REPLAY_MARKS2=1` and Gap AA / Gap rows on, the pair
+  marks the second half (`pc.slot` bit 16) and its one vrgapaa dispatch clears the first, which starts full; the host
+  prints `marks2: the other half cleared (0 words not 0)`.
 - `--stereo` is accepted and changes nothing: every run is stereo.
 
 `check` replays the last block with the console's push constants and compares it with the eye texture the console

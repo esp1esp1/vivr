@@ -384,7 +384,7 @@ static void vrcap_record(VkCommandBuffer cmd, const vr_stereo_push &pc, uint32_t
     cp.rh = g_vrcap_rh;
     cp.snap_base = (pc.seq % 3u) * g_fg_cap_w * g_fg_cap_h; /* mvfg_classic.comp PASS 1: slot_of(pc.seq), the ring's size */
     cp.land_last = 2u * g_vr_eye_w * g_vr_eye_h;
-    cp.eye_base = pc.slot * (uint32_t)(g_vr_eye_bytes / 4u);
+    cp.eye_base = (pc.slot & 0xffffu) * (uint32_t)(g_vr_eye_bytes / 4u); /* bit 16: the gap marks' half */
     cp.eye_n = last && (g_vrcap_parts & VRCAP_EYE) ? (uint32_t)(g_vr_eye_bytes / 4u) : 0u;
     cp.parts = g_vrcap_parts;
     size_t n = (g_vrcap_parts & VRCAP_FRAME) ? (size_t)FG_OW * FG_OH : (size_t)g_vrcap_rw * g_vrcap_rh;

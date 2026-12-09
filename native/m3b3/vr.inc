@@ -1285,9 +1285,10 @@ static void vr_compute_eye_geom(float s)
     }
     g_vr_eye_bytes = (size_t)g_vr_tex_w * g_vr_eye_h * 4u;
     /* + the pair's fovea word, room to word 64, the gap marks (vrstereo.comp gap_mark, vrgapaa.inc; 1.9 MB at 2592x2920),
-     * the outer fill's edge cells (vrstereo.comp outer_base) */
-    g_vr_land_bytes =
-        ((size_t)2u * g_vr_eye_w * g_vr_eye_h + 64u + (size_t)2u * g_vr_eye_w * g_vr_eye_h / 32u + VR_OUTER_WORDS) * 4u;
+     * the outer fill's edge cells (vrstereo.comp outer_base), the gap marks' second half (ps5-fg-vr-gapopt-marks2) */
+    g_vr_land_bytes = ((size_t)2u * g_vr_eye_w * g_vr_eye_h + 64u + (size_t)2u * g_vr_eye_w * g_vr_eye_h / 32u +
+                       VR_OUTER_WORDS + (size_t)2u * g_vr_eye_w * g_vr_eye_h / 32u) *
+                      4u;
 }
 
 /* log the free direct memory: the sum of all free extents and the largest, 2 MiB aligned. sceKernelAvailableDirectMemorySize

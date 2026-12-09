@@ -42,7 +42,8 @@ const uint SRC_W = 3840u, SRC_H = 2160u; // the source 4K frame; the eye geometr
 layout(push_constant) uniform PC
 {
     uint seq;     // the block (HUD answer freshness)
-    uint slot;    // which eye texture of the buffer
+    uint slot;    // bits 0-15: which eye texture of the buffer (eye_slot()); bit 16 (phases 1, 3): the gap marks go to
+                  // their second half (gap_mark; vr.inc vrgapaa.inc, ps5-fg-vr-gapopt-marks2)
     uint rw, rh;  // active render size (the depth's)
     float sx, sy; // 4K px per render px
     float near_z; // metres
@@ -82,6 +83,7 @@ uint ew() { return (pc.eye_geom & 0x3ffu) * 32u; }         // per-eye width
 uint eh() { return ((pc.eye_geom >> 10) & 0x3ffu) * 8u; }  // eye height
 uint gw() { return ((pc.eye_geom >> 20) & 0x7fu) * 32u; }  // guard band
 uint tw_tex() { return 2u * ew() + 3u * gw(); }            // texture width
+uint eye_slot() { return pc.slot & 0xffffu; }              // the eye texture (pc.slot bit 16: gap_mark's half)
 // THE PROJECTION (vr.inc VR_PROJ_FLAG): the game drew the frame pk times taller in tangent than 16:9 at its width
 // (taller pixels, the render size kept). pc.out_r = pc.out_l x pk (the right eye's temple is the left's, so the word
 // was free); equal = 16:9, as every frame and capture before it, and then exactly the old numbers
@@ -272,7 +274,7 @@ float capsule_hit(vec3 o, vec3 d, vec3 a, vec3 b, float r)
 }
 vec4 hands_at(vec3 ray, int e)
 {
-    const uint s = pc.slot * 32u;
+    const uint s = eye_slot() * 32u;
     const uint on = hands.w[s];
     if (on == 0u)
         return vec4(0.0);
@@ -675,7 +677,7 @@ bool block_full(uvec2 o0)
 // texture, the right eye's at x + 2 GUARD); a block (phase 3): its four pixels
 void put(uvec2 o, bool blk, uint w)
 {
-    const uint base = pc.slot * tw_tex() * eh();
+    const uint base = eye_slot() * tw_tex() * eh();
     for (uint j = 0u; j < (blk ? 4u : 1u); j++)
     {
         const uvec2 p = o + uvec2(j & 1u, j >> 1u);
@@ -686,15 +688,19 @@ void put(uvec2 o, bool blk, uint w)
 
 // THE GAP MARKS for vrgapaa.comp (pc.eye_geom bits 27-28, vr.inc vrgapaa.inc: Gap AA / Gap rows): one bit an eye pixel
 // (both eyes side by side, 2 eye_w / 32 words a row) after the marks and the fovea word in land, set where a pixel shows
-// a gap (hole != 0, the band's pixels too). vrgapaa.comp smooths the gaps' ends from them and clears them after each pair
+// a gap (hole != 0, the band's pixels too). vrgapaa.comp smooths the gaps' ends from them and clears them after each
+// pair. With pc.slot bit 16 (ps5-fg-vr-gapopt-marks2: the marks double-buffered, 2026-12-09) they go to a second half
+// after the outer fill's cells (vr.inc VR_OUTER_WORDS, 256), and the pair's vrgapaa.comp dispatch clears the other
+// half, the one the next pair marks, so the clear needs no dispatch of its own
 uint gap_mask_base() { return 2u * ew() * eh() + 64u; }
 void gap_mark(uvec2 o, bool blk)
 {
+    const uint base = gap_mask_base() + ((pc.slot >> 16u) & 1u) * (ew() * eh() / 16u + 256u);
     for (uint j = 0u; j < (blk ? 4u : 1u); j++)
     {
         const uvec2 p = o + uvec2(j & 1u, j >> 1u);
         if (p.x < 2u * ew() && p.y < eh())
-            atomicOr(land.v[gap_mask_base() + p.y * (ew() / 16u) + (p.x >> 5u)], 1u << (p.x & 31u));
+            atomicOr(land.v[base + p.y * (ew() / 16u) + (p.x >> 5u)], 1u << (p.x & 31u));
     }
 }
 

@@ -355,6 +355,7 @@ def settings(b, a):
         b["phase0"] &= ~64
         b["phase1"] &= ~(4 | 8 | 16 | 128 | 0x7f00)
         vr["eye_geom"] &= ~0x18000000
+        vr["slot"] &= 0xffff  # bit 16: the gap marks' half (gapopt-marks2; REPLAY_MARKS2 runs it)
         vr["stab"] &= 0xff01  # keeps bit 0 (steadied depth) and 8-15 (HUD pull, unused without bit 1)
         for i in range(9):
             vr[f"rot{i}"] = 1.0 if i % 4 == 0 else 0.0
