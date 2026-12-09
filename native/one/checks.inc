@@ -33,9 +33,10 @@
 /* PSSR kept at this launch: /data/vivr/ps5-fg-keep-pssr, or a VR launch at the VR resolution PSSR 35 %. Set by
  * one_patch_game (patches.inc), which m2inj runs before this check */
 static int g_gp_keep_pssr = 0;
-/* a base PS5's VR launch: the game check takes the TileHeap down to TILEHEAP_ORIG - TILEHEAP_SHRINK. Set by
- * one_patch_game (patches.inc), like g_gp_keep_pssr */
-static int g_gp_base_vr = 0;
+/* a VR launch: on the late recipe (every profile but 13.60's native one) the game check shrinks the TileHeap as the
+ * native recipe does, and the module loader leaves the late pool out (patches.inc one_no_pool). Set by one_patch_game
+ * (patches.inc), like g_gp_keep_pssr */
+static int g_gp_vr = 0;
 
 /* VIVR's one supported game version (PPSA38500). A fingerprint mismatch alone is not "unsupported": a backport of this
  * same version patches bytes in place and still works (the continue path below). So when the fingerprint differs we read
@@ -214,21 +215,26 @@ int one_verify_game(int pid, uintptr_t base, int native) {
             notify(msg);
         }
     }
-    /* A base PS5's VR launch (issue #6, a tester's base PS5 on 10.40, 2026-12-07): with "GPU memory -1 GiB" alone
-     * (TileHeap 5212 MiB) 32 MiB of direct memory was left when the VR thread makes the eye images - stereo failed at
-     * every scale and the headset's reprojection buffer with 0x80020023. At 4700 MiB (13.60's native recipe, above) 544
-     * MiB was left: eye images at scale 1.10, 90 Hz, 8283 frames, no pose failures. The TileHeap's peak use in the world
-     * is ~4.2 GiB (the pro-mode note below); a base PS5 renders VR at 1116p. */
-    if (!native && g_gp_base_vr) {
+    /* A VR launch on the late recipe (every profile but 13.60's native one, which shrinks below): the TileHeap as the
+     * native recipe has it - TILEHEAP_ORIG - TILEHEAP_SHRINK, PSSR_SHRINK_DEFAULT_MIB further with PSSR kept - so the
+     * VR thread's eye images and the headset's buffers fit after the game's blocks. Issue #6 (a base PS5 on 10.40,
+     * 2026-12-07): with "GPU memory -1 GiB" alone (5212 MiB) 32 MiB was left when the VR thread makes the eye images -
+     * stereo failed at every scale, the reprojection buffer with 0x80020023; at 4700 MiB 544 MiB: eye images at scale
+     * 1.10, 90 Hz, 8283 frames. Issue #3 (a Pro on 13.40, PSSR 45 % kept, 2026-12-08): 1020 MiB free after the game's
+     * 5212 MiB block, the game gone after start-up step 7. The TileHeap's peak use in the world is ~4.2 GiB (the
+     * pro-mode note below); the native recipe runs PSSR kept at 4060. */
+    if (!native && g_gp_vr) {
+        const int vr_kept = g_gp_keep_pssr && pssr_read && pssr == FP_PSSR_ORIG_HEAD;
+        const uint64_t vr_th = th_small - (vr_kept ? (uint64_t)PSSR_SHRINK_DEFAULT_MIB << 20 : 0);
         if (!th_ok) {
-            out("game check: base PS5, VR launch: the TileHeap sites do not all hold one known size - left as they are "
-                "(the headset may get no memory for its eye images)\n");
-        } else if (th[0] > th_small) {
+            out("game check: VR launch: the TileHeap sites do not all hold one known size - left as they are (the "
+                "headset may get no memory for its eye images)\n");
+        } else if (th[0] > vr_th) {
             uintptr_t th_at[NTH];
             uint64_t th_val[NTH];
             for (size_t i = 0; i < NTH; i++) {
                 th_at[i] = base + FP_TILEHEAP_SITES[i];
-                th_val[i] = th_small;
+                th_val[i] = vr_th;
             }
             int done = set_ptrs((pid_t)pid, NTH, th_at, th_val, th, th) == 0;
             for (size_t k = 0; k < NTH && done; k++) {
@@ -236,11 +242,11 @@ int one_verify_game(int pid, uintptr_t base, int native) {
                 done = rd((pid_t)pid, th_at[k], &now, 8) == 0 && now == th_val[k];
             }
             if (done)
-                out("game check: base PS5, VR launch: TileHeap %ld -> %ld MiB (room for the headset's eye images)\n",
-                    (long)(th[0] >> 20), (long)(th_small >> 20));
+                out("game check: VR launch: TileHeap %ld -> %ld MiB (%sroom for the headset's eye images)\n",
+                    (long)(th[0] >> 20), (long)(vr_th >> 20), vr_kept ? "PSSR kept; " : "");
             else
-                out("game check: base PS5, VR launch: the TileHeap could not be changed - left at %ld MiB (the headset "
-                    "may get no memory for its eye images)\n", (long)(th[0] >> 20));
+                out("game check: VR launch: the TileHeap could not be changed - left at %ld MiB (the headset may get "
+                    "no memory for its eye images)\n", (long)(th[0] >> 20));
         }
     }
     if (!native)
