@@ -1370,7 +1370,14 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         ci.stage.module = module;
         ci.stage.pName = "main";
         ci.layout = g_vr_st_layout;
+        if (g_arena_abort_test_kib >= 0) /* lsfg_test.cpp ARENA_ABORT_TEST_FLAG: this compile is aborted on purpose */
+            lsfg_heap_abort_test(g_arena_abort_test_kib * 1024);
         ok = vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &g_vr_st_pipe) == VK_SUCCESS;
+        lsfg_heap_abort_test(-1);
+        if (!ok)
+            flog(VR_LOG, "stereo: the eye pass's pipeline was not built%s\n",
+                 lsfg_heap_compile_dead() ? ": its compile ran out of memory and was aborted (worker log `compile:`, "
+                                            VIVR_DIR "ps5-heap.txt)" : "");
     }
     lsfg_heap_scope(-1);
     /* the eye image resolution, read once at module init (a change applies at GTA's next start): bigger = sharper.

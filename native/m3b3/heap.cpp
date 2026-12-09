@@ -13,6 +13,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
 #include <unistd.h>
 #include "vivr_dir.h" /* VIVR_DIR: everything we keep lives under /data/vivr/ */
 
@@ -530,6 +531,38 @@ static bool arena_extra_map(void)
     __atomic_store_n(&g_nextra, g_nextra + 1, __ATOMIC_RELEASE);
     return true;
 }
+/* ---- a compile that runs out of memory fails; the game keeps running (arena2, 2026-12-09) ----
+ * Switch ps5-fg-arena-abort (module_start, lsfg_heap_abort_mode; off: nothing below runs). Mesa does not check what
+ * malloc returns: when the arena, its extra arenas and the game's heap all refuse a request inside a compile scope,
+ * the compiler writes through NULL and the game closes (the flat launches of 2026-12-09). The driver runs each
+ * compile on a thread of its own, under handlers for SIGABRT and SIGTRAP that jump back out of the compiler
+ * (driver/ps5vk_pipeline.c ps5vk_compile_worker: made for the compiler's own abort()), and vkCreateComputePipelines
+ * then returns an error. So instead of returning NULL, the request raises SIGABRT - only where that jump is the
+ * driver's to take:
+ *  - on the driver's compile thread: the one whose stack lies in a block of PS5VK_COMPILE_STACK_BYTES this heap gave
+ *    (every other thread of the module has a static stack). A request of another thread that happens to fail while
+ *    a scope is open (the scope is the module's, not a thread's) gets NULL as before: the jump buffer is not its own.
+ *    Not covered: the driver's fallbacks that compile on a pthread-made stack or on the caller's - NULL as before;
+ *  - with the driver's handler in place: SIGABRT's handler is neither the default nor the one seen when the scope
+ *    opened. Without it (the driver's sigaction failed) the signal would end the process: NULL as before.
+ * What the jump leaves behind (the driver's own comment says the same of the compiler's aborts): the compile's blocks
+ * are never freed, and a lock the compiler held at that moment (Mesa's type cache takes one around its allocations)
+ * stays locked - a later compile could wait on it for ever. So after one abort the compiler is not run again this
+ * session: lsfg_heap_compile_dead() is 1 and the module's guard refuses every later pipeline (lsfg_test.cpp
+ * compile_guard). ABORT_RESERVE bytes of the first arena are kept back while the switch is on and given out after the
+ * abort: the driver's and the module's failure paths allocate too, with the arena full.
+ * The TEST (ps5-fg-arena-abort-test, lsfg_heap_abort_test): once armed, the compile thread gets that many bytes more
+ * and then nothing - no extra arena, not the game's heap - so one launch proves the path on the console. */
+#define COMPILE_STACK_BYTES (32u * 1024u * 1024u) /* driver/ps5vk_pipeline.c PS5VK_COMPILE_STACK_BYTES */
+#define ABORT_RESERVE (256u * 1024u)
+static int g_abort_on = 0;
+static volatile int g_compile_dead = 0, g_abort_test_armed = 0;
+static volatile long long g_abort_test_left = 0;
+static void (*volatile g_abort_base)(int) = SIG_DFL; /* SIGABRT's handler when the outermost scope opened */
+static size_t g_arena_hold = 0;                      /* the size classes: the first arena's last bytes kept back */
+static void *g_ma_reserve = nullptr;                 /* the merging allocator: a block kept back */
+static unsigned long long g_abort_raised = 0, g_abort_not = 0, g_abort_back = 0;
+
 /* ---- the merging allocator (see above): TLSF over the first arena and the extra arenas, a pool each ----
  * A block: ma_hdr (16 bytes), then its payload (a multiple of 16 bytes, 16 at least). The blocks of a pool lie end to
  * end: the next one starts where the payload ends (MA_LAST: the pool's last), the one before is found by its payload
@@ -725,8 +758,11 @@ static ma_hdr *ma_block(const void *p, int k)
 static void *ma_alloc(size_t size, size_t *cap)
 {
     const size_t need = size <= MA_MIN ? MA_MIN : (size + 15u) & ~(size_t)15;
-    if (!g_ma[0].base)
+    if (!g_ma[0].base) {
         ma_pool_init(&g_ma[0], g_arena_base, g_arena_size);
+        if (g_abort_on && !g_compile_dead) /* the reserve for after an abort (ABORT_RESERVE) */
+            g_ma_reserve = ma_alloc_in(&g_ma[0], ABORT_RESERVE - sizeof(ma_hdr));
+    }
     void *p = ma_alloc_in(&g_ma[0], need);
     if (!p) {
         if (!g_arena_full) {
@@ -823,7 +859,7 @@ static void *arena_alloc(size_t size)
     else if ((p = g_arena_free[cls]) != nullptr)
         g_arena_free[cls] = *(void **)p;
     else
-        p = arena_cut(g_arena_base, &g_arena_used, g_arena_size, cap, cls);
+        p = arena_cut(g_arena_base, &g_arena_used, g_arena_size - g_arena_hold, cap, cls);
     if (!p && !g_arena_merge) {
         g_arena_full++; /* the first arena had no room: the extra arenas */
         while (!p) {
@@ -994,9 +1030,131 @@ extern "C" int lsfg_heap_arena_check(void)
     return bad;
 }
 #endif
+/* is the caller the driver's compile thread? Its stack lies in a live block of COMPILE_STACK_BYTES (not the arena,
+ * which was module_start's test thread's stack of the same size) */
+static bool on_compile_thread(void)
+{
+    const uint8_t *const sp = (const uint8_t *)__builtin_frame_address(0);
+    bool yes = false;
+    heap_lock();
+    for (int i = 0; i < g_nlarge && !yes; i++) {
+        const large_rec *const r = &g_large[i];
+        yes = !r->freed && r->size == COMPILE_STACK_BYTES && r->ptr != (void *)g_arena_base && sp >= (const uint8_t *)r->ptr &&
+              sp < (const uint8_t *)r->ptr + r->size;
+    }
+    heap_unlock();
+    return yes;
+}
+static void abort_note(const char *head, const char *what, size_t size, const char *tail)
+{
+    char b[400];
+    char *o = b;
+    o = put_s(o, head);
+    o = put_s(o, what);
+    o = put_s(o, " ");
+    o = put_u(o, size);
+    o = put_s(o, " bytes: ");
+    o = put_s(o, tail);
+    *o++ = (char)10;
+    heap_write(b, (size_t)(o - b));
+}
+/* a request inside a compile scope that nothing could serve (test: that the test refuses). Does not return when the
+ * driver's handler takes the signal; returns for the caller to answer as before (NULL; the test: to serve it) */
+static void compile_no_memory(const char *what, size_t size, bool test)
+{
+    if (!g_abort_on || !arena_on() || __atomic_load_n(&g_compile_dead, __ATOMIC_ACQUIRE))
+        return;
+    struct sigaction cur;
+    memset(&cur, 0, sizeof(cur));
+    const bool mine = on_compile_thread();
+    const bool handler = sigaction(SIGABRT, nullptr, &cur) == 0 && cur.sa_handler != SIG_DFL && cur.sa_handler != SIG_IGN &&
+                         cur.sa_handler != g_abort_base;
+    if (!mine || !handler) {
+        heap_lock();
+        const bool first = g_abort_not++ < 8;
+        heap_unlock();
+        if (first)
+            abort_note(test ? "COMPILE ABORT TEST, not run: " : "COMPILE OUT OF MEMORY, NOT ABORTED: ", what, size,
+                       !mine ? "not on the driver's compile thread (its own stack block) - answered as before"
+                             : "the driver's SIGABRT handler is not in place - answered as before");
+        return;
+    }
+    heap_lock();
+    __atomic_store_n(&g_compile_dead, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_abort_test_armed, 0, __ATOMIC_RELEASE);
+    g_abort_raised++;
+    g_arena_hold = 0; /* the reserve, for the failure paths */
+    if (g_ma_reserve) {
+        ma_release(&g_ma[0], (ma_hdr *)g_ma_reserve - 1);
+        g_ma_reserve = nullptr;
+    }
+    heap_unlock();
+    abort_note(test ? "COMPILE ABORTED (the test, ps5-fg-arena-abort-test): " : "COMPILE ABORTED: ", what, size,
+               test ? "refused on purpose - SIGABRT to the driver's compile thread: this pipeline fails, no shader is "
+                      "compiled again this session"
+                    : "no memory left (the arena, its extra arenas, the game's heap) - SIGABRT to the driver's compile "
+                      "thread: this pipeline fails, no shader is compiled again this session");
+    pthread_kill(pthread_self(), SIGABRT);
+    /* still here: the signal was blocked or its handler returned */
+    heap_lock();
+    g_abort_back++;
+    heap_unlock();
+    abort_note("COMPILE ABORT: ", what, size, "SIGABRT came back (blocked, or its handler returned) - answered as before");
+}
+/* the test: the compile thread's budget; false once it is spent (and the abort did not take the thread away) */
+static void abort_test_count(const char *what, size_t size)
+{
+    if (!__atomic_load_n(&g_abort_test_armed, __ATOMIC_ACQUIRE) || !arena_on() || !on_compile_thread())
+        return;
+    if (__atomic_sub_fetch(&g_abort_test_left, (long long)size, __ATOMIC_ACQ_REL) >= 0)
+        return;
+    __atomic_store_n(&g_abort_test_armed, 0, __ATOMIC_RELEASE); /* once: whatever happens, the request is served after */
+    compile_no_memory(what, size, true);
+}
+/* module_start, before the arena's first block: 1 = a compile out of memory is aborted (see above) */
+extern "C" void lsfg_heap_abort_mode(int on)
+{
+    heap_lock();
+    if (g_arena_allocs == 0) {
+        g_abort_on = on ? 1 : 0;
+        g_arena_hold = on ? ABORT_RESERVE : 0; /* an arena is 1 MiB at least (lsfg_heap_arena) */
+    }
+    heap_unlock();
+}
+/* the test: from now the compile thread gets `bytes` more from the arena, then its next request is refused and the
+ * compile aborted; bytes < 0 = the test put away (the compile ended before the budget did) */
+extern "C" void lsfg_heap_abort_test(long long bytes)
+{
+    if (!g_abort_on)
+        return;
+    __atomic_store_n(&g_abort_test_left, bytes < 0 ? 0 : bytes, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_abort_test_armed, bytes >= 0 ? 1 : 0, __ATOMIC_RELEASE);
+}
+/* 1 once a compile was aborted: the compiler's state is not to be trusted again (the module refuses later builds) */
+extern "C" int lsfg_heap_compile_dead(void)
+{
+    return __atomic_load_n(&g_compile_dead, __ATOMIC_ACQUIRE);
+}
+/* for the logs: v[0] the switch, v[1] compiles aborted, v[2] requests out of memory in a scope that were not (another
+ * thread's, or no handler), v[3] signals that came back */
+extern "C" void lsfg_heap_abort_stats(unsigned long long v[4])
+{
+    heap_lock();
+    v[0] = (unsigned long long)g_abort_on;
+    v[1] = g_abort_raised;
+    v[2] = g_abort_not;
+    v[3] = g_abort_back;
+    heap_unlock();
+}
 /* +1 before pipelines are built, -1 after: small blocks come from the arena in between (any thread) */
 extern "C" void lsfg_heap_scope(int delta)
 {
+    if (delta > 0 && g_abort_on && __atomic_load_n(&g_arena_scope, __ATOMIC_ACQUIRE) == 0) {
+        struct sigaction cur; /* the handler outside a compile: the driver's own, inside one, differs from it */
+        memset(&cur, 0, sizeof(cur));
+        if (sigaction(SIGABRT, nullptr, &cur) == 0)
+            g_abort_base = cur.sa_handler;
+    }
     __atomic_add_fetch(&g_arena_scope, delta, __ATOMIC_ACQ_REL);
 }
 extern "C" void lsfg_heap_arena_stats(size_t *size, size_t *used, size_t *live, size_t *peak, unsigned long long *allocs,
@@ -1090,9 +1248,12 @@ extern "C" void *malloc(size_t size)
             if (arena_on())
                 __atomic_add_fetch(&g_scope_sys, 1, __ATOMIC_RELAXED);
             heap_note("malloc", size, 1, q);
+            if (!q)
+                compile_no_memory("malloc", size, false);
             return q;
         }
     } else if (arena_on()) {
+        abort_test_count("malloc", size);
         void *p = arena_alloc(size);
         if (p)
             return p;
@@ -1103,8 +1264,10 @@ extern "C" void *malloc(size_t size)
         if (arena_on())
             __atomic_add_fetch(&g_scope_sys, 1, __ATOMIC_RELAXED); /* inside a compile: should stay 0 (the arena fix) */
         g_sys_bytes += size;
-        if (!q)
+        if (!q) {
             heap_small("malloc", size);
+            compile_no_memory("malloc", size, false);
+        }
         return q;
     }
     return direct_alloc(size, 16); /* before lsfg_heap_init: serve from direct memory too */
@@ -1134,9 +1297,11 @@ extern "C" void *calloc(size_t n, size_t s)
             return p;
         }
         heap_note("calloc", total, 0, nullptr);
+        compile_no_memory("calloc", total, false);
         return nullptr;
     }
     if (arena_on()) {
+        abort_test_count("calloc", total);
         void *p = arena_alloc(total);
         if (p) {
             memset(p, 0, total ? total : 1);
@@ -1149,8 +1314,10 @@ extern "C" void *calloc(size_t n, size_t s)
         if (arena_on())
             __atomic_add_fetch(&g_scope_sys, 1, __ATOMIC_RELAXED); /* inside a compile: should stay 0 (the arena fix) */
         g_sys_bytes += total;
-        if (!q)
+        if (!q) {
             heap_small("calloc", total);
+            compile_no_memory("calloc", total, false);
+        }
         return q;
     }
     void *p = direct_alloc(total ? total : 1, 16);
@@ -1206,8 +1373,10 @@ extern "C" void *realloc(void *p, size_t size)
             __atomic_add_fetch(&g_scope_sys_realloc, 1, __ATOMIC_RELAXED);
         }
         g_sys_bytes += size;
-        if (!q && size)
+        if (!q && size) {
             heap_small("realloc", size);
+            compile_no_memory("realloc", size, false);
+        }
         return q;
     }
     return nullptr;
@@ -1227,6 +1396,7 @@ extern "C" int posix_memalign(void **memptr, size_t alignment, size_t size)
         return 0;
     }
     if (alignment <= 16 && arena_on()) {
+        abort_test_count("posix_memalign", size);
         void *p = arena_alloc(size);
         if (p) {
             *memptr = p;
@@ -1238,8 +1408,10 @@ extern "C" int posix_memalign(void **memptr, size_t alignment, size_t size)
     g_sys_bytes += size;
     if (arena_on())
         __atomic_add_fetch(&g_scope_sys, 1, __ATOMIC_RELAXED);
-    if (rc != 0)
+    if (rc != 0) {
         heap_small("posix_memalign", size);
+        compile_no_memory("posix_memalign", size, false);
+    }
     return rc;
 }
 

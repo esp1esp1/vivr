@@ -28,6 +28,24 @@ pipelines then the eye pass; `native/m3b3/tests/run_heap_tests.sh`). One console
   compiles slower; the PC run took the same time). T is new in both modes: which threads allocate while a compile
   scope is open (the scope is the module's, not a thread's).
 
+- **`ps5-fg-arena-abort`: a compile out of memory fails, the game keeps running** (`heap.cpp` `compile_no_memory`,
+  `lsfg_test.cpp` `compile_guard`). PC, memory truly out (a 16 MiB arena, no extra arena, the "game's heap" refusing,
+  lavapipe's compiler): without the switch the process dies with SIGSEGV as the console's flat launches did; with it
+  the compile is aborted, the process lives and every later build is refused. Aborted on purpose at six points of the
+  eye pass's compile (0.3 to 20 MiB in), later compiles run anyway: 6 of 6 finished - the held-lock hang did not show
+  on the PC, the refusal stays (Mesa's type cache allocates under a lock). NOT known for the console: whether a
+  SIGABRT raised with `pthread_kill` reaches the driver's handler inside the game's process (no console log at hand shows the driver's
+  wrapper catching one there; it would print `[ps5vk] compile raised` into `/data/vivr/ps5-lsfg-stdout.txt`). One
+  launch with `ps5-fg-arena-abort-test` (a file; VR or flat) answers it: worker log `heap: TEST - the eye pass's
+  compile gets 1024 KiB and is then aborted on purpose`, `compile: OUT OF MEMORY - the shader compiler was aborted
+  ...`, VR log `stereo: the eye pass's pipeline was not built: its compile ran out of memory and was aborted`, and the
+  game keeps running with frame generation on the TV. If the game closes instead, the kernel log near it and
+  `ps5-heap.txt`'s last line (`COMPILE ABORTED (the test ...)` written = the signal was sent; `COMPILE ABORT TEST, not
+  run: ...` = the thread or the handler was not recognised, and the compile then ran on normally). What a failed
+  `vr_stereo_init` leaves at a VR launch is today's: `stereo: ... FAILED: flat only`, and the VR thread still starts
+  the headset's output with the flat frame (`vr_output_start`: `nbuf = g_vr_eye ? VR_NBUF : VR_EYE_BASE`) - read
+  from the code, never seen on the console.
+
 ## Batch B (2026-12-09)
 
 Built on `stack`, not yet run on the console. One commit an item; every new switch is off by default. What to check:
