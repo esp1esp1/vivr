@@ -103,7 +103,7 @@ a game patch, and would help TVs too; it isn't done.
   view and unpacked, 4 fetches a bilinear sample and no Catmull-Rom, since filtering packed bytes is garbage.
 - **Now the hardware decodes them.** Each eye pair reads its frame through a dummy view whose raw descriptor is
   ps5vk's own for that image with format word 50, 2_10_10_10_UNORM (`lsfg_hdr.inc lh_words`, as the LSFG and FSR3
-  HDR paths). It is set for that pair's dispatches only (`vr.inc vr_record_pair`, pc.phase bit 8), so HDR gets the
+  HDR paths). It is set for that pair's dispatches only (`vr.inc vr_record_pair`, pc.phase bit 15), so HDR gets the
   same Catmull-Rom read as SDR. `ps5-fg-vr-hdr-hw-off` (live) is the old path.
 - **A/B (2026-12-08):** the tester stood still facing one view, four 25 s runs alternating the two paths with the
   timing log on (`ps5-fg-vr-timing`), nothing else changing on screen. Colours unchanged.
