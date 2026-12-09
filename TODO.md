@@ -1,5 +1,52 @@
 # TODO
 
+## HUD fixes on trial (2026-12-09, branch `hud-fix`)
+
+Three things the tester saw on 2026-12-09 (PSSR 45 %, Projection off, HUD in view NEAR, UI in front on), each with a
+switch that is off by default; with all off the eye pass draws what it drew (the replay: byte-identical eye textures on
+`vr-jaggy-1209` and `vr-ghost-1209`, every block). Built, not yet run on the console. Switches are files or folders in
+`/data/vivr/`; each logs `hud: ...` in the VR log when it changes (`docs/SETTINGS.md`).
+
+- **Markers at the left and right edge pushed, a blob behind** (`ps5-fg-vr-hud-rows`). HUD in view takes every piece of
+  UI in the side strips (720 px left, 880 px right of the 4K frame), blacks it out in place and draws it again
+  about 0.7 tangents nearer the middle (`vrstereo.comp` `hud_at`, the darkening in `main`): a marker on something in
+  the world too. The pull's maths only moves pieces toward the middle, never outward. With the switch only the top
+  17 % and the bottom 20 % of the strips move (`ui_hud_row`); the whole strips while the phone is up. To check: is any
+  fixed HUD piece in the strips' middle rows (notifications, a vehicle popup) left at the side now?
+- **A black square left of the minimap** (`ps5-fg-vr-hud-fill`). It is the minimap's original, blacked out on purpose
+  where the copy is taken from (`vrstereo.comp` `main`: "hide the outer copies"); the replay with a UI layer made from the capture's
+  own minimap draws the same square at the same place as the console's eye image. With the switch it is filled from
+  the frame around it (`hud_fill`, 24 reads, very soft). The "broken version of the minimap" seen there later is not
+  explained: no capture; candidates are a generated frame in a turn (the black shape turns with the frame, the
+  layer does not) and `ui_menu()` answering yes for a moment (then nothing is hidden).
+- **The minimap and the top UI three times in a turn** (`ps5-fg-vr-hud-lock`). With the camera's turn taken out of the
+  motion the generator's frames keep B's orientation and the eye pass turns each generated frame's window back by
+  its share: the HUD, part of the frame, goes with it - B's place + 2/3, + 1/3 and 0 of the turn in the block's three
+  pairs. And the generator's still-pixel rule (`du < 4.5 && mlen > 2`) never fires in a turn (no motion left), so HUD
+  pixels outside the minimap / compass boxes are blended like the world: t of their opacity, plus A's HUD a whole
+  turn aside. With the switch the generator keeps what is still on the screen through the turn and the eye pass
+  shows the fixed HUD's rows unturned. Open: head turns at `ps5-fg-vr-turn` 0 (and third person at 1) keep their
+  ghosts - all three pairs are drawn from B's pose and the headset's reprojection moves the HUD; curing that needs the
+  HUD drawn per pair with that pair's head offset (9 more floats; the push constants are full at 128 bytes). The
+  picture behind a see-through HUD piece steps with the piece. The generator has no UI layer: see-through pieces
+  whose background changed stay blended (the eye pass's layer could be bound to the resolve: a new binding).
+- **The pause menu's and Settings' text flickers at `ps5-fg-vr-turn` 0** (`ps5-fg-vr-pause-noturn`). Not the camera's
+  motion in the vectors: the camera hook does not run while paused. `vr_block_head`'s pose lookup still matches,
+  because an untagged frame's near plane (0.05 = `0x3d4ccccd`) is tag 5's value: an old camera call's pose, every
+  block (VR log 2026-12-09: `camera hooks 803, poses found 957`). The "turn" from the last block's live pose to
+  that old pose went to the generator, which read frame A through it. At `ps5-fg-vr-turn` 1 the camera's own rows
+  (the same old record's, so no turn) replace it in first person - third person should flicker at 1 too (not
+  tested). With the switch no turn is given while paused. A cleaner fix later: the lookup refused while paused, or
+  the tag kept off the native near plane's value.
+- Shader sizes: `vrstereo_spv.h` 37759 -> 39011 words (rows +192, fill +600, lock +400 on top of the fill's
+  function; ~4 words an instruction, 320 instructions in all); `mvfg_classic_spv.h` pass 6 7241 -> 7561. Check the
+  worker log's `heap: arena after the eye pass's pipeline` line at the first launch (extra arenas, 0 to the game's
+  heap).
+- What the PC could not show: generated frames (the replay has no generator resolve; a numpy model of the blend
+  says HUD error 31 -> 0.2-0.5 levels, A's copy 80 -> 1-4, the world 0.1-0.3 with 8-24 % of it "still"), the real UI
+  layer (see-through panels, where the game's fixed HUD sits in the strips' middle rows), the cost on the GPU
+  (the lock: one more layer read a pixel in the HUD's rows of turned pairs, five where it is not locked).
+
 ## Arena fix (2026-12-09)
 
 Flat launches died in the eye pass's shader compile (`SYSTEM HEAP REFUSED malloc 32816 bytes`, four launches at
