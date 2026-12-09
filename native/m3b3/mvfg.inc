@@ -239,8 +239,10 @@ static uint32_t g_fg_lvl_w[FG_LEVELS + 1], g_fg_lvl_h[FG_LEVELS + 1];
  * RW / RH, mvfg_classic.comp MAX_RW / MAX_RH: the ring's stride) with 2560x1440 as their default; fg_spv_sized writes it
  * over the defaults in a copy of each module (no VkSpecializationInfo needed). A render later larger than the ring is
  * refused (mvfg_record: logged, real frames until the game restarts); nothing is ever written past it.
- * /data/vivr/ps5-fg-fullring at bring-up keeps the full size. Levels 1..9 keep their 2560x1440 sizes (FSR3 uses level
- * 1 as its 1280x720 image), grown only for a ring taller than 16:9. */
+ * /data/vivr/ps5-fg-fullring at bring-up keeps the full size. 2560x1440 stays the most (FG_RW x FG_RH). With square
+ * pixels asked (FG_RING_TALL_FLAG) the ring has the rows of the taller render the launch gets, even before a device
+ * reset brings that size to the game. Levels 1..9 keep their 2560x1440 sizes (FSR3 uses level 1 as its 1280x720
+ * image). */
 static uint32_t g_fg_cap_w = FG_RW, g_fg_cap_h = FG_RH;
 static uint64_t g_fg_ring_refused = 0; /* blocks refused: the render larger than the ring */
 static VkDeviceSize g_fg_snap_bytes = (VkDeviceSize)FG_RW * FG_RH * 8u * 3u, g_fg_keys_bytes = (VkDeviceSize)FG_RW * FG_RH * 4u * 2u;
@@ -468,9 +470,14 @@ struct fg_writer
 
 extern "C" void lsfg_heap_dump(const char *title); /* heap.cpp: the chunks and blocks into /data/vivr/ps5-heap.txt */
 extern "C" void lsfg_heap_scope(int delta);        /* heap.cpp: +1 / -1 around building pipelines (its arena) */
+/* square pixels (the VR projection's taller PSSR render, the loader's pssr-tall-NNN at launch): the menu's switch. Its
+ * number NNN (render rows x NNN / 100 at the same width, 101..250) sizes the ring's height from the 16:9 height at the
+ * bring-up width; present without one: 1440 rows. The size may reach the game only after a device reset, after
+ * bring-up: the ring gets those rows from the start */
+#define FG_RING_TALL_FLAG VIVR_DIR "ps5-fg-vr-proj-square"
 /* the ring's size (above) for mvfg_init: the render the game has now, from its motion texture's descriptor. Logged, so
  * that each mode's size is known. The full 2560x1440 when the render is not seen in 2 s, is outside mvfg_record's
- * 640..2560 x 360.. range or larger than 2560x1440's area, or with /data/vivr/ps5-fg-fullring. */
+ * 640..2560 x 360..1440 range, or with /data/vivr/ps5-fg-fullring. */
 static void fg_ring_size(const char *L)
 {
 #if G6_VR
@@ -496,11 +503,10 @@ static void fg_ring_size(const char *L)
 #else
     const char *why = " (no VR generator in this build)";
 #endif
-    /* taller than 16:9 too, as long as the ring is no larger than 2560x1440's (w x h >= 2 x 65536 here: mvfg.comp's
-     * Guard keeps its second mask at keys word 65536, below its records at word RN, as at 2560x1440) */
+    char tall_note[96] = "";
     if (!full && seen)
     {
-        if (w >= 640u && w <= FG_RW && h >= 360u && (uint64_t)((w + 7u) & ~7u) * h <= (uint64_t)FG_RW * FG_RH)
+        if (w >= 640u && w <= FG_RW && h >= 360u && h <= FG_RH)
         {
             uint32_t cw = (w + 7u) & ~7u; /* mvfg.comp's Guard: RW / 8 blocks a row (GUARD_BW) */
             /* mvfg.comp's PASS 5 knows level 0 by its width (RW): not one of levels 1..9's (1280 at a 720p render) */
@@ -511,14 +517,33 @@ static void fg_ring_size(const char *L)
                 if (cw == lw)
                     cw += 8u;
             }
+            uint32_t ch = h;
+            char t[16];
+            const int n = sw_text(FG_RING_TALL_FLAG, t, sizeof(t));
+            if (n >= 0)
+            {
+                t[n < (int)sizeof(t) ? n : (int)sizeof(t) - 1] = 0;
+                const long pct = strtol(t, nullptr, 10);
+                /* the taller render: the 16:9 rows at this width x NNN / 100 (rounded up to 4; as given, not again if the
+                 * bring-up render is taller already); no number: the most rows */
+                const uint32_t want = pct > 100 && pct <= 250
+                                          ? ((uint32_t)(((uint64_t)w * 9u * (uint64_t)pct + 1599u) / 1600u) + 3u) & ~3u
+                                          : FG_RH;
+                if (want > ch)
+                    ch = want;
+                if (ch > FG_RH)
+                    ch = FG_RH;
+                snprintf(tall_note, sizeof(tall_note), " (square pixels: %s%ld -> %u rows)",
+                         pct > 100 && pct <= 250 ? "x" : "no factor, ", pct > 100 && pct <= 250 ? pct : 0L, ch);
+            }
             g_fg_cap_w = cw;
-            g_fg_cap_h = h;
+            g_fg_cap_h = ch;
         }
         else
-            why = " (outside 640..2560 wide, 360.. tall, 2560x1440's area)";
+            why = " (outside 640..2560 x 360..1440)";
     }
-    flog(L, "mvfg: render size at bring-up %ux%u -> the ring %ux%u%s%s\n", w, h, g_fg_cap_w, g_fg_cap_h,
-         g_fg_cap_w == FG_RW && g_fg_cap_h == FG_RH ? ", the full size" : "", why);
+    flog(L, "mvfg: render size at bring-up %ux%u -> the ring %ux%u%s%s%s\n", w, h, g_fg_cap_w, g_fg_cap_h,
+         g_fg_cap_w == FG_RW && g_fg_cap_h == FG_RH ? ", the full size" : "", why, tall_note);
 }
 static void mvfg_init(VkDevice device, VmaAllocator allocator)
 {
@@ -602,18 +627,18 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
         g_fg_stab[h] = fg_image(device, allocator, g_fg_cap_w, g_fg_cap_h, VK_FORMAT_R32G32_SFLOAT);
     g_fg_stab_z = fg_image(device, allocator, g_fg_cap_w, g_fg_cap_h, VK_FORMAT_R32_SFLOAT);
     bool res = g_fg_snap && g_fg_keys && g_fg_tags && tags_mapped && g_fg_dil && g_fg_stab[0] && g_fg_stab[1] && g_fg_stab_z;
-    /* level 0 at the ring's size; 1..9 at 2560x1440's halvings (FSR3's), or the ring's where those are larger (a ring
-     * taller than 16:9) */
+    /* level 0 at the ring's size; 1..9 at 2560x1440's halvings (FSR3's; never smaller than the ring's: it is at most
+     * 2560x1440) */
     size_t lv = 0;
-    for (int l = 0, fw = FG_RW, fh = FG_RH, cw = g_fg_cap_w, ch = g_fg_cap_h; l <= FG_LEVELS; l++)
+    for (int l = 0; l <= FG_LEVELS; l++)
     {
-        if (l > 0)
-        {
-            fw = (fw + 1) / 2, fh = (fh + 1) / 2;
-            cw = (cw + 1) / 2, ch = (ch + 1) / 2;
-        }
-        g_fg_lvl_w[l] = l == 0 ? g_fg_cap_w : (uint32_t)(fw > cw ? fw : cw);
-        g_fg_lvl_h[l] = l == 0 ? g_fg_cap_h : (uint32_t)(fh > ch ? fh : ch);
+        g_fg_lvl_w[l] = l == 0 ? FG_RW : (g_fg_lvl_w[l - 1] + 1) / 2;
+        g_fg_lvl_h[l] = l == 0 ? FG_RH : (g_fg_lvl_h[l - 1] + 1) / 2;
+    }
+    g_fg_lvl_w[0] = g_fg_cap_w;
+    g_fg_lvl_h[0] = g_fg_cap_h;
+    for (int l = 0; l <= FG_LEVELS; l++)
+    {
         lv += 2u * (size_t)g_fg_lvl_w[l] * g_fg_lvl_h[l] * 8u;
         for (int h = 0; h < 2; h++)
         {
