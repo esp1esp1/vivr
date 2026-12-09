@@ -24,6 +24,10 @@ Built on `stack`, not yet run on the console. One commit an item; every new swit
   frame (33 ms) less laggy, with no extra judder or black strip at the trailing edge (the real pair's edges are now
   held like the generated pairs'). VR log: `turn ahead: on ...`, and the `running:` line's `turn ahead N blocks, M
   without the next camera call` (M should be a few % of N).
+- B7 `ps5-fg-vr-sharp-rcas` (off): an A/B in the headset on high-contrast edges (wires, window frames, text on signs)
+  at `ps5-fg-vr-sharp` 1, the switch on against off; expected subtle (fewer bright halos). VR log `stereo: sharpening
+  by RCAS (FSR 1's)` / `by CAS (the default)`. The eye pass grew ~850 SPIR-V words: check the worker's `heap: arena
+  after the eye pass's pipeline` line stays well inside its 32 MiB.
 
 ## v0.2.2 (in progress): upstream v0.10's robustness changes + the 2026-12-07 user reports
 
@@ -272,6 +276,8 @@ whether foveation off (`ps5-fg-vr-foveate` `0`) changes them.
   `docs/game-patches.md`.
 
 ## Experiment, later: RCAS in the eye pass instead of CAS
+
+Built behind `ps5-fg-vr-sharp-rcas` in batch B (B7, 2026-12-09); the A/B in the headset is still to do.
 
 Owner 2026-12-07: a later experiment, not planned. The eye pass (`vrstereo.comp`, inside the fovea) sharpens with
 FidelityFX CAS's light form (4 cross neighbours one eye pixel away, weight scaled by contrast headroom, clamped; up to
