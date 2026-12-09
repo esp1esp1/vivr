@@ -328,6 +328,14 @@ static volatile bool g_vr_fill_thin = false;
  * only the blocks on their rectangles stay full (vrstereo.comp block_full, extras() bit 7). Off by default, live */
 #define VR_OVERLAY_FOVEA_FLAG VIVR_DIR "ps5-fg-vr-overlay-fovea"
 static volatile bool g_vr_overlay_fovea = false;
+/* THE FOVEA BOX (pending-work C1, perf review 2026-12-09 item 1: 0.8-1.8 ms a block estimated): phase 1 of the eye
+ * pass dispatched over a box round the fovea in each eye instead of both whole eyes (vrfovbox.h sizes it from the
+ * fovea word, vrstereo.comp places it on the word its phase 0 latches; extras() bits 9-20). A block the fovea reaches
+ * past the box is drawn by phase 3. Not while an overlay shows (flags bit 6: the panel's text is phase 1's) nor with
+ * foveation off. Off by default, live */
+#define VR_FOVEA_BOX_FLAG VIVR_DIR "ps5-fg-vr-fovea-box"
+static volatile bool g_vr_fovea_box = false;
+static uint64_t g_vr_fbox_pairs = 0, g_vr_fbox_boxed = 0, g_vr_fbox_px = 0; /* pairs, of them boxed, their box px */
 /* THE CAMERA'S TURN out of the generator's motion (vr_block_head): the whole turn of the drawn camera between a block's
  * real frames (the stick's, the head's, comfort's) is taken out of the motion like the head's alone was, and each
  * generated frame's window turned back by its share (vr_record_pair), its render pose the head's between A and B.
@@ -713,6 +721,7 @@ static uint8_t g_vr_attr[80];
  * VR_EYES side-by-side textures (guard band, left eye, band, right eye, band) in one host-visible buffer (its mapping
  * is its GPU address): per output set (the block's target), gen 1, gen 2 and the real frame. */
 #include "vrstereo_spv.h"
+#include "vrfovbox.h" /* the fovea box's size (VR_FOVEA_BOX_FLAG) */
 struct vr_stereo_push
 {
     uint32_t seq, slot, rw, rh;
@@ -3815,6 +3824,7 @@ static bool vr_record_begin(uint64_t seq)
        * fov[1]): bits 0-1 and 3 the outer fill's level, bit 2 the HUD at its own shape (only while the UI layer is
        * mapped), bits 4-5 the history log's sampling (ps5-fg-vr-gapopt-histlog), bit 6 its reads unrolled, bit 7
        * foveation kept under an overlay (VR_OVERLAY_FOVEA_FLAG), bit 8 the history fill's age 0 (VR_FILL_NEXT_FLAG);
+       * bits 9-20 are the fovea box's, set for each pair (vr_fovea_box);
        * bit 21: thin objects kept from the band and edges (VR_FILL_THIN_FLAG) */
         const uint32_t x = (uint32_t)(g_vr_outer & 3) | (g_vr_outer & 4 ? 8u : 0u) | (g_vr_histlog << 4) |
                            (g_vr_histunroll ? 64u : 0u) | (g_vr_overlay_fovea ? 128u : 0u) |
@@ -3930,6 +3940,39 @@ static uint32_t vr_land_tag(uint64_t frame)
     return (uint32_t)(frame % VR_LAND_TAGS) + 1u;
 }
 
+/* the fovea box for this pair (VR_FOVEA_BOX_FLAG): its half sizes (vrfovbox.h, from the fovea word as it is now and
+ * the pair's push constants; the last word's kept) into pc's extras() bits 9-20, and returned; 0 = no box */
+static uint32_t vr_fovea_box(vr_stereo_push &pc)
+{
+    static uint32_t s_key[4] = {}, s_bits = 0;
+    const uint32_t word = g_vr_say ? __atomic_load_n(&g_vr_say[7], __ATOMIC_ACQUIRE) : 0u;
+    uint32_t bits = 0;
+    if (g_vr_fovea_box && !(pc.flags & 64u) && (word >> 24))
+    {
+        const uint32_t key[4] = {word, pc.flags >> 16 & 0xffu, g_vr_eye_w, g_vr_eye_h};
+        if (memcmp(key, s_key, sizeof(key)))
+        {
+            memcpy(s_key, key, sizeof(key));
+            s_bits = vr_fovea_box_bits(word, pc.fov[0], pc.fov[1], pc.fov[4], pc.fov[5],
+                                       (float)(pc.flags >> 16 & 0xffu) * 0.01f, g_vr_eye_w, g_vr_eye_h);
+        }
+        bits = s_bits;
+    }
+    g_vr_fbox_pairs++;
+    if (bits)
+    {
+        g_vr_fbox_boxed++;
+        /* both eyes' boxes: (2 x 32 hx) x (2 x 32 hy) each */
+        g_vr_fbox_px += (uint64_t)(bits & 63u) * (bits >> 6) * 4096u * 2u;
+        uint32_t w, nose;
+        memcpy(&w, &pc.fov[3], sizeof(w));
+        memcpy(&nose, &pc.fov[1], sizeof(nose));
+        w = nose ^ (((w ^ nose) & ~(0xfffu << 9)) | bits << 9);
+        memcpy(&pc.fov[3], &w, sizeof(w));
+    }
+    return bits;
+}
+
 /* one dispatch of the eye pass: its phase (with the pair's tag) into the push constants; the block stage it ends */
 static void vr_pair_phase(VkCommandBuffer cmd, vr_stereo_push &pc, uint32_t phase, uint32_t gx, uint32_t gy,
                           blk_kind kind)
@@ -3996,6 +4039,7 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
         memcpy(tq.quat, ahead ? g_vr_turn_next_q : g_vr_turn_q, sizeof(tq.quat));
         vr_quat_matrix(vr_pose_lerp(id, tq, ahead ? tt : 1.0f - t).quat, pc.rot);
     }
+    const uint32_t fbox = vr_fovea_box(pc); /* the fovea box's half sizes (32 eye px), 0 = phase 1 over both eyes */
     pc.eye_geom |= vrgapaa_begin(cmd, pc.slot, pc.eye_geom); /* Gap AA / Gap rows: its marks (binds its own pipeline) */
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vr_st_pipe);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vr_st_layout, 0, 1, &set, 0, nullptr);
@@ -4009,7 +4053,9 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
     const uint32_t show = (g_vr_ui_show && g_vr_ui_mapped ? 128u : 0u) | /* vrstereo.comp: the UI tinted green */
                           (g_vr_fill << 8) | (g_vr_edges << 11) |          /* the gap fill, its edges */
                           g_vrhist_phase;                                    /* the history fill (vrhist.inc) */
-    vr_pair_phase(cmd, pc, 1u | turned | guide | show | (tag << 16), eye_gx, eye_gy, BLK_PAIR); /* the eye images; the bands are black already */
+    /* the eye images (the bands are black already); with the fovea box only over the two eyes' boxes side by side */
+    vr_pair_phase(cmd, pc, 1u | turned | guide | show | (tag << 16), fbox ? (fbox & 63u) * 16u : eye_gx,
+                  fbox ? (fbox >> 6) * 8u : eye_gy, BLK_PAIR);
     /* the periphery's 2x2 blocks, a thread each, when the say header's fovea word is on (vrstereo.comp main). Always
      * dispatched: the word and g_vr_foveate_deg change apart, and without it phase 1 would leave those blocks unwritten.
      * Off: a quarter grid of threads that end at once */
@@ -6370,6 +6416,25 @@ static bool vr_poll_flag(void)
                  th ? "on - the gap band takes at most 2 px of a near object, its edge blend a quarter (with a band)"
                     : "off - the gap band and edges as before");
         g_vr_fill_thin = th;
+        const bool fb = sw_on(VR_FOVEA_BOX_FLAG);
+        if (fb != g_vr_fovea_box)
+            flog(VR_LOG, "fovea box: %s\n",
+                 fb ? "on - the eye pass's first phase only over a box round the fovea (pending-work C1)"
+                    : "off - the eye pass's first phase over both whole eyes");
+        g_vr_fovea_box = fb;
+        static uint64_t s_fbox_us = 0, s_fbox_p = 0, s_fbox_b = 0, s_fbox_px = 0;
+        const uint64_t fb_now = sceKernelGetProcessTime();
+        if (fb && fb_now >= s_fbox_us)
+        { /* every 10 s while on: how many pairs had a box, and its share of the eyes (the threads phase 1 keeps) */
+            const uint64_t p = g_vr_fbox_pairs - s_fbox_p, b = g_vr_fbox_boxed - s_fbox_b;
+            const uint64_t px = g_vr_fbox_px - s_fbox_px;
+            if (s_fbox_us && p)
+                flog(VR_LOG, "fovea box: %llu of %llu pairs boxed, the boxes %.1f %% of the eyes on average\n",
+                     (unsigned long long)b, (unsigned long long)p,
+                     b ? 100.0 * (double)px / ((double)b * 2.0 * g_vr_eye_w * g_vr_eye_h) : 0.0);
+            s_fbox_us = fb_now + 10000000u, s_fbox_p = g_vr_fbox_pairs, s_fbox_b = g_vr_fbox_boxed;
+            s_fbox_px = g_vr_fbox_px;
+        }
         const bool of = sw_on(VR_OVERLAY_FOVEA_FLAG);
         if (of != g_vr_overlay_fovea)
             flog(VR_LOG, "fovea: %s\n",

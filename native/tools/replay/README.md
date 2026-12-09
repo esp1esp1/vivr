@@ -188,6 +188,13 @@ from the real frames. Used for `ps5-fg-vr-fill-next` (`docs/vr-gapfill.md`, "Fil
 python3 -I $R/synth.py make synth-wg33 --frames 8 --step 0.047 --gen 0.333333  # walking pace, pairs at t 1/3
 ```
 
+The fovea box (`ps5-fg-vr-fovea-box`, vrstereo.comp "THE FOVEA BOX", `native/m3b3/vrfovbox.h`): with
+`REPLAY_FBOX=auto` the host sizes the box from the block's fovea word as the module does and dispatches phase 1 over
+it; `REPLAY_FBOX=4x4` forces half sizes (32 eye px each). `REPLAY_POISON=1` starts the eye texture at 0x5a5a5a5a and
+prints `undrawn: N eye pixels` (words still so in the eye images; the bands keep it, so not for identity runs). Use
+`--fovea console`: without it foveation is off and the box changes nothing. With `REPLAY_WARM=1` and neither the
+history nor Gap AA on, the pair runs once untimed first, so `pair: N ms` is the warm pair's.
+
 ## Left out
 
 - **The game's UI layer, the banner, the menu panel and the hands** are not captured. Runs draw no UI. `check`

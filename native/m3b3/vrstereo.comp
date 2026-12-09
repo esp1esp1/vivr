@@ -107,7 +107,7 @@ float proj_k() { return pc.out_r == pc.out_l || pc.out_l <= 0.0 ? 1.0 : pc.out_r
 // the history fill's log samples every 8th (0), 16th (1) or 32nd (2) hole pixel each way (ps5-fg-vr-gapopt-histlog);
 // bit 6: the history fill's four reads unrolled (ps5-fg-vr-gapopt-histunroll); bit 7: foveation kept while an overlay
 // shows (block_full, ps5-fg-vr-overlay-fovea); bit 8: a generated pair's history fill may take age 0
-// (ps5-fg-vr-fill-next)
+// (ps5-fg-vr-fill-next); bits 9-14 and 15-20: the fovea box's half width and height in 32 eye px (fbox_half);
 // bit 21: thin objects kept from the gap band and the gap edges (band_obj, ps5-fg-vr-fill-thin)
 uint extras()
 {
@@ -681,6 +681,47 @@ bool overlay_near(vec3 ray, int e)
     return g != 0u &&
            length(ray.xy - (vec2(float(g & 0xffffu), float(g >> 16u)) - 32768.0) / 8192.0) < 0.021 + OVERLAY_MARGIN;
 }
+// THE FOVEA BOX (vr.inc VR_FOVEA_BOX_FLAG, vrfovbox.h; pending-work C1): phase 1 dispatched over a box round the fovea
+// in each eye instead of both whole eyes (each of its threads outside the fovea only asked block_full and ended). The
+// host sizes it (extras() bits 9-20: half sizes in 32 eye px, 0 = no box), phase 0 places it on the fovea word it
+// latches (fbox_place: land words 1-3 after the fovea word), so phases 1 and 3 see one box. Phase 1 takes a block only
+// inside it; phase 3 every other block, so a block the fovea reaches past the box is drawn a pixel for four, never
+// left undrawn
+uvec2 fbox_half() { return uvec2((extras() >> 9u) & 63u, (extras() >> 15u) & 63u) * 32u; }
+uint fbox_word(uint i) { return land.v[2u * ew() * eh() + 1u + i]; } // 0, 1: each eye's x; 2: y (even)
+// the image fraction lens matching s puts at tangent t between -lo and hi, kept to the image (warp_u's inverse, as
+// vrfovbox.h vr_fbox_unwarp: the host sizes the box with the same maths)
+float fbox_unwarp(float t, float lo, float hi, float s)
+{
+    const float u = clamp((t + lo) / (lo + hi), 0.0, 1.0);
+    float w = u;
+    if (s > 0.0)
+        [[dont_unroll]] for (int i = 0; i < 6; i++)
+            w -= (warp_u(w, lo, hi, s) - u) / warp_du(w, lo, hi, s);
+    return w;
+}
+void fbox_place(uint word)
+{
+    const uvec2 h = fbox_half();
+    if (h.x == 0u)
+        return;
+    const vec2 g = (vec2(float(word & 0xfffu), float((word >> 12u) & 0xfffu)) - 2048.0) / 512.0;
+    const float ws = float((pc.flags >> 16u) & 0xffu) * 0.01;
+    const float cy = fbox_unwarp(-g.y, pc.top, pc.bottom, ws) * float(eh());
+    [[dont_unroll]] for (uint e = 0u; e < 2u; e++)
+    {
+        const float lt = e == 0u ? pc.out_l : pc.in_l, rt = e == 0u ? pc.in_l : pc.out_l;
+        const float cx = fbox_unwarp(g.x, lt, rt, ws) * float(ew());
+        land.v[2u * ew() * eh() + 1u + e] = uint(clamp(cx - float(h.x), 0.0, float(ew() - 2u * h.x))) & ~1u;
+    }
+    land.v[2u * ew() * eh() + 3u] = uint(clamp(cy - float(h.y), 0.0, float(eh() - 2u * h.y))) & ~1u;
+}
+bool fbox_in(uvec2 o)
+{
+    const uint e = o.x < ew() ? 0u : 1u;
+    return o.x - e * ew() - fbox_word(e) < 2u * fbox_half().x && o.y - fbox_word(2u) < 2u * fbox_half().y;
+}
+
 // foveated: does 2x2 block o0 (even x, y) need each of its pixels worked out - within the fovea or its blend, across
 // the two eyes, or, while an overlay shows (flags 64), anywhere (their text; a second copy of overlay_at here would
 // grow the shader the game's heap compiles) - or with extras() bit 7 (ps5-fg-vr-overlay-fovea; batch B4) only on the
@@ -918,7 +959,11 @@ void main()
     if (phase == 0u)
     {
         if (gl_GlobalInvocationID.x == 0u && gl_GlobalInvocationID.y == 0u)
-            land.v[2u * ew() * eh()] = say.h[7]; // this pair's fovea (fovea_word)
+        {
+            const uint fw = say.h[7];
+            land.v[2u * ew() * eh()] = fw; // this pair's fovea (fovea_word)
+            fbox_place(fw);                // and its box (THE FOVEA BOX)
+        }
         if (outer_level() != 0u && gl_GlobalInvocationID.y == 0u && gl_GlobalInvocationID.x < OUT_CELLS)
             outer_update(gl_GlobalInvocationID.x); // the outer fill's edge cells (52 threads of the first row)
         splat();
@@ -940,12 +985,22 @@ void main()
     // called from four places, or once in a loop over the block, the game's heap ran out compiling this shader
     // (console 2026-12-09, twice: radv_shader_spirv_to_nir, nir_opt_copy_prop_vars)
     const bool blk = phase == 3u, fov = (fovea_word() >> 24u) != 0u;
-    if (blk && !fov)
+    const uvec2 fbh = fbox_half();
+    const bool boxed = fbh.x != 0u;
+    if (blk && !fov && !boxed)
         return;
-    const uvec2 o = blk ? g * 2u : g;
+    uvec2 o = blk ? g * 2u : g;
+    if (boxed && !blk)
+    { // phase 1 over the fovea box only: the two eyes' boxes side by side (THE FOVEA BOX)
+        const uint e1 = g.x >= 2u * fbh.x ? 1u : 0u;
+        if (g.x >= 4u * fbh.x || g.y >= 2u * fbh.y)
+            return;
+        o = uvec2(e1 * ew() + fbox_word(e1) + g.x - e1 * 2u * fbh.x, fbox_word(2u) + g.y);
+    }
     if (o.x >= 2u * ew() || o.y >= eh())
         return;
-    if (fov && block_full(o & ~uvec2(1u)) == blk)
+    const uvec2 o0 = o & ~uvec2(1u);
+    if ((fov || boxed) && ((!boxed || fbox_in(o0)) && (!fov || block_full(o0))) == blk)
         return; // the other phase's block
     const int e = o.x < ew() ? 0 : 1;
     const uint ox = o.x - uint(e) * ew();

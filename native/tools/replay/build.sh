@@ -73,7 +73,8 @@ for spv, h, name in checks:
     print(f"{spv}: {'word for word' if a == b else 'NOT'} the committed {h} ({len(a)} words, the header {len(b)})")
 PY
 INC=${VULKAN_INC:+-I$VULKAN_INC}
-if [ ! -x "$O/replay_vrstereo" ] || [ native/tools/replay/replay_vrstereo.cpp -nt "$O/replay_vrstereo" ]; then
+if [ ! -x "$O/replay_vrstereo" ] || [ native/tools/replay/replay_vrstereo.cpp -nt "$O/replay_vrstereo" ] ||
+   [ native/m3b3/vrfovbox.h -nt "$O/replay_vrstereo" ]; then
   g++ -O2 -std=c++17 $INC -o "$O/replay_vrstereo" native/tools/replay/replay_vrstereo.cpp -lvulkan
 fi
 echo "replay: shaders + host built in $O (vrstereo from $SRC into $SO)"

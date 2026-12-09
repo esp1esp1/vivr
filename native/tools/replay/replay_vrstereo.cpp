@@ -31,6 +31,10 @@
 // A generated pair (synth.py make --gen): with gen.words and gendil.bin in in-dir, the pair reads them as its frame
 // (binding 0) and depth (binding 1: level 0 at time t, rw x rh half4: motion to A in render px, reversed-Z depth,
 // valid), as vr_record_pair binds a generated frame's; the history pass (and prep) before it still read B's.
+// REPLAY_FBOX (the fovea box, vrstereo.comp THE FOVEA BOX): "auto" sizes it as vr.inc does (vrfovbox.h, from the
+// fovea word and the push constants), "HXxHY" forces its half sizes (32 eye px each; a small one shows the blocks past
+// it drawn by phase 3); either sets extras() bits 9-20 and dispatches phase 1 over the box. REPLAY_POISON: the eye
+// texture starts as 0x5a5a5a5a instead of 0 and the words left so in the eye images are counted ("undrawn").
 // With eye_geom bits 27-28 (Gap AA / Gap rows, vr.inc vrgapaa.inc): vrgapaa.comp (vrgapaa.spv) after phases 1 and 3,
 // as vrgapaa_end runs it: the gaps' ends smoothed, then its marks cleared.
 //
@@ -53,6 +57,7 @@
 #include <chrono>
 #include <string>
 #include <vector>
+#include "../../m3b3/vrfovbox.h"
 
 #define CK(x)                                                                         \
     do                                                                                \
@@ -599,10 +604,25 @@ int main(int argc, char **argv)
     ((uint32_t *)say.p)[7] = fovea; /* vr_gaze_poll's word: phase 0 copies it for the pair */
     ((uint32_t *)tags.p)[3] = hud;  /* mvfg_classic.comp PASS 7's answer: the minimap / compass boxes up */
 
+    /* the fovea box (REPLAY_FBOX): extras() bits 9-20 in fov3 (vr[15], XOR'd against fov1 = vr[13]) */
+    uint32_t fbox = 0u;
+    if (const char *fb = getenv("REPLAY_FBOX"))
+    {
+        unsigned hx = 0, hy = 0;
+        float f[6];
+        memcpy(f, &vr[12], sizeof(f)); /* out_l, in_l, out_r, in_r, top, bottom */
+        if (!strcmp(fb, "auto"))
+            fbox = vr_fovea_box_bits(fovea, f[0], f[1], f[4], f[5], (float)((vr[9] >> 16) & 0xffu) * 0.01f, ew, eh);
+        else if (sscanf(fb, "%ux%u", &hx, &hy) == 2 && hx < 64u && hy < 64u)
+            fbox = hx | hy << 6;
+        vr[15] = vr[13] ^ (((vr[15] ^ vr[13]) & ~(0xfffu << 9)) | fbox << 9);
+        fprintf(stderr, "fovea box: half %u x %u eye px (%s)\n", (fbox & 63u) * 32u, (fbox >> 6) * 32u, fb);
+    }
+    const bool poison = getenv("REPLAY_POISON") != nullptr;
     /* vr_record_pair's dispatches for one pair; returns the eye texture */
     auto pair = [&](Pass &ps, VkDescriptorSet set) {
         memset(land.p, 0, land_words * 4);
-        memset(eye.p, 0, eye_words * 4);
+        memset(eye.p, poison ? 0x5a : 0, eye_words * 4);
         memset(holes.p, 0, holes.n);
         uint32_t pc[32];
         memcpy(pc, vr, sizeof(pc));
@@ -618,7 +638,10 @@ int main(int argc, char **argv)
         pc[10] = (phase0 & ~3u) | 0u;
         run(cb, ps, set, pc, sizeof(pc), (rw + 7u) / 8u, (rh + 7u) / 8u);
         pc[10] = (phase1 & ~3u) | 1u;
-        run(cb, ps, set, pc, sizeof(pc), eye_gx, eye_gy);
+        if (fbox) /* vr_record_pair: phase 1 over the two eyes' boxes side by side */
+            run(cb, ps, set, pc, sizeof(pc), 2u * (2u * (fbox & 63u) * 32u) / 8u, 2u * (fbox >> 6) * 32u / 8u);
+        else
+            run(cb, ps, set, pc, sizeof(pc), eye_gx, eye_gy);
         pc[10] = (phase1 & ~3u) | 3u;
         run(cb, ps, set, pc, sizeof(pc), (ew + 7u) / 8u, ((eh + 1u) / 2u + 7u) / 8u);
         if (gapaa)
@@ -646,6 +669,14 @@ int main(int argc, char **argv)
         }
         else
             submit(cb);
+        if (poison)
+        {
+            size_t left = 0;
+            for (uint32_t y = 0; y < eh; y++)
+                for (uint32_t x = 0; x < 2u * ew; x++)
+                    left += ((uint32_t *)eye.p)[(size_t)y * tex_w + x + (x < ew ? gw : 2u * gw)] == 0x5a5a5a5au;
+            fprintf(stderr, "undrawn: %zu eye pixels\n", left);
+        }
         return std::vector<uint32_t>((uint32_t *)eye.p, (uint32_t *)eye.p + eye_words);
     };
     /* the history fill: its image (rw x 2 rh: two halves, vrhist.inc), state words, and pass (vrhist_record) */
@@ -722,8 +753,12 @@ int main(int argc, char **argv)
         }
     }
     Pass st = make_pass(spv + "/vrstereo.spv", stereo_types, sizeof(vr));
+    const VkDescriptorSet st_set = make_set(st, binds);
+    if (warm && !gapaa && !hist_on) /* REPLAY_WARM: the pair once untimed (its pipeline compiled; the pair reads only
+                                     * what it does not write when neither the history nor Gap AA runs) */
+        pair(st, st_set);
     const auto tp0 = std::chrono::steady_clock::now();
-    const std::vector<uint32_t> out = pair(st, make_set(st, binds));
+    const std::vector<uint32_t> out = pair(st, st_set);
     fprintf(stderr, "pair: %.1f ms (lavapipe)\n",
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tp0).count());
     write_file(outp + ".eye", out.data(), out.size() * 4);

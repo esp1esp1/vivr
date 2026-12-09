@@ -139,6 +139,7 @@ if [ "$G6_FSR3" = 1 ]; then
 fi
 cp "$M3/vr.inc" /tmp/vr.inc               # the PSVR2 output (included only with G6_VR=1)
 cp "$M3/vrstereo_spv.h" /tmp/vrstereo_spv.h # its eye-pair pass (gen_vrstereo_spv_h.sh from vrstereo.comp)
+cp "$M3/vrfovbox.h" /tmp/vrfovbox.h         # the fovea box's size (included by vr.inc; the replay host's too)
 cp "$M3/vrcap.inc" /tmp/vrcap.inc           # the VR stereo replay capture (included by vr.inc)
 cp "$M3/vrcap_spv.h" /tmp/vrcap_spv.h       # its copy pass (gen_vrcap_spv_h.sh from vrcap.comp)
 cp "$M3/vrhist.inc" /tmp/vrhist.inc         # the history gap fill (included by vr.inc)

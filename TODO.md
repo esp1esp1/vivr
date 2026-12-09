@@ -70,6 +70,10 @@ Built on `stack`, not yet run on the console. One commit an item; every new swit
   the switch on against off: the trailing side's gap in the in-between frames should show the true background more
   often, with no new 30 Hz pulse at the gap. VR log `history: generated pairs may take frame B's own background ...`;
   the `history: ... covered X %` share should rise. Replay scores: `docs/vr-gapfill.md` "Fill from the next frame".
+- C1 `ps5-fg-vr-fovea-box` (off; needs foveation on, the default 10): stand still, menu shut, the switch on against off
+  as in `docs/vr-tests.md`: the VR log's `block:` warp ms should drop (estimate 0.4-1.0 ms a block), the picture the
+  same. Look round fast with the eyes: no blocky patch where you land (a block past the box is drawn a pixel for four
+  for one pair). VR log `fovea box: on ...`, every 10 s `fovea box: N of M pairs boxed, the boxes X % ...`.
 
 ## v0.2.2 (in progress): upstream v0.10's robustness changes + the 2026-12-07 user reports
 
