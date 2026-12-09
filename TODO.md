@@ -164,17 +164,25 @@ into the DualSense in any vehicle but aircraft. With the wheel plugged in (power
 - Square pixels (a taller render, not built; static 2026-12-09). The 4K output, the display buffer and the UI layer
   can stay 3840x2160: VIVR shows the output pk tall whatever the render height, so a render Kr times taller gives the
   extra height real rows (output rows per 16:9 height 2160 / pk >= the render's 1440-ish up to pk 1.5). What it needs:
-  - PSSR (`PSSR::GetRenderDimensions` 0x66e6b90): w = (int)(scale x out_w) and h = (int)(scale x out_h) are two
-    separate multiplies (0x66e6c07..0x66e6c1e, stores [rsi] / [rdx], exit 0x66e6c24), so a stub can take h x Kr. The
-    `pssr-NN` stub (0x936bd00, 49 bytes, the next stub at 0x936bd40) has no room: a new cave, and a height factor
-    latched at the device reset like WANT / APPLIED (queries between a switch and the reset must keep the targets'
-    size).
-  - TAA (base PS5, `TAA2U` GetRenderDimensions 0x66eade0): one min-clamped scale (+0x90) for both axes; +0x94 is
-    written by `res-*` but not read there. A second stub.
-  - Not known statically: whether PSSR's model takes an input aspect other than the output's; the targets sized from
-    the query (memory: the TileHeap is tight in VR - PSSR 35 % once left 118 MiB); sizes the game aliases (exactly
-    1920x1080 put the HUD target on the motion vectors; 50 % left the heat haze on); the UI layer's address moves with
-    the size (VR_UI_PSSR's table misses, the layer search has to find it, HUD in view and HUD shape wait for it).
+  - PSSR (`PSSR::GetRenderDimensions` 0x66e6b90, the vtable's +0x58 entry): w = (int)(scale x out_w) and
+    h = (int)(scale x out_h) are two separate multiplies (0x66e6c07..0x66e6c1e, exit 0x66e6c22), so a stub can take
+    h x Kr: 0x66e6c14 (14 bytes, `c5fa59c2c5fa2cc18906c5fa2cc0`) -> jmp to a 36-byte stub in the free gap
+    0x936bd68..0x936bdc0 (h x Kr, rounded down to 4). Its one caller 0x68fe0a0 writes the render size to 0xdafabb0 /
+    0xdafabb4 at start-up and from a callback (0x68fe220; [INFERENCE] the device reset), not per frame: a live Kr
+    needs the IN_RESET latch like WANT / APPLIED (the .bss float 0xebc5fb8 is unused). The ~180 readers take width
+    and height apart; the PSSR dispatch gets input and output sizes per axis. The projection's aspect (0xebbbb18) is
+    the display's 3840 / 2160, so the taller render only adds rows: pair it with proj-live at about the same K.
+  - TAA (base PS5, `TAA2U` +0x58 at 0x66eade0): one clamped scale (+0x90) for both axes (+0x94 is +0x60's output
+    pair); a second hook at 0x66eae19..0x66eae27.
+  - The module: the generator's images are FG_RW x FG_RH = 2560x1440 (`mvfg.inc`), and a render taller than 1440
+    rows falls back to that size (`mvfg_record`): PSSR 45 % x 1.35 (1312 rows) fits, 1440p x 1.35 (1944) does not.
+    A ring sized at bring-up for the launch's render (upstream PR #250) must take the taller height (the launch's
+    rows x Kr) or a later switch to it overflows. VR_UI_PSSR's UI-layer words are per size: the layer search finds a
+    taller one.
+  - Not known statically: whether PSSR's model takes x / y upscales of 2.22 / 1.65; sizes the game aliases (exactly
+    1920x1080 put the HUD target on the motion vectors). Memory, from the UI layer's address shifts between rungs:
+    at least ~73 bytes a render pixel, so 1728x972 -> 1728x1312 is >= 43 MB, plausibly 80-120 MB, against VR's
+    margin (PSSR 35 % once left 118 MiB); ~150 MB more free with PR #250's ring sizing would cover it.
   - Pixel count up Kr (GPU cost): PSSR 45 % x 1.35 tall = 1728x1312, 2.27 MP, about the 52 % rung's (2.21 MP, which
     overran a VR block in 20 s pans); 40 % x 1.35 = 1536x1166, 1.79 MP, about today's 45 % (1.68 MP) - the middle
     option. A console session with the owner is the test (launch at a fixed Kr, then a live switch).
