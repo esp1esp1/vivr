@@ -124,6 +124,36 @@ def proj_live():
     assert len(stub) == 40 * 2
     return [(PROJ_SITE + BASE, "c5fa100d" + rel(PROJ_SITE, 8, ASPECT), "e9" + rel(PROJ_SITE, 5, S) + "909090"),
             (PROJ_STUB + BASE, "00" * 40, stub)]
+# SQUARE PIXELS (the VR menu's Projection > Pixels, native/one/patches.inc gp_vr_tall): with the projection the view
+# is K times taller in tangent; PSSR then renders K times more rows at the same width, so the extra height gets real
+# pixels (the 4K output stays 3840x2160: VIVR shows it K tall either way). Runtime addresses here. PSSR::GetRenderDimensions (0x66e6b90, the
+# upscaler's vtable +0x58) computes w = (int)(scale x out_w) and h = (int)(scale x out_h) apart: the height's multiply
+# at 0x66e6c14 (14 bytes, no jump into them) jumps to a stub that also multiplies by K, stores w as the game did, h
+# rounded down to 4, and goes back to the store of h at 0x66e6c22. Its one caller 0x68fe0a0 writes the render size to
+# 0xdafabb0 / 0xdafabb4 at start-up and from a callback the reset runs, so it holds for the launch (a live PSSR switch
+# keeps K). The projection's aspect (0xebbbb18) is the display's 3840 / 2160, not the render's: the render alone
+# changes only how many rows cover the view. Cave: the free gap VA 0x8f6bd68..0x8f6bdc0 (after proj_live's stub). PSSR
+# only (TAA2U's +0x58 scales both axes by one float); with pssr_scale's jump at 0x66e6bc5 (VR) or without. nayr.
+TALL_SITE, TALL_STUB, TALL_BACK = 0x62e6c14, 0x8f6bd80, 0x62e6c22   # VAs (runtime 0x66e6c14, 0x936bd80, 0x66e6c22)
+def pssr_tall(k):
+    import struct as _s
+    def rel(at, n, target): return _s.pack("<i", target - (at + n)).hex()
+    S = TALL_STUB
+    stub = ("c5fa59c2"                                        # vmulss xmm0, xmm0, xmm2 (the site's: scale x out_h)
+            + "c5fa5905" + rel(S + 4, 8, S + 0x20)            # vmulss xmm0, xmm0, [K]
+            + "c5fa2cc1" + "8906"                             # vcvttss2si eax, xmm1; mov [rsi], eax (w, the game's)
+            + "c5fa2cc0" + "83e0fc"                           # vcvttss2si eax, xmm0; and eax, -4 (h x K)
+            + "e9" + rel(S + 0x19, 5, TALL_BACK)              # jmp to the game's mov [rdx], eax
+            + "cccc" + _s.pack("<f", k).hex())                # K at S + 0x20
+    assert len(stub) == 36 * 2
+    return [(TALL_SITE + BASE, "c5fa59c2c5fa2cc18906c5fa2cc0", "e9" + rel(TALL_SITE, 5, S) + "90" * 9),
+            (TALL_STUB + BASE, "00" * 36, stub)]
+# the K of each variant: the Projection row's first-person stretch at 50 / 75 / 100 % (1.35 read on the console
+# 2026-12-09 at 72.6 degrees tall; 1.56 and 1.81 from vr.inc vr_cam_hook's formula at that height and the lens's 53
+# degrees) and the most that keeps the render within the VR generator's 1440 rows at each PSSR rung (52 %: 1.29,
+# 45 %: 1.48, 40 %: 1.66; mvfg.inc FG_RH; 60 %'s 1.11 left out: the heaviest rung would gain 140 rows). The loader
+# picks one (native/one/patches.inc gp_vr_tall_pick)
+TALL_KS = (1.29, 1.35, 1.48, 1.56, 1.66, 1.81)
 pssr_35 = pssr_scale(0.35)
 # PSSR's sub-pixel jitter length (upstream 0d8af16, bsk193; PS5 Pro, VR, applied by the loader where PSSR is kept -
 # native/one/patches.inc). The PSSR upscaler makes its own Halton 2,3 jitter (vtable slot 10, VA 0x62e69d0) and wraps
@@ -349,6 +379,10 @@ variants = [
   ("PS5 preset with PSSR", "PS5 Pro with PSSR kept: the base PS5's graphics preset (not the Pro's ray-traced tiers), PSSR stays. Applied with the VR resolutions PSSR 35 / 40 / 45 / 52 / 60 % without the Pro graphics tier.", "Criminal, Raul (VI-Patch)", ps5_preset),
   ("Heat haze switch (VR menu)", "The VR menu's Heat haze row (VR patches page), live: AUTO turns the game's heat-wave distortion off from the first live PSSR switch until the next launch (a switch can leave it drawn over everything far away); OFF and ON at once. On its own it changes nothing. Applied by itself at a VR launch.", "nayr", heat_haze_live()),
   ("Projection switch (VR menu)", "The VR menu's Projection row (VR picture page), live: the game draws a taller view at the same width and render size (taller pixels), so more of the headset's height shows the game. On its own it changes nothing. Applied by itself at a VR launch.", "nayr", proj_live()),
+] + [
+  (f"Square pixels x{k:.2f} (VR Projection, PSSR)", f"PS5 Pro with PSSR kept, VR: PSSR renders {k:.2f} times the rows at the same width, so the Projection's taller view gets real pixels instead of taller ones. More GPU time and memory in proportion. Applied by the VR menu's Projection > Pixels (SQUARE) at the next launch, the factor picked by the launch's Projection and PSSR scale (at most 1440 rows).", "nayr", pssr_tall(k))
+  for k in TALL_KS
+] + [
   ("Script tick (Fly like Superman)", "Lets the mod run its per-frame code on the game's script threads (through the PLAYER_PED_ID native), which the in-game menu's Fly like Superman needs. On its own it changes nothing. Applied by itself at every launch.", "nayr", script_tick()),
 ]
 ok = True
@@ -392,7 +426,7 @@ if len(sys.argv) > 3:
            "PSSR 35 %": "pssr-35", "PSSR 40 %": "pssr-40", "PSSR 45 %": "pssr-45", "PSSR 52 %": "pssr-52", "PSSR 60 %": "pssr-60",
            "PSSR jitter 128": "pssr-jitter", "PSSR texture bias": "pssr-lodbias",
            "PS5 preset with PSSR": "ps5-preset", "Heat haze switch": "haze-live", "Script tick": "script-tick",
-           "Projection switch": "proj-live"}
+           "Projection switch": "proj-live", **{f"Square pixels x{k:.2f}": f"pssr-tall-{round(k * 100)}" for k in TALL_KS}}
     def pid_of(name):
         return next(v for k, v in ids.items() if name.startswith(k))
     def carr(h):

@@ -335,6 +335,42 @@
       <Line Type="bytes" Address="0x0936bd40" Value="c5fa100dd0fd8405833d59a28505007412c5f25e0d4fa28505c70545a2850500000000e9ace5b0f7" />
     </PatchList>
   </Metadata>
+  <Metadata Title="the game" Name="Square pixels x1.29 (VR Projection, PSSR)" Note="PS5 Pro with PSSR kept, VR: PSSR renders 1.29 times the rows at the same width, so the Projection's taller view gets real pixels instead of taller ones. More GPU time and memory in proportion. Applied by the VR menu's Projection > Pixels (SQUARE) at the next launch, the factor picked by the launch's Projection and PSSR scale (at most 1440 rows)." Author="nayr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x066e6c14" Value="e96751c802909090909090909090" />
+      <Line Type="bytes" Address="0x0936bd80" Value="c5fa59c2c5fa590514000000c5fa2cc18906c5fa2cc083e0fce984ae37fdccccb81ea53f" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Square pixels x1.35 (VR Projection, PSSR)" Note="PS5 Pro with PSSR kept, VR: PSSR renders 1.35 times the rows at the same width, so the Projection's taller view gets real pixels instead of taller ones. More GPU time and memory in proportion. Applied by the VR menu's Projection > Pixels (SQUARE) at the next launch, the factor picked by the launch's Projection and PSSR scale (at most 1440 rows)." Author="nayr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x066e6c14" Value="e96751c802909090909090909090" />
+      <Line Type="bytes" Address="0x0936bd80" Value="c5fa59c2c5fa590514000000c5fa2cc18906c5fa2cc083e0fce984ae37fdcccccdccac3f" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Square pixels x1.48 (VR Projection, PSSR)" Note="PS5 Pro with PSSR kept, VR: PSSR renders 1.48 times the rows at the same width, so the Projection's taller view gets real pixels instead of taller ones. More GPU time and memory in proportion. Applied by the VR menu's Projection > Pixels (SQUARE) at the next launch, the factor picked by the launch's Projection and PSSR scale (at most 1440 rows)." Author="nayr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x066e6c14" Value="e96751c802909090909090909090" />
+      <Line Type="bytes" Address="0x0936bd80" Value="c5fa59c2c5fa590514000000c5fa2cc18906c5fa2cc083e0fce984ae37fdcccca470bd3f" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Square pixels x1.56 (VR Projection, PSSR)" Note="PS5 Pro with PSSR kept, VR: PSSR renders 1.56 times the rows at the same width, so the Projection's taller view gets real pixels instead of taller ones. More GPU time and memory in proportion. Applied by the VR menu's Projection > Pixels (SQUARE) at the next launch, the factor picked by the launch's Projection and PSSR scale (at most 1440 rows)." Author="nayr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x066e6c14" Value="e96751c802909090909090909090" />
+      <Line Type="bytes" Address="0x0936bd80" Value="c5fa59c2c5fa590514000000c5fa2cc18906c5fa2cc083e0fce984ae37fdcccc14aec73f" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Square pixels x1.66 (VR Projection, PSSR)" Note="PS5 Pro with PSSR kept, VR: PSSR renders 1.66 times the rows at the same width, so the Projection's taller view gets real pixels instead of taller ones. More GPU time and memory in proportion. Applied by the VR menu's Projection > Pixels (SQUARE) at the next launch, the factor picked by the launch's Projection and PSSR scale (at most 1440 rows)." Author="nayr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x066e6c14" Value="e96751c802909090909090909090" />
+      <Line Type="bytes" Address="0x0936bd80" Value="c5fa59c2c5fa590514000000c5fa2cc18906c5fa2cc083e0fce984ae37fdcccce17ad43f" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Square pixels x1.81 (VR Projection, PSSR)" Note="PS5 Pro with PSSR kept, VR: PSSR renders 1.81 times the rows at the same width, so the Projection's taller view gets real pixels instead of taller ones. More GPU time and memory in proportion. Applied by the VR menu's Projection > Pixels (SQUARE) at the next launch, the factor picked by the launch's Projection and PSSR scale (at most 1440 rows)." Author="nayr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x066e6c14" Value="e96751c802909090909090909090" />
+      <Line Type="bytes" Address="0x0936bd80" Value="c5fa59c2c5fa590514000000c5fa2cc18906c5fa2cc083e0fce984ae37fdcccc14aee73f" />
+    </PatchList>
+  </Metadata>
   <Metadata Title="the game" Name="Script tick (Fly like Superman)" Note="Lets the mod run its per-frame code on the game's script threads (through the PLAYER_PED_ID native), which the in-game menu's Fly like Superman needs. On its own it changes nothing. Applied by itself at every launch." Author="nayr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x0707c1d0" Value="e92bfc2e0290" />

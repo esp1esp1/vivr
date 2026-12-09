@@ -35,7 +35,7 @@
 #endif
 #define UP_MAX_FILES 16
 #define UP_MAX_BYTES (1u << 20) /* one file */
-#define UP_MAX 64               /* entries kept */
+#define UP_MAX 128              /* entries kept (the repo XML alone has 55) */
 #define UP_MAX_RANGES 512       /* lines of the player's entries written at one launch */
 
 /* UP_PSP: switched on in the PS Patch System (its own switches file): it writes the entry, this payload does not */

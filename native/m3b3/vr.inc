@@ -262,6 +262,30 @@ static volatile float g_vr_min_fov = VR_MIN_FOV_DEFAULT;
 #define VR_VA_PROJ_K 0xe7c5fa8u
 static volatile float g_vr_proj = 0.0f;      /* VR_PROJ_FLAG / 100: the share of the black height filled, 0 .. 1 */
 static volatile bool g_vr_proj_live = false; /* proj-live in the game (VR_GAME_PATCHES_FILE) */
+/* SQUARE PIXELS (the menu's Projection > Pixels, /data/vivr/ps5-fg-vr-proj-square; native/one/patches.inc
+ * gp_vr_tall_pick, make_xml.py pssr_tall): the loader's pssr-tall-NNN makes PSSR render NNN / 100 times the rows at the
+ * same width for the launch. The 4K output and the UI layer stay 3840x2160, but the UI layer's memory moves with the
+ * render size, so VR_UI_PSSR's words are not this launch's: the UI layer search finds it. 0 = none (tall pixels) */
+static int g_vr_tall = 0;
+#define VR_PROJ_SQUARE_FLAG VIVR_DIR "ps5-fg-vr-proj-square" /* the loader reads it (GP_VR_SQUARE_FLAG); the menu writes */
+/* the game's render and output sizes (int width, height each): written by 0x68fe0a0 (runtime) at start-up and from
+ * the reset's callback 0x68fe220 (static 2026-12-09: runtime 0xdafabb0 / 0xdaff360; the dump of a flat launch holds
+ * 2560x1440 and 3840) */
+#define VR_VA_RENDER_WH 0xd6fabb0u
+#define VR_VA_OUTPUT_WH 0xd6ff360u
+static void vr_log_render_size(const char *when)
+{
+    const volatile int32_t *const r = (const volatile int32_t *)(uintptr_t)(GAME_BASE + VR_VA_RENDER_WH);
+    const volatile int32_t *const o = (const volatile int32_t *)(uintptr_t)(GAME_BASE + VR_VA_OUTPUT_WH);
+    const int rw = r[0], rh = r[1];
+    char tall[160] = "";
+    if (g_vr_tall)
+        snprintf(tall, sizeof(tall), " - SQUARE PIXELS x%d.%02d asked (pssr-tall-%d): %s", g_vr_tall / 100,
+                 g_vr_tall % 100, g_vr_tall,
+                 rw > 0 && rh * 16 > rw * 9 + 32 ? "the render is taller than 16:9, it took"
+                                                 : "the render is 16:9 or not known yet, it did NOT take (yet)");
+    flog(VR_LOG, "RENDER SIZE (%s): the game renders %dx%d for a %dx%d output%s\n", when, rw, rh, o[0], o[1], tall);
+}
 /* THE HUD AT ITS OWN SHAPE (vrstereo.comp ui_fix): with the projection the game's 2D UI is drawn into the same taller
  * pixels and showed pk times taller. Present = the eye pass takes the UI the game blended into the frame out (filled
  * from the picture around it) and draws the game's UI layer again at 16:9 in today's window. Needs the UI layer
@@ -1462,13 +1486,15 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
                 g_vr_pssr_launch = pct;
         }
         g_vr_pssr_now = g_vr_pssr_launch;
-        const uint32_t *const pssr_w = vr_ui_pssr_words(g_vr_pssr_launch);
+        const uint32_t *const pssr_w = g_vr_tall ? nullptr : vr_ui_pssr_words(g_vr_pssr_launch); /* moved: the search's */
         if (!from_file && pssr_w)
             memcpy(g_vr_ui_words, pssr_w, sizeof(g_vr_ui_words));
         g_vr_ui_known = from_file || pssr_w || (pro && strstr(gp, "\npssr-off\n") != nullptr);
         g_vr_fp_patch = strstr(gp, "\nfp-toggle\n") != nullptr;
         g_vr_haze_live = strstr(gp, "\nhaze-live\n") != nullptr;
         g_vr_proj_live = strstr(gp, "\nproj-live\n") != nullptr;
+        const char *const tall = strstr(gp, "\npssr-tall-");
+        g_vr_tall = tall ? atoi(tall + 11) : 0;
         g_vr_ui_view = mv_dummy_view(device, allocator, VK_FORMAT_R8G8B8A8_UNORM);
         if (g_vr_ui_view)
             ps5vk_ps5_set_raw_view(g_vr_ui_view, g_vr_ui_words);
@@ -1478,6 +1504,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
              from_file       ? "from " VR_UIDESC_FILE
              : pssr_w        ? src
              : g_vr_ui_known ? "built in: a Pro, pssr-off is in"
+             : g_vr_tall     ? "square pixels: the taller render moves it, left to the UI layer search, not the PSSR table"
                              : "built in, not this setup's",
              g_vr_ui_view ? "ok" : "FAILED: no HUD in view");
     }
@@ -1542,6 +1569,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     flog(VR_LOG, "stereo: pass + %llu MiB eye buffer at %p + 7 sets -> %s\n", (unsigned long long)(eye_bytes >> 20), mapped,
          ok ? "ready (eye pairs while VR is on and mvfg runs)" : "FAILED: flat only");
     vr_log_free_dmem("after setup"); /* the headroom left for a larger eye scale */
+    vr_log_render_size("VR set up");
 }
 
 /* ---- the headset's frames at its refresh times ----
@@ -5690,6 +5718,7 @@ static void vr_pssr_live_poll(void)
              * re-zeroes the haze input even if the game reused the same object / descriptor (haze_reset.inc) */
             __atomic_add_fetch(&g_hz_reset_req, 1u, __ATOMIC_RELEASE);
             flog(VR_LOG, "pssr live: %d %% running (after %d reset request%s)\n", s_want, s_tries, s_tries > 1 ? "s" : "");
+            vr_log_render_size("after the live PSSR switch");
         }
         s_tries = 0;
         /* HUD in view again: this scale's UI layer, once all of it is mapped (asked each poll, said once) */
@@ -5697,7 +5726,7 @@ static void vr_pssr_live_poll(void)
         {
             char from[32];
             snprintf(from, sizeof(from), "the PSSR %d %% table", s_want);
-            const uint32_t *const w = vr_ui_pssr_words(s_want);
+            const uint32_t *const w = g_vr_tall ? nullptr : vr_ui_pssr_words(s_want); /* square pixels: the search's */
             if (w && vr_ui_offer(w, from, s_ui_said != s_want))
                 s_ui = s_want;
             s_ui_said = s_want;

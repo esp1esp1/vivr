@@ -95,6 +95,7 @@ enum
     IT_VRPROJ, /* the projection, taller pixels: VR_PROJ_FLAG (vr.inc vr_cam_hook) */
     IT_VRPROJHUD, /* the HUD at its own shape: VR_PROJ_HUD_FLAG (vrstereo.comp ui_fix) */
     IT_VROUTER,   /* the outer fill: VR_OUTER_FLAG (vrstereo.comp outer_fill) */
+    IT_VRPROJSQ,  /* square pixels: VR_PROJ_SQUARE_FLAG (native/one/patches.inc gp_vr_tall_pick), next launch */
     IT_VRTURN, /* the camera's turns: VR_TURN_FLAG (vr.inc vr_block_head) */
     IT_VRHEAD,
     IT_VRDEAD,
@@ -311,6 +312,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "16:9: the game's HUD at its own shape in today's\nwindow, not drawn taller with the game. At once."},
     {"▣", "Outer fill", 3, {"OFF", "DIM", "MORE", "OTHER"},
      "Past the picture, out to the lens: a dim blur of its\nedge instead of black. At once."},
+    {"▣", "Pixels", 3, {"TALL", "SQUARE", "SQUARE 40%", "OTHER"},
+     "SQUARE: PSSR renders more rows for the taller view\n(a Pro; more GPU time). 40%: at PSSR 40 %.", false, true},
     {"↻", "Stick turns", 3, {"FRAMEGEN", "ROTATE", "ROTATE ALL", "OTHER"},
      "Turning the camera with the stick: FRAMEGEN interpolates\nit; ROTATE (first person) turns the picture exactly."},
     {"↻", "Head turns camera", 2, {"ON", "OFF"},
@@ -664,7 +667,7 @@ static void md_build_pages(const md_state &s)
     static const int SPAWN[] = {IT_FLY, IT_SPAWNHELI, IT_SPAWNPLANE, IT_SPAWNCAR, IT_SPAWNBIKE};
     md_page_set(8, SPAWN, (int)(sizeof(SPAWN) / sizeof(SPAWN[0])), s);
     md_page_set(9, RIDE, (int)(sizeof(RIDE) / sizeof(RIDE[0])), s);
-    static const int PROJ[] = {IT_VRPROJ, IT_VRPROJHUD, IT_VROUTER};
+    static const int PROJ[] = {IT_VRPROJ, IT_VRPROJHUD, IT_VROUTER, IT_VRPROJSQ};
     md_page_set(MD_PROJ_PAGE, PROJ, (int)(sizeof(PROJ) / sizeof(PROJ[0])), s);
     md_page_set(MD_PERIPH_PAGE, PERIPH, (int)(sizeof(PERIPH) / sizeof(PERIPH[0])), s);
     md_page_set(10, vrs, nvrs, s);
