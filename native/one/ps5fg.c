@@ -988,6 +988,7 @@ static void vr_room_backup(void) {
  * (patches.inc gp_vr_launch) is "0" too: Hmd2 refuses it. Written at the launch and every 2 s while the game runs, so
  * plugging it in mid-game still starts VR */
 #define VR_HMD_FILE VIVR_DIR "ps5-fg-vr-hmd"
+static int g_vr_hmd_on = 0; /* vr_hmd_note's last answer */
 static void vr_hmd_note(void) {
     static int last = -1;
     static uint64_t next_ms = 0;
@@ -1002,6 +1003,7 @@ static void vr_hmd_note(void) {
     if (on == last)
         return;
     last = on;
+    g_vr_hmd_on = on;
     const int fd = open(VR_HMD_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0777);
     if (fd >= 0) {
         (void)!write(fd, on ? "1" : "0", 1);
@@ -1012,6 +1014,36 @@ static void vr_hmd_note(void) {
                                             : "the PS VR2 is not connected (VR waits for it)");
 }
 #endif
+/* Hmd2's positional reprojection (batch B11; the hmd2-positional report 2026-12-09, part 4 step 1): does 13.60's
+ * libSceHmd2 export sceHmd2ReprojectionSetAllowPositionalReprojection (NID uv0Ae+jCeWY, Horizon Call of the Mountain's
+ * only import of libSceHmd2ReprojectionPositional, a library inside libSceHmd2)? Looked up only, never called: once the
+ * module's VR thread has loaded libSceHmd2 into the game (sceSysmoduleLoadModule 0x12a, vr.inc vr_bind), the kernel's
+ * module table resolves the NID as for the module's own imports (m3b3c.c lib_nid). One line, once a session: its
+ * offset in libSceHmd2, or that it is not there. Polled every 2 s while a PS VR2 is connected */
+static void hmd2_positional_probe(pid_t pid) {
+    static int done = 0;
+    static uint64_t next_ms = 0;
+    if (done || !g_vr_hmd_on)
+        return;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    const uint64_t now_ms = (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+    if (now_ms < next_ms)
+        return;
+    next_ms = now_ms + 2000u;
+    uint32_t h = 0;
+    if (kernel_dynlib_handle(pid, "libSceHmd2.sprx", &h) != 0 || h == 0)
+        return; /* not loaded (yet): VR has not started */
+    done = 1;
+    const uintptr_t base = (uintptr_t)kernel_dynlib_mapbase_addr(pid, h);
+    const uintptr_t a = (uintptr_t)kernel_dynlib_resolve(pid, h, "uv0Ae+jCeWY");
+    if (a && base && a > base)
+        out("hmd2 positional: sceHmd2ReprojectionSetAllowPositionalReprojection (uv0Ae+jCeWY) is at libSceHmd2 + 0x%lx "
+            "(base 0x%lx; looked up, not called)\n", (unsigned long)(a - base), (unsigned long)base);
+    else
+        out("hmd2 positional: sceHmd2ReprojectionSetAllowPositionalReprojection (uv0Ae+jCeWY) is not there "
+            "(libSceHmd2 handle %u, base 0x%lx, resolved 0x%lx)\n", (unsigned)h, (unsigned long)base, (unsigned long)a);
+}
 /* the live switches in /data that are not the normal settings: diagnostics that change what frame generation does
  * (nohudextra, hidegens, off, testpad, keep-pssr, ...). A forgotten one cost several test rounds (an 11.60 session's HUD
  * rules were off for days), so they are listed at every start. Not listed (v0.5.1): what the in-game menu writes - the
@@ -1309,6 +1341,7 @@ int main(void) {
         while (lock_proc_start(pid) >= 0) {
             av_gate_service(1);
             vr_hmd_note();
+            hmd2_positional_probe(pid);
             sleep_ms(250);
         }
         av_gate_service(0);

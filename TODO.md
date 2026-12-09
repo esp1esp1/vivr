@@ -40,6 +40,9 @@ Built on `stack`, not yet run on the console. One commit an item; every new swit
 - B10 `ps5-fg-vr-guard-show` (off; a diagnostic): with it on, fast head turns in first person (and the window's edges,
   the menu, a recentre): does white ever show at the edges of the view or between the eyes' fields? VR log `guard
   bands: painted white past 32 columns ...`. Never white: the bands can shrink to 32 columns (mem-review part E).
+- B11 the loader looks up (never calls) Hmd2's positional function once VR has started: loader log (`ps5-fg-loader.txt`,
+  after the game: `-prev`) `hmd2 positional: sceHmd2ReprojectionSetAllowPositionalReprojection (uv0Ae+jCeWY) is at
+  libSceHmd2 + 0x...` or `... is not there` (then 13.60 lacks it: the hmd2-positional plan stops at step 1).
 
 ## v0.2.2 (in progress): upstream v0.10's robustness changes + the 2026-12-07 user reports
 
