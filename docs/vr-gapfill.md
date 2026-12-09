@@ -1,13 +1,15 @@
 # VR gap fills (2026-12-08)
 
 The gaps ("halos") beside near objects: one eye sees background the game frame never rendered, and the eye pass
-(`native/m3b3/vrstereo.comp`, the `hole != 0.0` branch) has to make something up. This note scores the fills tried on
+(`native/m3b3/vrstereo.comp`, the `hole != 0.0` branch) has to make something up. Main already had two fills, BLUR and
+MIRROR (`ps5-fg-vr-fill-mirror`, `pc.flags` bit 3); this work adds to them. This note scores the fills tried on
 the PC replay (`native/tools/replay/README.md`), says what was ruled out and why, and documents what went into the
 module.
 
 **In the module now, every one off by default** (no switch files = BLUR fill, Gap edges HARD, Gap band OFF, History
 OFF, Gap AA OFF, Gap rows OFF: the look of `main`). All are live switch files in `/data/vivr/`, and all are rows on one
-menu page, VR 3D & head > Gaps (page title VR GAPS):
+menu page, VR 3D & head > Gaps (page title VR GAPS). Recommended: turn everything on (History, Gap AA, Gap rows, a Gap
+band) and pick a fill and a band width you like.
 
 | Row | Values | Switch file (`/data/vivr/`) | Push constant | Section |
 |---|---|---|---|---|
@@ -376,8 +378,10 @@ The flicker of a synthetic set counts only true holes; its truth error is over t
   against the 0.1-0.15 ms estimated from lavapipe. The pass's cost is its ~20 depth reads a texel over the whole render
   (1.68 M texels at PSSR 45 %). Not done: a half-size history (a quarter of the texels; a half-size texel's 1-texel
   edge is now's 2-texel one) needs the eye pass's 4 taps at half the resolution and a re-score of synth-b / synth-c.
-- **In the headset** (the tester, 2026-12-08): a blind A/B of history against none, walking past a pole: history
-  better. History with Gap edges SOFT looked worse than with HARD.
+- **In the headset** (the tester, 2026-12-08, `docs/vr-tests.md`): history against none, walking past a pole: history
+  better, and still so blind. History with Gap edges SOFT was not better than with HARD.
+- **A layer over the Fill row**, not a fill of its own: it covers only the gap pixels where it has seen the background;
+  elsewhere the Fill row's fill shows.
 
 ### Open
 
@@ -562,6 +566,8 @@ Replay (mirror + band 2; spot5, show2, spot1): with both off the eye images were
 mirror, cone-xl + band 2). Pixels changed: Gap AA 0.17-0.31 %, Gap rows 0.16-0.25 %, both 0.31-0.50 %. In the crops
 (not committed) the fence's 28-row steps on spot5 become a slanted line with Gap rows, and the palm trunk's 1-3 px
 steps on show2 go with Gap AA.
+
+The tester used both in the headset (2026-12-09, the Gaps page's rows); their GPU time on the console is not measured.
 
 Cost: `vrgapaa.comp` 5560 SPIR-V words, compiled at the first switch-on in our arena. Lavapipe: the pair 2090 ms ->
 2220-2280 ms with the pass (+6-9 %, most of it the run threads' mask reads). Not measured on the console; if it scales

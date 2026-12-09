@@ -395,3 +395,31 @@ log on. The headset lay on a table (nobody wearing it): flips stayed at 90.9 a s
 a speed-up. The likely cost is the weighted blur doing all 16 taps where the branch skipped some; the fovea snapshot
 fixes a read race between phases and is kept for that. Not split further: a fills-only A/B would separate the two if
 optimisations are looked at again.
+
+## 2026-12-08: the history gap fill in the headset (gapfill-hist2 build)
+
+**Setup.** Test build `gapfill-hist2` (history-port + `6442688`), PS5 Pro, PSSR 45 %, fill CONW (cone-wide), Gap edges
+HARD unless noted. A pole and a stop sign about 1 m away; the tester walked (fast) sideways past them. Each question
+was shown in the headset and answered YES / NO (L1 + R1 + ✕ / ◯).
+
+| Step | Setting | Question | Answer |
+|---|---|---|---|
+| 1 | history OFF | (baseline walk) | - |
+| 2 | history ON | better than step 1? | YES |
+| 3 | history OFF, not said (blind) | better than step 2? | NO |
+| 4 | history ON + Gap edges SOFT (4 px) | better than step 2 (HARD)? | NO |
+
+While walking with history on, the VR log's `history:` line said 50-80 % of hole pixels covered, 0 resets (2 in over a
+minute).
+
+**Timing.** Standing still, nothing shown in the headset, 20 s windows ON / OFF / ON:
+
+| History | Whole block | Marks stage | Warp | Flips | Game overruns |
+|---|---|---|---|---|---|
+| ON | 6.19 ms | 0.92 ms | 2.98 ms | 91/s | 0-1 |
+| OFF | 5.72 ms | 0.50 ms | 2.94 ms | 91/s | 0-1 |
+| ON | 6.19 ms | 0.92 ms | 2.98 ms | 91/s | 0-1 |
+
+**What it shows.** The history costs about 0.45 ms a block; its pass runs in the marks stage. Standing still, this build
+covered 33-45 % of hole pixels: the jitter's speckle ("raindrops"), fixed later on edge-band (the console log of
+2026-12-09 showed 1-5 %). The Gap band, Gap AA and Gap rows (edgeband2 and later builds) were not timed on the console.
