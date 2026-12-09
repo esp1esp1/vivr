@@ -928,9 +928,9 @@ static bool g_vr_warp_on = false;      /* the eye layers were registered with th
 /* the message banner (vr_say_show): the eye buffer's tail, vrstereo.comp binding 7. VR_SAY_WORDS words: a header of 8,
  * then up to VR_SAY_W x VR_SAY_H texels, two a word (premultiplied grey, alpha; the header gives the rows used).
  * VR_SAY_FLAG: a tester's text, word-wrapped ("|" breaks the line too), shown in the headset for as long as the file
- * exists; while it shows, the pad's answers (menu.inc: L1 + R1 held, Cross = YES, Circle = NO; without a question the
- * game gets those presses) go to VR_ANSWERS_LOG as "<unix time> YES|NO", remove the file (the question is answered)
- * and show as "YES - sent" */
+ * exists; while it shows, the pad's answers (menu.inc: L1 + R1 held, Cross = YES, Circle = NO, Square = UNSURE;
+ * without a question the game gets those presses) go to VR_ANSWERS_LOG as "<unix time> YES|NO|UNSURE", remove the
+ * file (the question is answered) and show as "YES - sent" */
 #include "menu_font.h"
 #define VR_SAY_FLAG VIVR_DIR "ps5-fg-vr-say"
 #define VR_ANSWERS_LOG VIVR_DIR "ps5-fg-vr-answers.txt"
@@ -960,11 +960,13 @@ static bool g_vr_say_from_file = false;   /* the banner shows VR_SAY_FLAG's text
 /* the answers: pushed on the game's input thread (menu_input), drained by the VR thread (vr_say_poll) */
 static volatile uint32_t g_vr_ans_w = 0;
 static uint32_t g_vr_ans_r = 0;
-static volatile uint8_t g_vr_ans[16];
-static void vr_answer_push(bool yes)
+static volatile uint8_t g_vr_ans[16]; /* VR_ANS_* */
+enum : uint8_t { VR_ANS_NO = 0, VR_ANS_YES = 1, VR_ANS_UNSURE = 2, VR_ANS_N };
+static const char *const kVrAnsNames[VR_ANS_N] = {"NO", "YES", "UNSURE"};
+static void vr_answer_push(uint8_t code)
 {
     const uint32_t w = g_vr_ans_w;
-    g_vr_ans[w & 15u] = yes ? 1u : 0u;
+    g_vr_ans[w & 15u] = code;
     __atomic_store_n(&g_vr_ans_w, w + 1u, __ATOMIC_RELEASE);
 }
 /* L1 + R1 + Triangle (menu.inc menu_input): the head's facing now becomes straight ahead. Counted on the game's input
@@ -5723,16 +5725,19 @@ static void vr_say_poll(void)
     }
     for (const uint32_t w = __atomic_load_n(&g_vr_ans_w, __ATOMIC_ACQUIRE); g_vr_ans_r != w; g_vr_ans_r++)
     {
-        const bool yes = g_vr_ans[g_vr_ans_r & 15u] != 0;
-        flog(VR_ANSWERS_LOG, "%lld %s\n", (long long)time(nullptr), yes ? "YES" : "NO");
-        flog(VR_LOG, "answer: %s\n", yes ? "YES" : "NO");
+        const uint8_t code = g_vr_ans[g_vr_ans_r & 15u];
+        const char *const name = code < VR_ANS_N ? kVrAnsNames[code] : "?";
+        flog(VR_ANSWERS_LOG, "%lld %s\n", (long long)time(nullptr), name);
+        flog(VR_LOG, "answer: %s\n", name);
         if (g_vr_say_from_file) /* the question is answered */
         {
             unlink(VR_SAY_FLAG);
             g_vr_say_from_file = false;
             g_vr_say_mtime = 0;
         }
-        vr_say_show(yes ? "YES - sent" : "NO - sent", 2500000000ull);
+        char sent[24];
+        snprintf(sent, sizeof(sent), "%s - sent", name);
+        vr_say_show(sent, 2500000000ull);
     }
     if (g_vr_say_until && tsc() >= g_vr_say_until)
         vr_say_hide();

@@ -5,9 +5,9 @@
  * Circle goes back a page (closes the menu on the main page). While it is open (and while the shortcut's buttons stay
  * held) the game gets a neutral pad.
  * VR answers (vr.inc vr_say_poll; a development aid): only while the headset shows a tester's question
- * (/data/vivr/ps5-fg-vr-say) and the menu is shut, hold L1 + R1 and press Cross = YES or Circle = NO; otherwise the game
- * gets those presses. Triangle recentres the view at any time (the head's facing becomes straight ahead). The game gets
- * a neutral pad from the chord until L1 / R1 are let go.
+ * (/data/vivr/ps5-fg-vr-say) and the menu is shut, hold L1 + R1 and press Cross = YES, Circle = NO or Square = UNSURE;
+ * otherwise the game gets those presses. Triangle recentres the view at any time (the head's facing becomes straight
+ * ahead). The game gets a neutral pad from the chord until L1 / R1 are let go.
  * In VR (G6_VR builds): while the headset shows our pairs the menu shows there too, as a panel in both eyes (vr.inc
  * vr_panel_show); its main page is then the VR rows (VR on / off with Cross only, the headset refresh, the VR picture and
  * VR 3D & head pages: vr.inc's switches), Tuning and Game patches - no Preset or Mode. Opening it reads the VR switches
@@ -47,6 +47,7 @@
 #define MB_TRIANGLE 0x1000u
 #define MB_CIRCLE 0x2000u
 #define MB_CROSS 0x4000u
+#define MB_SQUARE 0x8000u
 #define MB_TOUCHPAD 0x100000u
 #define VR_RECENTER_HOLD_NS 600000000ull /* holding Options this long recentres the view (menu_pad_hook) */
 #define MENU_TP_HOLD_NS 600000000ull /* holding the touchpad alone this long opens / shuts the menu (no L1: it draws a gun) */
@@ -87,10 +88,12 @@ static uint32_t g_mpad_prev = 0;     /* the handles' buttons together, at the pr
 static uint64_t g_mpad_repeat_t = 0;
 static bool g_mpad_hold = false; /* the shortcut toggled: the game gets nothing until its buttons are released */
 #if G6_VR
-/* the chord's keys: Triangle (recentre) always; Cross / Circle (answers) only while a tester's question shows */
+/* the chord's keys: Triangle (recentre) always; Cross / Circle / Square (answers) only while a tester's question
+ * shows */
 static inline uint32_t vr_chord_keys(void)
 {
-    return MB_TRIANGLE | (__atomic_load_n(&g_vr_say_from_file, __ATOMIC_RELAXED) ? MB_CROSS | MB_CIRCLE : 0u);
+    return MB_TRIANGLE |
+           (__atomic_load_n(&g_vr_say_from_file, __ATOMIC_RELAXED) ? MB_CROSS | MB_CIRCLE | MB_SQUARE : 0u);
 }
 static inline bool vr_answer_chord(uint32_t b) /* the answer / recentre buttons held (vr.inc vr_answer_push) */
 {
@@ -2218,7 +2221,7 @@ static void menu_input(uint32_t b, uint64_t now)
         if (pressed & MB_TRIANGLE)
             __atomic_add_fetch(&g_vr_recenter_w, 1u, __ATOMIC_RELEASE);
         else
-            vr_answer_push((pressed & MB_CROSS) != 0u);
+            vr_answer_push((pressed & MB_CROSS) ? VR_ANS_YES : (pressed & MB_CIRCLE) ? VR_ANS_NO : VR_ANS_UNSURE);
         g_mpad_hold = true; /* a neutral pad until L1 / R1 are let go, as after the menu's shortcut */
         return;
     }

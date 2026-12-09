@@ -45,6 +45,9 @@ Built on `stack`, not yet run on the console. One commit an item; every new swit
 - B11 the loader looks up (never calls) Hmd2's positional function once VR has started: loader log (`ps5-fg-loader.txt`,
   after the game: `-prev`) `hmd2 positional: sceHmd2ReprojectionSetAllowPositionalReprojection (uv0Ae+jCeWY) is at
   libSceHmd2 + 0x...` or `... is not there` (then 13.60 lacks it: the hmd2-positional plan stops at step 1).
+- B12 a third answer: with a question from `ps5-fg-vr-say` showing, L1 + R1 + □ = UNSURE: answers file `<unix time>
+  UNSURE`, VR log `answer: UNSURE`, the banner `UNSURE - sent`, the question gone. With no question, □ with L1 + R1
+  held reaches the game as before.
 
 ## v0.2.2 (in progress): upstream v0.10's robustness changes + the 2026-12-07 user reports
 
