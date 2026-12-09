@@ -99,14 +99,15 @@ float smooth_end(int y, int p, bool rise, int lo, int hi, int k, int dj)
     return n > 0.0 ? sum / n : float(p);
 }
 
-#ifdef GAPAA_FAST
-// THE FAST VARIANT (gen_vrgapaa_spv_h.sh -DGAPAA_FAST -> g_vrgapaa_fast_spv; vrgapaa.inc runs it while
-// /data/vivr/ps5-fg-vr-gapopt-aa exists, a trial 2026-12-09): the same ends, word for word. smooth_end's rows were a
-// loop the compiler may not unroll ([[dont_unroll]], its count from the push constants), each row's mask words read
-// and used before the next row's were asked for: 25 trips to memory one after the other for an end with Gap rows, and
-// a wave waits for its slowest thread. Here the rows are two loops of fixed count, unrolled, so their reads can be
-// in flight together; a row's two windows come from 2 mask words (bits32 twice read up to 4), and the nearest end
-// within END_R from two bit scans. Sums of whole numbers in float: exact, in any order
+#ifndef GAPAA_ROWLOOP
+// THE ROWS TOGETHER (the default since 2026-12-09: 0.48 ms a block less on the console, 22:37, the same ends word for
+// word on the replay). smooth_end's rows are a loop the compiler may not unroll ([[dont_unroll]], its count from the
+// push constants), each row's mask words read and used before the next row's were asked for: 25 trips to memory one
+// after the other for an end with Gap rows, and a wave waits for its slowest thread. Here the rows are two loops of
+// fixed count, unrolled, so their reads can be in flight together; a row's two windows come from 2 mask words (bits32
+// twice read up to 4), and the nearest end within END_R from two bit scans. Sums of whole numbers in float: exact, in
+// any order. The pass before it is -DGAPAA_ROWLOOP (gen_vrgapaa_spv_h.sh -> g_vrgapaa_rowloop_spv; vrgapaa.inc runs it
+// while /data/vivr/ps5-fg-vr-fill-aa-old exists)
 // the nearest end within END_R of bit 16 of t (bit 16 + r before 16 - r, as smooth_end's search), 99: none
 int nearest_end(uint t)
 {

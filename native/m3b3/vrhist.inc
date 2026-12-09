@@ -44,15 +44,16 @@ static VkPipeline g_vrhist_pipe = VK_NULL_HANDLE;
 static VkPipelineLayout g_vrhist_layout = VK_NULL_HANDLE;
 static VkDescriptorSetLayout g_vrhist_dsl = VK_NULL_HANDLE;
 static VkDescriptorSet g_vrhist_set[3] = {}; /* by the block's frame ring image (g_fg_block_count % 3) */
-/* gap-opt trial (2026-12-09, off by default): vrhist.comp's tiled variant (-DVRHIST_LDS, the same history word for
- * word) while this switch exists; its pipeline compiled at the first switch-on, kept until the game closes */
-#define VR_GAPOPT_HIST_FLAG VIVR_DIR "ps5-fg-vr-gapopt-hist"
-static volatile bool g_vrhist_lds_want = false;
-static bool g_vrhist_lds_failed = false;
-static VkPipeline g_vrhist_lds_pipe = VK_NULL_HANDLE;
+/* the pass before the tile (vrhist.comp -DVRHIST_PERTEXEL, the same history word for word; the tile is the default
+ * since 2026-12-09, 0.37 ms a block less) while this switch exists; its pipeline compiled at the first use, kept until
+ * the game closes. A failure leaves the tile running */
+#define VR_FILL_HISTORY_OLD_FLAG VIVR_DIR "ps5-fg-vr-fill-history-old"
+static volatile bool g_vrhist_old_want = false;
+static bool g_vrhist_old_failed = false;
+static VkPipeline g_vrhist_old_pipe = VK_NULL_HANDLE;
 
-/* a gap-opt trial variant's compute pipeline (vrhist.inc, vrgapaa.inc), compiled from our arena as vr_stereo_init's
- * pipeline: VK_NULL_HANDLE on a failure */
+/* an older pass's compute pipeline (vrhist.inc, vrgapaa.inc: behind their -old switches), compiled from our arena as
+ * vr_stereo_init's pipeline: VK_NULL_HANDLE on a failure */
 static VkPipeline vr_trial_pipe(VkDevice dev, VkPipelineLayout layout, const uint32_t *spv, uint32_t words)
 {
     VkShaderModuleCreateInfo smi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -280,26 +281,28 @@ static void vrhist_record(VkCommandBuffer cmd, uint64_t seq)
     hp.cap = bp.cap;
     hp.e2s = (float)FG_OW / (float)g_vr_eye_w;
     hp.flags = (bp.flags & 1u) | ((bp.stab & 1u) << 1) | (!g_vrhist_was_on || g_vr_paused ? 4u : 0u);
-    if (g_vrhist_lds_want && !g_vrhist_lds_failed && !g_vrhist_lds_pipe)
-    { /* the trial's first switch-on */
+    if (g_vrhist_old_want && !g_vrhist_old_failed && !g_vrhist_old_pipe)
+    { /* the old pass's first use */
         const uint64_t t0 = tsc();
         uint32_t *sized = nullptr;
-        const uint32_t *spv = fg_spv_sized(g_vrhist_lds_spv, g_vrhist_lds_spv_words, g_fg_cap_w, g_fg_cap_h, &sized);
-        g_vrhist_lds_pipe = vr_trial_pipe(g_vrhist_dev, g_vrhist_layout, spv, g_vrhist_lds_spv_words);
+        const uint32_t *spv =
+            fg_spv_sized(g_vrhist_pertexel_spv, g_vrhist_pertexel_spv_words, g_fg_cap_w, g_fg_cap_h, &sized);
+        g_vrhist_old_pipe = vr_trial_pipe(g_vrhist_dev, g_vrhist_layout, spv, g_vrhist_pertexel_spv_words);
         free(sized);
-        g_vrhist_lds_failed = !g_vrhist_lds_pipe;
-        flog(VR_LOG, "history: the tiled pass (gap-opt trial) made in %llu ms -> %s\n",
-             (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull), g_vrhist_lds_pipe ? "ready" : "FAILED: not used");
+        g_vrhist_old_failed = !g_vrhist_old_pipe;
+        flog(VR_LOG, "history: the old pass (a texel a thread) made in %llu ms -> %s\n",
+             (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull),
+             g_vrhist_old_pipe ? "ready" : "FAILED: the tiled pass stays");
     }
-    const bool lds = g_vrhist_lds_want && g_vrhist_lds_pipe;
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, lds ? g_vrhist_lds_pipe : g_vrhist_pipe);
+    const bool old = g_vrhist_old_want && g_vrhist_old_pipe;
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, old ? g_vrhist_old_pipe : g_vrhist_pipe);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vrhist_layout, 0, 1,
                             &g_vrhist_set[g_fg_block_count % 3], 0, nullptr);
     vkCmdPushConstants(cmd, g_vrhist_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(hp), &hp);
-    if (lds) /* vrhist.comp's TILE_W x TILE_H */
-        vkCmdDispatch(cmd, (bp.rw + 63u) / 64u, (bp.rh + 3u) / 4u, 1);
-    else
+    if (old)
         vkCmdDispatch(cmd, (bp.rw + 7u) / 8u, (bp.rh + 7u) / 8u, 1);
+    else /* vrhist.comp's TILE_W x TILE_H */
+        vkCmdDispatch(cmd, (bp.rw + 63u) / 64u, (bp.rh + 3u) / 4u, 1);
     g_blk_dispatches++;
     VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER}; /* the pairs read it */
     mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
@@ -315,13 +318,12 @@ static void vrhist_record(VkCommandBuffer cmd, uint64_t seq)
 static void vrhist_poll(void)
 {
     const bool want = !g_vrhist_failed && sw_on(VR_FILL_HISTORY_FLAG);
-    const bool lds = sw_on(VR_GAPOPT_HIST_FLAG);
-    if (lds != g_vrhist_lds_want)
+    const bool old = sw_on(VR_FILL_HISTORY_OLD_FLAG);
+    if (old != g_vrhist_old_want)
     {
-        g_vrhist_lds_want = lds;
-        flog(VR_LOG, "history: %s\n",
-             lds ? "the tiled pass (gap-opt trial: the same history, the depth read once a texel)"
-                 : "the module's pass (gap-opt trial off)");
+        g_vrhist_old_want = old;
+        flog(VR_LOG, "history: %s\n", old ? "the old pass (a texel a thread, the same history)"
+                                         : "the tiled pass (the depth read once a texel)");
     }
     static uint32_t s_last[3] = {}, s_ticks = 0, s_skips = 0;
     static bool s_base = false;

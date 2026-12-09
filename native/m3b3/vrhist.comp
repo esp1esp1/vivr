@@ -31,11 +31,12 @@
 // vrstereo.comp's sampled gap pixels and those the history covered (the periodic log).
 #extension GL_EXT_samplerless_texture_functions : require
 #extension GL_EXT_control_flow_attributes : require
-#ifdef VRHIST_LDS
-// THE TILED VARIANT (gen_vrhist_spv_h.sh -DVRHIST_LDS -> g_vrhist_lds_spv; vrhist.inc runs it while
-// /data/vivr/ps5-fg-vr-gapopt-hist exists, a trial 2026-12-09): the same history, word for word, with the depth's
-// disparity read once a texel into shared memory for a 64 x 4 tile and the reach of the searches below (45 across,
-// 2 along), not 24 depth reads (48 with the steadied depth) a texel from the image
+#ifndef VRHIST_PERTEXEL
+// THE TILE (the default since 2026-12-09: 0.37 ms a block less on the console, 22:37, the same history word for word
+// on the replay): the depth's disparity read once a texel into shared memory for a 64 x 4 tile and the reach of the
+// searches below (45 across, 2 along), not 24 depth reads (48 with the steadied depth) a texel from the image. The
+// pass before it, a texel a thread with its own reads, is -DVRHIST_PERTEXEL (gen_vrhist_spv_h.sh ->
+// g_vrhist_pertexel_spv; vrhist.inc runs it while /data/vivr/ps5-fg-vr-fill-history-old exists)
 layout(local_size_x = 64, local_size_y = 4, local_size_z = 1) in;
 const int TILE_W = 64, TILE_H = 4, REACH_X = 45, REACH_Y = 2;
 const int SH_W = TILE_W + 2 * REACH_X, SH_H = TILE_H + 2 * REACH_Y;
@@ -123,7 +124,7 @@ void main()
         if (reset)
             st.w[4]++;
     }
-#ifdef VRHIST_LDS
+#ifndef VRHIST_PERTEXEL
     // a fixed count of reads a thread, no branch round them (a branch, or depth_at's stabz read after dep's, would
     // keep them one after the other): what disp_at gives, which clamps to the render as the reads below
     g_sh0 = ivec2(gl_WorkGroupID.xy) * ivec2(TILE_W, TILE_H) - ivec2(REACH_X, REACH_Y);
