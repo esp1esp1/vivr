@@ -31,7 +31,21 @@
 // vrstereo.comp's sampled gap pixels and those the history covered (the periodic log).
 #extension GL_EXT_samplerless_texture_functions : require
 #extension GL_EXT_control_flow_attributes : require
+#ifdef VRHIST_LDS
+// THE TILED VARIANT (gen_vrhist_spv_h.sh -DVRHIST_LDS -> g_vrhist_lds_spv; vrhist.inc runs it while
+// /data/vivr/ps5-fg-vr-gapopt-hist exists, a trial 2026-12-09): the same history, word for word, with the depth's
+// disparity read once a texel into shared memory for a 64 x 4 tile and the reach of the searches below (45 across,
+// 2 along), not 24 depth reads (48 with the steadied depth) a texel from the image
+layout(local_size_x = 64, local_size_y = 4, local_size_z = 1) in;
+const int TILE_W = 64, TILE_H = 4, REACH_X = 45, REACH_Y = 2;
+const int SH_W = TILE_W + 2 * REACH_X, SH_H = TILE_H + 2 * REACH_Y;
+shared float s_disp[SH_W * SH_H];
+ivec2 g_sh0; // the shared tile's first texel
+#define DISP_NEAR(t) s_disp[((t).y - g_sh0.y) * SH_W + (t).x - g_sh0.x]
+#else
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+#define DISP_NEAR(t) disp_at(t)
+#endif
 
 const uint SRC_W = 3840u, SRC_H = 2160u, CUT_STALE = 0xc0000000u;
 // the generator's ring (B's snapshot) at its size: mvfg.inc g_fg_cap_w x g_fg_cap_h, written over these defaults by
@@ -109,10 +123,25 @@ void main()
         if (reset)
             st.w[4]++;
     }
+#ifdef VRHIST_LDS
+    // a fixed count of reads a thread, no branch round them (a branch, or depth_at's stabz read after dep's, would
+    // keep them one after the other): what disp_at gives, which clamps to the render as the reads below
+    g_sh0 = ivec2(gl_WorkGroupID.xy) * ivec2(TILE_W, TILE_H) - ivec2(REACH_X, REACH_Y);
+    const int SH_N = SH_W * SH_H, THREADS = TILE_W * TILE_H;
+    [[unroll]] for (int k = 0; k < (SH_N + THREADS - 1) / THREADS; ++k)
+    {
+        const int i = min(int(gl_LocalInvocationIndex) + k * THREADS, SH_N - 1); // the last thread's: written twice
+        const ivec2 t = clamp(g_sh0 + ivec2(i % SH_W, i / SH_W), ivec2(0), ivec2(int(pc.rw) - 1, int(pc.rh) - 1));
+        const vec4 v = imageLoad(dep, t);
+        const float z = imageLoad(stabz, t).x;
+        s_disp[i] = disp(v.w < 0.5 || v.z <= 0.0 ? 0.0 : (pc.flags & 2u) != 0u ? z : v.z);
+    }
+    barrier();
+#endif
     if (r.x >= int(pc.rw) || r.y >= int(pc.rh))
         return;
     const ivec2 o = ivec2(0, int(p * pc.half_h));
-    const float pd = disp_at(r);
+    const float pd = DISP_NEAR(r);
     // the farthest surface along the row whose gap can reach this texel: a step of disparity D opens a gap of up to
     // D / 2 eye px beside the edge (each eye's share), so a farther texel counts if the edge can lie within D / 2
     // (+ 2 px of the edge's anti-aliasing): past the last offset nearer in. 16 depth reads, 2 .. 45 render px each
@@ -124,12 +153,12 @@ void main()
     for (int j = 0; j < 8; ++j)
     {
         const int k = j & 3;
-        edge = edge || disp_at(r + ivec2(k < 2 ? 2 * k - 1 : 0, k < 2 ? 0 : 2 * k - 5) * (1 + (j >> 2))) > pd + 1.0;
+        edge = edge || DISP_NEAR(r + ivec2(k < 2 ? 2 * k - 1 : 0, k < 2 ? 0 : 2 * k - 5) * (1 + (j >> 2))) > pd + 1.0;
     }
     [[dont_unroll]] for (int i = 0; i < 16; ++i)
     {
         const ivec2 t = r + ivec2((i & 1) != 0 ? offs[i >> 1] : -offs[i >> 1], 0);
-        const float pt = disp_at(t);
+        const float pt = DISP_NEAR(t);
         if (pt < far_p - 1.0 && float(i > 1 ? offs[(i >> 1) - 1] : 0) * pc.sx / pc.e2s <= 0.5 * (pd - pt) + 2.0)
         {
             far_p = pt;
