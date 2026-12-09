@@ -159,7 +159,24 @@ static const char *gp_written_at(uint32_t lo, uint32_t hi) {
  * person" toggle is there). The module cannot check the code itself: a game's code pages are execute-only, and its
  * read of the toggle's hook bytes crashed the game the moment it ran (console 2026-12-10) */
 #define GP_STATE_FILE VIVR_DIR "ps5-fg-game-patches.txt"
+/* square pixels as applied (gp_vr_tall_pick): the K x 100 of the pssr-tall-NNN in the game (e.g. "135"), removed at a
+ * launch without one. The frame generator sizes its ring's height by it at its start (native/m3b3/mvfg.inc
+ * FG_RING_TALL_FILE): what the game got, not the menu's switch, which can change in between */
+#define GP_TALL_APPLIED_FILE VIVR_DIR "ps5-fg-vr-tall-applied"
+static void gp_write_tall_applied(void) {
+    for (int i = 0; i < GP_COUNT; i++)
+        if (g_gp_in[i] && strncmp(GP_PATCHES[i].id, "pssr-tall-", 10) == 0) {
+            FILE *t = fopen(GP_TALL_APPLIED_FILE, "w");
+            if (t) {
+                fprintf(t, "%s\n", GP_PATCHES[i].id + 10);
+                fclose(t);
+            }
+            return;
+        }
+    unlink(GP_TALL_APPLIED_FILE);
+}
 static void gp_write_state(void) {
+    gp_write_tall_applied();
     FILE *f = fopen(GP_STATE_FILE, "w");
     if (!f) {
         out("game patches: could not write %s\n", GP_STATE_FILE);
