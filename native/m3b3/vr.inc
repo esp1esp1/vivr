@@ -305,6 +305,11 @@ static volatile bool g_vr_proj_hud = false;
 #define VR_OUTER_FLAG VIVR_DIR "ps5-fg-vr-outer"
 #define VR_OUTER_WORDS 256u /* vrstereo.comp OUT_CELLS (52) x 4 words, rounded up */
 static volatile int g_vr_outer = 0;
+/* gap-opt trial (2026-12-09, off by default, live): the history fill's log samples every 16th or 32nd hole pixel each
+ * way instead of every 8th (vrstereo.comp extras() bits 4-5: fewer atomic adds on two words from every pair). The
+ * picture is the same; the "history: ... (N sampled)" count drops 4 or 16 times. The file holds 16 or 32 */
+#define VR_GAPOPT_HISTLOG_FLAG VIVR_DIR "ps5-fg-vr-gapopt-histlog"
+static volatile uint32_t g_vr_histlog = 0u; /* 0: every 8th, 1: 16th, 2: 32nd */
 /* THE CAMERA'S TURN out of the generator's motion (vr_block_head): the whole turn of the drawn camera between a block's
  * real frames (the stick's, the head's, comfort's) is taken out of the motion like the head's alone was, and each
  * generated frame's window turned back by its share (vr_record_pair), its render pose the head's between A and B.
@@ -3787,10 +3792,10 @@ static bool vr_record_begin(uint64_t seq)
      * carries the projection's pk as out_r / out_l (vrstereo.comp win_th: the same word, pk = 1, as before) */
     pc.fov[2] = pk != 1.0f ? g_vr_fov[0] * pk : g_vr_fov[0];
     pc.fov[3] = g_vr_fov[1]; /* and its nose on the left */
-    { /* and the projection's extras XOR'd into its low 4 bits (vrstereo.comp extras(): the shader reads the nose from
+    { /* and the projection's extras XOR'd into its low 7 bits (vrstereo.comp extras(): the shader reads the nose from
        * fov[1]): bits 0-1 and 3 the outer fill's level, bit 2 the HUD at its own shape (only while the UI layer is
-       * mapped) */
-        const uint32_t x = (uint32_t)(g_vr_outer & 3) | (g_vr_outer & 4 ? 8u : 0u) |
+       * mapped), bits 4-5 the history log's sampling (ps5-fg-vr-gapopt-histlog) */
+        const uint32_t x = (uint32_t)(g_vr_outer & 3) | (g_vr_outer & 4 ? 8u : 0u) | (g_vr_histlog << 4) |
                            (g_vr_proj_hud && pk != 1.0f && g_vr_ui_mapped && !g_vr_paused ? 4u : 0u);
         uint32_t w;
         memcpy(&w, &pc.fov[3], sizeof(w));
@@ -6318,6 +6323,12 @@ static bool vr_poll_flag(void)
                  : ol == 3 ? "STRONG - the picture's edge continued past the window, 0.8 of it, luma at most 0.5"
                            : "MAX - the picture's edge continued past the window, all of it, luma at most 0.7");
         g_vr_outer = ol;
+        const float hl = vr_read_number(VR_GAPOPT_HISTLOG_FLAG, 8.0f, 8.0f, 32.0f);
+        const uint32_t hs = hl >= 31.0f ? 2u : hl >= 15.0f ? 1u : 0u;
+        if (hs != g_vr_histlog)
+            flog(VR_LOG, "history: the log samples every %uth hole pixel each way%s\n", 8u << hs,
+                 hs ? " (gap-opt trial: the sampled count drops, the share covered stays)" : "");
+        g_vr_histlog = hs;
     }
     g_vr_aim_fov = vr_read_number(VR_AIM_FOV_FLAG, VR_AIM_FOV_DEFAULT, 0.0f, 90.0f);
     if (!vr_active()) /* no blocks to clear it: the wrapper leaves the game's aiming alone */

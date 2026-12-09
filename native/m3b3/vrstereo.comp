@@ -99,14 +99,15 @@ vec2 frame_step(vec2 b, float e2s)
     return pc.out_r == pc.out_l || pc.out_l <= 0.0 ? v : vec2(v.x, v.y * (pc.out_l / pc.out_r));
 }
 float proj_k() { return pc.out_r == pc.out_l || pc.out_l <= 0.0 ? 1.0 : pc.out_r / pc.out_l; }
-// THE PROJECTION'S EXTRAS (vr.inc vr_record_begin: VR_PROJ_HUD_FLAG, VR_OUTER_FLAG). Their bits ride in pc.in_r, the
-// right eye's nose tangent, which is the left's (pc.in_l): XOR'd into its low 4 bits, so 0 = in_r == in_l, as every
-// frame and capture before them; the geometry reads in_l. Bits 0-1 and 3: the outer fill's level (outer_level); bit 2:
-// the HUD at its own 16:9 shape (only while the UI layer is mapped and the game runs)
+// THE PROJECTION'S EXTRAS (vr.inc vr_record_begin: VR_PROJ_HUD_FLAG, VR_OUTER_FLAG, the gap-opt trials). Their bits
+// ride in pc.in_r, the right eye's nose tangent, which is the left's (pc.in_l): XOR'd into its low 7 bits, so 0 = in_r
+// == in_l, as every frame and capture before them; the geometry reads in_l. Bits 0-1 and 3: the outer fill's level
+// (outer_level); bit 2: the HUD at its own 16:9 shape (only while the UI layer is mapped and the game runs); bits 4-5:
+// the history fill's log samples every 8th (0), 16th (1) or 32nd (2) hole pixel each way (ps5-fg-vr-gapopt-histlog)
 uint extras()
 {
     const uint x = floatBitsToUint(pc.in_r) ^ floatBitsToUint(pc.in_l);
-    return x < 16u ? x : 0u;
+    return x < 128u ? x : 0u;
 }
 bool ui_fix() { return (extras() & 4u) != 0u && proj_k() > 1.0005; }
 // the outer fill's level: 0 off, 1 DIM, 2 MORE, 3 STRONG (bits 0-1), 4 MAX (bit 3)
@@ -1233,7 +1234,7 @@ void main()
         }
         if (hn > 0.0)
             c.rgb = mix(c.rgb, hsum / hn, conf);
-        if (!blk && (o.x & 7u) == 0u && (o.y & 7u) == 0u)
+        if (!blk && ((o.x | o.y) & ((8u << ((extras() >> 4u) & 3u)) - 1u)) == 0u)
         {
             atomicAdd(hst.w[5], 1u);
             if (hn > 0.0)
