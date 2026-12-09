@@ -171,9 +171,10 @@ into the DualSense in any vehicle but aircraft. With the wheel plugged in (power
 - Square pixels: on the console 2026-12-09. The first two launches crashed 4 s in (`SYSTEM_XO_VIOLATION` in the
   stub: it read K from the execute-only code area; K is an immediate since ddc3410). SQUARE 40% at Projection 50 %
   then ran: 1536x1192, the ring 1536x1196, 352 MiB free after setup. The tester: it works, with a performance cost.
-  One session's VR log at that render, by Projection (frames with the game's GPU frame in our block; skipped flips
-  a second): TODAY 68 %, 2.6 (58 s); 50 % 86 %, 3.8 (125 s); FULL 100 %, 9.7 (19 s) - the taller view costs by
-  itself. SQUARE 35% (value 3, 1344x1040, about PSSR 40 %'s pixel count) added after it: not on the console yet.
+  What the Projection and square pixels cost is NOT measured yet: that session's figures by Projection were read
+  with the VIVR menu open, which turns foveation off (`pc.flags` bit 6, `vrstereo.comp block_full`: the warp 4.3 ->
+  7.4-7.9 ms). All 198 of its dropped generated frames fell in windows overlapping an open menu, none with it shut
+  (block about 8.4 ms then). Measure with the menu shut, no banner. SQUARE 35% (value 3, 1344x1040, about PSSR 40 %'s pixel count) added after it: not on the console yet.
   Open: TALL against SQUARE at one spot, one launch each. Built in 81ee585 (`ps5-fg-vr-proj-square`, menu Projection > Pixels, next
   launch; loader `SQUARE PIXELS - PSSR renders ...`, VR log `RENDER SIZE (...)`). To check in the headset: the
   RENDER SIZE line shows the taller render, free memory `after setup`, PSSR's picture at unequal upscales, `hud:` the
