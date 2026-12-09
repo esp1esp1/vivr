@@ -1,5 +1,14 @@
 # TODO
 
+## Arena fix (2026-12-09)
+
+Flat launches died in the eye pass's shader compile (`SYSTEM HEAP REFUSED malloc 32816 bytes`, four launches at
+21:07 - 21:10): the compile arena's 32 MiB were cut and the rest went to the game's nearly full heap. Now an extra
+arena of 16 MiB of our own direct memory (up to four) takes it (`native/m3b3/heap.cpp`). Check a flat and a VR launch:
+worker log `heap: arena after the eye pass's pipeline: ... requests it had no room for (N from M extra arenas of 16
+MiB, peak K KiB; 0 to the game's heap, 0 of them reallocs of its own blocks)` - M is 1 or 2, the game's heap 0 (or
+only reallocs); no `SYSTEM HEAP REFUSED` in `/data/vivr/ps5-heap.txt` from that launch.
+
 ## Batch B (2026-12-09)
 
 Built on `stack`, not yet run on the console. One commit an item; every new switch is off by default. What to check:
