@@ -76,8 +76,10 @@ How a run is set up:
 - **Push constants**: the capture's, with what is not captured taken out:
   - the UI layer, HUD boxes, the banner and the panel (`flags` bits 1 and 6, `phase0` bit 6, `phase1` bits 4 and 7,
     `stab` bit 1);
-  - the console's gap fill: back to the default blur (`flags` bit 3 mirror, `phase1` bits 8-15 fill and edges), so
+  - the console's gap fill: back to the default blur (`flags` bit 3 mirror, `phase1` bits 8-14 fill and edges), so
     `--flags`, `--set phase1=...` and score.py's variant bits pick the fill whatever the capture had;
+  - Gap AA and Gap rows off (`eye_geom` bits 27-28; `--set gapaa=1` / `2` / `3` puts Gap AA, Gap rows or both on, and
+    the replay runs `vrgapaa.comp` after each pair as the module does);
   - the head pose is fixed: rotation identity, no head roll and no aiming eye (`stab` bits 2-7 and 16-31);
   - foveation is off (fovea word 0).
 - **Options**:
@@ -109,7 +111,7 @@ python3 -I $R/score.py /tmp/vrscore base=tree mirror=tree:8 mine=/path/to/vrster
 
 - **Variants**: each is `name=<vrstereo.comp | tree>[:<flags OR hex>[:<flags clear hex>[:<phase1 OR hex>[:<band>]]]]`;
   phase1 bits 8-10 pick a trial fill, 11-14 the gap edges' width (bit 15 is HDR's) (these replace the capture's: captures since
-  2026-12-08 have a fill and edges set), `band` the gap band's width (0-3 eye px, `eye_geom` bits 30-31;
+  2026-12-08 have a fill and edges set), `band` the gap band's width (0-7 eye px, `eye_geom` bits 29-31;
   `docs/vr-gapfill.md`).
 - **Sets**: every prepared set (or those named after `--`), every block, every variant.
 - **Mask**: the first variant's hole mask, so put one whose source has the probe's anchors first.
@@ -141,10 +143,13 @@ On `synth-a` (2026-12-08), flicker was blur 20.6, mirror 28.1 and truth 5.3 (flo
 and 34.0 for mirror.
 
 Fill variants (`variants/`: `make.py` swaps a snippet in for the fill, `compare.py` labels the sheets) and their scores
-on the captures: `docs/vr-gapfill.md`. The captures were taken with MIRROR on, so the blur is `tree:0:8` there.
+on the captures: `docs/vr-gapfill.md`. The captures were taken with MIRROR on; since `4ac4dec` the replay clears it,
+so `tree` is the blur (`tree:0:8` also works). Scores made before `4ac4dec` replayed the capture's mirror for `tree`.
 
 The gap band (`ps5-fg-vr-fill-band`, `docs/vr-gapfill.md` "Gap band") is in the push constants' `eye_geom` bits
-30-31: a capture keeps the band it was taken with (`replay.py run --set eye_geom=...` changes it).
+29-31 (bits 20-26 the guard band, 27-28 Gap AA / Gap rows): a capture keeps the band it was taken with
+(`replay.py run --set eye_geom=...` changes it). Every capture so far has bits 27-31 clear (taken with the band off),
+so captures made before the band moved from bits 30-31 replay the same.
 
 The history fill (`ps5-fg-vr-fill-history`, the module's `vrhist.comp`; docs/vr-gapfill.md "History fill"): a variant
 with phase1-or bit 2 (`tree:0:0:104` = CONE-XL + history) is replayed with `vrhist.comp` run before each block's eye
