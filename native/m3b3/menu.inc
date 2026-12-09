@@ -1260,6 +1260,7 @@ static void menu_read_values(void)
                                                                        : 0;
     g_ival[IT_DRAWDIST] = flag_on("patch-lod-75") ? 1 : flag_on("patch-lod-50") ? 2 : 0; /* 75% wins (patches.inc) */
     g_ival[IT_PROLOOK] = flag_on("patch-rt-sun") ? 1 : 0;
+    g_ival[IT_GFXTAB] = flag_on("patch-gfxtab") ? 1 : 0;
 #if G6_VR
     mvr_read();
 #endif
@@ -1332,6 +1333,7 @@ static void menu_write_switches(void)
     flag_set("patch-lod-75", g_ival[IT_DRAWDIST] == 1);
     flag_set("patch-lod-50", g_ival[IT_DRAWDIST] == 2);
     flag_set("patch-rt-sun", g_ival[IT_PROLOOK] == 1); /* the payload applies it on a Pro only */
+    flag_set("patch-gfxtab", g_ival[IT_GFXTAB] == 1); /* native/one/gfxtab.inc, next launch */
     for (const auto &g : VRP_GROUPS) /* the VR set: at the next VR launch; MIXED keeps its switches */
         for (const char *id : g.ids)
             if (id && g_ival[g.it] >= 0 && g_ival[g.it] < MD_IT[g.it].nvals)

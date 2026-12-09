@@ -19,6 +19,13 @@ static uint8_t g_cl_pad = 0; /* the padding byte of this game process (cl_pad_by
 static struct cl_piece g_cl[4];
 /* the no-room reason, by name, for the why: line and the notification (ps5fg.c); empty when there was room */
 static char g_cl_why[320];
+/* the Graphics settings tab's code (gfxtab.inc, upstream V0.10 TEST 5V): one more piece, wanted only with its switch.
+ * It is placed after ours and around them, so where ours go never depends on it; no room for it = no tab (g_gt_va 0).
+ * Its usual place is clear of our pieces' usual places, of the built-in patches' code (a flat launch's and the VR
+ * set's: tests/cave_layout_test.c case 9) and of every VI-Patch piece. GT_LEN / GT_PREF: gfxtab_build.h (the tab's
+ * copy, the text lookup's instructions and the title fallback's, one piece). */
+#include "gfxtab_build.h"
+static uint32_t g_gt_va;
 
 /* what wrote a used run of the padding: a switched-on PS Patch System entry, an entry of the Your XML patches page, a
  * built-in patch, a known VI-Patch piece (its payload, or an XML entry with the same code under another name) - or
@@ -146,6 +153,14 @@ static int one_cave_compute(pid_t pid, uintptr_t base) {
             out("code area: %s at %#x..%#x%s\n", g_cl[k].name, g_cl[k].va, g_cl[k].va + g_cl[k].len,
                 g_cl[k].va == g_cl[k].pref ? " (its usual place)" : " (moved: its usual place is taken)");
     g_cl_ok = 1;
+    g_gt_va = 0;
+    {
+        /* around all four of ours: the VR camera stub is written later, at the world (one with no place counts for
+         * nothing) */
+        struct cl_piece gt = {"the Graphics settings tab", GT_PREF, GT_LEN, 0};
+        if (ne + 4 <= CL_MAX_EXTRA && cl_place_one_more(area, pad, extra, ne, g_cl, 4, &gt))
+            g_gt_va = gt.va;
+    }
     return 1;
 }
 

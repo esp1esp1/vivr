@@ -5,6 +5,8 @@
 #include <string.h>
 
 #include "../cave_layout.h"
+#include "../game_patches.h"       /* the built-in patches' lines (case 9) */
+#include "../../m2r/reg_shared.h" /* the VR camera stub's usual place and size */
 
 static int g_fail;
 #define CHECK(c, ...)                                                                                                   \
@@ -18,7 +20,7 @@ static int g_fail;
     } while (0)
 
 static uint8_t area[CL_HI - CL_LO];
-#define REGHOOK_LEN 3877u
+#define REGHOOK_LEN 3885u /* native/m2r/reghook_blob.h reghook_blob_len */
 #define THREAD_LEN 2068u
 #define STUBS_LEN 53u
 
@@ -121,6 +123,108 @@ int main(void) {
     pieces(p);
     CHECK(cl_place(area, 0, &one, 1, p, 3) < 0, "XML with zero data: all placed");
     check_clear(p, one.va, one.len, "the XML entry's whole line");
+
+    /* 8. the Graphics settings tab's code (gfxtab.inc, 303 bytes: the tab copy, the label lookup, the title fallback, usual place 0x8f6b9c0), placed after ours */
+    {
+        struct cl_piece gt = {"gfxtab", 0x8f6b9c0u, 303u, 0};
+        memset(area, 0, sizeof(area)); /* a fresh game: its usual place, ours at theirs */
+        pieces(p);
+        CHECK(cl_place(area, 0, extra, 0, p, 3) < 0 && cl_place_one_more(area, 0, extra, 0, p, 3, &gt) &&
+              gt.va == 0x8f6b9c0u && p[0].va == 0x8f6a000u && p[1].va == 0x8f6b000u, "gfxtab: usual places (%#x)", gt.va);
+        /* upstream's Pro: Field of view + the Weather fix written, the PS Patch System file's ranges kept clear -
+         * ours move, the tab's code goes where room is left, clear of everything */
+        static const struct cl_range pro[] = {{0x8f6a270u, 302u}, {0x8f6a400u, 506u}, {0x8f6bfa8u, 80u},  {0x8f692e0u, 156u},
+                                              {0x8f69380u, 126u}, {0x8f69580u, 378u}, {0x8f69700u, 233u}, {0x8f69800u, 893u},
+                                              {0x8f69b80u, 1127u}};
+        const int npro = (int)(sizeof(pro) / sizeof(pro[0]));
+        for (int i = 0; i < 3; i++)
+            fill(pro[i].va, pro[i].len, 0x90);
+        for (int i = 0; i < npro; i++)
+            extra[i] = pro[i];
+        pieces(p);
+        gt.va = 0;
+        const int bad = cl_place(area, 0, extra, npro, p, 3);
+        const int ok = bad < 0 && cl_place_one_more(area, 0, extra, npro, p, 3, &gt);
+        CHECK(ok, "gfxtab on the Pro's layout: placed (bad %d)", bad);
+        CHECK(p[0].va == 0x8f6a640u && p[1].va == 0x8f6b580u && p[2].va == 0x8f69440u,
+              "ours where they are without the tab (%#x %#x %#x)", p[0].va, p[1].va, p[2].va);
+        for (int i = 0; ok && i < npro; i++)
+            CHECK(!overlaps(gt.va, gt.len, pro[i].va - CL_MARGIN, pro[i].len + 2 * CL_MARGIN), "gfxtab at %#x clear of %#x",
+                  gt.va, pro[i].va);
+        for (int k = 0; ok && k < 3; k++)
+            CHECK(!overlaps(gt.va, gt.len, p[k].va - CL_MARGIN, p[k].len + 2 * CL_MARGIN), "gfxtab at %#x clear of %s",
+                  gt.va, p[k].name);
+        printf("gfxtab on the Pro's layout: %#x..%#x\n", gt.va, gt.va + gt.len);
+        /* no room: the tab is left out, ours are placed as before */
+        memset(area, 0, sizeof(area));
+        fill(CL_LO, 0x8f6a000u - 32u - CL_LO, 0x55);
+        fill(0x8f6b000u + THREAD_LEN + 32u, CL_HI - (0x8f6b000u + THREAD_LEN + 32u), 0x55);
+        pieces(p);
+        gt.va = 0;
+        CHECK(cl_place(area, 0, extra, 0, p, 3) < 0 && !cl_place_one_more(area, 0, extra, 0, p, 3, &gt) && gt.va == 0,
+              "gfxtab: no room, ours placed");
+    }
+
+    /* 9. VIVR: the tab's code with the built-in patches' own code in the padding (game_patches.h: the VR camera,
+     * PSSR, square pixels, haze, first-person and the rest) and the VR camera stub as the fourth piece, the way
+     * cave.inc places them: the lines written count as taken whether their bytes are zero or not. No built-in patch
+     * (a flat launch as shipped), each one alone, all of them at once (more than any launch has: a VR launch's set
+     * is among them) and 2000 mixes in between: ours have room, the tab has a place, clear of every line and of
+     * our four by the margin. */
+    {
+        enum { NB = sizeof(GP_PATCHES) / sizeof(GP_PATCHES[0]) };
+        uint32_t rnd = 0x2545f491u, at_none = 0, at_all = 0;
+        int lines_all = 0, moved = 0;
+        for (int run = 0; run < 2 + NB + 2000; run++) {
+            uint8_t on[NB];
+            for (int i = 0; i < NB; i++) {
+                rnd = rnd * 1664525u + 1013904223u;
+                on[i] = run == 0 ? 0 : run == 1 ? 1 : run < 2 + NB ? i == run - 2 : (rnd >> 24) & 1;
+            }
+            memset(area, 0, sizeof(area));
+            int ne = 0;
+            for (int i = 0; i < NB; i++)
+                for (uint32_t l = 0; on[i] && l < GP_PATCHES[i].nlines; l++) {
+                    const struct gp_line *ln = &GP_PATCHES[i].lines[l];
+                    const uint32_t va = ln->addr - 0x400000u;
+                    if (va >= CL_HI || va + ln->len <= CL_LO)
+                        continue;
+                    CHECK(ne + 4 < CL_MAX_EXTRA, "run %d: the lines fit cave.inc's list", run);
+                    if (ne + 4 >= CL_MAX_EXTRA)
+                        break;
+                    for (uint32_t x = 0; x < ln->len; x++)
+                        if (va + x >= CL_LO && va + x < CL_HI)
+                            area[va + x - CL_LO] = ln->patch[x];
+                    extra[ne].va = va, extra[ne].len = ln->len, ne++;
+                }
+            struct cl_piece v[4], gt = {"gfxtab", 0x8f6b9c0u, 303u, 0};
+            pieces(v);
+            v[3] = (struct cl_piece){"camstub", VR_CAM_STUB_PREF, VR_CAM_STUB_LEN, 0};
+            const int bad = cl_place(area, 0, extra, ne, v, 4);
+            CHECK(bad < 0, "run %d: ours placed with the built-in patches (bad %d)", run, bad);
+            if (bad >= 0)
+                continue;
+            const int ok = cl_place_one_more(area, 0, extra, ne, v, 4, &gt);
+            CHECK(ok && gt.va >= CL_LO && gt.va + gt.len <= CL_HI, "run %d: gfxtab placed (%#x)", run, gt.va);
+            for (int i = 0; ok && i < ne; i++)
+                CHECK(!overlaps(gt.va, gt.len, extra[i].va - CL_MARGIN, extra[i].len + 2 * CL_MARGIN),
+                      "run %d: gfxtab at %#x clear of the line at %#x", run, gt.va, extra[i].va);
+            for (int k = 0; ok && k < 4; k++)
+                CHECK(!overlaps(gt.va, gt.len, v[k].va - CL_MARGIN, v[k].len + 2 * CL_MARGIN),
+                      "run %d: gfxtab at %#x clear of %s at %#x", run, gt.va, v[k].name, v[k].va);
+            moved += gt.va != gt.pref;
+            if (run == 0)
+                at_none = gt.va;
+            if (run == 1) {
+                at_all = gt.va, lines_all = ne;
+                printf("every built-in patch (%d lines in the padding): launch hook %#x, module loader %#x, counters %#x, "
+                       "camera stub %#x\n", ne, v[0].va, v[1].va, v[2].va, v[3].va);
+            }
+        }
+        CHECK(at_none == 0x8f6b9c0u, "gfxtab with no built-in patch: its usual place (%#x)", at_none);
+        printf("gfxtab with no built-in patch %#x, with every one (%d lines) %#x; moved in %d of %d runs\n", at_none,
+               lines_all, at_all, moved, 2 + NB + 2000);
+    }
 
     printf("%s (%d failures)\n", g_fail ? "FAIL" : "PASS", g_fail);
     return g_fail ? 1 : 0;
