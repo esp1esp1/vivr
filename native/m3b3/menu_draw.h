@@ -91,7 +91,10 @@ enum
     IT_VRHIST,    /* the history gap fill: vrhist.inc VR_FILL_HISTORY_FLAG */
     IT_VRSIZE,
     IT_VRWIDE, /* the least field of view outside first person: VR_MIN_FOV_FLAG (vr.inc vr_cam_hook) */
+    IT_VRPROJPG, /* -> the projection page (MD_PROJ_PAGE) */
     IT_VRPROJ, /* the projection, taller pixels: VR_PROJ_FLAG (vr.inc vr_cam_hook) */
+    IT_VRPROJHUD, /* the HUD at its own shape: VR_PROJ_HUD_FLAG (vrstereo.comp ui_fix) */
+    IT_VROUTER,   /* the outer fill: VR_OUTER_FLAG (vrstereo.comp outer_fill) */
     IT_VRTURN, /* the camera's turns: VR_TURN_FLAG (vr.inc vr_block_head) */
     IT_VRHEAD,
     IT_VRDEAD,
@@ -204,7 +207,8 @@ enum
     OVL_GAME,  /* bit 1: the game's own FPS counter (next launch) */
     OVL_BOTH
 };
-#define MD_PAGES 16 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes, 7 graphics, 8 spawn vehicle, 9 VR head & ride, 10 VR settings, 11 VR graphics, 12 Pro settings, 13 the disclaimer, 14 VR aim, 15 peripherals */
+#define MD_PAGES 17 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes, 7 graphics, 8 spawn vehicle, 9 VR head & ride, 10 VR settings, 11 VR graphics, 12 Pro settings, 13 the disclaimer, 14 VR aim, 15 peripherals, 16 VR projection */
+#define MD_PROJ_PAGE 16 /* the gaps branch has its Gaps page here: one of them moves on a merge */
 #define MD_PERIPH_PAGE 15
 #define MD_DISC_PAGE 13
 #define MD_AIM_PAGE 14
@@ -300,8 +304,13 @@ static const md_item MD_IT[IT_COUNT] = {
      "The screen against the game's field of view: 100% is\ntrue size. Applies at once."},
     {"▣", "Wide 3rd person", 4, {"OFF", "60°", "70°", "80°", "OTHER"},
      "Third person and cut scenes drawn at least this wide\n(degrees tall), to fill the headset. At once."},
+    {"▣", "Projection", 0, {}, "The game drawn taller, the HUD's shape in it and\nthe black past the picture filled."},
     {"▣", "Projection", 4, {"TODAY", "50%", "75%", "FULL", "OTHER"},
      "The game drawn taller (taller pixels), filling this\nmuch of the black above and below. At once."},
+    {"▣", "HUD shape", 2, {"STRETCHED", "16:9"},
+     "16:9: the game's HUD at its own shape in today's\nwindow, not drawn taller with the game. At once."},
+    {"▣", "Outer fill", 3, {"OFF", "DIM", "MORE", "OTHER"},
+     "Past the picture, out to the lens: a dim blur of its\nedge instead of black. At once."},
     {"↻", "Stick turns", 3, {"FRAMEGEN", "ROTATE", "ROTATE ALL", "OTHER"},
      "Turning the camera with the stick: FRAMEGEN interpolates\nit; ROTATE (first person) turns the picture exactly."},
     {"↻", "Head turns camera", 2, {"ON", "OFF"},
@@ -628,7 +637,7 @@ static void md_build_pages(const md_state &s)
     pic[npic++] = IT_VRHUD;
     pic[npic++] = IT_VRUIDEPTH;
     pic[npic++] = IT_VRTILT; /* from the head & ride page, for the gap rows (2026-12-08) */
-    pic[npic++] = IT_VRPROJ; /* the eighth with HDR's VR white (2026-12-08) */
+    pic[npic++] = IT_VRPROJPG; /* the eighth with HDR's VR white (2026-12-08); its rows on MD_PROJ_PAGE */
     /* eight rows at most (MD_MAX_ITEMS): the rest of the head's on page 9 */
     static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRGAPEDGE, IT_VRGAPBAND, IT_VRSIZE, IT_VRHEAD, IT_VRMORE};
     /* Head dead zone stays OFF, on no page (its /data switch still works); Bike eye height is on VR settings. Wide 3rd
@@ -655,6 +664,8 @@ static void md_build_pages(const md_state &s)
     static const int SPAWN[] = {IT_FLY, IT_SPAWNHELI, IT_SPAWNPLANE, IT_SPAWNCAR, IT_SPAWNBIKE};
     md_page_set(8, SPAWN, (int)(sizeof(SPAWN) / sizeof(SPAWN[0])), s);
     md_page_set(9, RIDE, (int)(sizeof(RIDE) / sizeof(RIDE[0])), s);
+    static const int PROJ[] = {IT_VRPROJ, IT_VRPROJHUD, IT_VROUTER};
+    md_page_set(MD_PROJ_PAGE, PROJ, (int)(sizeof(PROJ) / sizeof(PROJ[0])), s);
     md_page_set(MD_PERIPH_PAGE, PERIPH, (int)(sizeof(PERIPH) / sizeof(PERIPH[0])), s);
     md_page_set(10, vrs, nvrs, s);
     md_page_set(11, vgfx, nvg, s);
@@ -1020,7 +1031,8 @@ static void md_render(uint16_t *cv, const md_view &v)
     const float L = MD_L;
     md_text(cv, MF_TITLE, L, MD_INSET + 34, "VIVR", MD_WHITE, 3.f, MD_TITLE_GRAD);
     md_text(cv, MF_SUB, L + 2, MD_INSET + 136,
-            v.page == MD_AIM_PAGE ? "VR AIM"
+            v.page == MD_PROJ_PAGE ? "VR PROJECTION"
+            : v.page == MD_AIM_PAGE ? "VR AIM"
             : v.page == MD_PERIPH_PAGE ? "PERIPHERALS"
             : v.page == MD_DISC_PAGE ? "DISCLAIMER"
             : v.page == 12 ? "PRO SETTINGS"

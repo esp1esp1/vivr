@@ -206,9 +206,9 @@ def read_push(bd):
     return b
 
 
-def write_push(path, b, prep, hist=None):
+def write_push(path, b, prep, hist=None, extra=None):
     """the host's push.txt for one replay of a block; hist (with phase1 bit 2): the last block's history prefix
-    relative to the repository, or "-" (none)"""
+    relative to the repository, or "-" (none); extra: more lines (--ui's "frame" and "ui")"""
     with open(path, "w") as f:
         f.write(f"rw {b['rw']} rh {b['rh']}\nsrc {b['src'][0]} {b['src'][1]}\n")
         f.write("vr " + " ".join(f"{w:08x}" for w in encode(b["vr"], VR_FIELDS, VR_FLOATS)) + "\n")
@@ -217,6 +217,8 @@ def write_push(path, b, prep, hist=None):
                            else "0") + "\n")
         if hist:
             f.write(f"hist {hist}\n")
+        for ln in extra or []:
+            f.write(ln + "\n")
 
 
 def write_console_txt(bd, b, hdr):
@@ -364,6 +366,12 @@ def settings(b, a):
         k, v = s.split("=", 1)
         if k in ("phase0", "phase1", "fovea", "hud"):
             b[k] = int(v, 0)
+        elif k == "proj":  # the projection's pk: fov2 = fov0 x pk (vrstereo.comp win_th), as vr_record_begin sets it
+            vr["fov2"] = w2f(f2w(vr["fov0"] * float(v)))
+        elif k in ("outer", "uifix"):  # vrstereo.comp extras(): XOR'd into fov3's low bits (outer 0-1, uifix bit 2)
+            x = f2w(vr["fov3"]) ^ f2w(vr["fov1"])
+            x = (x & ~3 | int(v, 0) & 3) if k == "outer" else (x & ~4 | (4 if int(v, 0) else 0))
+            vr["fov3"] = w2f(f2w(vr["fov1"]) ^ x)
         elif k == "gapaa":  # vrgapaa.comp: 1 Gap AA, 2 Gap rows, 3 both (eye_geom bits 28-29)
             vr["eye_geom"] = (vr["eye_geom"] & ~0x30000000) | ((int(v, 0) & 3) << 28)
         elif k in vr:
@@ -375,14 +383,14 @@ def settings(b, a):
     return b
 
 
-def replay_block(bd, b, out, spv, prep=False, probe=True, threads=None, hist_prev=None):
+def replay_block(bd, b, out, spv, prep=False, probe=True, threads=None, hist_prev=None, extra=None):
     """one replay of a block: <out>.eye (+ .holes with the probe; + .dil .stabz with prep). The stderr lines.
     hist_prev (with phase1 bit 2, the history fill): the last block's replay prefix (its .hist, .hstate), or "-"
     (none)"""
     rel = lambda p: os.path.relpath(p, REPO).replace(os.sep, "/")  # noqa: E731
     push = out + ".push.txt"
     hist = (hist_prev if hist_prev == "-" else rel(hist_prev)) if hist_prev else None
-    write_push(push, b, prep, hist)
+    write_push(push, b, prep, hist, extra)
     env = {"LP_NUM_THREADS": str(threads)} if threads else {}
     r = docker(f"{BUILD}/replay_vrstereo", rel(bd), rel(push), spv, rel(out), *(["probe"] if probe else []), env=env)
     if r.returncode:
@@ -422,7 +430,8 @@ def cmd_run(a):
         prep = a.prep or not os.path.exists(os.path.join(bd, "dil.bin"))
         out = os.path.join(d, "out", f"{tag}-{k}")
         t0 = time.time()
-        sys.stdout.write(replay_block(bd, b, out, spv, prep=prep))
+        extra = ui_layer(bd, out, a.ui, b["vr"]["flags"] & 1) if a.ui else None
+        sys.stdout.write(replay_block(bd, b, out, spv, prep=prep, extra=extra))
         L, R, holes = load_eyes(out, b["vr"])
         Image.fromarray(L).save(out + "-L.png")
         Image.fromarray(R).save(out + "-R.png")
@@ -436,6 +445,27 @@ def cmd_run(a):
         if prep and os.path.exists(os.path.join(bd, "dil.bin")):
             compare_prep(bd, out, b)
         print(f"block {k}: replayed in {time.time() - t0:.0f} s -> {out}-L.png, -R.png, -holes.png", flush=True)
+
+
+def ui_layer(bd, out, png, hdr):
+    """--ui: a 3840x2160 RGBA PNG (straight alpha) as the game's UI layer (premultiplied RGBA8, <out>.ui.words), and
+    the block's frame with it blended in as the game does (<out>.frame.words; SDR captures only) - push.txt lines"""
+    if hdr:
+        sys.exit("--ui: an SDR capture only (the HDR frame's UI blend is not modelled)")
+    rel = lambda p: os.path.relpath(p, REPO).replace(os.sep, "/")  # noqa: E731
+    u = np.asarray(Image.open(png).convert("RGBA"), np.float32) / 255.0
+    if u.shape[:2] != (H4, W4):
+        sys.exit(f"--ui: {png} is {u.shape[1]}x{u.shape[0]}, not {W4}x{H4}")
+    pm = np.concatenate([u[..., :3] * u[..., 3:], u[..., 3:]], -1)
+    pm8 = (pm * 255.0 + 0.5).astype(np.uint8)
+    fr = np.fromfile(os.path.join(bd, "frame.words"), np.uint32)[:W4 * H4].reshape(H4, W4)
+    rgb = np.stack([((fr >> s) & 255) for s in (0, 8, 16, 24)], -1).astype(np.float32) / 255.0
+    rgb[..., :3] = rgb[..., :3] * (1.0 - pm[..., 3:]) + pm[..., :3]
+    f8 = (rgb * 255.0 + 0.5).astype(np.uint32)
+    (f8[..., 0] | f8[..., 1] << 8 | f8[..., 2] << 16 | f8[..., 3] << 24).astype(np.uint32).tofile(out + ".frame.words")
+    w = pm8.astype(np.uint32)
+    (w[..., 0] | w[..., 1] << 8 | w[..., 2] << 16 | w[..., 3] << 24).astype(np.uint32).tofile(out + ".ui.words")
+    return [f"frame {rel(out + '.frame.words')}", f"ui {rel(out + '.ui.words')}"]
 
 
 def compare_prep(bd, out, b):
@@ -502,7 +532,8 @@ def add_settings(p):
                    "background instead of blurring it)")
     p.add_argument("--not", dest="not_flags", default="0", help="hex, cleared from flags")
     p.add_argument("--set", action="append", help="<field>=<value>: any push constant (replay.VR_FIELDS), phase0, "
-                   "phase1, fovea, hud, gapaa (1 Gap AA, 2 Gap rows, 3 both), or prep.<field>; ints take 0x..")
+                   "phase1, fovea, hud, gapaa (1 Gap AA, 2 Gap rows, 3 both), proj (pk: the projection's taller frame), "
+                   "outer (1 DIM, 2 MORE), uifix (1: the HUD at its own shape), or prep.<field>; ints take 0x..")
     p.add_argument("--fovea", help="the fovea word: 'console' (the capture's), or hex (default 0: off)")
     p.add_argument("--console", action="store_true", help="the console's push constants as they were (UI bits, head "
                    "pose, foveation); the UI layer itself stays transparent")
@@ -528,6 +559,8 @@ p.add_argument("--prep", action="store_true", help="make the depth with the VR g
                "(and compare it with the captured one) instead of using the captured depth")
 p.add_argument("--no-build", action="store_true", help="skip recompiling")
 p.add_argument("--stereo", action="store_true", help="accepted for upstream's command line: every run here is stereo")
+p.add_argument("--ui", help="a 3840x2160 RGBA PNG as the game's UI layer, also blended into the frame (SDR sets): "
+               "with --set proj=<pk> --set uifix=1, the HUD at its own shape")
 add_settings(p)
 p.set_defaults(fn=cmd_run)
 p = sp.add_parser("check")

@@ -821,6 +821,8 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRWIDE, VR_MIN_FOV_FLAG, VR_MIN_FOV_DEFAULT, 4, {0.0f, 60.0f, 70.0f, 80.0f}},
     /* Projection: absent = TODAY (0); the share of the black height filled, percent (vr.inc VR_PROJ_FLAG) */
     {IT_VRPROJ, VR_PROJ_FLAG, 0.0f, 4, {0.0f, 50.0f, 75.0f, 100.0f}},
+    /* Outer fill: absent = OFF (0); 1 DIM, 2 MORE (vr.inc VR_OUTER_FLAG) */
+    {IT_VROUTER, VR_OUTER_FLAG, 0.0f, 3, {0.0f, 1.0f, 2.0f}},
     {IT_VRTURN, VR_TURN_FLAG, 1.0f, 3, {0.0f, 1.0f, 2.0f}},
     {IT_VRBIKE, VR_BIKE_RAISE_FLAG, VR_BIKE_RAISE_DEFAULT, 5, {0.0f, 10.0f, 20.0f, 30.0f, 40.0f}},
     {IT_VRCAR, VR_CAR_RAISE_FLAG, 0.0f, 7, {-10.0f, -5.0f, 0.0f, 5.0f, 10.0f, 15.0f, 20.0f}},
@@ -857,7 +859,7 @@ static const struct
               {IT_VRMOVE, VR_MOVE_HEAD_FLAG}, {IT_VRTILT, VR_TILT_OFF_FLAG}, {IT_VRFP, VR_FP_START_OFF_FLAG},
               {IT_VRSCOPE, VR_SCOPE_FLAG}, {IT_VRPROTIER, VIVR_DIR "ps5-fg-vr-pro-tier"},
               {IT_VRUIDEPTH, VR_UI_DEPTH_OFF_FLAG}, {IT_VRGAPAA, VR_FILL_AA_FLAG}, {IT_VRGAPROWS, VR_FILL_ROWS_FLAG},
-              {IT_VRHIST, VR_FILL_HISTORY_FLAG},
+              {IT_VRHIST, VR_FILL_HISTORY_FLAG}, {IT_VRPROJHUD, VR_PROJ_HUD_FLAG},
               {IT_VRFOVTYPE, VR_FOVEATE_FIXED_FLAG}, {IT_WHPUSH, WHEEL_PUSH_OFF_FLAG},
               {IT_WHWIN, WHEEL_WINDOWS_FLAG}};
 /* HUD in view: OFF = VR_HUD_OFF_FLAG; NEAR / MID / EDGE = VR_HUD_PULL_FLAG absent (0.55) / "0.7" / "0.85" */
@@ -2300,6 +2302,8 @@ static void menu_input(uint32_t b, uint64_t now)
                                             : go_to(2, md_row_of(2, IT_VRPATCHES));
         else if (page == 9)
             go_to(5, md_row_of(5, IT_VRMORE));
+        else if (page == MD_PROJ_PAGE)
+            go_to(4, md_row_of(4, IT_VRPROJPG));
         else if (page == 8)
             go_to(0, md_row_of(0, IT_SPAWN));
         else if (page == 7) /* Graphics (the TV's): from game patches */
@@ -2360,6 +2364,8 @@ static void menu_input(uint32_t b, uint64_t now)
             go_to(5, 0);
         else if (id == IT_VRMORE && go)
             go_to(9, 0);
+        else if (id == IT_VRPROJPG && go)
+            go_to(MD_PROJ_PAGE, 0);
         else if (id == IT_VRPATCHES && go)
             go_to(10, 1);
         else if (id == IT_VREYES && go)

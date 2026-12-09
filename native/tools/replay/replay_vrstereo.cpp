@@ -8,12 +8,14 @@
 //   1 dep     the VR generator's dilated depth g_fg_dil (rgba16f, 2560x1440, the render size used)
 //   2 eye     one eye texture (slot 0: tex_w x eye_h words; the guard bands stay 0)
 //   3 tags    tag[3] the generator's HUD answer (push.txt "hud"; the boxes need flags bit 1 too)
-//   4 land    the marks, (2 x eye_w x eye_h + 64 + 2 x eye_w x eye_h / 32) words (+ the fovea word, the gap marks), 0
+//   4 land    the marks, (2 x eye_w x eye_h + 64 + 2 x eye_w x eye_h / 32 + 256) words (+ the fovea word, the gap marks,
+//             the outer fill's edge cells: vr.inc VR_OUTER_WORDS), 0
 //   5 stabz   the steadied depth g_fg_stab_z (r32f, 2560x1440)
 //   6 dmap    phase 0's disparity per texel (r32f, 2560x1440)
 //   7 say     the banner: nothing shown; word 7 the fovea word (0 = off), which phase 0 copies into land
 //   8 panel   the menu panel: nothing shown
-//   9 ui      the game's UI layer: transparent (3840x2160 RGBA8 of 0)
+//   9 ui      the game's UI layer: transparent (3840x2160 RGBA8 of 0), or push.txt "ui <path>" (its words, premultiplied
+//             RGBA8; replay.py --ui, which also blends it into the frame it passes as "frame <path>")
 //  10 hands   the controllers: none drawn
 //  11 hist    the history fill's history (rg32ui, rw x 2 rh; without it 8x8, never read)
 //  12 hstate  its state words (vrhist.comp's header), 0 to start
@@ -525,7 +527,14 @@ int main(int argc, char **argv)
     Img dmap = make_img(VK_FORMAT_R32_SFLOAT, RW, RH, 4);
     for (Img *im : {&src, &ui, &dep, &stabz, &dmap})
         to_general(*im);
-    upload(src, read_file(in + "/frame.words", (size_t)W4 * H4 * 4).data(), W4, H4);
+    { /* "frame <path>" / "ui <path>" (replay.py --ui): the frame with a UI blended in, and that UI layer */
+        char fp[1024] = {}, up[1024] = {};
+        const size_t fa = ("\n" + text).find("\nframe "), ua = ("\n" + text).find("\nui ");
+        const bool fo = fa != std::string::npos && sscanf(text.c_str() + fa, "frame %1023s", fp) == 1;
+        upload(src, read_file(fo ? std::string(fp) : in + "/frame.words", (size_t)W4 * H4 * 4).data(), W4, H4);
+        if (ua != std::string::npos && sscanf(text.c_str() + ua, "ui %1023s", up) == 1)
+            upload(ui, read_file(up, (size_t)W4 * H4 * 4).data(), W4, H4);
+    }
 
     if (prep_on)
     {
@@ -555,7 +564,7 @@ int main(int argc, char **argv)
         upload(stabz, read_file(in + "/stabz.bin", (size_t)rw * rh * 4).data(), rw, rh);
     }
 
-    const size_t eye_words = (size_t)tex_w * eh, cells = 2u * (size_t)ew * eh, land_words = cells + 64u + cells / 32u;
+    const size_t eye_words = (size_t)tex_w * eh, cells = 2u * (size_t)ew * eh, land_words = cells + 64u + cells / 32u + 256u;
     Buf eye = make_buf(eye_words * 4), tags = make_buf(64), land = make_buf(land_words * 4);
     Buf say = make_buf(4096), panel = make_buf(4096), hands = make_buf(4096), holes = make_buf(cells * 4);
     /* Gap AA / Gap rows (eye_geom bits 28-29): vrgapaa.comp after the pair (vrgapaa_end) */

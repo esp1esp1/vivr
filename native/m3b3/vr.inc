@@ -262,6 +262,18 @@ static volatile float g_vr_min_fov = VR_MIN_FOV_DEFAULT;
 #define VR_VA_PROJ_K 0xe7c5fa8u
 static volatile float g_vr_proj = 0.0f;      /* VR_PROJ_FLAG / 100: the share of the black height filled, 0 .. 1 */
 static volatile bool g_vr_proj_live = false; /* proj-live in the game (VR_GAME_PATCHES_FILE) */
+/* THE HUD AT ITS OWN SHAPE (vrstereo.comp ui_fix): with the projection the game's 2D UI is drawn into the same taller
+ * pixels and showed pk times taller. Present = the eye pass takes the UI the game blended into the frame out (filled
+ * from the picture around it) and draws the game's UI layer again at 16:9 in today's window. Needs the UI layer
+ * mapped (HUD in view's, vr_ui_poll); not while paused, nor while a menu, the map or a wheel covers the middle. Live */
+#define VR_PROJ_HUD_FLAG VIVR_DIR "ps5-fg-vr-proj-hud"
+static volatile bool g_vr_proj_hud = false;
+/* THE OUTER FILL (vrstereo.comp outer_fill): past the window out to the eye image's edge a dim, very low-detail
+ * continuation of the picture's edge instead of black. The file's number: 1 = DIM (0.35 of the edge, luma at most
+ * 0.2), 2 = MORE (0.6, 0.35); absent / 0 = OFF. Live. Its cells live in g_vr_land after the gap marks */
+#define VR_OUTER_FLAG VIVR_DIR "ps5-fg-vr-outer"
+#define VR_OUTER_WORDS 256u /* vrstereo.comp OUT_CELLS (52) x 4 words, rounded up */
+static volatile int g_vr_outer = 0;
 /* THE CAMERA'S TURN out of the generator's motion (vr_block_head): the whole turn of the drawn camera between a block's
  * real frames (the stick's, the head's, comfort's) is taken out of the motion like the head's alone was, and each
  * generated frame's window turned back by its share (vr_record_pair), its render pose the head's between A and B.
@@ -1201,8 +1213,10 @@ static void vr_compute_eye_geom(float s)
         g_vr_tex_w = 2u * g_vr_eye_w + 3u * g_vr_guard;
     }
     g_vr_eye_bytes = (size_t)g_vr_tex_w * g_vr_eye_h * 4u;
-    /* + the pair's fovea word, room to word 64, the gap marks (vrstereo.comp gap_mark, vrgapaa.inc; 1.9 MB at 2592x2920) */
-    g_vr_land_bytes = ((size_t)2u * g_vr_eye_w * g_vr_eye_h + 64u + (size_t)2u * g_vr_eye_w * g_vr_eye_h / 32u) * 4u;
+    /* + the pair's fovea word, room to word 64, the gap marks (vrstereo.comp gap_mark, vrgapaa.inc; 1.9 MB at 2592x2920),
+     * the outer fill's edge cells (vrstereo.comp outer_base) */
+    g_vr_land_bytes =
+        ((size_t)2u * g_vr_eye_w * g_vr_eye_h + 64u + (size_t)2u * g_vr_eye_w * g_vr_eye_h / 32u + VR_OUTER_WORDS) * 4u;
 }
 
 /* log the free direct memory: the sum of all free extents and the largest, 2 MiB aligned. sceKernelAvailableDirectMemorySize
@@ -3638,6 +3652,15 @@ static bool vr_record_begin(uint64_t seq)
      * carries the projection's pk as out_r / out_l (vrstereo.comp win_th: the same word, pk = 1, as before) */
     pc.fov[2] = pk != 1.0f ? g_vr_fov[0] * pk : g_vr_fov[0];
     pc.fov[3] = g_vr_fov[1]; /* and its nose on the left */
+    { /* and the projection's extras XOR'd into its low 4 bits (vrstereo.comp extras(): the shader reads the nose from
+       * fov[1]): bits 0-1 the outer fill, bit 2 the HUD at its own shape (only while the UI layer is mapped) */
+        const uint32_t x = (uint32_t)(g_vr_outer & 3) |
+                           (g_vr_proj_hud && pk != 1.0f && g_vr_ui_mapped && !g_vr_paused ? 4u : 0u);
+        uint32_t w;
+        memcpy(&w, &pc.fov[3], sizeof(w));
+        w ^= x;
+        memcpy(&pc.fov[3], &w, sizeof(w));
+    }
     pc.fov[4] = g_vr_fov[2];
     pc.fov[5] = g_vr_fov[3];
     pc.sharp = g_vr_sharp;
@@ -5995,6 +6018,22 @@ static bool vr_poll_flag(void)
                      (double)(pj * 100.0f), (double)VR_PROJ_FOV_LO);
         }
         g_vr_proj = pj;
+    }
+    {
+        const bool ph = sw_on(VR_PROJ_HUD_FLAG);
+        if (ph != g_vr_proj_hud)
+            flog(VR_LOG, "projection: the HUD %s\n",
+                 ph ? "at its own 16:9 shape (the frame's UI taken out, the UI layer drawn again; needs HUD in view's "
+                      "UI layer)"
+                    : "drawn into the taller frame with it (stretched)");
+        g_vr_proj_hud = ph;
+        const int ol = (int)vr_read_number(VR_OUTER_FLAG, 0.0f, 0.0f, 2.0f);
+        if (ol != g_vr_outer)
+            flog(VR_LOG, "outer fill: %s\n",
+                 ol == 0   ? "OFF, black past the window"
+                 : ol == 1 ? "DIM - the picture's edge continued past the window, 0.35 of it, luma at most 0.2"
+                           : "MORE - the picture's edge continued past the window, 0.6 of it, luma at most 0.35");
+        g_vr_outer = ol;
     }
     g_vr_aim_fov = vr_read_number(VR_AIM_FOV_FLAG, VR_AIM_FOV_DEFAULT, 0.0f, 90.0f);
     if (!vr_active()) /* no blocks to clear it: the wrapper leaves the game's aiming alone */
