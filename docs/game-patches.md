@@ -49,6 +49,8 @@ Game patch id (`/data/vivr/ps5-fg-patch-<id>`) to its section.
 - `vol-low`, `rtshadows-off`, `soft-fast`, `bvh-low`, `shadows-1280`, `reflections-half` — [GPU headroom](#gpu-headroom-vol-low-rtshadows-off-bvh-low-shadows-1280-reflections-half)
 - `blink-off` — [blink-off: no camera-cut blink](#blink-off-no-camera-cut-blink-c111u)
 - `haze-live` — [Heat haze switch](#heat-haze-switch-haze-live)
+- `proj-live` — [Projection switch](#projection-switch-proj-live)
+- `pssr-tall-129` .. `pssr-tall-190` — [Square pixels](#square-pixels-pssr-tall-nnn)
 - `script-tick` — [Script tick — Fly like Superman](#script-tick--fly-like-superman-script-tick)
 
 ## blink-off: no camera-cut blink (c111u)
@@ -617,6 +619,107 @@ leave the haze wrong until AUTO turns it off.
 
 **Status:** tested on the console (c97b, 2026-12-04): the stub and the row's AUTO / OFF / ON behave as above.
 
+## Projection switch (proj-live)
+
+**Purpose.** Owner / tester, 2026-12-08: in the headset the game's window covers about +-38 of the lens's +-53 degrees
+tall in first person (70 degrees tall, Screen size 110 %, window half-width tangent 1.37), while sideways it already
+covers ~97 of ~105 degrees per eye: the black is mostly above and below. The plan: draw the game taller at the same
+width and render size (taller pixels, an anamorphic projection), filling part of that height with real picture.
+
+**Evidence (static, the memory image ~/tmp/ebootdump and the shim; runtime addresses).** The camera-to-viewport
+function 0xe776f0 (where `vr.inc` `vr_cam_hook` already runs, at 0xe784cc) builds the drawn view's projection:
+
+- 0xe783b2..0xe7841c: the game's field of view 0xdc269c0 (clamped 1..130) to the frame's +0x50 (rbp-0xe30), near
+  0xdc269c4 (at least 0.01) to +0x54, far 0xdc269c8 to +0x58. `vr_cam_hook` raises +0x50 after this.
+- 0xe7a30c `vmovss xmm1, [0xebbbb18]`: the aspect, a global (16/9 in the dump), written only by the settings apply
+  (0x4373e17, `vdivss`: width / height) and 0x7378180 - not per frame. It is copied to 0xc36df70 (and `> 1` to
+  0xc36df6c), and to rbp-0xee0.
+- 0xe7a3c7..0xe7a42e: the viewport r13 gets the aspect at `+0x6ec`, the field of view at `+0x6e8`, near / far at
+  `+0x6e0`, `tan(fov x pi / 360)` (0x93689b0 = tanf) at `+0x704` and that x aspect at `+0x700` (tan_v, tan_h); then
+  0x1d6c4a0(r13 + 0x10) builds the matrices: `P[0][0] = 1 / tan / aspect` (+0x80), `P[1][1] = 1 / tan` (+0x94), and
+  the same from last frame's values (+0x6f8 / +0x6fc, saved at `+0x880..0x88c`) at +0x180. So the field of view is
+  vertical and the aspect only divides the horizontal; everything after (frustum, last frame's projection for the
+  motion, `+0x880`) comes from these fields.
+- The other readers of 0xebbbb18 (0xe73500 = 0xe734d0, 0x3adc53b, 0x3adcee0, 0x68fe0c7, 0x7239321 / 505 / bd3,
+  0x88e5a6b, 0x66b5878) are other cameras' copies of the same inlined pattern, not this view's.
+- The upscaler's input +0x48 (vertical field of view, radians) follows +0x50 [INFERENCE: the window's auto size has relied on it since the Wide 3rd person row].
+
+**Patch.** `proj_live`, two lines: 0xe7a30c (8 bytes) jumps to a 40-byte stub at 0x936bd40, which loads the aspect as
+before and, while the .bss float PROJ_K (0xebc5fa8, `vr.inc` `VR_VA_PROJ_K`) is not zero, divides it by PROJ_K and
+clears it, then jumps back to 0xe7a314 (a `vucomiss` that sets every flag the stub's `cmp` changed). Cave: 0x936bd40
+(between the PSSR stub's end 0x936bd31 and the haze stub 0x936bdc0). `vr_cam_hook` writes K (and raises +0x50 to
+`2 atan(K tan(+0x50 / 2))`) in the same camera call, so the view is K times taller in tangent at the same width; the
+clear keeps a call the hook skipped (paused, head tracking off) the game's own. On by itself at a VR launch; on its
+own (the float 0) it changes nothing. Menu: VR picture > Projection (`IT_VRPROJ`, `/data/vivr/ps5-fg-vr-proj`).
+The module follows K per frame (`vr_cam_rec.proj` by the near plane's tag -> `g_fg_block_proj`): the window's height
+(`vrstereo.comp` `win_th`, the TV path), the generator's head map (`tan_[0]`), the baseline's vertical step.
+
+**Risks (not tested on the console).** Draw distance / LOD: if the game scales detail by the vertical field of view,
+a taller one may lower detail or bring pop-in nearer. Culling: the frustum comes from the same viewport, so the top
+and bottom bands should be drawn; anything that culls with its own 16:9 frustum would leave holes there. The game's
+2D UI is drawn into the same pixels, so the HUD, subtitles and the phone show K times taller. Screen-space effects
+that assume square pixels (ambient occlusion, reflections, the upscaler's own use of the field of view) may differ
+slightly at the top and bottom. A VI-Patch / PS Patch System entry on 0xe7a30c (an ultrawide patch) would own the
+site.
+
+**Status:** static analysis and a host build only (2026-12-08); not run on the console yet.
+
+## Square pixels (pssr-tall-NNN)
+
+**Symptom / purpose.** With the projection (`proj-live`) the view is K times taller in tangent at the same render
+size, so each rendered row covers K times more of the headset's height (taller pixels): the extra height is real
+picture but softer vertically. Square pixels make PSSR render K times more rows at the same width for the launch
+(PS5 Pro, VR, PSSR kept), so the taller view gets the rows it needs. Tester, 2026-12-09: build it as a launch-time
+option, off by default.
+
+**Evidence (static, the memory image ~/tmp/ebootdump and the shim, 2026-12-09; runtime addresses).**
+
+- `PSSR::GetRenderDimensions` 0x66e6b90 (the PSSR upscaler's vtable +0x58; rsi = &render width, rdx = &render
+  height, ecx / r8d = output width / height). 0x66e6c07..0x66e6c22 computes the two sizes apart:
+  `vcvtsi2ss xmm1, ecx; vcvtsi2ss xmm2, r8d; vmulss xmm1, xmm0, xmm1` (w = scale x out_w),
+  `vmulss xmm0, xmm0, xmm2` (h = scale x out_h, 0x66e6c14), `vcvttss2si eax, xmm1; mov [rsi], eax;
+  vcvttss2si eax, xmm0` then `mov [rdx], eax` (0x66e6c22) and the epilogue. No branch lands in 0x66e6c14..0x66e6c21.
+  `pssr_scale`'s jump from 0x66e6bc5 comes back to 0x66e6c07, before the site, so both work together (a live PSSR
+  switch keeps K).
+- Its one caller 0x68fe0a0 (through 0x2efc120) writes the render size to 0xdafabb0 / 0xdafabb4 and the output to
+  0xdaff360 / 4. 0x68fe0a0 runs from start-up (0x7365660) and from the callback 0x68fe220 ([INFERENCE] the device
+  reset), not per frame: a launch-time factor holds for the launch.
+- The projection's aspect 0xebbbb18 is the display's (0x4373e17, from the 3840 / 2160 getters 0x3e41ae0 /
+  0x3e41c40), not the render's, so a taller render changes only how many rows cover the view; the view's geometry is
+  still `proj-live`'s.
+- TAA (the base PS5's `TAA2U`, GetRenderDimensions 0x66eade0) scales both axes by one float (+0x90): not covered.
+
+**Patch.** `pssr_tall(K)`, two lines: 0x66e6c14 (14 bytes) -> `jmp` 0x936bd80 + 9 `nop`; the 36-byte stub in the
+free gap 0x936bd68..0x936bdc0 (after `proj_live`'s stub, before the haze stub):
+`c5fa59c2 c5fa2cc1 8906 b8<float K> c5f96ec8 c5fa59c1 c5fa2cc0 83e0fc e97fae37fd cc` = `vmulss xmm0, xmm0, xmm2`
+(the site's), `vcvttss2si eax, xmm1; mov [rsi], eax` (the width as the game stored it), `mov eax, K; vmovd xmm1, eax;
+vmulss xmm0, xmm0, xmm1`, `vcvttss2si eax, xmm0; and eax, -4` (the height x K, a multiple of 4), `jmp 0x66e6c22`.
+K is an immediate: the first stub read it from the stub's own bytes (`vmulss xmm0, xmm0, [rip + ...]`) and the game
+died 4 s into start-up, both launches (console 2026-12-09, kernel log: `SYSTEM_XO_VIOLATION`, fault address
+0x936bda0, rip 0x936bd84) - the code area is execute-only, a stub's data has to be an immediate or in .bss. Six variants, K = 1.29,
+1.38, 1.48, 1.62, 1.66, 1.90: the Projection's first-person K at 50 / 75 / 100 % (1.38 / 1.62 / 1.90 read on the
+console on foot at 70.0 degrees tall) and the most each PSSR rung takes
+within the VR generator's 1440 rows (52 %: 1.29, 45 %: 1.48, 40 %: 1.66; `mvfg.inc` FG_RH, a taller render falls
+back to the fixed 2560x1440 size). The loader (`native/one/patches.inc` `gp_vr_tall_pick`) puts in at most one, at a
+VR launch with PSSR live, from `/data/vivr/ps5-fg-vr-proj-square` (1 = at the VR resolution's scale, 2 = at PSSR
+40 %: 1536x1192 at 50 %, about PSSR 45 %'s pixel count; 3 = at PSSR 35 %: 1344x1040, about PSSR 40 %'s) and the launch's `/data/vivr/ps5-fg-vr-proj`: the largest
+variant at most the Projection's K that fits 1440 rows. Never by its own switch. The module (`vr.inc`) leaves the UI layer
+to the UI layer search (the layer's memory moves with the render size, `VR_UI_PSSR` is per rung) and logs
+`RENDER SIZE (...)` from 0xdafabb0 at VR set-up and after each live PSSR switch.
+
+**Risks (not tested on the console).** Memory: at least ~73 bytes a render pixel (from the UI layer's shifts between
+rungs), 1728x972 -> 1728x1340 is >= 47 MB, plausibly 80-120 MB, against VR's margin (PSSR 35 % once left 118 MiB;
+`stereo: ... after setup` free memory in the VR log). Whether PSSR's model takes unequal x / y upscales (2.22 x 1.65
+at 45 % x 1.35). Sizes the game aliases (exactly 1920x1080 put the HUD target on the motion vectors). The ~180
+readers of the render size take width and height apart, but a reader assuming 16:9 would draw wrong. A Projection
+changed live after the launch changes the view only (still the right geometry; the rows no longer match).
+
+**Ruled out.** A live factor: the render size is written only at start-up and at a reset; a live one would need the
+IN_RESET latch like `pssr_scale`'s WANT / APPLIED (the .bss float 0xebc5fb8 is free for it). TAA: one scale for both
+axes, a second hook at 0x66eae19..0x66eae27. Taller than 1440 rows: the generator's images are 2560x1440.
+
+**Status:** static analysis and a host build only (2026-12-09); not run on the console yet.
+
 ## Script tick — Fly like Superman (script-tick)
 
 **Purpose.** Let the mod run its per-frame code on the game's script threads (through the `PLAYER_PED_ID` native),
@@ -681,8 +784,9 @@ Learned while finding the patches above; runtime addresses, 01.002.001.
 | 0x185c00000 | the game's GPU memory block size (6236 MiB) | one direct-memory block; the size is an imm64 at exactly 10 places (`arena_sites`), each compared with one "used" counter; `gpumem` makes it 1 GiB smaller |
 | 0x4fbe045 / 0x4fbd320 | view-mode controller camera function / the FOV camera function entry | `fp-toggle` jumps from 0x4fbe045 to its padding check; `fp-fov-vr` wraps the camera function (entry 0x4fbd320, the call at 0x4b26d54, the game's own FOV function 0xe77140) |
 | 0x9369480 | the FPS counter's duration helper | 36 bytes in the code's free tail; turns the game's 5-slot frame-start timestamp ring into `ring[i] - ring[i-1]` (the release build never does) |
-| .bss 0xebc5fa0 / 0xebc5fac / 0xebc5fb0 / 0xebc5fb4 / 0xe7bdd41 | the live modules' slots | TICK_SLOT (VA 0xe7c5fa0), HAZE_OFF, PSSR WANT, PSSR APPLIED, PSSR IN_RESET (VA 0xe3bdd41); written by `native/m3b3/vr.inc` and `menu.inc`, read by the cave stubs |
-| 0x936bc00..0x936c000 | the cave stubs in the text padding | FOV wrapper 0x936bc00, PSSR scale stub 0x936bd00, heat-haze stub 0x936bdc0, script-tick stub 0x936be00, prone 0x936be60; the FOV code is at 0x936a300, first person at 0x93692e0, `.rodata` starts 0x936c000 |
+| .bss 0xebc5fa0 / 0xebc5fa8 / 0xebc5fac / 0xebc5fb0 / 0xebc5fb4 / 0xe7bdd41 | the live modules' slots | TICK_SLOT (VA 0xe7c5fa0), PROJ_K, HAZE_OFF, PSSR WANT, PSSR APPLIED, PSSR IN_RESET (VA 0xe3bdd41); written by `native/m3b3/vr.inc` and `menu.inc`, read by the cave stubs |
+| 0xe776f0 / 0xe7a30c / 0xebbbb18 | camera-to-viewport function / its aspect load / the aspect (16/9) | the projection: +0x50 (degrees tall) and the aspect into the viewport (+0x6e8 / +0x6ec, tan_v +0x704, tan_h +0x700), matrices by 0x1d6c4a0; `proj-live` routes the load through a stub |
+| 0x936bc00..0x936c000 | the cave stubs in the text padding | FOV wrapper 0x936bc00, PSSR scale stub 0x936bd00, projection stub 0x936bd40, heat-haze stub 0x936bdc0, script-tick stub 0x936be00, prone 0x936be60; the FOV code is at 0x936a300, first person at 0x93692e0, `.rodata` starts 0x936c000 |
 
 **Telling events apart in a live trace.** Use the field-of-view global and the phone byte:
 

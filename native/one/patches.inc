@@ -172,7 +172,24 @@ static const char *gp_written_at(uint32_t lo, uint32_t hi) {
  * person" toggle is there). The module cannot check the code itself: a game's code pages are execute-only, and its
  * read of the toggle's hook bytes crashed the game the moment it ran (console 2026-12-10) */
 #define GP_STATE_FILE VIVR_DIR "ps5-fg-game-patches.txt"
+/* square pixels as applied (gp_vr_tall_pick): the K x 100 of the pssr-tall-NNN in the game (e.g. "135"), removed at a
+ * launch without one. The frame generator sizes its ring's height by it at its start (native/m3b3/mvfg.inc
+ * FG_RING_TALL_FILE): what the game got, not the menu's switch, which can change in between */
+#define GP_TALL_APPLIED_FILE VIVR_DIR "ps5-fg-vr-tall-applied"
+static void gp_write_tall_applied(void) {
+    for (int i = 0; i < GP_COUNT; i++)
+        if (g_gp_in[i] && strncmp(GP_PATCHES[i].id, "pssr-tall-", 10) == 0) {
+            FILE *t = fopen(GP_TALL_APPLIED_FILE, "w");
+            if (t) {
+                fprintf(t, "%s\n", GP_PATCHES[i].id + 10);
+                fclose(t);
+            }
+            return;
+        }
+    unlink(GP_TALL_APPLIED_FILE);
+}
 static void gp_write_state(void) {
+    gp_write_tall_applied();
     FILE *f = fopen(GP_STATE_FILE, "w");
     if (!f) {
         out("game patches: could not write %s\n", GP_STATE_FILE);
@@ -342,17 +359,110 @@ static int gp_psp_over(int i, char *name, size_t cap) {
 static int gp_vr_pssr_scale(int p) { return p == 35 || p == 40 || p == 45 || p == 52 || p == 60; }
 static int gp_pssr_w(int p) { return p == 52 ? 1984 : 3840 * p / 100; }
 static int gp_pssr_h(int p) { return p == 52 ? 1116 : 2160 * p / 100; }
-static int gp_vr_res(int model, char *id, size_t cap, int say) {
-    int p = 0;
-    FILE *f = fopen(GP_VR_RES_FLAG, "r");
+/* a whole number from a settings file: dflt when absent or not a number */
+static int gp_read_int(const char *path, int dflt) {
+    int v = dflt;
+    FILE *f = fopen(path, "r");
     if (f) {
-        if (fscanf(f, "%d", &p) != 1)
-            p = 0;
+        if (fscanf(f, "%d", &v) != 1)
+            v = dflt;
         fclose(f);
     }
+    return v;
+}
+/* SQUARE PIXELS (the VR menu's Projection > Pixels, native/m3b3/menu.inc; make_xml.py pssr_tall): with the projection
+ * (/data/vivr/ps5-fg-vr-proj, live, native/m3b3/vr.inc vr_cam_hook) the view is K times taller in tangent at the same
+ * render size: taller pixels. A pssr-tall-NNN patch makes PSSR render NNN / 100 times the rows at the same width, so
+ * the taller view gets real rows. Read at launch, the render size holds for the launch (a live Projection change later
+ * changes the view only, still the right geometry, the pixels just not square any more):
+ *   /data/vivr/ps5-fg-vr-proj-square   absent / 0 = TALL (today); 1 = SQUARE at the VR resolution's PSSR scale;
+ *                                      2 = SQUARE at PSSR 40 % (about PSSR 45 %'s pixel count: 1536x1192 at the
+ *                                      50 % Projection, against 1728x972); 3 = SQUARE at PSSR 35 % (about PSSR
+ *                                      40 %'s: 1344x1040 against 1536x864 - console 2026-12-09, the tester: 2
+ *                                      works, with a performance cost).
+ * PSSR only (a PS5 Pro, a VR launch with PSSR kept): TAA's (base PS5) render size is one scale for both axes */
+#define GP_VR_SQUARE_FLAG VIVR_DIR "ps5-fg-vr-proj-square"
+#define GP_VR_PROJ_FLAG VIVR_DIR "ps5-fg-vr-proj"
+/* the PSSR scale an option brings with it (2: 40 %, 3: 35 %); 0 = the VR resolution row's */
+static int gp_vr_square_pssr(int sq) {
+    return sq == 2 ? 40 : sq == 3 ? 35 : 0;
+}
+#define GP_FG_ROWS 1440      /* the VR generator's image height (native/m3b3/mvfg.inc FG_RH): a taller render falls back */
+static int gp_vr_square(void) {
+    const int v = gp_read_int(GP_VR_SQUARE_FLAG, 0);
+    return v >= 1 && v <= 3 ? v : 0;
+}
+/* the projection's first-person K at launch, x100, from the Projection row's percent: vr_cam_hook's
+ * tan(a0 + pj (a1 - a0)) / tan(a0) on foot, at the first-person FOV patch's 70.0 degrees tall (a0 35) and the lens's
+ * 53 degrees (a1) - console 2026-12-09: "the frame drawn x1.38 / x1.62 / x1.90 taller ... (16:9 70.0)" at 50 / 75 /
+ * 100 %. Linear between those points
+ * (no libm in the loader) */
+static int gp_proj_k100(int pj) {
+    static const int P[] = {0, 25, 50, 75, 100}, K[] = {100, 118, 138, 162, 190};
+    if (pj <= 0)
+        return 100;
+    if (pj >= 100)
+        return K[4];
+    int i = 1;
+    while (P[i] < pj)
+        i++;
+    return K[i - 1] + (K[i] - K[i - 1]) * (pj - P[i - 1]) / (P[i] - P[i - 1]);
+}
+/* the pssr-tall-NNN patch for this launch into id ("" = none): the largest at most the projection's K (more rows than
+ * the view needs only cost GPU time) whose rows stay within the generator's (GP_FG_ROWS) at PSSR pct % */
+static void gp_vr_tall_pick(int pct, char *id, size_t cap, int say) {
+    id[0] = 0;
+    const int sq = gp_vr_square();
+    if (!sq)
+        return;
+    const int pj = gp_read_int(GP_VR_PROJ_FLAG, 0);
+    if (pct <= 0) {
+        if (say)
+            out("game patches: VR launch: square pixels are PSSR-only (a PS5 Pro with PSSR kept) - tall pixels\n");
+        return;
+    }
+    if (pj <= 0) {
+        if (say)
+            out("game patches: VR launch: square pixels asked, but the Projection is TODAY (" GP_VR_PROJ_FLAG
+                " absent): nothing to make square - the game's own render size\n");
+        return;
+    }
+    const int want = gp_proj_k100(pj), h = gp_pssr_h(pct);
+    int best = 0;
+    for (int i = 0; i < GP_COUNT; i++) {
+        const char *pid = GP_PATCHES[i].id;
+        if (strncmp(pid, "pssr-tall-", 10) != 0)
+            continue;
+        const int k = atoi(pid + 10);
+        if (k > 100 && k <= want + 2 && ((h * k / 100) & ~3) <= GP_FG_ROWS && k > best)
+            best = k;
+    }
+    if (!best) {
+        if (say)
+            out("game patches: VR launch: square pixels: no factor (x1.29 .. x1.90) at most the Projection's x%d.%02d "
+                "keeps the generator's %d rows at PSSR %d %% - tall pixels\n", want / 100, want % 100, GP_FG_ROWS, pct);
+        return;
+    }
+    snprintf(id, cap, "pssr-tall-%d", best);
+    if (say)
+        out("game patches: VR launch: SQUARE PIXELS - PSSR renders %dx%d instead of %dx%d (x%d.%02d rows; the Projection "
+            "at %d %% wants x%d.%02d in first person%s)%s\n", gp_pssr_w(pct), (h * best / 100) & ~3, gp_pssr_w(pct), h,
+            best / 100, best % 100, pj, want / 100, want % 100,
+            best < want - 2 ? ", capped by the generator's 1440 rows" : "",
+            sq == 2 ? " - at PSSR 40 %" : sq == 3 ? " - at PSSR 35 %" : "");
+}
+static int gp_vr_res(int model, char *id, size_t cap, int say) {
+    int p = gp_read_int(GP_VR_RES_FLAG, 0);
     if (p == 50)
         p = 52; /* a flag the former 50 % rung saved */
     const int set = p > 0;
+    const int sq = gp_vr_square(), sqp = gp_vr_square_pssr(sq);
+    if (model == GP_MODEL_PRO && sqp && gp_read_int(GP_VR_PROJ_FLAG, 0) > 0) {
+        if (say && p != sqp)
+            out("game patches: VR launch: square pixels at PSSR %d %% (" GP_VR_SQUARE_FLAG " = %d) - over the VR "
+                "resolution%s\n", sqp, sq, set ? " row's pick" : "'s default");
+        p = sqp;
+    }
     if (gp_vr_pssr_scale(p) && model != GP_MODEL_PRO) {
         if (say)
             out("game patches: VR launch: PSSR %d %% needs a PS5 Pro - the VR default instead\n", p);
@@ -532,7 +642,7 @@ int one_patch_game(int pid) {
     const int model = gp_model(&dms_mib);
     static int said; /* this can run more than once for one launch (0 = not readable yet): say it once */
     const int vr = gp_vr_launch(pid);
-    char vr_on[400] = "", vr_off[200] = "", vr_pro_out[120] = "", vr_res[16] = "";
+    char vr_on[400] = "", vr_off[200] = "", vr_pro_out[120] = "", vr_res[16] = "", vr_tall[24] = "";
     int rts_psp = 0; /* "No RT shadows" left to the PS Patch System at this VR launch: counts as on for soft-fast */
     const int vr_pssr = vr && gp_vr_res(model, vr_res, sizeof(vr_res), !said);
     const int keep = gp_keep_pssr() || vr_pssr;
@@ -566,6 +676,8 @@ int one_patch_game(int pid) {
     /* PRO MODE (/data/vivr/ps5-fg-patch-pro-mode, experimental): the stub stays the game's, so it answers "a Pro" to all
      * of its callers (quality tier, memory, ...); "pro-mode" takes PSSR alone out (make_xml.py pro_mode), and frame
      * generation still gets the fallback upscaler. A Pro only; /data/vivr/ps5-fg-keep-pssr wins over it. */
+    if (vr)
+        gp_vr_tall_pick(vr_pssr ? pssr_pct : 0, vr_tall, sizeof(vr_tall), !said);
     const int pro = gp_on("pro-mode") && model == GP_MODEL_PRO && !keep;
     /* the VR graphics page's Pro settings (gp_vr_pro_read): at a VR launch with PSSR live (a PS5 Pro) */
     const int vp = vr && vr_pssr && pssr_live;
@@ -695,6 +807,13 @@ int one_patch_game(int pid) {
          * the VR patches page's Heat haze row (AUTO: off from the first live PSSR switch on) */
         if (strcmp(id, "haze-live") == 0)
             want[i] = vr;
+        /* the projection switch (make_xml.py proj_live): in at every VR launch, where native/m3b3/vr.inc vr_cam_hook
+         * sets its float from the VR picture page's Projection row (absent = TODAY: the float stays 0, no change) */
+        if (strcmp(id, "proj-live") == 0)
+            want[i] = vr;
+        /* square pixels (gp_vr_tall_pick): the one picked at a VR launch with PSSR live, never by its own switch */
+        if (strncmp(id, "pssr-tall-", 10) == 0)
+            want[i] = vr && strcmp(id, vr_tall) == 0;
         /* one render resolution at a time (the same site): the first in the table (the highest) wins. The PS Patch
          * System's own resolution entries write the same site after us, and theirs is what the game gets */
         if (strncmp(id, "res-", 4) == 0 && want[i]) {

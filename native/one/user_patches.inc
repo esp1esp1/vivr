@@ -35,7 +35,7 @@
 #endif
 #define UP_MAX_FILES 16
 #define UP_MAX_BYTES (1u << 20) /* one file */
-#define UP_MAX 96               /* entries kept (64 until 2026-12-08: VIVR's own XML alone has 52 entries) */
+#define UP_MAX 128              /* entries kept (64 until 2026-12-08; VIVR's own XML alone has 62 entries) */
 #define UP_MAX_RANGES 512       /* lines of the player's entries written at one launch */
 
 /* UP_PSP: switched on in the PS Patch System (its own switches file): it writes the entry, this payload does not */

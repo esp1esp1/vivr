@@ -819,6 +819,12 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRDEAD, VR_HEAD_DEAD_FLAG, VR_HEAD_DEAD_DEFAULT, 4, {0.0f, 0.5f, 1.0f, 2.0f}},
     {IT_VRFOVEATE, VR_FOVEATE_FLAG, VR_FOVEATE_DEFAULT, 5, {0.0f, 5.0f, 10.0f, 15.0f, 20.0f}},
     {IT_VRWIDE, VR_MIN_FOV_FLAG, VR_MIN_FOV_DEFAULT, 4, {0.0f, 60.0f, 70.0f, 80.0f}},
+    /* Projection: absent = TODAY (0); the share of the black height filled, percent (vr.inc VR_PROJ_FLAG) */
+    {IT_VRPROJ, VR_PROJ_FLAG, 0.0f, 4, {0.0f, 50.0f, 75.0f, 100.0f}},
+    /* Outer fill: absent = OFF (0); 1 DIM, 2 MORE, 3 STRONG, 4 MAX (vr.inc VR_OUTER_FLAG) */
+    {IT_VROUTER, VR_OUTER_FLAG, 0.0f, 5, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f}},
+    /* Pixels: absent = TALL (0); 1 SQUARE, 2 / 3 SQUARE at PSSR 40 / 35 % (vr.inc VR_PROJ_SQUARE_FLAG; read at launch) */
+    {IT_VRPROJSQ, VR_PROJ_SQUARE_FLAG, 0.0f, 4, {0.0f, 1.0f, 2.0f, 3.0f}},
     {IT_VRTURN, VR_TURN_FLAG, 1.0f, 3, {0.0f, 1.0f, 2.0f}},
     {IT_VRBIKE, VR_BIKE_RAISE_FLAG, VR_BIKE_RAISE_DEFAULT, 5, {0.0f, 10.0f, 20.0f, 30.0f, 40.0f}},
     {IT_VRCAR, VR_CAR_RAISE_FLAG, 0.0f, 7, {-10.0f, -5.0f, 0.0f, 5.0f, 10.0f, 15.0f, 20.0f}},
@@ -859,7 +865,7 @@ static const struct
               {IT_VRMOVE, VR_MOVE_HEAD_FLAG}, {IT_VRTILT, VR_TILT_OFF_FLAG}, {IT_VRFP, VR_FP_START_OFF_FLAG},
               {IT_VRSCOPE, VR_SCOPE_FLAG}, {IT_VRPROTIER, VIVR_DIR "ps5-fg-vr-pro-tier"},
               {IT_VRUIDEPTH, VR_UI_DEPTH_OFF_FLAG}, {IT_VRGAPAA, VR_FILL_AA_FLAG}, {IT_VRGAPROWS, VR_FILL_ROWS_FLAG},
-              {IT_VRHIST, VR_FILL_HISTORY_FLAG},
+              {IT_VRHIST, VR_FILL_HISTORY_FLAG}, {IT_VRPROJHUD, VR_PROJ_HUD_FLAG},
               {IT_VRFOVTYPE, VR_FOVEATE_FIXED_FLAG}, {IT_WHPUSH, WHEEL_PUSH_OFF_FLAG},
               {IT_WHWIN, WHEEL_WINDOWS_FLAG}};
 /* HUD in view: OFF = VR_HUD_OFF_FLAG; NEAR / MID / EDGE = VR_HUD_PULL_FLAG absent (0.55) / "0.7" / "0.85" */
@@ -1558,8 +1564,8 @@ static void spawn_step(uint64_t now)
 #define FLY_VA_CAMERA 0xd826970ull /* the camera frame: +0x10 its forward row */
 #define FLY_VA_TIME_MS 0xe799610ull /* game time, ms (vr.inc VR_CAM_TIME_MS) */
 #define FLY_VA_TICK_SLOT 0xe7c5fa0ull /* the .bss qword the script tick's stub calls through (make_xml.py TICK_SLOT) */
-static_assert(FLY_VA_TICK_SLOT >= 0xe7c55d8ull && FLY_VA_TICK_SLOT + 8u <= 0xe7c5facull,
-              "the free .bss after mvview.inc's mv_pub, below vr.inc VR_VA_HAZE_OFF");
+static_assert(FLY_VA_TICK_SLOT >= 0xe7c55d8ull && FLY_VA_TICK_SLOT + 8u <= 0xe7c5fa8ull,
+              "the free .bss after mvview.inc's mv_pub, below vr.inc VR_VA_PROJ_K");
 #define FLY_VA_SET_VELOCITY 0x6b61490ull /* SET_ENTITY_VELOCITY's handler (gta6-dump natives.json) */
 #define FLY_VA_SET_PED_FLAG 0x6c3ee80ull /* SET_PED_CONFIG_FLAG's */
 #define FLY_VA_SET_INVINCIBLE 0x6b63a70ull /* SET_ENTITY_INVINCIBLE's: the entity, a BOOL at +0x10 (its handler) */
@@ -2338,6 +2344,8 @@ static void menu_input(uint32_t b, uint64_t now)
             go_to(5, md_row_of(5, IT_VRMORE));
         else if (page == MD_GAPS_PAGE)
             go_to(5, md_row_of(5, IT_VRGAPSPG));
+        else if (page == MD_PROJ_PAGE)
+            go_to(4, md_row_of(4, IT_VRPROJPG));
         else if (page == 8)
             go_to(0, md_row_of(0, IT_SPAWN));
         else if (page == 7) /* Graphics (the TV's): from game patches */
@@ -2400,6 +2408,8 @@ static void menu_input(uint32_t b, uint64_t now)
             go_to(9, 0);
         else if (id == IT_VRGAPSPG && go)
             go_to(MD_GAPS_PAGE, 0);
+        else if (id == IT_VRPROJPG && go)
+            go_to(MD_PROJ_PAGE, 0);
         else if (id == IT_VRPATCHES && go)
             go_to(10, 1);
         else if (id == IT_VREYES && go)

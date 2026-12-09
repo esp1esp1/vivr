@@ -150,6 +150,59 @@ into the DualSense in any vehicle but aircraft. With the wheel plugged in (power
    device took (the foreground user's index 1, or index 0 of the user picked at its PS button); the menu shows
    HOTAS AND WHEEL. If neither slot answers, the second device's user / slot is the lead.
 
+## Projection: a taller picture from the game (branch `projection`, c7b75db)
+
+- Quick console test 2026-12-09 at 50 %: the loader applied `proj-live`, the VR log showed "the frame drawn x1.35
+  taller at its width (89.4 degrees tall, 16:9 72.6)". The tester: promising; the HUD is stretched (expected: the game
+  draws it into the same taller pixels). 75 % and FULL not looked at yet, nor pop-in, shadows or the frame time.
+- d85f7f8 (not on the console yet): HUD shape 16:9 (`ps5-fg-vr-proj-hud`) and Outer fill (`ps5-fg-vr-outer`),
+  menu VR picture > Projection. Replays with a synthetic HUD (`replay.py --ui`): the HUD back at today's shape and
+  place, faint soft ghosts where the stretched copy was taken out. To look at in the headset: ghosts of the stretched
+  HUD in generated frames (the layer is the real frame's), world markers sitting nearer the middle row than their
+  target by pk, the fill's look in dark scenes and toward the sun, its cost (`block:` GPU times, on vs off), and that
+  the eye pass still compiles (it grew ~16 % after inlining; the game's heap ran out once at 4 copies of the warp).
+- Console 2026-12-09 (d85f7f8 era): outer fill "not too distracting" -> STRONG / MAX added. HUD 16:9: world markers
+  deformed and blobs of 4-5 icon copies. Replay with a mismatched frame UI (`--ui ui-m.png:ui-m-frame.png`,
+  /tmp/immersion-build/make_ui_markers.py) reproduced both: the fill's ring reads landed on slivers of the frame's UI
+  where the layer is clear, and opaque reads' blend taken out amplified any mismatch up to 10x. Now: the fix only in
+  the layer's top 17 % / bottom 20 % (markers between stay as drawn), fill reads 5 px clear of the layer, under 0.35
+  opaque, and a second, outlier-rejecting pass. To check in the headset: no copies; big see-through panels filled
+  from around them (some streaks); markers in the bands.
+- Square pixels: on the console 2026-12-09. The first two launches crashed 4 s in (`SYSTEM_XO_VIOLATION` in the
+  stub: it read K from the execute-only code area; K is an immediate since ddc3410). SQUARE 40% at Projection 50 %
+  then ran: 1536x1192, the ring 1536x1196, 352 MiB free after setup. The tester: it works, with a performance cost.
+  One session's VR log at that render, by Projection (frames with the game's GPU frame in our block; skipped flips
+  a second): TODAY 68 %, 2.6 (58 s); 50 % 86 %, 3.8 (125 s); FULL 100 %, 9.7 (19 s) - the taller view costs by
+  itself. SQUARE 35% (value 3, 1344x1040, about PSSR 40 %'s pixel count) added after it: not on the console yet.
+  Open: TALL against SQUARE at one spot, one launch each. Built in 81ee585 (`ps5-fg-vr-proj-square`, menu Projection > Pixels, next
+  launch; loader `SQUARE PIXELS - PSSR renders ...`, VR log `RENDER SIZE (...)`). To check in the headset: the
+  RENDER SIZE line shows the taller render, free memory `after setup`, PSSR's picture at unequal upscales, `hud:` the
+  search finds the UI layer, `block:` GPU times. The static findings behind it (a taller render, 2026-12-09). The 4K output, the display buffer and the UI layer
+  can stay 3840x2160: VIVR shows the output pk tall whatever the render height, so a render Kr times taller gives the
+  extra height real rows (output rows per 16:9 height 2160 / pk >= the render's 1440-ish up to pk 1.5). What it needs:
+  - PSSR (`PSSR::GetRenderDimensions` 0x66e6b90, the vtable's +0x58 entry): w = (int)(scale x out_w) and
+    h = (int)(scale x out_h) are two separate multiplies (0x66e6c07..0x66e6c1e, exit 0x66e6c22), so a stub can take
+    h x Kr: 0x66e6c14 (14 bytes, `c5fa59c2c5fa2cc18906c5fa2cc0`) -> jmp to a 36-byte stub in the free gap
+    0x936bd68..0x936bdc0 (h x Kr, rounded down to 4). Its one caller 0x68fe0a0 writes the render size to 0xdafabb0 /
+    0xdafabb4 at start-up and from a callback (0x68fe220; [INFERENCE] the device reset), not per frame: a live Kr
+    needs the IN_RESET latch like WANT / APPLIED (the .bss float 0xebc5fb8 is unused). The ~180 readers take width
+    and height apart; the PSSR dispatch gets input and output sizes per axis. The projection's aspect (0xebbbb18) is
+    the display's 3840 / 2160, so the taller render only adds rows: pair it with proj-live at about the same K.
+  - TAA (base PS5, `TAA2U` +0x58 at 0x66eade0): one clamped scale (+0x90) for both axes (+0x94 is +0x60's output
+    pair); a second hook at 0x66eae19..0x66eae27.
+  - The module: the generator's images are FG_RW x FG_RH = 2560x1440 (`mvfg.inc`), and a render taller than 1440
+    rows falls back to that size (`mvfg_record`): PSSR 45 % x 1.35 (1312 rows) fits, 1440p x 1.35 (1944) does not.
+    A ring sized at bring-up for the launch's render (upstream PR #250) must take the taller height (the launch's
+    rows x Kr) or a later switch to it overflows. VR_UI_PSSR's UI-layer words are per size: the layer search finds a
+    taller one.
+  - Not known statically: whether PSSR's model takes x / y upscales of 2.22 / 1.65; sizes the game aliases (exactly
+    1920x1080 put the HUD target on the motion vectors). Memory, from the UI layer's address shifts between rungs:
+    at least ~73 bytes a render pixel, so 1728x972 -> 1728x1312 is >= 43 MB, plausibly 80-120 MB, against VR's
+    margin (PSSR 35 % once left 118 MiB); ~150 MB more free with PR #250's ring sizing would cover it.
+  - Pixel count up Kr (GPU cost): PSSR 45 % x 1.35 tall = 1728x1312, 2.27 MP, about the 52 % rung's (2.21 MP, which
+    overran a VR block in 20 s pans); 40 % x 1.35 = 1536x1166, 1.79 MP, about today's 45 % (1.68 MP) - the middle
+    option. A console session with the owner is the test (launch at a fixed Kr, then a live switch).
+
 ## Sky: little blocky squares (revisit)
 
 Owner 2026-12-05: little blocky squares in the sky when swinging the head, toward the sun. c110z (`b6cca1e`) read

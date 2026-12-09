@@ -92,6 +92,11 @@ enum
     IT_VRHIST,    /* the history gap fill: vrhist.inc VR_FILL_HISTORY_FLAG */
     IT_VRSIZE,
     IT_VRWIDE, /* the least field of view outside first person: VR_MIN_FOV_FLAG (vr.inc vr_cam_hook) */
+    IT_VRPROJPG, /* -> the projection page (MD_PROJ_PAGE) */
+    IT_VRPROJ, /* the projection, taller pixels: VR_PROJ_FLAG (vr.inc vr_cam_hook) */
+    IT_VRPROJHUD, /* the HUD at its own shape: VR_PROJ_HUD_FLAG (vrstereo.comp ui_fix) */
+    IT_VROUTER,   /* the outer fill: VR_OUTER_FLAG (vrstereo.comp outer_fill) */
+    IT_VRPROJSQ,  /* square pixels: VR_PROJ_SQUARE_FLAG (native/one/patches.inc gp_vr_tall_pick), next launch */
     IT_VRTURN, /* the camera's turns: VR_TURN_FLAG (vr.inc vr_block_head) */
     IT_VRHEAD,
     IT_VRDEAD,
@@ -208,8 +213,9 @@ enum
     OVL_GAME,  /* bit 1: the game's own FPS counter (next launch) */
     OVL_BOTH
 };
-#define MD_PAGES 17 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes, 7 graphics, 8 spawn vehicle, 9 VR head & ride, 10 VR settings, 11 VR graphics, 12 Pro settings, 13 the disclaimer, 14 VR aim, 15 peripherals, 16 VR gaps */
+#define MD_PAGES 18 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes, 7 graphics, 8 spawn vehicle, 9 VR head & ride, 10 VR settings, 11 VR graphics, 12 Pro settings, 13 the disclaimer, 14 VR aim, 15 peripherals, 16 VR gaps, 17 VR projection */
 #define MD_GAPS_PAGE 16
+#define MD_PROJ_PAGE 17
 #define MD_PERIPH_PAGE 15
 #define MD_DISC_PAGE 13
 #define MD_AIM_PAGE 14
@@ -265,7 +271,7 @@ static const md_item MD_IT[IT_COUNT] = {
      "Your own patches in the PS Patch System's XML format,\nfrom " VIVR_DIR "ps5-fg-patches/ or its xml_prospero folder."},
     {"◉", "VR headset", 2, {"OFF", "ON"},
      "ON: the game starts in your PS VR2 when it is on.\nOFF: always on the TV.", false, true},
-    {"◈", "VR picture", 0, {}, "Dark areas, HDR white, the edge fade, the eye\nresolution and the HUD in view."},
+    {"◈", "VR picture", 0, {}, "Dark areas, HDR white, the edge fade, the eye\nresolution, the HUD in view and the projection."},
     {"▦", "VR 3D & head", 0, {}, "3D strength, the nearest depth, gaps beside near\nthings, the screen's size and head tracking."},
     {"◈", "Sharpening", 4, {"OFF", "LOW", "MED", "HIGH", "OTHER"},
      "The headset's own sharpening (not the TV's Sharpness).\nApplies at once."},
@@ -306,6 +312,15 @@ static const md_item MD_IT[IT_COUNT] = {
      "The screen against the game's field of view: 100% is\ntrue size. Applies at once."},
     {"▣", "Wide 3rd person", 4, {"OFF", "60°", "70°", "80°", "OTHER"},
      "Third person and cut scenes drawn at least this wide\n(degrees tall), to fill the headset. At once."},
+    {"▣", "Projection", 0, {}, "The game drawn taller, the HUD's shape in it and\nthe black past the picture filled."},
+    {"▣", "Projection", 4, {"TODAY", "50%", "75%", "FULL", "OTHER"},
+     "The game drawn taller (taller pixels), filling this\nmuch of the black above and below. At once."},
+    {"▣", "HUD shape", 2, {"STRETCHED", "16:9"},
+     "16:9: the game's HUD at its own shape in today's\nwindow, not drawn taller with the game. At once."},
+    {"▣", "Outer fill", 5, {"OFF", "DIM", "MORE", "STRONG", "MAX", "OTHER"},
+     "Past the picture, out to the lens: a dim blur of its\nedge instead of black. At once."},
+    {"▣", "Pixels", 4, {"TALL", "SQUARE", "SQUARE 40%", "SQUARE 35%", "OTHER"},
+     "SQUARE: PSSR renders more rows for the taller view\n(a Pro; more GPU time). 40% / 35%: at that PSSR scale.", false, true},
     {"↻", "Stick turns", 3, {"FRAMEGEN", "ROTATE", "ROTATE ALL", "OTHER"},
      "Turning the camera with the stick: FRAMEGEN interpolates\nit; ROTATE (first person) turns the picture exactly."},
     {"↻", "Head turns camera", 2, {"ON", "OFF"},
@@ -635,6 +650,7 @@ static void md_build_pages(const md_state &s)
     pic[npic++] = IT_VRSCALE;
     pic[npic++] = IT_VRHUD;
     pic[npic++] = IT_VRUIDEPTH;
+    pic[npic++] = IT_VRPROJPG; /* its rows on MD_PROJ_PAGE */
     /* eight rows at most (MD_MAX_ITEMS): the rest of the head's on page 9, the gap rows on MD_GAPS_PAGE */
     static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPSPG, IT_VRSIZE, IT_VRWIDE, IT_VRTURN, IT_VRHEAD, IT_VRMORE};
     /* Head dead zone stays OFF, on no page (its /data switch still works); Bike eye height is on VR settings */
@@ -661,6 +677,8 @@ static void md_build_pages(const md_state &s)
     md_page_set(8, SPAWN, (int)(sizeof(SPAWN) / sizeof(SPAWN[0])), s);
     md_page_set(9, RIDE, (int)(sizeof(RIDE) / sizeof(RIDE[0])), s);
     md_page_set(MD_GAPS_PAGE, GAPS, (int)(sizeof(GAPS) / sizeof(GAPS[0])), s);
+    static const int PROJ[] = {IT_VRPROJ, IT_VRPROJHUD, IT_VROUTER, IT_VRPROJSQ};
+    md_page_set(MD_PROJ_PAGE, PROJ, (int)(sizeof(PROJ) / sizeof(PROJ[0])), s);
     md_page_set(MD_PERIPH_PAGE, PERIPH, (int)(sizeof(PERIPH) / sizeof(PERIPH[0])), s);
     md_page_set(10, vrs, nvrs, s);
     md_page_set(11, vgfx, nvg, s);
@@ -1027,6 +1045,7 @@ static void md_render(uint16_t *cv, const md_view &v)
     md_text(cv, MF_TITLE, L, MD_INSET + 34, "VIVR", MD_WHITE, 3.f, MD_TITLE_GRAD);
     md_text(cv, MF_SUB, L + 2, MD_INSET + 136,
             v.page == MD_GAPS_PAGE ? "VR GAPS"
+            : v.page == MD_PROJ_PAGE ? "VR PROJECTION"
             : v.page == MD_AIM_PAGE ? "VR AIM"
             : v.page == MD_PERIPH_PAGE ? "PERIPHERALS"
             : v.page == MD_DISC_PAGE ? "DISCLAIMER"

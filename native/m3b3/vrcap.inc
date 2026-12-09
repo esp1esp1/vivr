@@ -373,7 +373,7 @@ static void vrcap_record(VkCommandBuffer cmd, const vr_stereo_push &pc, uint32_t
         memcpy(p.q_ab, g.q_ab, sizeof(p.q_ab));
         memcpy(p.q_prev, g_fg_head.q_prev, sizeof(p.q_prev));
         p.tan_[1] = g.tan_[1];
-        p.tan_[0] = g.tan_[1] * (float)g_vrcap_rw / (float)g_vrcap_rh;
+        p.tan_[0] = g.tan_[1] * (float)g_vrcap_rw / (float)g_vrcap_rh / g_fg_block_proj;
     }
     const bool last = c + 1u == VRCAP_N;
     vrcap_push cp = {};

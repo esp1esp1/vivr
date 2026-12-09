@@ -248,6 +248,61 @@ static float g_vr_aim_keep_deg = 0.0f; /* the drawn view's height in first perso
 #define VR_MIN_FOV_FLAG VIVR_DIR "ps5-fg-vr-min-fov"
 #define VR_MIN_FOV_DEFAULT 70.0f
 static volatile float g_vr_min_fov = VR_MIN_FOV_DEFAULT;
+/* THE PROJECTION (taller pixels): the game draws a taller view at the same width and render size, so more of the
+ * headset's height shows the game - the window covers about +-38 of the lens's +-53 degrees tall in first person (70
+ * tall, Screen size 110 %), and nearly all of its width. The file's number is the share of that black height filled
+ * (percent of the angle from the window's edge to the lens's): absent / 0 = TODAY (no change), 50, 75, 100 = FULL.
+ * vr_cam_hook raises the camera frame's +0x50 (degrees tall) to K times its tangent and writes K to VR_VA_PROJ_K, by
+ * which patches/make_xml.py proj_live's stub divides the aspect the same camera call builds the projection with: the
+ * same width, K times the height. K goes with the frame (vr_cam_rec.proj, by its near plane's tag) to the window
+ * (vrstereo.comp: tw x 9/16 x K tall) and the generator (g_fg_block_proj). Views under VR_PROJ_FOV_LO degrees tall
+ * (aiming, scopes) are left alone, full from VR_PROJ_FOV_HI, and K stays at most VR_PROJ_K_MAX. Live; needs proj-live
+ * in the game (the loader puts it in at a VR launch) */
+#define VR_PROJ_FLAG VIVR_DIR "ps5-fg-vr-proj"
+#define VR_PROJ_FOV_LO 30.0f
+#define VR_PROJ_FOV_HI 45.0f
+#define VR_PROJ_K_MAX 2.0f
+/* make_xml.py proj_live's .bss float: its stub divides the projection's aspect by it and clears it, when not zero.
+ * After menu.inc's FLY_VA_TICK_SLOT (8 bytes at 0xe7c5fa0), below VR_VA_HAZE_OFF */
+#define VR_VA_PROJ_K 0xe7c5fa8u
+static volatile float g_vr_proj = 0.0f;      /* VR_PROJ_FLAG / 100: the share of the black height filled, 0 .. 1 */
+static volatile bool g_vr_proj_live = false; /* proj-live in the game (VR_GAME_PATCHES_FILE) */
+/* SQUARE PIXELS (the menu's Projection > Pixels, /data/vivr/ps5-fg-vr-proj-square; native/one/patches.inc
+ * gp_vr_tall_pick, make_xml.py pssr_tall): the loader's pssr-tall-NNN makes PSSR render NNN / 100 times the rows at the
+ * same width for the launch. The 4K output and the UI layer stay 3840x2160, but the UI layer's memory moves with the
+ * render size, so VR_UI_PSSR's words are not this launch's: the UI layer search finds it. 0 = none (tall pixels) */
+static int g_vr_tall = 0;
+#define VR_PROJ_SQUARE_FLAG VIVR_DIR "ps5-fg-vr-proj-square" /* the loader reads it (GP_VR_SQUARE_FLAG); the menu writes */
+/* the game's render and output sizes (int width, height each): written by 0x68fe0a0 (runtime) at start-up and from
+ * the reset's callback 0x68fe220 (static 2026-12-09: runtime 0xdafabb0 / 0xdaff360; the dump of a flat launch holds
+ * 2560x1440 and 3840) */
+#define VR_VA_RENDER_WH 0xd6fabb0u
+#define VR_VA_OUTPUT_WH 0xd6ff360u
+static void vr_log_render_size(const char *when)
+{
+    const volatile int32_t *const r = (const volatile int32_t *)(uintptr_t)(GAME_BASE + VR_VA_RENDER_WH);
+    const volatile int32_t *const o = (const volatile int32_t *)(uintptr_t)(GAME_BASE + VR_VA_OUTPUT_WH);
+    const int rw = r[0], rh = r[1];
+    char tall[160] = "";
+    if (g_vr_tall)
+        snprintf(tall, sizeof(tall), " - SQUARE PIXELS x%d.%02d asked (pssr-tall-%d): %s", g_vr_tall / 100,
+                 g_vr_tall % 100, g_vr_tall,
+                 rw > 0 && rh * 16 > rw * 9 + 32 ? "the render is taller than 16:9, it took"
+                                                 : "the render is 16:9 or not known yet, it did NOT take (yet)");
+    flog(VR_LOG, "RENDER SIZE (%s): the game renders %dx%d for a %dx%d output%s\n", when, rw, rh, o[0], o[1], tall);
+}
+/* THE HUD AT ITS OWN SHAPE (vrstereo.comp ui_fix): with the projection the game's 2D UI is drawn into the same taller
+ * pixels and showed pk times taller. Present = the eye pass takes the UI the game blended into the frame out (filled
+ * from the picture around it) and draws the game's UI layer again at 16:9 in today's window. Needs the UI layer
+ * mapped (HUD in view's, vr_ui_poll); not while paused, nor while a menu, the map or a wheel covers the middle. Live */
+#define VR_PROJ_HUD_FLAG VIVR_DIR "ps5-fg-vr-proj-hud"
+static volatile bool g_vr_proj_hud = false;
+/* THE OUTER FILL (vrstereo.comp outer_fill): past the window out to the eye image's edge a dim, very low-detail
+ * continuation of the picture's edge instead of black. The file's number: 1 = DIM (0.35 of the edge, luma at most
+ * 0.2), 2 = MORE (0.6, 0.35), 3 = STRONG (0.8, 0.5), 4 = MAX (1, 0.7); absent / 0 = OFF. Live. Its cells live in g_vr_land after the gap marks */
+#define VR_OUTER_FLAG VIVR_DIR "ps5-fg-vr-outer"
+#define VR_OUTER_WORDS 256u /* vrstereo.comp OUT_CELLS (52) x 4 words, rounded up */
+static volatile int g_vr_outer = 0;
 /* THE CAMERA'S TURN out of the generator's motion (vr_block_head): the whole turn of the drawn camera between a block's
  * real frames (the stick's, the head's, comfort's) is taken out of the motion like the head's alone was, and each
  * generated frame's window turned back by its share (vr_record_pair), its render pose the head's between A and B.
@@ -615,7 +670,8 @@ struct vr_stereo_push
     uint32_t flags, phase; /* phase: bits 0-1 0 = mark where each depth texel lands, 1 = the eye pair, 2 = clear the
                             * marks; bits 16-31 the pair's tag (vr_land_tag), which its marks carry */
     float tw;      // the window's half-width tangent
-    float fov[6];  // the headset's tangents: left temple, left nose, right temple, right nose, up, down
+    float fov[6];  // the headset's tangents: left temple, left nose, right temple, right nose, up, down. The right
+                   // temple is the left's x the projection's pk (VR_PROJ_FLAG; vrstereo.comp win_th), = it at pk 1
     float rot[9];  // the head's frame to the window's, rows
     float sharp;   // contrast-adaptive sharpening, 0 = off .. 1
     float white;   // HDR output: the nits shown as white (vrstereo.comp hdr_to_sdr)
@@ -1007,15 +1063,14 @@ static bool vr_head_published(vr_pose *out)
 }
 
 /* the window turns after the head's facing (-Z turned by q) once it leaves the zone */
-static void vr_window_follow(const float q[4], float tw)
+static void vr_window_follow(const float q[4], float tw, float th)
 {
     const float fx = -2.0f * (q[0] * q[2] + q[3] * q[1]);
     const float fy = 2.0f * (q[3] * q[0] - q[1] * q[2]);
     const float fz = 2.0f * (q[0] * q[0] + q[1] * q[1]) - 1.0f;
     const float margin = 0.349f; /* 20 degrees */
     vr_face_track(atan2f(-fx, -fz), fmaxf(0.4363f, atanf(tw) - margin), &g_vr_win_yaw);
-    vr_face_track(asinf(fmaxf(-1.0f, fminf(1.0f, fy))), fmaxf(0.2618f, atanf(tw * (9.0f / 16.0f)) - margin),
-                  &g_vr_win_pitch);
+    vr_face_track(asinf(fmaxf(-1.0f, fminf(1.0f, fy))), fmaxf(0.2618f, atanf(th) - margin), &g_vr_win_pitch);
 }
 
 static void vr_window_quat(float q[4]) /* yaw about +Y, then pitch about +X */
@@ -1201,8 +1256,10 @@ static void vr_compute_eye_geom(float s)
         g_vr_tex_w = 2u * g_vr_eye_w + 3u * g_vr_guard;
     }
     g_vr_eye_bytes = (size_t)g_vr_tex_w * g_vr_eye_h * 4u;
-    /* + the pair's fovea word, room to word 64, the gap marks (vrstereo.comp gap_mark, vrgapaa.inc; 1.9 MB at 2592x2920) */
-    g_vr_land_bytes = ((size_t)2u * g_vr_eye_w * g_vr_eye_h + 64u + (size_t)2u * g_vr_eye_w * g_vr_eye_h / 32u) * 4u;
+    /* + the pair's fovea word, room to word 64, the gap marks (vrstereo.comp gap_mark, vrgapaa.inc; 1.9 MB at 2592x2920),
+     * the outer fill's edge cells (vrstereo.comp outer_base) */
+    g_vr_land_bytes =
+        ((size_t)2u * g_vr_eye_w * g_vr_eye_h + 64u + (size_t)2u * g_vr_eye_w * g_vr_eye_h / 32u + VR_OUTER_WORDS) * 4u;
 }
 
 /* log the free direct memory: the sum of all free extents and the largest, 2 MiB aligned. sceKernelAvailableDirectMemorySize
@@ -1393,7 +1450,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         uint32_t *const hands = (uint32_t *)((uint8_t *)mapped + hands_off);
         memset(hands, 0, VR_HANDS_WORDS * 4u); /* every slot: nothing drawn */
         ps5vk_flush_cpu_cache(hands, VR_HANDS_WORDS * 4u);
-        g_vr_dmap = fg_image(device, allocator, FG_RW, FG_RH, VK_FORMAT_R32_SFLOAT);
+        g_vr_dmap = fg_image(device, allocator, g_fg_cap_w, g_fg_cap_h, VK_FORMAT_R32_SFLOAT); /* the ring's size (mvfg.inc) */
         ok = g_vr_dmap != VK_NULL_HANDLE;
     }
     /* Hmd2's lookup tables for lens-matched eye images (vr_warp_fill), filled when the output starts */
@@ -1448,12 +1505,15 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
                 g_vr_pssr_launch = pct;
         }
         g_vr_pssr_now = g_vr_pssr_launch;
-        const uint32_t *const pssr_w = vr_ui_pssr_words(g_vr_pssr_launch);
+        const uint32_t *const pssr_w = g_vr_tall ? nullptr : vr_ui_pssr_words(g_vr_pssr_launch); /* moved: the search's */
         if (!from_file && pssr_w)
             memcpy(g_vr_ui_words, pssr_w, sizeof(g_vr_ui_words));
         g_vr_ui_known = from_file || pssr_w || (pro && strstr(gp, "\npssr-off\n") != nullptr);
         g_vr_fp_patch = strstr(gp, "\nfp-toggle\n") != nullptr;
         g_vr_haze_live = strstr(gp, "\nhaze-live\n") != nullptr;
+        g_vr_proj_live = strstr(gp, "\nproj-live\n") != nullptr;
+        const char *const tall = strstr(gp, "\npssr-tall-");
+        g_vr_tall = tall ? atoi(tall + 11) : 0;
         g_vr_ui_view = mv_dummy_view(device, allocator, VK_FORMAT_R8G8B8A8_UNORM);
         if (g_vr_ui_view)
             ps5vk_ps5_set_raw_view(g_vr_ui_view, g_vr_ui_words);
@@ -1463,6 +1523,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
              from_file       ? "from " VR_UIDESC_FILE
              : pssr_w        ? src
              : g_vr_ui_known ? "built in: a Pro, pssr-off is in"
+             : g_vr_tall     ? "square pixels: the taller render moves it, left to the UI layer search, not the PSSR table"
                              : "built in, not this setup's",
              g_vr_ui_view ? "ok" : "FAILED: no HUD in view");
     }
@@ -1543,6 +1604,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     flog(VR_LOG, "stereo: pass + %llu MiB eye buffer at %p + 7 sets (+3 for HDR) -> %s\n", (unsigned long long)(eye_bytes >> 20), mapped,
          ok ? "ready (eye pairs while VR is on and mvfg runs)" : "FAILED: flat only");
     vr_log_free_dmem("after setup"); /* the headroom left for a larger eye scale */
+    vr_log_render_size("VR set up");
 }
 
 /* ---- the headset's frames at its refresh times ----
@@ -1587,6 +1649,7 @@ struct vr_cam_rec
     float pitch;        /* the game camera's pitch (radians, up +) the head's turn was conjugated by (vr_cam_hook) */
     float rows[9];      /* the drawn camera's rows right, forward, up (world, Z up): what the frame was drawn with */
     bool fp;            /* the view mode was first person */
+    float proj;         /* the projection's K (VR_PROJ_FLAG): the frame drawn K times taller in tangent, 1 = 16:9 */
 };
 static vr_cam_rec g_vr_cam_ring[VR_CAM_TAGS];
 static uint32_t g_vr_cam_seq = 0;
@@ -3001,6 +3064,32 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
             memcpy(frame + 0x50, &fv, sizeof(fv));
         }
     }
+    /* THE PROJECTION (VR_PROJ_FLAG): the view drawn K times taller in tangent at the same width - +0x50 raised here,
+     * the aspect divided by K in this camera call (proj_live's stub, VR_VA_PROJ_K). t0: the headset's half-height
+     * tangent the window gives this view today (vr_record_begin: tan(+0x50 / 2) x Screen size, or a fixed window's
+     * 9/16 of its width); K moves its edge g_vr_proj of the way to the lens's (the angle) */
+    float pk = 1.0f;
+    if (g_vr_proj_live && g_vr_proj > 0.0f)
+    {
+        float fv;
+        memcpy(&fv, frame + 0x50, sizeof(fv));
+        const float ramp = fminf(1.0f, (fv - VR_PROJ_FOV_LO) / (VR_PROJ_FOV_HI - VR_PROJ_FOV_LO));
+        const float t = tanf(fv * 0.0087266463f);
+        const float t0 = g_vr_tan_auto ? t * g_vr_tan_scale : g_vr_tan * (9.0f / 16.0f);
+        const float lens = fminf(g_vr_fov[2], g_vr_fov[3]);
+        if (ramp > 0.0f && fv <= 130.0f && t0 > 0.05f && lens > t0)
+        {
+            const float a0 = atanf(t0);
+            const float k = fminf(VR_PROJ_K_MAX, tanf(a0 + g_vr_proj * ramp * (atanf(lens) - a0)) / t0);
+            if (k > 1.0005f)
+            {
+                pk = k;
+                fv = 114.59156f * atanf(k * t); /* degrees tall: 2 atan(K tan(+0x50 / 2)) */
+                memcpy(frame + 0x50, &fv, sizeof(fv));
+                *(volatile float *)(uintptr_t)(GAME_BASE + VR_VA_PROJ_K) = k;
+            }
+        }
+    }
     /* the tag (rbp - 0xe2c: the near plane), the pose it stands for and the rows drawn with */
     const float *const fr = (const float *)frame;
     const bool fp = g_vr_view_fp;
@@ -3019,16 +3108,17 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
     const float rows[9] = {fr[0], fr[1], fr[2], fr[4], fr[5], fr[6], fr[8], fr[9], fr[10]};
     memcpy(r.rows, rows, sizeof(rows));
     r.fp = fp;
+    r.proj = pk;
     __atomic_store_n(&r.near_bits, nb, __ATOMIC_RELEASE);
 }
 
 /* the pose the frame with this (tagged) near plane was drawn from, or with off != 0 the pose of the camera call that
  * many before its, after it when negative (VR_HEAD_LAG_FLAG; the tag's own when that call is not in the ring); false
  * when no turned frame has the tag or the ring has moved on. *cam_seq: the tagged call's number; *pitch: the game
- * camera's pitch the tagged frame's head turn was conjugated by; rows / *fp: the tagged frame's own (never the
+ * camera's pitch the tagged frame's head turn was conjugated by; rows / *fp / *proj: the tagged frame's own (never the
  * offset call's) */
 static bool vr_cam_lookup(uint32_t near_bits, int32_t off, vr_pose *out, uint32_t *cam_seq, float *pitch, float *rows,
-                          bool *fp)
+                          bool *fp, float *proj)
 {
     const vr_cam_rec &r = g_vr_cam_ring[near_bits & (VR_CAM_TAGS - 1u)];
     if (__atomic_load_n(&r.near_bits, __ATOMIC_ACQUIRE) != near_bits)
@@ -3039,6 +3129,7 @@ static bool vr_cam_lookup(uint32_t near_bits, int32_t off, vr_pose *out, uint32_
     float rw[9];
     memcpy(rw, r.rows, sizeof(rw));
     const bool f = r.fp;
+    const float pj = r.proj;
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
     if (__atomic_load_n(&r.near_bits, __ATOMIC_ACQUIRE) != near_bits)
         return false;
@@ -3046,6 +3137,7 @@ static bool vr_cam_lookup(uint32_t near_bits, int32_t off, vr_pose *out, uint32_
     *pitch = pt;
     memcpy(rows, rw, sizeof(rw));
     *fp = f;
+    *proj = pj;
     if (off != 0)
     {
         const uint32_t want = s - (uint32_t)off;
@@ -3094,11 +3186,13 @@ static bool vr_cam_turn_quat(const float *a, const float *b, float q[4])
 static void vr_block_head(uint64_t seq, uint32_t near_bits, uint32_t cam_latest)
 {
     static uint32_t s_run = 0; /* blocks in a row with head poses, each the frame after the last */
+    static float s_proj = 1.0f; /* the last tagged frame's projection K (vr_cam_hook) */
     g_fg_head.on = false;
     g_vr_turn_on = false;
     if (!g_vr_head_on)
     {
         s_run = 0;
+        g_fg_block_proj = s_proj = 1.0f; /* vr_cam_hook does not run: the game's own projection */
         return;
     }
     vr_pose head;
@@ -3106,21 +3200,26 @@ static void vr_block_head(uint64_t seq, uint32_t near_bits, uint32_t cam_latest)
     static float s_pitch = 0.0f; /* the last tagged frame's camera pitch (vr_cam_hook) */
     static float s_rows_cur[9], s_rows_prev[9];
     static uint32_t s_rows_run = 0; /* blocks in a row (each the frame after the last) whose frame's rows were found */
-    float pitch = s_pitch, rows[9];
+    float pitch = s_pitch, rows[9], proj = s_proj;
     bool fp = false, found = false;
-    if (vr_cam_lookup(near_bits, g_vr_head_lag, &head, &cs, &pitch, rows, &fp))
+    if (vr_cam_lookup(near_bits, g_vr_head_lag, &head, &cs, &pitch, rows, &fp, &proj))
     {
         g_vr_cam_found++;
         found = true;
         g_vr_cam_lag[cam_latest - cs < 3u ? cam_latest - cs : 3u]++;
         s_pitch = pitch;
+        s_proj = proj;
     }
     else
-    { /* a frame the hook did not turn, or its record already reused: the last pose */
+    { /* a frame the hook did not turn, or its record already reused: the last pose (and projection, unless paused:
+       * the hook leaves those frames as the game draws them) */
+        if (g_vr_paused)
+            s_proj = 1.0f;
         g_vr_cam_missing++;
         head = g_vr_pose_cur;
         memcpy(rows, s_rows_cur, sizeof(rows));
     }
+    g_fg_block_proj = s_proj;
     if (seq != g_vr_pose_seq + 1u)
         s_run = 0;
     const vr_pose a = s_run ? g_vr_pose_cur : head, a2 = s_run >= 2u ? g_vr_pose_prev : a;
@@ -3442,6 +3541,28 @@ static bool vr_record_begin(uint64_t seq)
      * (the upscaler's input +0x48, FSR2's vertical field of view, radians; 16:9) */
     float tw = g_vr_tan;
     float vfov = g_fg_block_vfov;
+    /* the projection (VR_PROJ_FLAG): a frame drawn pk times taller is tan(vfov / 2) tall and pk times less of that
+     * x 16/9 wide. What follows works on the 16:9 view of its width (the window, the aim holds, a scope), and the
+     * window's height is pk times its 16:9 one (th below, vrstereo.comp) */
+    const float pk = g_fg_block_proj;
+    if (pk != 1.0f && vfov > 0.01f)
+        vfov = 2.0f * atanf(tanf(0.5f * vfov) / pk);
+    {
+        static float s_pk = 1.0f;
+        static uint32_t s_pk_logs = 0;
+        if (fabsf(pk - s_pk) > 0.02f * s_pk && s_pk_logs < 40)
+        {
+            s_pk_logs++;
+            s_pk = pk;
+            if (pk != 1.0f)
+                dlog(VR_LOG, "projection: the frame drawn x%.2f taller at its width (%.1f degrees tall, 16:9 %.1f; "
+                     "%.0f %% of the black height asked)\n", (double)pk,
+                     (double)(114.59156f * atanf(pk * tanf(0.5f * vfov))), (double)(vfov * 57.29578f),
+                     (double)(g_vr_proj * 100.0f));
+            else
+                dlog(VR_LOG, "projection: 16:9 (the game's own)\n");
+        }
+    }
     /* a scope in first person (VR_SCOPE_FLAG): its narrow field of view magnified in a window of the unzoomed size,
      * flat (pc.k below) */
     /* the unzoomed size: the FOV patch writes 0 there while aiming (the view state 0), so the last one before it */
@@ -3551,7 +3672,7 @@ static bool vr_record_begin(uint64_t seq)
                 g_vr_win_pitch = asinf(fmaxf(-1.0f, fminf(1.0f, fy)));
                 g_vr_win_place = false;
             }
-            vr_window_follow(head.quat, tw);
+            vr_window_follow(head.quat, tw, tw * (9.0f / 16.0f) * pk);
         }
         else
         { /* none: drawn from the window's facing, the reprojection turns it (step 1's way) */
@@ -3564,11 +3685,12 @@ static bool vr_record_begin(uint64_t seq)
     vr_stereo_push pc = {};
     pc.seq = (uint32_t)seq;
     /* the depth's active size: the generator's live render size for this frame (the motion descriptor's; a 720p or
-     * 1080p game fills only the top left of the FG_RW x FG_RH buffers - console 2026-12-08: at 720p most of the
-     * picture showed flat and the stereo sat in a box at the top left) */
+     * 1080p game fills only the top left of the ring's buffers - console 2026-12-08: at 720p most of the
+     * picture showed flat and the stereo sat in a box at the top left); otherwise the ring's size (mvfg.inc
+     * g_fg_cap_w x g_fg_cap_h: the depth images and dmap are that size) */
     const bool live = g_fg_round.seq == seq;
-    pc.rw = live ? g_fg_round.rw : FG_RW;
-    pc.rh = live ? g_fg_round.rh : FG_RH;
+    pc.rw = live ? g_fg_round.rw : g_fg_cap_w;
+    pc.rh = live ? g_fg_round.rh : g_fg_cap_h;
     pc.sx = (float)FG_OW / (float)pc.rw;
     pc.sy = (float)FG_OH / (float)pc.rh;
     pc.near_z = g_fg_block_near;
@@ -3590,8 +3712,20 @@ static bool vr_record_begin(uint64_t seq)
     pc.tw = tw;
     pc.fov[0] = g_vr_fov[0];
     pc.fov[1] = g_vr_fov[1];
-    pc.fov[2] = g_vr_fov[0]; /* the right eye's temple is on its image's right */
+    /* the right eye's temple is on its image's right: the shader takes it as the left eye's (out_l), and this word
+     * carries the projection's pk as out_r / out_l (vrstereo.comp win_th: the same word, pk = 1, as before) */
+    pc.fov[2] = pk != 1.0f ? g_vr_fov[0] * pk : g_vr_fov[0];
     pc.fov[3] = g_vr_fov[1]; /* and its nose on the left */
+    { /* and the projection's extras XOR'd into its low 4 bits (vrstereo.comp extras(): the shader reads the nose from
+       * fov[1]): bits 0-1 and 3 the outer fill's level, bit 2 the HUD at its own shape (only while the UI layer is
+       * mapped) */
+        const uint32_t x = (uint32_t)(g_vr_outer & 3) | (g_vr_outer & 4 ? 8u : 0u) |
+                           (g_vr_proj_hud && pk != 1.0f && g_vr_ui_mapped && !g_vr_paused ? 4u : 0u);
+        uint32_t w;
+        memcpy(&w, &pc.fov[3], sizeof(w));
+        w ^= x;
+        memcpy(&pc.fov[3], &w, sizeof(w));
+    }
     pc.fov[4] = g_vr_fov[2];
     pc.fov[5] = g_vr_fov[3];
     pc.sharp = g_vr_sharp;
@@ -4889,7 +5023,7 @@ static void vr_frame(uint64_t frame)
         }
     }
     const uint64_t s0 = tsc();
-    const float tw = g_vr_tan, th = tw * (9.0f / 16.0f);
+    const float tw = g_vr_tan, th = tw * (9.0f / 16.0f) * g_fg_block_proj; /* VR_PROJ_FLAG's taller frame */
     const bool pair = b >= VR_EYE_BASE;
     /* an eye pair covers the headset's whole field of view (the window inside it, black around); a TV buffer is the
      * window itself. Tangents: temple, nose, up, down, the right eye's mirrored */
@@ -4934,7 +5068,7 @@ static void vr_frame(uint64_t frame)
     {
         vr_pose head;
         if (vr_head_pose(disp, &head))
-            vr_window_follow(head.quat, tw);
+            vr_window_follow(head.quat, tw, th);
         vr_window_quat(rp.quat);
     }
     if (rp.quat[0] == 0.0f && rp.quat[1] == 0.0f && rp.quat[2] == 0.0f && rp.quat[3] == 0.0f)
@@ -5578,6 +5712,7 @@ static_assert(VR_VA_PSSR_WANT >= 0xe7c55d8u && VR_VA_PSSR_APPLIED + 4u <= VR_VA_
  * vr_haze_poll) */
 #define VR_VA_HAZE_OFF 0xe7c5facu
 static_assert(VR_VA_HAZE_OFF >= 0xe7c55d8u && VR_VA_HAZE_OFF + 4u <= VR_VA_PSSR_WANT, "the free .bss below WANT");
+static_assert(VR_VA_PROJ_K >= 0xe7c5fa8u && VR_VA_PROJ_K + 4u <= VR_VA_HAZE_OFF, "the free .bss below HAZE_OFF");
 #define VR_RESET_PENDING (GAME_BASE + 0xe3bdd40ull) /* byte: the game's device-reset request */
 #define VR_IN_RESET (GAME_BASE + 0xe3bdd41ull)      /* byte: 1 while 0x852fa50 runs a reset */
 #define VR_RENDERER_UP (GAME_BASE + 0xe38418cull)   /* byte: the game asks for a reset only when this is 1 */
@@ -5634,6 +5769,7 @@ static void vr_pssr_live_poll(void)
              * re-zeroes the haze input even if the game reused the same object / descriptor (haze_reset.inc) */
             __atomic_add_fetch(&g_hz_reset_req, 1u, __ATOMIC_RELEASE);
             flog(VR_LOG, "pssr live: %d %% running (after %d reset request%s)\n", s_want, s_tries, s_tries > 1 ? "s" : "");
+            vr_log_render_size("after the live PSSR switch");
         }
         s_tries = 0;
         /* HUD in view again: this scale's UI layer, once all of it is mapped (asked each poll, said once) */
@@ -5641,7 +5777,7 @@ static void vr_pssr_live_poll(void)
         {
             char from[32];
             snprintf(from, sizeof(from), "the PSSR %d %% table", s_want);
-            const uint32_t *const w = vr_ui_pssr_words(s_want);
+            const uint32_t *const w = g_vr_tall ? nullptr : vr_ui_pssr_words(s_want); /* square pixels: the search's */
             if (w && vr_ui_offer(w, from, s_ui_said != s_want))
                 s_ui = s_want;
             s_ui_said = s_want;
@@ -5987,6 +6123,40 @@ static bool vr_poll_flag(void)
                 flog(VR_LOG, "field of view: third person and cut scenes the game's own\n");
         }
         g_vr_min_fov = mf;
+    }
+    {
+        const float pj = vr_read_number(VR_PROJ_FLAG, 0.0f, 0.0f, 100.0f) * 0.01f;
+        if (pj != g_vr_proj)
+        {
+            if (pj <= 0.0f)
+                flog(VR_LOG, "projection: TODAY, the game's 16:9 view\n");
+            else if (!g_vr_proj_live)
+                flog(VR_LOG, "projection: %.0f %% asked, but proj-live is not in the game (the loader puts it in at a "
+                     "VR launch) - 16:9\n", (double)(pj * 100.0f));
+            else
+                flog(VR_LOG, "projection: %.0f %% of the black height above and below the window filled - the game "
+                     "draws taller pixels, the same width (views under %.0f degrees tall as the game has them)\n",
+                     (double)(pj * 100.0f), (double)VR_PROJ_FOV_LO);
+        }
+        g_vr_proj = pj;
+    }
+    {
+        const bool ph = sw_on(VR_PROJ_HUD_FLAG);
+        if (ph != g_vr_proj_hud)
+            flog(VR_LOG, "projection: the HUD %s\n",
+                 ph ? "at its own 16:9 shape (the frame's UI taken out, the UI layer drawn again; needs HUD in view's "
+                      "UI layer)"
+                    : "drawn into the taller frame with it (stretched)");
+        g_vr_proj_hud = ph;
+        const int ol = (int)vr_read_number(VR_OUTER_FLAG, 0.0f, 0.0f, 4.0f);
+        if (ol != g_vr_outer)
+            flog(VR_LOG, "outer fill: %s\n",
+                 ol == 0   ? "OFF, black past the window"
+                 : ol == 1 ? "DIM - the picture's edge continued past the window, 0.35 of it, luma at most 0.2"
+                 : ol == 2 ? "MORE - the picture's edge continued past the window, 0.6 of it, luma at most 0.35"
+                 : ol == 3 ? "STRONG - the picture's edge continued past the window, 0.8 of it, luma at most 0.5"
+                           : "MAX - the picture's edge continued past the window, all of it, luma at most 0.7");
+        g_vr_outer = ol;
     }
     g_vr_aim_fov = vr_read_number(VR_AIM_FOV_FLAG, VR_AIM_FOV_DEFAULT, 0.0f, 90.0f);
     if (!vr_active()) /* no blocks to clear it: the wrapper leaves the game's aiming alone */

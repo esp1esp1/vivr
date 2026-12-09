@@ -223,7 +223,8 @@ front of you as a panel with a green **VR** mark. Most rows apply at once; graph
 
 | Page | Rows |
 |---|---|
-| **VR picture** | Dark-area lift, HDR white (with HDR on), Edge fade, Eye resolution, HUD in view (OFF / NEAR / MID / EDGE), UI in front |
+| **VR picture** | Dark-area lift, HDR white (with HDR on), Edge fade, Eye resolution, HUD in view (OFF / NEAR / MID / EDGE), UI in front, Projection (test) |
+| **VR projection** (VR picture > Projection) | Projection (TODAY / 50% / 75% / FULL: the game drawn taller), HUD shape (STRETCHED / 16:9), Outer fill (OFF / DIM / MORE / STRONG / MAX), Pixels (TALL / SQUARE / SQUARE 40% / SQUARE 35%, next launch) |
 | **VR 3D & head** | 3D strength, Nearest depth, Gaps, Screen size, Wide 3rd person, Stick turns, Head turns camera, More head & ride: Head in generated frames, First-person start, Run direction, Tilt stereo |
 | **VR gaps** (VR 3D & head > Gaps) | Fill (BLUR / MIRR mirror / CONW cone wide / CONX cone XL / CONR cone rotated / GRAD graded / MIX 50), Gap edges (HARD / SOFT / SOFTER), Gap band (OFF / 1 / 2 / 3 / 4 / 6 PX), History, Gap AA, Gap rows. The defaults (BLUR, HARD, the rest OFF) are the look before these rows; `docs/vr-gapfill.md` |
 | **VR eyes** | Foveation (OFF, 5° – 20°), Foveation type (EYE TRACKED / STATIONARY), Gaze ring, Gaze height |
