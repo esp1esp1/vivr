@@ -30,10 +30,6 @@ Built on `stack`, not yet run on the console. One commit an item; every new swit
   at `ps5-fg-vr-sharp` 1, the switch on against off; expected subtle (fewer bright halos). VR log `stereo: sharpening
   by RCAS (FSR 1's)` / `by CAS (the default)`. The eye pass grew ~850 SPIR-V words: check the worker's `heap: arena
   after the eye pass's pipeline` line stays well inside its 32 MiB.
-- B8 `ps5-fg-vr-fill-next` (off; needs `ps5-fg-vr-fill-history`): walk sideways past a pole or a car about 1 m away,
-  the switch on against off: the trailing side's gap in the in-between frames should show the true background more
-  often, with no new 30 Hz pulse at the gap. VR log `history: generated pairs may take frame B's own background ...`;
-  the `history: ... covered X %` share should rise. Replay scores: `docs/vr-gapfill.md` "Fill from the next frame".
 - B9 `ps5-fg-vr-tv-nocopy` (off): in VR, the switch on, watch the TV for tearing or lag, then measure as in
   `docs/vr-tests.md` (20 s, menu shut): `ps5-lsfg-run.txt` `pipeline: ... copies N` should stop growing by ~30 a
   second, and the VR log's `timing:` flips taken late (> 2 / > 5 ms) should drop. VR log `tv: the real frame shown

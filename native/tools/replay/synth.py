@@ -20,10 +20,6 @@ It is not the game: no TAA jitter, no lighting, no anti-aliased edges.
 --frames makes a longer walk (the history fill, docs/vr-gapfill.md, needs frames to build its history); --sway P
 makes the camera sway instead, x = step x P / (2 pi) x sin(2 pi k / P) (the same top speed), so both sides of each
 object are uncovered in turn. The camera positions go to cams.txt.
---gen T makes each block after the first a generated pair at content time T between frames k - 1 and k (vrstereo.comp
-pc.tg = T) from an ideal generator: gen.words and gendil.bin (the frame and its depth and motion to A, drawn from the
-camera T of the way from k - 1 to k) beside B's frame and snapshot, which the history pass reads (replay_vrstereo.cpp);
-the truth and cams.txt are the generated pair's. For the history fill's age-0 test (batch B8, ps5-fg-vr-fill-next).
 """
 import argparse
 import os
@@ -116,10 +112,7 @@ def cmd_make(a):
     open(os.path.join(d, "step.txt"), "w").write(f"{a.step}\n")
     cams = [a.step * a.sway / (2 * np.pi) * np.sin(2 * np.pi * k / a.sway) if a.sway else a.step * k
             for k in range(a.frames)]
-    # the camera each block's pair is seen from: B's, or with --gen the generated pair's, T of the way from k - 1
-    pair_cams = [cams[k] if not a.gen or k == 0 else cams[k - 1] + a.gen * (cams[k] - cams[k - 1])
-                 for k in range(a.frames)]
-    open(os.path.join(d, "cams.txt"), "w").write("".join(f"{c:.9f}\n" for c in pair_cams))
+    open(os.path.join(d, "cams.txt"), "w").write("".join(f"{c:.9f}\n" for c in cams))
     txr, tyr = window_tangents(rx.astype(np.float32), ry.astype(np.float32))
     for k in range(a.frames):
         cx = cams[k]
@@ -138,18 +131,6 @@ def cmd_make(a):
         snap[..., 0] = pack_half2(mvx.astype(np.float32), np.zeros_like(zr))
         snap[..., 1] = (NEAR / zr).astype(np.float32).view(np.uint32)
         snap.tofile(os.path.join(bd, "snap.bin"))
-        gen = a.gen and k > 0
-        if gen:  # the generated pair's frame, and its level 0: motion to A (the whole frame's, as dep.xy), depth, valid
-            ct = pair_cams[k]
-            rgb, _ = trace(ct, tx4, ty4)
-            q = (np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint32)
-            (q[..., 0] | (q[..., 1] << 8) | (q[..., 2] << 16) | np.uint32(255 << 24)).astype(np.uint32).tofile(
-                os.path.join(bd, "gen.words"))
-            _, zt = trace(ct, txr, tyr)
-            mvt = ((cx - cams[k - 1]) / zt) / TW * (0.5 * W4) / sx
-            np.stack([mvt, np.zeros_like(zt), NEAR / zt, np.ones_like(zt)], -1).astype(np.float16).tofile(
-                os.path.join(bd, "gendil.bin"))
-            cx = ct  # the truth below: from the generated pair's camera
         # the truth: each eye from its own position, at the window's tangents (the head looking straight at it)
         truth, inside = [], []
         for e in range(2):
@@ -166,7 +147,7 @@ def cmd_make(a):
         tag = 1 + k
         vr = {f: 0 for f in replay.VR_FIELDS}
         vr.update(seq=100 + k, rw=rw, rh=rh, sx=sx, sy=sy, near_z=NEAR, k=(ew // 2) / TW * IPD, cap=160.0 * ew / 1920,
-                  flags=4 | 16, tw=TW, sharp=0.0, white=200.0, stab=1, tg=a.gen if gen else 1.0,
+                  flags=4 | 16, tw=TW, sharp=0.0, white=200.0, stab=1, tg=1.0,
                   eye_geom=(ew // 32) | ((eh // 8) << 10) | ((gw // 32) << 20))
         for i, v in enumerate(FOV):
             vr[f"fov{i}"] = v
@@ -178,7 +159,7 @@ def cmd_make(a):
         b = {"seq": 100 + k, "rw": rw, "rh": rh, "tex": (W4, H4), "fovea": 0, "hud": 0, "phase0": tag << 16,
              "phase1": 1 | (tag << 16), "vr": vr, "prep": prep}
         replay.write_console_txt(bd, b, 0)
-        print(f"frame {k}: camera x {cx:.3f} m{' (a generated pair)' if gen else ''}", flush=True)
+        print(f"frame {k}: camera x {cx:.2f} m", flush=True)
     print(f"made {d}: render {rw}x{rh}, eyes {ew}x{eh}; replay it: replay.py run {a.name} --block all --tag base")
 
 
@@ -252,7 +233,6 @@ p.add_argument("--render", default="1728x972", help="the render size (PSSR 45 %%
 p.add_argument("--step", type=float, default=0.05, help="metres the camera moves right each frame")
 p.add_argument("--frames", type=int, default=3, help="frames (blocks)")
 p.add_argument("--sway", type=float, default=0, help="sway with this period (frames) instead of walking")
-p.add_argument("--gen", type=float, default=0, help="blocks after the first: a generated pair at this t (0 < t < 1)")
 p.set_defaults(fn=cmd_make)
 p = sp.add_parser("score")
 p.add_argument("name")
