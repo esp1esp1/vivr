@@ -86,9 +86,10 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_FILL_EDGES_FLAG VIVR_DIR "ps5-fg-vr-fill-edges"
 #define VR_FILL_EDGES_SOFT 4u
 #define VR_FILL_EDGES_SOFTER 8u
-/* the gap band (vrstereo.comp main step 4, pc.eye_geom bits 30-31: the eye px beside a depth step whose gap opens in
+/* the gap band (vrstereo.comp main step 4, pc.eye_geom bits 29-31: the eye px beside a depth step whose gap opens in
  * that eye are filled with the gap, so no line of the edge's mixed colour is left at its ends), live: absent = off,
- * empty = VR_FILL_BAND_DEFAULT, a number 1 .. 3 = that width (0 = off). docs/vr-gapfill.md "Gap band" */
+ * empty = VR_FILL_BAND_DEFAULT, a number 1 .. 7 = that width (0 or less = off, over 7 = 7; the menu offers 1, 2, 3, 4
+ * and 6). docs/vr-gapfill.md "Gap band" */
 #define VR_FILL_BAND_FLAG VIVR_DIR "ps5-fg-vr-fill-band"
 #define VR_FILL_BAND_DEFAULT 2u
 /* the width (eye px, 0 = HARD) from VR_FILL_EDGES_FLAG's text: n = sw_text's result (< 0: no file), t its text */
@@ -109,7 +110,7 @@ static uint32_t vr_band_width(int n, const char *t)
         return 0u;
     char *end = nullptr;
     const long v = n > 0 ? strtol(t, &end, 10) : 0;
-    return n == 0 || end == t ? VR_FILL_BAND_DEFAULT : v < 1 ? 0u : v > 3 ? 3u : (uint32_t)v;
+    return n == 0 || end == t ? VR_FILL_BAND_DEFAULT : v < 1 ? 0u : v > 7 ? 7u : (uint32_t)v;
 }
 #define VR_GRAB_FLAG VIVR_DIR "ps5-fg-vr-grab"
 #define VR_SETTLE_US UINT64_C(2000000) /* least time from EnableVrMode to the first flip: the link retrains ~1 s */
@@ -573,7 +574,7 @@ static volatile uint32_t g_vr_hold = VR_HOLD_DEFAULT;  /* VR_HOLD_FLAG (mvfg.com
 static volatile bool g_vr_fill_mirror = false;         /* VR_FILL_MIRROR_FLAG: vrstereo.comp flags bit 3 */
 static volatile uint32_t g_vr_fill = 0u;              /* VR_FILL_*_FLAG: vrstereo.comp FILL_* (pc.phase bits 8-10) */
 static volatile uint32_t g_vr_edges = 0u; /* VR_FILL_EDGES_FLAG: the gap edges' blend, eye px (pc.phase bits 11-14) */
-static volatile uint32_t g_vr_band = 0u;  /* VR_FILL_BAND_FLAG: the gap band, eye px (pc.eye_geom bits 30-31) */
+static volatile uint32_t g_vr_band = 0u;  /* VR_FILL_BAND_FLAG: the gap band, eye px (pc.eye_geom bits 29-31) */
 static volatile bool g_vr_fovea_show = false;          /* VR_FOVEATE_SHOW_FLAG: vrstereo.comp flags bit 7 */
 static volatile bool g_vr_tilt = true;                 /* not VR_TILT_OFF_FLAG: the baseline follows the head's roll */
 static volatile bool g_vr_fp_start = true;              /* not VR_FP_START_OFF_FLAG: vr_fp_tick presses into first person */
@@ -616,8 +617,8 @@ struct vr_stereo_push
     float white;   // HDR output: the nits shown as white (vrstereo.comp hdr_to_sdr)
     uint32_t stab; // bit 0: the block's steadied depth (mvfg.inc g_fg_stab_z) is read
     float tg;                            // the pair's content time (1 = the real frame)
-    uint32_t eye_geom; // packed eye geometry: bits 0-9 eye_w/32, 10-19 eye_h/8, 20-29 guard/32 (tex_w = 2*eye_w + 3*guard);
-                       // bits 28-29 Gap AA / Gap rows (vrgapaa.inc, per pair); bits 30-31 the gap band (g_vr_band;
+    uint32_t eye_geom; // packed eye geometry: bits 0-9 eye_w/32, 10-19 eye_h/8, 20-26 guard/32 (tex_w = 2*eye_w + 3*guard);
+                       // bits 27-28 Gap AA / Gap rows (vrgapaa.inc, per pair); bits 29-31 the gap band (g_vr_band;
                        // pc.phase has no bit left)
 };
 /* this block's push constants (vr_record_begin), shared by its pairs (vr_record_pair) and the history pass (vrhist.inc) */
@@ -3610,7 +3611,7 @@ static bool vr_record_begin(uint64_t seq)
                 dlog(VR_LOG, "vehicle: none\n");
         }
     }
-    pc.eye_geom = (g_vr_eye_w / 32u) | ((g_vr_eye_h / 8u) << 10) | ((g_vr_guard / 32u) << 20) | (g_vr_band << 30); /* guard / 32 < 256 */
+    pc.eye_geom = (g_vr_eye_w / 32u) | ((g_vr_eye_h / 8u) << 10) | ((g_vr_guard / 32u) << 20) | (g_vr_band << 29); /* guard / 32 < 128 */
     if (head_cam)
     { /* the window is the view drawn: no turn */
         for (int i = 0; i < 9; i++)

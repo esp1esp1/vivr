@@ -7,7 +7,7 @@
  *  - VR_FILL_ROWS_FLAG (Gap rows): the ends placed from +-24 rows, so a slanted edge's gap has a slanted boundary, not
  *    steps of 40-50 rows (one depth texel sideways every ~22 texel rows on a nearly upright pole).
  * Off (no switch, the default): one bool per pair; no marks, no dispatch, the eye images as before. On, each pair:
- * pc.eye_geom bits 28 / 29 make vrstereo.comp mark its gap pixels (one bit a pixel in g_vr_land's tail, 2 eye_w x
+ * pc.eye_geom bits 27 / 28 make vrstereo.comp mark its gap pixels (one bit a pixel in g_vr_land's tail, 2 eye_w x
  * eye_h / 8 bytes: 1.9 MB at 2592x2920), then this pass smooths the ends and clears the marks (2 dispatches, a mask
  * word a thread). The first pair after switching on clears them first (the tail is never written while off).
  * The pipeline and its set are made at the first switch-on, on the worker (the thread that records the blocks), and kept
@@ -138,7 +138,7 @@ static void vrgapaa_dispatch(VkCommandBuffer cmd, uint32_t slot, uint32_t eye_ge
                          nullptr, 0, nullptr);
 }
 
-/* vr_record_pair, before the eye pass (the worker): pc.eye_geom's bits 28-29 for this pair (0 = off); the first pair
+/* vr_record_pair, before the eye pass (the worker): pc.eye_geom's bits 27-28 for this pair (0 = off); the first pair
  * after switching on clears the marks first. Binds its own pipeline: call it before vr_record_pair binds the eye pass */
 static uint32_t vrgapaa_begin(VkCommandBuffer cmd, uint32_t slot, uint32_t eye_geom)
 {
@@ -156,13 +156,13 @@ static uint32_t vrgapaa_begin(VkCommandBuffer cmd, uint32_t slot, uint32_t eye_g
     if (!g_vrgapaa_was_on)
         vrgapaa_dispatch(cmd, slot, eye_geom, 1u); /* the tail from nothing */
     g_vrgapaa_was_on = true;
-    return want << 28;
+    return want << 27;
 }
 
 /* vr_record_pair, after the eye pass's phases (the worker): the ends smoothed, the marks cleared; blk_stage after */
 static void vrgapaa_end(VkCommandBuffer cmd, uint32_t slot, uint32_t eye_geom, uint32_t flags)
 {
-    if ((eye_geom & 0x30000000u) == 0u)
+    if ((eye_geom & 0x18000000u) == 0u)
         return;
     vrgapaa_dispatch(cmd, slot, eye_geom, flags & 4u);
     vrgapaa_dispatch(cmd, slot, eye_geom, 1u);

@@ -894,12 +894,17 @@ static int mvr_edges_read(void)
     const uint32_t w = vr_edges_width(sw_text(VR_FILL_EDGES_FLAG, t, sizeof(t)), t);
     return w == 0u ? 0 : w == VR_FILL_EDGES_SOFT ? 1 : w == VR_FILL_EDGES_SOFTER ? 2 : 3;
 }
-/* Gap band: VR_FILL_BAND_FLAG absent = OFF, else its width 1 .. 3 eye px (empty: vr.inc's default) */
+/* Gap band: VR_FILL_BAND_FLAG absent = OFF, else its width in eye px (empty: vr.inc's default); the rows' widths, the
+ * last value (OTHER) any other (5, 7) */
+static const uint32_t MVR_BAND[6] = {0u, 1u, 2u, 3u, 4u, 6u};
 static int mvr_band_read(void)
 {
     char t[SW_TEXT_MAX];
-    const int n = sw_text(VR_FILL_BAND_FLAG, t, sizeof(t));
-    return (int)vr_band_width(n, t);
+    const uint32_t w = vr_band_width(sw_text(VR_FILL_BAND_FLAG, t, sizeof(t)), t);
+    int i = 0;
+    while (i < 6 && MVR_BAND[i] != w)
+        i++;
+    return i;
 }
 /* Screen size: VR_FLAG's text while VR is on ("auto" and a scale of the game's field of view) */
 static const char *const MVR_SIZE[3] = {"auto0.9", "auto", "auto1.1"};
@@ -1116,10 +1121,10 @@ static void mvr_write(void)
         snprintf(s, sizeof(s), "%u", g_ival[IT_VRGAPEDGE] == 1 ? VR_FILL_EDGES_SOFT : VR_FILL_EDGES_SOFTER);
         mvr_put(VR_FILL_EDGES_FLAG, g_ival[IT_VRGAPEDGE] == 0 ? nullptr : s);
     }
-    if (g_ival[IT_VRGAPBAND] != g_mvr_last[IT_VRGAPBAND] && g_ival[IT_VRGAPBAND] >= 0 && g_ival[IT_VRGAPBAND] < 4)
+    if (g_ival[IT_VRGAPBAND] != g_mvr_last[IT_VRGAPBAND] && g_ival[IT_VRGAPBAND] >= 0 && g_ival[IT_VRGAPBAND] < 6)
     {
         g_mvr_last[IT_VRGAPBAND] = g_ival[IT_VRGAPBAND];
-        snprintf(s, sizeof(s), "%d", g_ival[IT_VRGAPBAND]);
+        snprintf(s, sizeof(s), "%u", (unsigned)MVR_BAND[g_ival[IT_VRGAPBAND]]);
         mvr_put(VR_FILL_BAND_FLAG, g_ival[IT_VRGAPBAND] == 0 ? nullptr : s);
     }
     if (g_ival[IT_VRAIMEYE] != g_mvr_last[IT_VRAIMEYE] && g_ival[IT_VRAIMEYE] >= 0 && g_ival[IT_VRAIMEYE] < 3)

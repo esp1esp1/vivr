@@ -287,7 +287,7 @@ static const md_item MD_IT[IT_COUNT] = {
      "BLUR, MIRRor, or the mirror softened: CONW cone wide,\nCONX cone XL, CONR cone spiral, GRADed, MIX. At once."},
     {"≈", "Gap edges", 3, {"HARD", "SOFT", "SOFTER", "OTHER"},
      "The gaps' ends blended into the picture beside them,\nso they show less as boxes. Applies at once."},
-    {"≈", "Gap band", 4, {"OFF", "1 PX", "2 PX", "3 PX"},
+    {"≈", "Gap band", 6, {"OFF", "1 PX", "2 PX", "3 PX", "4 PX", "6 PX", "OTHER"},
      "Pixels beside an outline filled with its gap, so no\nline of edge colour is left there. Applies at once."},
     {"≈", "Gap AA", 2, {"OFF", "ON"},
      "The gaps' boundaries anti-aliased: no small stair\nsteps along them. Applies at once."},

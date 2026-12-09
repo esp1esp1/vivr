@@ -12,7 +12,7 @@
 // vrstereo.comp marks every gap pixel (gap_mark: one bit a pixel, land's tail); here each run of gap pixels along an
 // eye row gets its two ends moved to the mean of the matching ends in the rows around it (a tent over +-3 rows, or
 // with Gap rows +-24, every 2nd), each at most END_R eye px: a slanted edge's ends lie on a slanted line. Gap AA
-// (eye_geom bit 28) then draws a pixel the moved end crosses as the share of it on each side (the fill's colour and
+// (eye_geom bit 27) then draws a pixel the moved end crosses as the share of it on each side (the fill's colour and
 // the real picture's), else each pixel goes to the side its centre is on. Only pixels within END_R of an end change;
 // the rest of the picture keeps its sharpness.
 //  - Colours: a pixel that changes side takes the nearest pixel of the side it joins along its row (the fill's end
@@ -27,7 +27,7 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 layout(push_constant) uniform PC
 {
     uint slot;     // the eye texture's slot in the eye buffer
-    uint eye_geom; // vrstereo.comp's: bits 0-9 eye_w/32, 10-19 eye_h/8, 20-27 guard/32; 28 Gap AA, 29 Gap rows
+    uint eye_geom; // vrstereo.comp's: bits 0-9 eye_w/32, 10-19 eye_h/8, 20-26 guard/32; 27 Gap AA, 28 Gap rows
     uint flags;    // bit 0: clear the marks; bit 2: the eye layer is 2:10:10:10 UNORM (vrstereo.comp's flags bit 2)
 } pc;
 
@@ -38,7 +38,7 @@ const int END_R = 4; // an end moves at most this many eye px
 
 uint ew() { return (pc.eye_geom & 0x3ffu) * 32u; }
 uint eh() { return ((pc.eye_geom >> 10) & 0x3ffu) * 8u; }
-uint gw() { return ((pc.eye_geom >> 20) & 0xffu) * 32u; }
+uint gw() { return ((pc.eye_geom >> 20) & 0x7fu) * 32u; }
 uint wpr() { return ew() / 16u; }                       // mask words a row (both eyes)
 uint mask_base() { return 2u * ew() * eh() + 64u; }     // vrstereo.comp gap_mask_base
 
@@ -122,7 +122,7 @@ void run(int s, int y, int lo, int hi)
     const bool ra = closed && e < hi && (bits32(y, e + 1, lo, hi) & near_mask) == 0u;
     if (!la && !ra)
         return;
-    const bool rows = (pc.eye_geom & 0x20000000u) != 0u, soft = (pc.eye_geom & 0x10000000u) != 0u;
+    const bool rows = (pc.eye_geom & 0x10000000u) != 0u, soft = (pc.eye_geom & 0x08000000u) != 0u;
     const int k = rows ? 24 : 3, dj = rows ? 2 : 1;
     const float sm = la ? clamp(smooth_end(y, s, true, lo, hi, k, dj), float(s - END_R), float(s + END_R)) : float(s);
     const float em = ra ? clamp(smooth_end(y, e, false, lo, hi, k, dj), float(e - END_R), float(e + END_R)) : float(e);

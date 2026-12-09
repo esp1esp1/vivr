@@ -26,7 +26,7 @@
 // ("hist <prev prefix>" in push.txt: <prev>.hist + <prev>.hstate; none or "-": from nothing, a reset), into <out>.hist
 // (rw x 2 rh, 8 bytes a texel) and <out>.hstate (the 8 state words after the pair); phase1 bit 3 = seq & 1 (its half).
 // B's snapshot tag (tags[seq % 3]) is set to seq: the captures hold no camera cuts' tags.
-// With eye_geom bits 28-29 (Gap AA / Gap rows, vr.inc vrgapaa.inc): vrgapaa.comp (vrgapaa.spv) after phases 1 and 3,
+// With eye_geom bits 27-28 (Gap AA / Gap rows, vr.inc vrgapaa.inc): vrgapaa.comp (vrgapaa.spv) after phases 1 and 3,
 // as vrgapaa_end runs it: the gaps' ends smoothed, then its marks cleared.
 //
 // usage: replay_vrstereo <in-dir> <push.txt> <spv-dir> <out-prefix> [probe]
@@ -441,9 +441,9 @@ int main(int argc, char **argv)
         fprintf(stderr, "render size %ux%u: outside the generator's 2560x1440 images\n", rw, rh);
         return 1;
     }
-    /* vr_stereo_push: [0] seq [1] slot [2] rw [3] rh ... [31] eye_geom (bits 0-9 eye_w/32, 10-19 eye_h/8, 20-29 guard/32) */
+    /* vr_stereo_push: [0] seq [1] slot [2] rw [3] rh ... [31] eye_geom (bits 0-9 eye_w/32, 10-19 eye_h/8, 20-26 guard/32) */
     vr[1] = 0; /* one eye texture here: slot 0 */
-    const uint32_t eg = vr[31], ew = (eg & 0x3ffu) * 32u, eh = ((eg >> 10) & 0x3ffu) * 8u, gw = ((eg >> 20) & 0xffu) * 32u;
+    const uint32_t eg = vr[31], ew = (eg & 0x3ffu) * 32u, eh = ((eg >> 10) & 0x3ffu) * 8u, gw = ((eg >> 20) & 0x7fu) * 32u;
     const uint32_t tex_w = 2u * ew + 3u * gw;
     if (!ew || !eh || vr[2] != rw || vr[3] != rh)
     {
@@ -558,9 +558,9 @@ int main(int argc, char **argv)
     const size_t eye_words = (size_t)tex_w * eh, cells = 2u * (size_t)ew * eh, land_words = cells + 64u + cells / 32u;
     Buf eye = make_buf(eye_words * 4), tags = make_buf(64), land = make_buf(land_words * 4);
     Buf say = make_buf(4096), panel = make_buf(4096), hands = make_buf(4096), holes = make_buf(cells * 4);
-    /* Gap AA / Gap rows (eye_geom bits 28-29): vrgapaa.comp after the pair (vrgapaa_end) */
+    /* Gap AA / Gap rows (eye_geom bits 27-28): vrgapaa.comp after the pair (vrgapaa_end) */
     const uint32_t eye_geom = vr[31];
-    const bool gapaa = (eye_geom & 0x30000000u) != 0u;
+    const bool gapaa = (eye_geom & 0x18000000u) != 0u;
     Pass aa_pass = gapaa ? make_pass(spv + "/vrgapaa.spv", {SB, SB}, 12) : Pass{};
     VkDescriptorSet aa_set = gapaa ? make_set(aa_pass, {{nullptr, &eye}, {nullptr, &land}}) : VK_NULL_HANDLE;
     ((uint32_t *)say.p)[7] = fovea; /* vr_gaze_poll's word: phase 0 copies it for the pair */
