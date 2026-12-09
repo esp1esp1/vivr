@@ -9,6 +9,25 @@ worker log `heap: arena after the eye pass's pipeline: ... requests it had no ro
 MiB, peak K KiB; 0 to the game's heap, 0 of them reallocs of its own blocks)` - M is 1 or 2, the game's heap 0 (or
 only reallocs); no `SYSTEM HEAP REFUSED` in `/data/vivr/ps5-heap.txt` from that launch.
 
+## Arena 2: three prototypes, each behind a switch that is off (2026-12-09)
+
+Built on `arena-fix`, verified on the PC only (heap.cpp as the process's malloc under lavapipe's compiler, MOTION's 18
+pipelines then the eye pass; `native/m3b3/tests/run_heap_tests.sh`). One console launch a switch.
+
+- **`ps5-fg-arena-merge`: a merging allocator in the compile arena** (TLSF; `heap.cpp` `ma_*`). The size classes cut
+  the 32 MiB for whichever sizes came first and could not serve one size from another's free blocks: 2 extra arenas
+  of 16 MiB on the console with 31.3 MiB in use at the most. PC: the eye pass's compile peaks at 24,449 KiB in use,
+  24,691 KiB reached, no extra arena (size classes: 24,787 KiB, one extra arena, 4,989 requests past the first); batch
+  B's larger eye shader 24,789 KiB. The console's compiler (ACO) uses more: if the classes' 31,346 KiB shrink as the
+  PC's did (-1.4 %), it needs ~31 MiB of the 32 - it may fit, or take one extra arena of 4 MiB (the merging allocator's
+  are 4 MiB, up to 8). Check: worker log `heap: the compile arena is run by the merging allocator this launch`, then
+  `heap: arena after the eye pass's pipeline: ... (N from M extra arenas of 4 MiB, ...; 0 to the game's heap, ...);
+  blocks taken by T threads; merging allocator: at the most in use the first arena had F KiB free in B blocks, the
+  largest L KiB` - M = 0 saves 32 MiB of direct memory against today, M = 1 saves 28. Compare the `startup:` stamps
+  around `generators' pipelines` and `VR set up` with a launch without the switch (the allocator must not make the
+  compiles slower; the PC run took the same time). T is new in both modes: which threads allocate while a compile
+  scope is open (the scope is the module's, not a thread's).
+
 ## Batch B (2026-12-09)
 
 Built on `stack`, not yet run on the console. One commit an item; every new switch is off by default. What to check:

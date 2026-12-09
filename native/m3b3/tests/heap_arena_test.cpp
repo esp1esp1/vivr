@@ -16,6 +16,7 @@ void *lsfg_realloc(void *, size_t);
 void lsfg_heap_init(void *(*)(size_t), void (*)(void *), void *(*)(size_t, size_t), void *(*)(void *, size_t),
                     int (*)(void **, size_t, size_t));
 void lsfg_heap_arena(void *base, size_t size);
+void lsfg_heap_arena_mode(int merge);
 void lsfg_heap_scope(int delta);
 void lsfg_heap_arena_stats(size_t *size, size_t *used, size_t *live, size_t *peak, unsigned long long *allocs,
                            unsigned long long *full);
@@ -65,12 +66,14 @@ static extra stats()
     return e;
 }
 
-int main()
+int main(int argc, char **argv)
 {
+    const bool merge = argc > 1 && !strcmp(argv[1], "merge"); /* the same checks with the merging allocator */
     lsfg_heap_init(sys_malloc, sys_free, sys_calloc, sys_realloc, sys_pm);
     const size_t arena = 1u << 20; /* a 1 MiB first arena: the extra arenas come in early */
     void *base = mmap(nullptr, arena, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     lsfg_heap_arena(base, arena);
+    lsfg_heap_arena_mode(merge ? 1 : 0);
 
     /* outside a scope small blocks go to the game's heap, as before */
     void *out = lsfg_malloc(100);
@@ -130,12 +133,12 @@ int main()
     CHECK(e.maps == 1 && g_kernel_allocs == 1, "the second round mapped more (%d arenas)", e.maps);
     for (unsigned char *p : v)
         lsfg_free(p);
-    /* four extra arenas at most, then the game's heap */
+    /* four extra arenas at most (eight of the merging allocator's smaller ones), then the game's heap */
     v.clear();
     for (int i = 0; i < 5 * 4096; i++)
         v.push_back((unsigned char *)lsfg_malloc(4000)); /* ~80 MiB: past 1 + 4 x 16 MiB */
     e = stats();
-    CHECK(e.maps == 4, "extra arenas %d (want the cap, 4)", e.maps);
+    CHECK(e.maps == (merge ? 8 : 4), "extra arenas %d (want the cap: 4 of 16 MiB, 8 of 4 MiB merging)", e.maps);
     CHECK(e.game > 1, "past the cap nothing went to the game's heap (%llu)", e.game);
     for (unsigned char *p : v)
         lsfg_free(p);
@@ -147,7 +150,8 @@ int main()
     lsfg_free(after);
     lsfg_free(out);
     lsfg_free(old);
-    std::printf("%s: extra arenas %d, blocks cut there %llu, peak %zu KiB, game heap in the scope %llu\n",
-                fails ? "FAILED" : "all heap arena checks passed", e.maps, e.cuts, e.peak >> 10, e.game);
+    std::printf("%s (%s): extra arenas %d, blocks cut there %llu, peak %zu KiB, game heap in the scope %llu\n",
+                fails ? "FAILED" : "all heap arena checks passed", merge ? "the merging allocator" : "the size classes",
+                e.maps, e.cuts, e.peak >> 10, e.game);
     return fails ? 1 : 0;
 }

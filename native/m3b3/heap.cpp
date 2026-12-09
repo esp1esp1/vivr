@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstring>
 #include <fcntl.h>
+#include <pthread.h>
 #include <unistd.h>
 #include "vivr_dir.h" /* VIVR_DIR: everything we keep lives under /data/vivr/ */
 
@@ -420,7 +421,16 @@ static bool direct_free(void *p)
  * 4.6 MiB live at its peak (4.9 with batch B's larger shader); the console's compiler (ACO) is another, so 16 MiB a
  * piece and up to four. Not done: a free block of a larger size lent to a dry one - on the PC it cut the requests
  * past the arena from 4989 to 101 but not the extra arena's peak (4648 -> 4600 KiB), and raised the live peak by
- * the lent blocks' unused tails (24.8 -> 27.1 MiB). */
+ * the lent blocks' unused tails (24.8 -> 27.1 MiB).
+ * THE MERGING ALLOCATOR (arena2, 2026-12-09; switch ps5-fg-arena-merge, read once at start by module_start; absent =
+ * the size classes above): the same arenas run by a two-level segregated fit allocator (TLSF, Masmano 2004) instead -
+ * a block is cut to the request's size rounded to 16 bytes, the rest of the free block it came from stays free, and a
+ * freed block joins its free neighbours, so memory one size gave back serves any other size. TLSF and not a first
+ * fit over one address-ordered list: a compile makes ~130,000 blocks on the PC and ~500,000 on the console, all
+ * under this heap's spin lock, and TLSF finds, splits and joins in constant time (two bitmap searches) where a list
+ * walk grows with the number of free blocks. Each arena is a pool of its own, searched in the order they were
+ * mapped: the first arena is always preferred, an extra arena is mapped only when no pool has a block that fits.
+ * Sixteen bytes of header a block, as the size classes. See ma_* below. */
 #define ARENA_CLASSES 100
 #define ARENA_MAGIC 0xA7E4u
 struct arena_hdr { uint32_t cap; uint16_t cls; uint16_t magic; uint64_t pad; }; /* 16 bytes: blocks stay 16-aligned */
@@ -433,12 +443,34 @@ static unsigned long long g_arena_allocs = 0, g_arena_full = 0;
  * still went to the game's heap inside a compile scope, and of those the reallocs of a block it had given before */
 #define ARENA_EXTRA_MIB 16u
 #define ARENA_EXTRA_MAX 4
+/* the merging allocator's extra arenas: smaller and more of them (32 MiB in all at the most). There an extra arena is
+ * mapped only when the blocks in use truly outgrow what is mapped - not, as with the size classes, when one size's
+ * list is dry - so it is sized for the overshoot (any request, below 256 KiB, fits a new one) */
+#define ARENA_MERGE_EXTRA_MIB 4u
+#define ARENA_MERGE_EXTRA_MAX 8
+#define ARENA_EXTRA_SLOTS 8
+static size_t g_extra_bytes = (size_t)ARENA_EXTRA_MIB << 20; /* an extra arena's size, by the allocator chosen */
+static int g_extra_max = ARENA_EXTRA_MAX;
 struct arena_extra { uint8_t *base; size_t used; };
-static arena_extra g_extra[ARENA_EXTRA_MAX];
+static arena_extra g_extra[ARENA_EXTRA_SLOTS];
 static int g_nextra = 0;
 static size_t g_extra_live = 0, g_extra_peak = 0;
 static unsigned long long g_extra_cuts = 0, g_extra_map_fails = 0;
 static unsigned long long g_scope_sys = 0, g_scope_sys_realloc = 0;
+static int g_arena_merge = 0; /* 1: the merging allocator (lsfg_heap_arena_mode, before the first block) */
+/* which threads took arena blocks (the scope is the module's, not a thread's: whoever allocates while it is open) */
+#define ARENA_THREADS 8
+static uintptr_t g_arena_thread[ARENA_THREADS];
+static int g_arena_threads = 0;
+static void arena_thread_note(void)
+{
+    const uintptr_t me = (uintptr_t)pthread_self();
+    for (int i = 0; i < g_arena_threads; i++)
+        if (g_arena_thread[i] == me)
+            return;
+    if (g_arena_threads < ARENA_THREADS)
+        g_arena_thread[g_arena_threads++] = me;
+}
 
 static uint32_t arena_class(size_t size, size_t *cap)
 {
@@ -463,7 +495,7 @@ static bool in_extra(const uint8_t *q)
 {
     const int n = __atomic_load_n(&g_nextra, __ATOMIC_ACQUIRE);
     for (int i = 0; i < n; i++)
-        if (q >= g_extra[i].base && q < g_extra[i].base + ((size_t)ARENA_EXTRA_MIB << 20))
+        if (q >= g_extra[i].base && q < g_extra[i].base + g_extra_bytes)
             return true;
     return false;
 }
@@ -482,9 +514,9 @@ static void *arena_cut(uint8_t *base, size_t *used, size_t size, size_t cap, uin
 /* an extra arena of ARENA_EXTRA_MIB from direct memory (heap lock held), or false */
 static bool arena_extra_map(void)
 {
-    if (g_nextra >= ARENA_EXTRA_MAX)
+    if (g_nextra >= g_extra_max)
         return false;
-    const size_t len = (size_t)ARENA_EXTRA_MIB << 20;
+    const size_t len = g_extra_bytes;
     int64_t phys = -1;
     void *addr = nullptr;
     if (sceKernelAllocateDirectMemory(0, sceKernelGetDirectMemorySize(), len, LSFG_PAGE, LSFG_DIRECT_TYPE, &phys) !=
@@ -498,22 +530,306 @@ static bool arena_extra_map(void)
     __atomic_store_n(&g_nextra, g_nextra + 1, __ATOMIC_RELEASE);
     return true;
 }
+/* ---- the merging allocator (see above): TLSF over the first arena and the extra arenas, a pool each ----
+ * A block: ma_hdr (16 bytes), then its payload (a multiple of 16 bytes, 16 at least). The blocks of a pool lie end to
+ * end: the next one starts where the payload ends (MA_LAST: the pool's last), the one before is found by its payload
+ * size kept in `prev`. A free block's payload starts with its free list's links. No two free blocks are neighbours.
+ * Free lists by size: below 512 bytes one list per 16 bytes, above 32 lists per power of two. All under the heap lock. */
+#define MA_MAGIC 0x3E96u
+#define MA_FREE 1u
+#define MA_LAST 2u
+#define MA_MIN 16u
+#define MA_SL_LOG2 5u
+#define MA_SL (1u << MA_SL_LOG2)
+#define MA_SMALL 512u
+#define MA_FL 18 /* 0: below 512 bytes; then 2^9 .. 2^25: a pool of up to 64 MiB */
+#define MA_POOLS (1 + ARENA_EXTRA_SLOTS)
+struct ma_hdr { uint32_t size, prev; uint16_t flags, magic; uint32_t pad; };
+struct ma_links { ma_hdr *next, *prev; };
+struct ma_pool {
+    uint8_t *base;
+    size_t size, free_bytes;
+    uint32_t free_blocks, fl_map, sl_map[MA_FL];
+    ma_hdr *list[MA_FL][MA_SL];
+};
+static ma_pool g_ma[MA_POOLS];
+/* the first arena's free space when the blocks in use were at their most (bytes free, free blocks, the largest), and
+ * when it first had no block for a request (the request, bytes free, the largest); pointers freed that were no block */
+static size_t g_ma_peak_free = 0, g_ma_peak_largest = 0, g_ma_ovf_req = 0, g_ma_ovf_free = 0, g_ma_ovf_largest = 0;
+static uint32_t g_ma_peak_blocks = 0;
+static unsigned long long g_ma_bad = 0, g_ma_grown = 0;
+
+static inline ma_hdr *ma_next(ma_hdr *h)
+{
+    return (ma_hdr *)((uint8_t *)(h + 1) + h->size);
+}
+static void ma_map(size_t size, unsigned *fl, unsigned *sl)
+{
+    if (size < MA_SMALL) {
+        *fl = 0;
+        *sl = (unsigned)(size >> 4);
+    } else {
+        const unsigned msb = 63u - (unsigned)__builtin_clzll((unsigned long long)size);
+        *fl = msb - 8u;
+        *sl = (unsigned)(size >> (msb - MA_SL_LOG2)) ^ MA_SL;
+    }
+}
+static void ma_insert(ma_pool *p, ma_hdr *h)
+{
+    unsigned fl, sl;
+    ma_map(h->size, &fl, &sl);
+    ma_links *const l = (ma_links *)(h + 1);
+    l->prev = nullptr;
+    l->next = p->list[fl][sl];
+    if (l->next)
+        ((ma_links *)(l->next + 1))->prev = h;
+    p->list[fl][sl] = h;
+    p->fl_map |= 1u << fl;
+    p->sl_map[fl] |= 1u << sl;
+    h->flags |= MA_FREE;
+    p->free_bytes += h->size;
+    p->free_blocks++;
+}
+static void ma_remove(ma_pool *p, ma_hdr *h)
+{
+    unsigned fl, sl;
+    ma_map(h->size, &fl, &sl);
+    ma_links *const l = (ma_links *)(h + 1);
+    if (l->next)
+        ((ma_links *)(l->next + 1))->prev = l->prev;
+    if (l->prev)
+        ((ma_links *)(l->prev + 1))->next = l->next;
+    else if (!(p->list[fl][sl] = l->next)) {
+        p->sl_map[fl] &= ~(1u << sl);
+        if (!p->sl_map[fl])
+            p->fl_map &= ~(1u << fl);
+    }
+    h->flags &= (uint16_t)~MA_FREE;
+    p->free_bytes -= h->size;
+    p->free_blocks--;
+}
+/* a block in use becomes free: joined with a free neighbour on either side, then on its size's list */
+static void ma_release(ma_pool *p, ma_hdr *h)
+{
+    if (!(h->flags & MA_LAST)) {
+        ma_hdr *const n = ma_next(h);
+        if (n->flags & MA_FREE) {
+            ma_remove(p, n);
+            h->size += (uint32_t)sizeof(ma_hdr) + n->size;
+            h->flags |= n->flags & MA_LAST;
+            n->magic = 0;
+        }
+    }
+    if ((uint8_t *)h != p->base) {
+        ma_hdr *const q = (ma_hdr *)((uint8_t *)h - h->prev - sizeof(ma_hdr));
+        if (q->flags & MA_FREE) {
+            ma_remove(p, q);
+            q->size += (uint32_t)sizeof(ma_hdr) + h->size;
+            q->flags |= h->flags & MA_LAST;
+            h->magic = 0;
+            h = q;
+        }
+    }
+    if (!(h->flags & MA_LAST))
+        ma_next(h)->prev = h->size;
+    ma_insert(p, h);
+}
+/* a block in use keeps `size` bytes; what is left over, if it can be a block, goes free */
+static void ma_trim(ma_pool *p, ma_hdr *h, size_t size)
+{
+    if (h->size < size + sizeof(ma_hdr) + MA_MIN)
+        return;
+    ma_hdr *const r = (ma_hdr *)((uint8_t *)(h + 1) + size);
+    r->size = h->size - (uint32_t)size - (uint32_t)sizeof(ma_hdr);
+    r->prev = (uint32_t)size;
+    r->flags = h->flags & MA_LAST;
+    r->magic = MA_MAGIC;
+    r->pad = 0;
+    h->size = (uint32_t)size;
+    h->flags &= (uint16_t)~MA_LAST;
+    ma_release(p, r);
+}
+/* the largest free block of a pool (of the first 64 on its top list: they are within 1/32 of each other) */
+static size_t ma_largest(const ma_pool *p)
+{
+    if (!p->fl_map)
+        return 0;
+    const unsigned fl = 31u - (unsigned)__builtin_clz(p->fl_map);
+    const unsigned sl = 31u - (unsigned)__builtin_clz(p->sl_map[fl]);
+    size_t best = 0;
+    int n = 0;
+    for (const ma_hdr *h = p->list[fl][sl]; h && n < 64; h = ((const ma_links *)(h + 1))->next, n++)
+        if (h->size > best)
+            best = h->size;
+    return best;
+}
+static void ma_pool_init(ma_pool *p, uint8_t *base, size_t size)
+{
+    memset(p, 0, sizeof(*p));
+    if (size > ((size_t)1 << 26))
+        size = (size_t)1 << 26; /* what the lists and the header's 32-bit sizes are made for */
+    size &= ~(size_t)15;
+    p->base = base;
+    p->size = size;
+    ma_hdr *const h = (ma_hdr *)base;
+    h->size = (uint32_t)(size - sizeof(ma_hdr));
+    h->prev = 0;
+    h->flags = MA_LAST;
+    h->magic = MA_MAGIC;
+    h->pad = 0;
+    ma_insert(p, h);
+}
+/* `size` bytes (a multiple of 16) from this pool: a block from the first list whose every block is large enough, cut
+ * to size */
+static void *ma_alloc_in(ma_pool *p, size_t size)
+{
+    size_t s = size;
+    if (s >= MA_SMALL)
+        s += ((size_t)1 << (63u - (unsigned)__builtin_clzll((unsigned long long)s) - MA_SL_LOG2)) - 1u;
+    unsigned fl, sl;
+    ma_map(s, &fl, &sl);
+    uint32_t m = fl < MA_FL ? p->sl_map[fl] & (~0u << sl) : 0u;
+    if (!m) {
+        const uint32_t f = fl + 1u < MA_FL ? p->fl_map & (~0u << (fl + 1u)) : 0u;
+        if (!f)
+            return nullptr;
+        fl = (unsigned)__builtin_ctz(f);
+        m = p->sl_map[fl];
+    }
+    ma_hdr *const h = p->list[fl][(unsigned)__builtin_ctz(m)];
+    ma_remove(p, h);
+    ma_trim(p, h, size);
+    return h + 1;
+}
+/* the pool an address lies in (0: the first arena, 1..: the extra arenas), or -1. Called without the lock too */
+static int ma_pool_of(const uint8_t *q)
+{
+    if (g_arena_base && q >= g_arena_base && q < g_arena_base + g_arena_size)
+        return 0;
+    const int n = __atomic_load_n(&g_nextra, __ATOMIC_ACQUIRE);
+    for (int i = 0; i < n; i++)
+        if (q >= g_extra[i].base && q < g_extra[i].base + g_extra_bytes)
+            return 1 + i;
+    return -1;
+}
+/* the header of a block in use at p, or null (heap lock held; k = ma_pool_of(p) >= 0) */
+static ma_hdr *ma_block(const void *p, int k)
+{
+    const uint8_t *const q = (const uint8_t *)p;
+    if (((uintptr_t)q & 15u) != 0 || q < g_ma[k].base + sizeof(ma_hdr) || q >= g_ma[k].base + g_ma[k].size)
+        return nullptr;
+    ma_hdr *const h = (ma_hdr *)q - 1;
+    return h->magic == MA_MAGIC && !(h->flags & MA_FREE) && q + h->size <= g_ma[k].base + g_ma[k].size ? h : nullptr;
+}
+/* heap lock held: a block of at least `size` bytes, its payload size in *cap; the first arena, then the extra ones */
+static void *ma_alloc(size_t size, size_t *cap)
+{
+    const size_t need = size <= MA_MIN ? MA_MIN : (size + 15u) & ~(size_t)15;
+    if (!g_ma[0].base)
+        ma_pool_init(&g_ma[0], g_arena_base, g_arena_size);
+    void *p = ma_alloc_in(&g_ma[0], need);
+    if (!p) {
+        if (!g_arena_full) {
+            g_ma_ovf_req = need;
+            g_ma_ovf_free = g_ma[0].free_bytes;
+            g_ma_ovf_largest = ma_largest(&g_ma[0]);
+        }
+        g_arena_full++; /* the first arena had no block for it: the extra arenas, in the order they were mapped */
+        for (int i = 0; !p && i < g_extra_max; i++) {
+            if (i >= g_nextra) {
+                if (!arena_extra_map())
+                    break;
+                ma_pool_init(&g_ma[1 + i], g_extra[i].base, g_extra_bytes);
+            }
+            p = ma_alloc_in(&g_ma[1 + i], need);
+        }
+        if (p)
+            g_extra_cuts++;
+    } else {
+        const size_t end = (size_t)((uint8_t *)p - g_arena_base) + ((ma_hdr *)p - 1)->size;
+        if (end > g_arena_used)
+            g_arena_used = end; /* "cut": how far into the first arena blocks have reached */
+    }
+    if (p)
+        *cap = ((ma_hdr *)p - 1)->size;
+    return p;
+}
+static void arena_live_add(const void *p, size_t cap)
+{
+    g_arena_live += cap;
+    if (g_arena_live > g_arena_live_peak) {
+        g_arena_live_peak = g_arena_live;
+        if (g_arena_merge) {
+            g_ma_peak_free = g_ma[0].free_bytes;
+            g_ma_peak_blocks = g_ma[0].free_blocks;
+            g_ma_peak_largest = ma_largest(&g_ma[0]);
+        }
+    }
+    if (in_extra((const uint8_t *)p)) {
+        g_extra_live += cap;
+        if (g_extra_live > g_extra_peak)
+            g_extra_peak = g_extra_live;
+    }
+}
+/* realloc of a merging-allocator block (k = its pool): grown where it lies when the block after it is free and large
+ * enough. true: *out is the answer (p itself, or null for a pointer that is no block); false: the caller moves it,
+ * *old its payload size */
+static bool ma_realloc(void *p, int k, size_t size, void **out, size_t *old)
+{
+    heap_lock();
+    ma_hdr *const h = ma_block(p, k);
+    if (!h) {
+        g_ma_bad++;
+        heap_unlock();
+        *out = nullptr;
+        return true;
+    }
+    *old = h->size;
+    bool done = size <= h->size;
+    const size_t need = (size + 15u) & ~(size_t)15;
+    if (!done && size < LSFG_LARGE_MIN && !(h->flags & MA_LAST)) {
+        ma_hdr *const n = ma_next(h);
+        if ((n->flags & MA_FREE) && (size_t)h->size + sizeof(ma_hdr) + n->size >= need) {
+            const size_t was = h->size;
+            ma_remove(&g_ma[k], n);
+            h->size += (uint32_t)sizeof(ma_hdr) + n->size;
+            h->flags |= n->flags & MA_LAST;
+            n->magic = 0;
+            if (!(h->flags & MA_LAST))
+                ma_next(h)->prev = h->size;
+            ma_trim(&g_ma[k], h, need);
+            g_ma_grown++;
+            arena_live_add(p, h->size - was);
+            if (k == 0) {
+                const size_t end = (size_t)((uint8_t *)p - g_arena_base) + h->size;
+                if (end > g_arena_used)
+                    g_arena_used = end;
+            }
+            done = true;
+        }
+    }
+    heap_unlock();
+    *out = p;
+    return done;
+}
 static void *arena_alloc(size_t size)
 {
     size_t cap = 0;
-    const uint32_t cls = arena_class(size, &cap);
+    const uint32_t cls = g_arena_merge ? 0u : arena_class(size, &cap);
     heap_lock();
-    void *p = g_arena_free[cls];
-    if (p)
+    void *p = nullptr;
+    if (g_arena_merge)
+        p = ma_alloc(size, &cap);
+    else if ((p = g_arena_free[cls]) != nullptr)
         g_arena_free[cls] = *(void **)p;
     else
         p = arena_cut(g_arena_base, &g_arena_used, g_arena_size, cap, cls);
-    if (!p) {
+    if (!p && !g_arena_merge) {
         g_arena_full++; /* the first arena had no room: the extra arenas */
         while (!p) {
             if (g_nextra > 0) {
                 arena_extra &x = g_extra[g_nextra - 1];
-                p = arena_cut(x.base, &x.used, (size_t)ARENA_EXTRA_MIB << 20, cap, cls);
+                p = arena_cut(x.base, &x.used, g_extra_bytes, cap, cls);
                 if (p)
                     g_extra_cuts++;
             }
@@ -523,23 +839,17 @@ static void *arena_alloc(size_t size)
     }
     if (p) {
         g_arena_allocs++;
-        g_arena_live += cap;
-        if (g_arena_live > g_arena_live_peak)
-            g_arena_live_peak = g_arena_live;
-        if (in_extra((const uint8_t *)p)) {
-            g_extra_live += cap;
-            if (g_extra_live > g_extra_peak)
-                g_extra_peak = g_extra_live;
-        }
+        arena_thread_note();
+        arena_live_add(p, cap);
     }
     heap_unlock();
     return p;
 }
-/* the block's capacity if p is one of the arena's, else 0 */
+/* the block's capacity if p is one of the arena's, else 0 (the size classes; the merging allocator: ma_block) */
 static size_t arena_cap(const void *p)
 {
     const uint8_t *const q = (const uint8_t *)p;
-    if (!g_arena_base || ((uintptr_t)q & 15u) != 0 ||
+    if (g_arena_merge || !g_arena_base || ((uintptr_t)q & 15u) != 0 ||
         ((q < g_arena_base + sizeof(arena_hdr) || q >= g_arena_base + g_arena_size) && !in_extra(q)))
         return 0;
     const arena_hdr *const h = (const arena_hdr *)q - 1;
@@ -547,6 +857,22 @@ static size_t arena_cap(const void *p)
 }
 static bool arena_free(void *p)
 {
+    if (g_arena_merge) {
+        const int k = ma_pool_of((const uint8_t *)p);
+        if (k < 0)
+            return false;
+        heap_lock();
+        ma_hdr *const h = ma_block(p, k);
+        if (h) {
+            g_arena_live -= h->size;
+            if (k > 0)
+                g_extra_live -= h->size;
+            ma_release(&g_ma[k], h);
+        } else
+            g_ma_bad++; /* inside an arena and no block in use (freed twice?): never passed on to the game's heap */
+        heap_unlock();
+        return true;
+    }
     const size_t cap = arena_cap(p);
     if (!cap)
         return false;
@@ -571,6 +897,103 @@ extern "C" void lsfg_heap_arena(void *base, size_t size)
     }
     heap_unlock();
 }
+/* 1: the merging allocator, 0: the size classes. Only before the arena's first block (module_start, right after
+ * lsfg_heap_arena): the two keep different headers */
+extern "C" void lsfg_heap_arena_mode(int merge)
+{
+    heap_lock();
+    if (g_arena_allocs == 0 && g_nextra == 0) {
+        g_arena_merge = merge ? 1 : 0;
+        g_extra_bytes = (size_t)(merge ? ARENA_MERGE_EXTRA_MIB : ARENA_EXTRA_MIB) << 20;
+        g_extra_max = merge ? ARENA_MERGE_EXTRA_MAX : ARENA_EXTRA_MAX;
+    }
+    heap_unlock();
+}
+/* the merging allocator's numbers for the logs; false = the size classes run (only v[9], the threads, and v[11] are set).
+ * v[0..2] the first arena when the blocks in use were at their most: bytes free, free blocks, the largest free block;
+ * v[3..5] when it first had no block for a request: the request, bytes free, the largest free block (0: never);
+ * v[6..7] now: bytes free, the largest free block; v[8] pointers freed that were no block in use; v[9] threads that
+ * took arena blocks (ARENA_THREADS at the most); v[10] reallocs grown where they lay; v[11] an extra arena's size */
+extern "C" bool lsfg_heap_arena_merge(unsigned long long v[12])
+{
+    heap_lock();
+    memset(v, 0, 12 * sizeof(v[0]));
+    v[9] = (unsigned long long)g_arena_threads;
+    v[11] = g_extra_bytes;
+    if (g_arena_merge) {
+        v[0] = g_ma_peak_free;
+        v[1] = g_ma_peak_blocks;
+        v[2] = g_ma_peak_largest;
+        v[3] = g_ma_ovf_req;
+        v[4] = g_ma_ovf_free;
+        v[5] = g_ma_ovf_largest;
+        v[6] = g_ma[0].base ? g_ma[0].free_bytes : g_arena_size;
+        v[7] = g_ma[0].base ? ma_largest(&g_ma[0]) : g_arena_size;
+        v[8] = g_ma_bad;
+        v[10] = g_ma_grown;
+    }
+    const bool on = g_arena_merge != 0;
+    heap_unlock();
+    return on;
+}
+#ifdef LSFG_HEAP_TEST
+/* the host tests: every pool walked block by block. 0 = sound; else the first rule broken (1 a header's magic, 2 a
+ * `prev` that is not the block before's size, 3 two free neighbours, 4 the blocks do not end at the pool's end, 5 the
+ * free bytes or blocks counted differ from the pool's, 6 a free block missing from its list) */
+extern "C" int lsfg_heap_arena_check(void)
+{
+    int bad = 0;
+    heap_lock();
+    for (int k = 0; !bad && g_arena_merge && k < 1 + g_nextra; k++) {
+        const ma_pool *const p = &g_ma[k];
+        if (!p->base)
+            continue;
+        size_t free_bytes = 0, prev = 0;
+        uint32_t free_blocks = 0;
+        bool prev_free = false;
+        ma_hdr *h = (ma_hdr *)p->base;
+        for (;;) {
+            if (h->magic != MA_MAGIC)
+                bad = 1;
+            else if (h->prev != prev)
+                bad = 2;
+            else if (prev_free && (h->flags & MA_FREE))
+                bad = 3;
+            if (bad)
+                break;
+            if (h->flags & MA_FREE) {
+                free_bytes += h->size;
+                free_blocks++;
+                unsigned fl, sl;
+                ma_map(h->size, &fl, &sl);
+                const ma_hdr *f = p->list[fl][sl];
+                while (f && f != h)
+                    f = ((const ma_links *)(f + 1))->next;
+                if (!f) {
+                    bad = 6;
+                    break;
+                }
+            }
+            prev_free = (h->flags & MA_FREE) != 0;
+            prev = h->size;
+            if (h->flags & MA_LAST) {
+                if ((uint8_t *)(h + 1) + h->size != p->base + p->size)
+                    bad = 4;
+                break;
+            }
+            h = ma_next(h);
+            if ((uint8_t *)h >= p->base + p->size) {
+                bad = 4;
+                break;
+            }
+        }
+        if (!bad && (free_bytes != p->free_bytes || free_blocks != p->free_blocks))
+            bad = 5;
+    }
+    heap_unlock();
+    return bad;
+}
+#endif
 /* +1 before pipelines are built, -1 after: small blocks come from the arena in between (any thread) */
 extern "C" void lsfg_heap_scope(int delta)
 {
@@ -606,14 +1029,17 @@ extern "C" void lsfg_heap_arena_extra(unsigned long long *game_realloc, unsigned
 
 static void lsfg_heap_arena_line(const char *title)
 {
-    char b[400];
+    char b[560];
     char *o = b;
     heap_lock();
     const size_t size = g_arena_size, used = g_arena_used, live = g_arena_live, peak = g_arena_live_peak;
     const unsigned long long allocs = g_arena_allocs, full = g_arena_full;
     const unsigned long long cuts = g_extra_cuts, game = g_scope_sys, game_re = g_scope_sys_realloc;
     const size_t extra_peak = g_extra_peak;
-    const int extras = g_nextra;
+    const int extras = g_nextra, merge = g_arena_merge;
+    const size_t m_free = merge && g_ma[0].base ? g_ma[0].free_bytes : 0;
+    const size_t m_blocks = merge && g_ma[0].base ? g_ma[0].free_blocks : 0;
+    const size_t m_largest = merge && g_ma[0].base ? ma_largest(&g_ma[0]) : 0;
     heap_unlock();
     o = put_s(o, "-- ");
     o = put_s(o, title);
@@ -640,6 +1066,15 @@ static void lsfg_heap_arena_line(const char *title)
     o = put_s(o, " to the game's heap, ");
     o = put_u(o, game_re);
     o = put_s(o, " of them reallocs of its own blocks)");
+    if (merge) {
+        o = put_s(o, "; merging allocator: ");
+        o = put_u(o, m_free >> 10);
+        o = put_s(o, " KiB free in ");
+        o = put_u(o, m_blocks);
+        o = put_s(o, " blocks, the largest ");
+        o = put_u(o, m_largest >> 10);
+        o = put_s(o, " KiB");
+    }
     *o++ = (char)10;
     heap_write(b, (size_t)(o - b));
 }
@@ -728,6 +1163,19 @@ extern "C" void *realloc(void *p, size_t size)
 {
     if (!p)
         return malloc(size);
+    const int pool = g_arena_merge ? ma_pool_of((const uint8_t *)p) : -1;
+    if (pool >= 0) {
+        void *q = nullptr;
+        size_t old = 0;
+        if (ma_realloc(p, pool, size, &q, &old))
+            return q; /* it fits where it is, or grew there */
+        q = malloc(size);
+        if (q) {
+            memcpy(q, p, old);
+            free(p);
+        }
+        return q;
+    }
     const size_t acap = arena_cap(p);
     if (acap) {
         if (size <= acap)

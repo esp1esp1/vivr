@@ -238,7 +238,13 @@ extern "C" void lsfg_heap_arena_stats(size_t *size, size_t *used, size_t *live, 
                                       unsigned long long *full);
 extern "C" void lsfg_heap_arena_extra(unsigned long long *game_realloc, unsigned long long *extra_cuts, int *extra_maps,
                                       unsigned long long *map_fails, size_t *extra_peak, unsigned long long *game);
+extern "C" void lsfg_heap_arena_mode(int merge);              /* heap.cpp: 1 = the merging allocator, before the first block */
+extern "C" bool lsfg_heap_arena_merge(unsigned long long v[12]); /* heap.cpp: its numbers (false: the size classes) */
 extern "C" void lsfg_heap_add_chunk(void *base, size_t size); /* heap.cpp: a chunk the module hands over */
+/* arena2 (2026-12-09), an A/B switch read once at module start: present = the compile arena is run by heap.cpp's
+ * merging allocator (freed blocks join, large ones are split) instead of the size classes, and its extra arenas are
+ * 4 MiB each. One launch each way: compare the worker log's `heap: arena after ...` lines */
+#define ARENA_MERGE_FLAG VIVR_DIR "ps5-fg-arena-merge"
 /* the compile arena's state in the worker log (heap.cpp), after MOTION's pipelines or the eye pass's. The arena fix's
  * counts after "no room for": blocks cut from our extra arenas of direct memory, and requests that still went to the
  * game's heap - 0 but for reallocs of its own older blocks (a flat launch's eye pass died there, console 2026-12-09) */
@@ -256,11 +262,25 @@ static void heap_arena_log(bool eye_pass)
     else
         snprintf(h, sizeof(h), "heap: arena for the shader compiler %zu MiB: MOTION's pipelines took %llu blocks",
                  a_size >> 20, a_allocs);
+    /* arena2: the threads that took arena blocks so far, and with the merging allocator (ARENA_MERGE_FLAG) the first
+     * arena's free space when the blocks in use were at their most, and when it first had no block for a request */
+    unsigned long long v[12] = {};
+    const bool merge = lsfg_heap_arena_merge(v);
+    char m[224] = "";
+    if (merge)
+    {
+        int n = snprintf(m, sizeof(m), "; merging allocator: at the most in use the first arena had %llu KiB free in "
+                         "%llu blocks, the largest %llu KiB", v[0] >> 10, v[1], v[2] >> 10);
+        if (v[3] && n > 0 && (size_t)n < sizeof(m))
+            snprintf(m + n, sizeof(m) - (size_t)n, "; first overflow: a %llu-byte request with %llu KiB free, the largest "
+                     "%llu KiB", v[3], v[4] >> 10, v[5] >> 10);
+    }
     flog(VIVR_DIR "ps5-worker.txt",
          "%s, %zu KiB at the most, %zu KiB still held, %llu requests it had no room for (%llu from %d extra "
-         "arenas of 16 MiB, peak %zu KiB%s; %llu to the game's heap, %llu of them reallocs of its own blocks)\n",
-         h, a_peak >> 10, a_live >> 10, a_full, cuts, maps, x_peak >> 10, fails ? ", the kernel refused one" : "", game,
-         game_re);
+         "arenas of %llu MiB, peak %zu KiB%s; %llu to the game's heap, %llu of them reallocs of its own blocks); blocks "
+         "taken by %llu threads%s\n",
+         h, a_peak >> 10, a_live >> 10, a_full, cuts, maps, v[11] >> 20, x_peak >> 10,
+         fails ? ", the kernel refused one" : "", game, game_re, v[9], m);
 }
 #define HEAP_FROM_POOL (64ull << 20) /* the pool's last 64 MiB for the heap, when the kernel gives it no chunk */
 static uint64_t g_heap_from_pool = 0;
@@ -1747,7 +1767,16 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
          * own 32 MiB compile stacks then found no room in the heap's chunk on 13.00). It becomes the heap's arena
          * for small blocks while shaders are compiled (heap.cpp, lsfg_heap_scope). */
         if (stk)
+        {
             lsfg_heap_arena(stk, 32u * 1024u * 1024u);
+            struct stat merge_st;
+            if (stat(ARENA_MERGE_FLAG, &merge_st) == 0)
+            {
+                lsfg_heap_arena_mode(1);
+                flog(VIVR_DIR "ps5-worker.txt", "heap: the compile arena is run by the merging allocator this launch ("
+                     ARENA_MERGE_FLAG "; extra arenas of 4 MiB)\n");
+            }
+        }
     }
 
     /* 1. load the driver's global vk* functions, then create the instance */
