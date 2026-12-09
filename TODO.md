@@ -38,7 +38,7 @@ pipelines then the eye pass; `native/m3b3/tests/run_heap_tests.sh`). One console
   wrapper catching one there; it would print `[ps5vk] compile raised` into `/data/vivr/ps5-lsfg-stdout.txt`). One
   launch with `ps5-fg-arena-abort-test` (a file; VR or flat) answers it: worker log `heap: TEST - the eye pass's
   compile gets 1024 KiB and is then aborted on purpose`, `compile: OUT OF MEMORY - the shader compiler was aborted
-  ...`, VR log `stereo: the eye pass's pipeline was not built: its compile ran out of memory and was aborted`, and the
+  ...`, VR log `stereo: the eye pass's pipeline (N words) -> NOT built in M ms: its compile ran out of memory and was aborted`, and the
   game keeps running with frame generation on the TV. If the game closes instead, the kernel log near it and
   `ps5-heap.txt`'s last line (`COMPILE ABORTED (the test ...)` written = the signal was sent; `COMPILE ABORT TEST, not
   run: ...` = the thread or the handler was not recognised, and the compile then ran on normally). What a failed
