@@ -155,8 +155,29 @@ into the DualSense in any vehicle but aircraft. With the wheel plugged in (power
 - Quick console test 2026-12-09 at 50 %: the loader applied `proj-live`, the VR log showed "the frame drawn x1.35
   taller at its width (89.4 degrees tall, 16:9 72.6)". The tester: promising; the HUD is stretched (expected: the game
   draws it into the same taller pixels). 75 % and FULL not looked at yet, nor pop-in, shadows or the frame time.
-- Next: the HUD (draw the UI layer at its own 16:9 shape, or scale it back), then the thin outer band past the taller
-  picture (a dim low-detail fill, out where the eye resolves ~1.5 px/deg; mind dark scenes and bright lamps).
+- d85f7f8 (not on the console yet): HUD shape 16:9 (`ps5-fg-vr-proj-hud`) and Outer fill (`ps5-fg-vr-outer`),
+  menu VR picture > Projection. Replays with a synthetic HUD (`replay.py --ui`): the HUD back at today's shape and
+  place, faint soft ghosts where the stretched copy was taken out. To look at in the headset: ghosts of the stretched
+  HUD in generated frames (the layer is the real frame's), world markers sitting nearer the middle row than their
+  target by pk, the fill's look in dark scenes and toward the sun, its cost (`block:` GPU times, on vs off), and that
+  the eye pass still compiles (it grew ~16 % after inlining; the game's heap ran out once at 4 copies of the warp).
+- Square pixels (a taller render, not built; static 2026-12-09). The 4K output, the display buffer and the UI layer
+  can stay 3840x2160: VIVR shows the output pk tall whatever the render height, so a render Kr times taller gives the
+  extra height real rows (output rows per 16:9 height 2160 / pk >= the render's 1440-ish up to pk 1.5). What it needs:
+  - PSSR (`PSSR::GetRenderDimensions` 0x66e6b90): w = (int)(scale x out_w) and h = (int)(scale x out_h) are two
+    separate multiplies (0x66e6c07..0x66e6c1e, stores [rsi] / [rdx], exit 0x66e6c24), so a stub can take h x Kr. The
+    `pssr-NN` stub (0x936bd00, 49 bytes, the next stub at 0x936bd40) has no room: a new cave, and a height factor
+    latched at the device reset like WANT / APPLIED (queries between a switch and the reset must keep the targets'
+    size).
+  - TAA (base PS5, `TAA2U` GetRenderDimensions 0x66eade0): one min-clamped scale (+0x90) for both axes; +0x94 is
+    written by `res-*` but not read there. A second stub.
+  - Not known statically: whether PSSR's model takes an input aspect other than the output's; the targets sized from
+    the query (memory: the TileHeap is tight in VR - PSSR 35 % once left 118 MiB); sizes the game aliases (exactly
+    1920x1080 put the HUD target on the motion vectors; 50 % left the heat haze on); the UI layer's address moves with
+    the size (VR_UI_PSSR's table misses, the layer search has to find it, HUD in view and HUD shape wait for it).
+  - Pixel count up Kr (GPU cost): PSSR 45 % x 1.35 tall = 1728x1312, 2.27 MP, about the 52 % rung's (2.21 MP, which
+    overran a VR block in 20 s pans); 40 % x 1.35 = 1536x1166, 1.79 MP, about today's 45 % (1.68 MP) - the middle
+    option. A console session with the owner is the test (launch at a fixed Kr, then a live switch).
 
 ## Sky: little blocky squares (revisit)
 
