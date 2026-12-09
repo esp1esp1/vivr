@@ -653,13 +653,34 @@ void splat()
     }
 }
 
+// is the head-frame ray (tangents, z = -1) of eye e on the menu panel's or the banner's rectangle, or near the gaze
+// ring, with a margin of OVERLAY_MARGIN in tangent (a 2x2 block's other pixels, a few eye px even where lens matching
+// spreads them most)? Only the headers' rectangles: a second copy of overlay_at here would grow the shader the game's
+// heap compiles
+const float OVERLAY_MARGIN = 0.02;
+bool overlay_near(vec3 ray, int e)
+{
+    const float sx = e == 0 ? 1.0 : -1.0;
+    if (panel.h[0] != 0u &&
+        all(lessThan(abs(ray.xy - vec2(uintBitsToFloat(panel.h[1]) * sx, uintBitsToFloat(panel.h[2]))),
+                     vec2(uintBitsToFloat(panel.h[3]), uintBitsToFloat(panel.h[4])) + OVERLAY_MARGIN)))
+        return true;
+    if (say.h[0] != 0u &&
+        all(lessThan(abs(ray.xy - vec2(uintBitsToFloat(say.h[1]) * sx, uintBitsToFloat(say.h[2]))),
+                     vec2(uintBitsToFloat(say.h[3]), uintBitsToFloat(say.h[4])) + OVERLAY_MARGIN)))
+        return true;
+    const uint g = panel.h[7]; // gaze_at's ring: alpha 0 past 0.021 from its centre
+    return g != 0u &&
+           length(ray.xy - (vec2(float(g & 0xffffu), float(g >> 16u)) - 32768.0) / 8192.0) < 0.021 + OVERLAY_MARGIN;
+}
 // foveated: does 2x2 block o0 (even x, y) need each of its pixels worked out - within the fovea or its blend, across
-// the two eyes, or anywhere while the menu panel or a banner shows (their text; flags 64 - a second copy of overlay_at
-// here would grow the shader the game's heap compiles)? Phase 1 does those blocks a pixel a thread, phase 3 the rest
-// one pixel for four; both ask this, so between them every block is drawn once
+// the two eyes, or, while an overlay shows (flags 64), on the menu panel, the banner or the gaze ring (their text:
+// overlay_near)? Until batch B (2026-12-09) flags 64 made every block full, which cost ~2.3 ms a block while the menu
+// was open (perf-review 2026-12-09: warp 6.45 against 4.2 ms, same spot). Phase 1 does those blocks a pixel a thread,
+// phase 3 the rest one pixel for four; both ask this, so between them every block is drawn once
 bool block_full(uvec2 o0)
 {
-    if (o0.x + 1u == ew() || (pc.flags & 64u) != 0u)
+    if (o0.x + 1u == ew())
         return true;
     const int e = o0.x < ew() ? 0 : 1;
     const uint ox = o0.x - uint(e) * ew();
@@ -668,7 +689,7 @@ bool block_full(uvec2 o0)
     const vec2 w0 = vec2((float(ox) + 0.5) / float(ew()), (float(o0.y) + 0.5) / float(eh()));
     const vec2 wu = ws > 0.0 ? vec2(warp_u(w0.x, left_t, right_t, ws), warp_u(w0.y, pc.top, pc.bottom, ws)) : w0;
     const vec3 ray = vec3(-left_t + wu.x * (left_t + right_t), pc.top - wu.y * (pc.top + pc.bottom), -1.0);
-    return fovea(ray) > 0.0;
+    return fovea(ray) > 0.0 || ((pc.flags & 64u) != 0u && overlay_near(ray, e));
 }
 
 // eye pixel o's word (x: both eyes side by side, without the bands: the left eye's pixel x is at x + GUARD in the

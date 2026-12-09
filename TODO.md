@@ -12,6 +12,9 @@ Built on `stack`, not yet run on the console. One commit an item; every new swit
 - B3 RCAS / colour and FSR3 not built at a VR launch: worker log `post: RCAS / colour and FSR3 left out (a VR
   launch ...)`; with `ps5-fg-rcas-*` or `ps5-fg-fsr3` present no `post: RCAS / color switched on` / `fsr3: selected`
   line follows. A flat launch logs neither and builds them as before.
+- B4 foveation kept under the menu panel, a banner or the gaze ring: only blocks on their rectangles (or near the
+  ring) are drawn a pixel at a time. Check the VR log's `stages` warp with the menu open against shut, same spot
+  (before: about 6.5 against 4.2 ms); the menu's and a banner's text should look as sharp as before, also off-centre.
 
 ## v0.2.2 (in progress): upstream v0.10's robustness changes + the 2026-12-07 user reports
 
