@@ -2303,6 +2303,8 @@ static void menu_input(uint32_t b, uint64_t now)
                                             : go_to(2, md_row_of(2, IT_VRPATCHES));
         else if (page == 9)
             go_to(5, md_row_of(5, IT_VRMORE));
+        else if (page == MD_GAPS_PAGE)
+            go_to(5, md_row_of(5, IT_VRGAPSPG));
         else if (page == 8)
             go_to(0, md_row_of(0, IT_SPAWN));
         else if (page == 7) /* Graphics (the TV's): from game patches */
@@ -2363,6 +2365,8 @@ static void menu_input(uint32_t b, uint64_t now)
             go_to(5, 0);
         else if (id == IT_VRMORE && go)
             go_to(9, 0);
+        else if (id == IT_VRGAPSPG && go)
+            go_to(MD_GAPS_PAGE, 0);
         else if (id == IT_VRPATCHES && go)
             go_to(10, 1);
         else if (id == IT_VREYES && go)

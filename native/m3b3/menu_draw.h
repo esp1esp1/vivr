@@ -83,6 +83,7 @@ enum
     IT_VRUIDEPTH, /* the UI in front (vrstereo.comp ui_disparity): not vr.inc VR_UI_DEPTH_OFF_FLAG */
     IT_VRIPD, /* VR 3D & head */
     IT_VRCAP,
+    IT_VRGAPSPG,  /* -> the Gaps page (MD_GAPS_PAGE): the gap rows below */
     IT_VRGAPS,    /* the gap fill: vr.inc VR_FILL_MIRROR_FLAG and the VR_FILL_*_FLAG trial fills (menu.inc mvr_read) */
     IT_VRGAPEDGE, /* the gap edges' blend: vr.inc VR_FILL_EDGES_FLAG */
     IT_VRGAPBAND, /* the gap band: vr.inc VR_FILL_BAND_FLAG */
@@ -203,7 +204,8 @@ enum
     OVL_GAME,  /* bit 1: the game's own FPS counter (next launch) */
     OVL_BOTH
 };
-#define MD_PAGES 16 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes, 7 graphics, 8 spawn vehicle, 9 VR head & ride, 10 VR settings, 11 VR graphics, 12 Pro settings, 13 the disclaimer, 14 VR aim, 15 peripherals */
+#define MD_PAGES 17 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes, 7 graphics, 8 spawn vehicle, 9 VR head & ride, 10 VR settings, 11 VR graphics, 12 Pro settings, 13 the disclaimer, 14 VR aim, 15 peripherals, 16 VR gaps */
+#define MD_GAPS_PAGE 16
 #define MD_PERIPH_PAGE 15
 #define MD_DISC_PAGE 13
 #define MD_AIM_PAGE 14
@@ -283,8 +285,9 @@ static const md_item MD_IT[IT_COUNT] = {
      "The eyes' distance the depth is made for; FLAT is the\nTV picture in both eyes. Applies at once."},
     {"◷", "Nearest depth", 4, {"64", "96", "128", "160", "OTHER"},
      "How near things may come out of the screen (eye\npixels): lower is calmer. Applies at once."},
-    {"≈", "Gaps", 7, {"BLUR", "MIRR", "CONW", "CONX", "CONR", "GRAD", "MIX"}, /* short: the value box (tester) */
-     "BLUR, MIRRor, or the mirror softened: CONW cone wide,\nCONX cone XL, CONR cone spiral, GRADed, MIX. At once."},
+    {"≈", "Gaps", 0, {}, "What fills the gaps beside near things, its edges,\nband, history and smoothing."},
+    {"≈", "Fill", 7, {"BLUR", "MIRR", "CONW", "CONX", "CONR", "GRAD", "MIX"}, /* short: the value box (tester) */
+     "BLUR, MIRRor, or it softened: CONW cone wide, CONX\ncone XL, CONR cone rotated, GRADed, MIX 50. At once."},
     {"≈", "Gap edges", 3, {"HARD", "SOFT", "SOFTER", "OTHER"},
      "The gaps' ends blended into the picture beside them,\nso they show less as boxes. Applies at once."},
     {"≈", "Gap band", 6, {"OFF", "1 PX", "2 PX", "3 PX", "4 PX", "6 PX", "OTHER"},
@@ -311,7 +314,7 @@ static const md_item MD_IT[IT_COUNT] = {
      "Your eyes raised on motorbikes, scooters and bicycles\n(first person). The wheel's + / - adjust one ride."},
     {"⇥", "Car eye height", 7, {"-10 CM", "-5 CM", "OFF", "+5 CM", "+10 CM", "+15 CM", "+20 CM", "OTHER"},
      "Your eyes raised in cars, vans and boats (first\nperson). The wheel's + / - adjust one ride."},
-    {"☰", "More head & ride", 0, {}, "Wide 3rd person, head in generated frames,\nfirst-person start, run direction, tilt stereo."},
+    {"☰", "More head & ride", 0, {}, "Head in generated frames, first-person start, run\ndirection, tilt stereo."},
     {"◉", "VR eyes", 0, {}, "Foveation and its type (eye tracked or the middle),\nthe eye tracker's gaze ring and its height."},
     {"◈", "Foveation", 5, {"OFF", "5°", "10°", "15°", "20°", "OTHER"},
      "Full sharpness this far around where you look (the\nmiddle if untracked); cheaper beyond. Applies at once."},
@@ -624,13 +627,11 @@ static void md_build_pages(const md_state &s)
     pic[npic++] = IT_VRSCALE;
     pic[npic++] = IT_VRHUD;
     pic[npic++] = IT_VRUIDEPTH;
-    pic[npic++] = IT_VRTILT; /* from the head & ride page, for the gap rows (2026-12-08) */
-    /* eight rows at most (MD_MAX_ITEMS): the rest of the head's on page 9 */
-    static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRGAPEDGE, IT_VRGAPBAND, IT_VRSIZE, IT_VRHEAD, IT_VRMORE};
-    /* Head dead zone stays OFF, on no page (its /data switch still works); Bike eye height is on VR settings. Wide 3rd
-     * person moved here for Gap edges, Stick turns for Gap band; Gap AA, Gap rows and History are here for want of room
-     * there, and Tilt stereo moved to VR picture for them (2026-12-08) */
-    static const int RIDE[] = {IT_VRTURN, IT_VRWIDE, IT_VRRAW, IT_VRFP, IT_VRMOVE, IT_VRGAPAA, IT_VRGAPROWS, IT_VRHIST};
+    /* eight rows at most (MD_MAX_ITEMS): the rest of the head's on page 9, the gap rows on MD_GAPS_PAGE */
+    static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPSPG, IT_VRSIZE, IT_VRWIDE, IT_VRTURN, IT_VRHEAD, IT_VRMORE};
+    /* Head dead zone stays OFF, on no page (its /data switch still works); Bike eye height is on VR settings */
+    static const int RIDE[] = {IT_VRRAW, IT_VRFP, IT_VRMOVE, IT_VRTILT};
+    static const int GAPS[] = {IT_VRGAPS, IT_VRGAPEDGE, IT_VRGAPBAND, IT_VRHIST, IT_VRGAPAA, IT_VRGAPROWS};
     static const int PERIPH[] = {IT_WHRUMBLE, IT_WHSPRING, IT_WHDEAD, IT_WHPUSH, IT_WHWIN};
     /* STATIONARY foveation: no eye tracking, so no gaze rows */
     int eyes[4], neyes = 0;
@@ -651,6 +652,7 @@ static void md_build_pages(const md_state &s)
     static const int SPAWN[] = {IT_FLY, IT_SPAWNHELI, IT_SPAWNPLANE, IT_SPAWNCAR, IT_SPAWNBIKE};
     md_page_set(8, SPAWN, (int)(sizeof(SPAWN) / sizeof(SPAWN[0])), s);
     md_page_set(9, RIDE, (int)(sizeof(RIDE) / sizeof(RIDE[0])), s);
+    md_page_set(MD_GAPS_PAGE, GAPS, (int)(sizeof(GAPS) / sizeof(GAPS[0])), s);
     md_page_set(MD_PERIPH_PAGE, PERIPH, (int)(sizeof(PERIPH) / sizeof(PERIPH[0])), s);
     md_page_set(10, vrs, nvrs, s);
     md_page_set(11, vgfx, nvg, s);
@@ -1016,7 +1018,8 @@ static void md_render(uint16_t *cv, const md_view &v)
     const float L = MD_L;
     md_text(cv, MF_TITLE, L, MD_INSET + 34, "VIVR", MD_WHITE, 3.f, MD_TITLE_GRAD);
     md_text(cv, MF_SUB, L + 2, MD_INSET + 136,
-            v.page == MD_AIM_PAGE ? "VR AIM"
+            v.page == MD_GAPS_PAGE ? "VR GAPS"
+            : v.page == MD_AIM_PAGE ? "VR AIM"
             : v.page == MD_PERIPH_PAGE ? "PERIPHERALS"
             : v.page == MD_DISC_PAGE ? "DISCLAIMER"
             : v.page == 12 ? "PRO SETTINGS"
