@@ -1211,7 +1211,11 @@ static void fg_run(VkCommandBuffer cmd, bool classic, int pass, VkDescriptorSet 
         memcpy(c.q_ab, pc.q_ab, sizeof(c.q_ab));
         memcpy(c.q_prev, g_fg_head.q_prev, sizeof(c.q_prev));
         c.tan_[1] = pc.tan_[1];
-        c.tan_[0] = pc.tan_[1] * (float)base_w / (float)base_h / g_fg_block_proj;
+        /* the frame's half-width tangent as record_inline sets it: the display's 16:9 over the projection's K, not the
+         * render's shape - with square pixels the render is K taller than 16:9 and base_w / base_h divided by K a
+         * second time: the turn taken out of the motion was K times too large (x1.38), and a stick turn in first
+         * person showed everything three times (tester 2026-12-09, SQUARE 35%; gone with ps5-fg-vr-turn 0) */
+        c.tan_[0] = pc.tan_[1] * (16.0f / 9.0f) / g_fg_block_proj;
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_fgc_pipe[pass]);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_fgc_playout[pass], 0, 1, &set, 0, nullptr);
         vkCmdPushConstants(cmd, g_fgc_playout[pass], VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
