@@ -140,11 +140,13 @@ def pssr_tall(k):
     def rel(at, n, target): return _s.pack("<i", target - (at + n)).hex()
     S = TALL_STUB
     stub = ("c5fa59c2"                                        # vmulss xmm0, xmm0, xmm2 (the site's: scale x out_h)
-            + "c5fa5905" + rel(S + 4, 8, S + 0x20)            # vmulss xmm0, xmm0, [K]
             + "c5fa2cc1" + "8906"                             # vcvttss2si eax, xmm1; mov [rsi], eax (w, the game's)
+            + "b8" + _s.pack("<f", k).hex()                   # mov eax, K (an immediate: the code area is execute-only,
+            + "c5f96ec8"                                      # vmovd xmm1, eax   a K read from it was SYSTEM_XO_VIOLATION
+            + "c5fa59c1"                                      # vmulss xmm0, xmm0, xmm1   at start-up, console 2026-12-09)
             + "c5fa2cc0" + "83e0fc"                           # vcvttss2si eax, xmm0; and eax, -4 (h x K)
-            + "e9" + rel(S + 0x19, 5, TALL_BACK)              # jmp to the game's mov [rdx], eax
-            + "cccc" + _s.pack("<f", k).hex())                # K at S + 0x20
+            + "e9" + rel(S + 30, 5, TALL_BACK)                # jmp to the game's mov [rdx], eax
+            + "cc")
     assert len(stub) == 36 * 2
     return [(TALL_SITE + BASE, "c5fa59c2c5fa2cc18906c5fa2cc0", "e9" + rel(TALL_SITE, 5, S) + "90" * 9),
             (TALL_STUB + BASE, "00" * 36, stub)]
