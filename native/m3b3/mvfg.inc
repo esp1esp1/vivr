@@ -505,12 +505,11 @@ struct fg_writer
 
 extern "C" void lsfg_heap_dump(const char *title); /* heap.cpp: the chunks and blocks into /data/vivr/ps5-heap.txt */
 extern "C" void lsfg_heap_scope(int delta);        /* heap.cpp: +1 / -1 around building pipelines (its arena) */
-/* square pixels (the VR projection's taller PSSR render): the factor the loader applied at this launch (its
+/* square pixels (the VR projection's taller PSSR render): the factor the loader applied at this launch, x 100 (its
  * pssr-tall-NNN, native/one/patches.inc GP_TALL_APPLIED_FILE; removed at a launch without one), not the menu's switch
- * (ps5-fg-vr-proj-square), which can change between the launch and this bring-up. Its number NNN (render rows x
- * NNN / 100 at the same width, 101..250) sizes the ring's height from the 16:9 height at the bring-up width; present
- * without one: 1440 rows. The size may reach the game only after a device reset, after bring-up: the ring gets those
- * rows from the start */
+ * (ps5-fg-vr-proj-square), which can change between the launch and this bring-up. The taller size may reach the game
+ * only after a device reset, after bring-up, so the ring gets its rows from the start: the 16:9 rows at the bring-up
+ * width x NNN / 100, at most 1440. Absent: the render seen; present without a number in 101..250: 1440 rows */
 #define FG_RING_TALL_FLAG VIVR_DIR "ps5-fg-vr-tall-applied"
 /* the ring's size (above) for mvfg_init: the render the game has now, from its motion texture's descriptor. Logged, so
  * that each mode's size is known. The full 2560x1440 when the render is not seen in 2 s, is outside mvfg_record's
@@ -560,18 +559,17 @@ static void fg_ring_size(const char *L)
             if (n >= 0)
             {
                 t[n < (int)sizeof(t) ? n : (int)sizeof(t) - 1] = 0;
-                const long pct = strtol(t, nullptr, 10);
-                /* the taller render: the 16:9 rows at this width x NNN / 100 (rounded up to 4; as given, not again if the
-                 * bring-up render is taller already); no number: the most rows */
-                const uint32_t want = pct > 100 && pct <= 250
-                                          ? ((uint32_t)(((uint64_t)w * 9u * (uint64_t)pct + 1599u) / 1600u) + 3u) & ~3u
-                                          : FG_RH;
+                const long k = strtol(t, nullptr, 10);
+                const bool ok = k > 100 && k <= 250;
+                /* the 16:9 rows at this width x k / 100, rounded up to 4 (the loader's stub rounds down: the ring is
+                 * never shorter); never below the render seen */
+                const uint32_t want = ok ? ((uint32_t)(((uint64_t)w * 9u * (uint64_t)k + 1599u) / 1600u) + 3u) & ~3u : FG_RH;
                 if (want > ch)
                     ch = want;
                 if (ch > FG_RH)
                     ch = FG_RH;
-                snprintf(tall_note, sizeof(tall_note), " (square pixels: %s%ld -> %u rows)",
-                         pct > 100 && pct <= 250 ? "x" : "no factor, ", pct > 100 && pct <= 250 ? pct : 0L, ch);
+                snprintf(tall_note, sizeof(tall_note), " (square pixels applied: x%ld.%02ld%s, at most %u -> %u rows)",
+                         ok ? k / 100 : 0L, ok ? k % 100 : 0L, ok ? "" : " - no factor", FG_RH, ch);
             }
             g_fg_cap_w = cw;
             g_fg_cap_h = ch;
