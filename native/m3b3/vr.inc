@@ -323,6 +323,11 @@ static volatile bool g_vr_histunroll = false;
  * near object, and with a band on the object side's edge blend is a quarter. Off by default, live */
 #define VR_FILL_THIN_FLAG VIVR_DIR "ps5-fg-vr-fill-thin"
 static volatile bool g_vr_fill_thin = false;
+/* foveation kept while the menu, a banner or the gaze ring shows (batch B4, perf-review 2026-12-09 item 2: every 2x2
+ * block drawn a pixel at a time while one shows cost ~2.3 ms a block, warp 6.45 against 4.2 ms with the menu open):
+ * only the blocks on their rectangles stay full (vrstereo.comp block_full, extras() bit 7). Off by default, live */
+#define VR_OVERLAY_FOVEA_FLAG VIVR_DIR "ps5-fg-vr-overlay-fovea"
+static volatile bool g_vr_overlay_fovea = false;
 /* THE CAMERA'S TURN out of the generator's motion (vr_block_head): the whole turn of the drawn camera between a block's
  * real frames (the stick's, the head's, comfort's) is taken out of the motion like the head's alone was, and each
  * generated frame's window turned back by its share (vr_record_pair), its render pose the head's between A and B.
@@ -3808,10 +3813,11 @@ static bool vr_record_begin(uint64_t seq)
     pc.fov[3] = g_vr_fov[1]; /* and its nose on the left */
     { /* and the projection's extras XOR'd into its low 22 bits (vrstereo.comp extras(): the shader reads the nose from
        * fov[1]): bits 0-1 and 3 the outer fill's level, bit 2 the HUD at its own shape (only while the UI layer is
-       * mapped), bits 4-5 the history log's sampling (ps5-fg-vr-gapopt-histlog), bit 6 its reads unrolled, bit 21
-       * thin objects kept from the band and edges (VR_FILL_THIN_FLAG) */
+       * mapped), bits 4-5 the history log's sampling (ps5-fg-vr-gapopt-histlog), bit 6 its reads unrolled, bit 7
+       * foveation kept under an overlay (VR_OVERLAY_FOVEA_FLAG), bit 21 thin objects (VR_FILL_THIN_FLAG) */
         const uint32_t x = (uint32_t)(g_vr_outer & 3) | (g_vr_outer & 4 ? 8u : 0u) | (g_vr_histlog << 4) |
-                           (g_vr_histunroll ? 64u : 0u) | (g_vr_fill_thin ? 0x200000u : 0u) |
+                           (g_vr_histunroll ? 64u : 0u) | (g_vr_overlay_fovea ? 128u : 0u) |
+                           (g_vr_fill_thin ? 0x200000u : 0u) |
                            (g_vr_proj_hud && pk != 1.0f && g_vr_ui_mapped && !g_vr_paused ? 4u : 0u);
         uint32_t w;
         memcpy(&w, &pc.fov[3], sizeof(w));
@@ -6362,6 +6368,12 @@ static bool vr_poll_flag(void)
                  th ? "on - the gap band takes at most 2 px of a near object, its edge blend a quarter (with a band)"
                     : "off - the gap band and edges as before");
         g_vr_fill_thin = th;
+        const bool of = sw_on(VR_OVERLAY_FOVEA_FLAG);
+        if (of != g_vr_overlay_fovea)
+            flog(VR_LOG, "fovea: %s\n",
+                 of ? "kept while the menu, a banner or the gaze ring shows (only their rectangles a pixel at a time)"
+                    : "off while the menu, a banner or the gaze ring shows (every pixel worked out)");
+        g_vr_overlay_fovea = of;
     }
     g_vr_aim_fov = vr_read_number(VR_AIM_FOV_FLAG, VR_AIM_FOV_DEFAULT, 0.0f, 90.0f);
     if (!vr_active()) /* no blocks to clear it: the wrapper leaves the game's aiming alone */

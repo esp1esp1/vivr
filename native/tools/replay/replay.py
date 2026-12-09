@@ -339,6 +339,10 @@ def cmd_build(a):
     build(a.comp)
 
 
+# vrstereo.comp extras(): --set name=value -> (mask, shift) of its bits (outer: levels 1-3 bits 0-1, MAX bit 3)
+EXTRAS = {"outer": (0xb, 0), "uifix": (1, 2), "histlog": (3, 4), "histunroll": (1, 6), "ovfovea": (1, 7), "thin": (1, 21)}
+
+
 def settings(b, a):
     """a block's push constants for a replay: the console's, with what the replay cannot reproduce taken out (below),
     then --flags / --not / --set. Without --console: no UI layer bits (it is not captured; the replay's is
@@ -369,12 +373,13 @@ def settings(b, a):
             b[k] = int(v, 0)
         elif k == "proj":  # the projection's pk: fov2 = fov0 x pk (vrstereo.comp win_th), as vr_record_begin sets it
             vr["fov2"] = w2f(f2w(vr["fov0"] * float(v)))
-        elif k in ("outer", "uifix", "histlog", "histunroll", "thin"):  # vrstereo.comp extras(): XOR'd into fov3's
-            x = f2w(vr["fov3"]) ^ f2w(vr["fov1"])  # low bits (outer 0-1 and 3, uifix 2, histlog 4-5: 0 every 8th, 1
-            lv = int(v, 0)                          # 16th, 2 32nd; histunroll 6; thin 21)
-            x = ((x & ~11 | lv & 3 | (8 if lv & 4 else 0)) if k == "outer" else (x & ~4 | (4 if lv else 0))
-                 if k == "uifix" else (x & ~0x30 | (lv & 3) << 4) if k == "histlog" else (x & ~64 | (64 if lv else 0))
-                 if k == "histunroll" else (x & ~0x200000 | (0x200000 if lv else 0)))
+        elif k in EXTRAS:  # vrstereo.comp extras(): XOR'd into fov3's low bits (outer 0-1 and 3 as one level)
+            x = f2w(vr["fov3"]) ^ f2w(vr["fov1"])
+            lv = int(v, 0)
+            if k == "outer":
+                lv = lv & 3 | (8 if lv & 4 else 0)
+            mask, shift = EXTRAS[k]
+            x = x & ~(mask << shift) | (lv & mask) << shift
             vr["fov3"] = w2f(f2w(vr["fov1"]) ^ x)
         elif k == "gapaa":  # vrgapaa.comp: 1 Gap AA, 2 Gap rows, 3 both (eye_geom bits 27-28)
             vr["eye_geom"] = (vr["eye_geom"] & ~0x18000000) | ((int(v, 0) & 3) << 27)

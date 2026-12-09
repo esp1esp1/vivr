@@ -62,6 +62,10 @@ Built on `stack`, not yet run on the console. One commit an item; every new swit
   brightest overshoot past the unsharpened picture 21-27 levels against CAS's 55-89, the mean 35-50 % less, so also
   a little softer). VR log `stereo: sharpening by RCAS (FSR 1's)` / `by CAS (the default)`. The eye pass grew ~850 SPIR-V words: check the worker's `heap: arena
   after the eye pass's pipeline` line stays well inside its 32 MiB.
+- B4 `ps5-fg-vr-overlay-fovea` (off): open the menu in the headset, the switch on against off: the menu's text, a
+  `ps5-fg-vr-say` banner and the gaze ring stay crisp, and the picture round them turns foveated (bilinear past ~14
+  degrees from where you look) instead of full. The VR log's `block:` warp ms with the menu open should drop ~2 ms.
+  VR log `fovea: kept while the menu, a banner or the gaze ring shows ...`.
 
 ## v0.2.2 (in progress): upstream v0.10's robustness changes + the 2026-12-07 user reports
 
