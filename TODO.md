@@ -37,6 +37,9 @@ Built on `stack`, not yet run on the console. One commit an item; every new swit
   second, and the VR log's `timing:` flips taken late (> 2 / > 5 ms) should drop. VR log `tv: the real frame shown
   from the game's own buffer ...`; switching off logs how many frames went that way. Opening the menu brings the copy
   back for as long as it is open.
+- B10 `ps5-fg-vr-guard-show` (off; a diagnostic): with it on, fast head turns in first person (and the window's edges,
+  the menu, a recentre): does white ever show at the edges of the view or between the eyes' fields? VR log `guard
+  bands: painted white past 32 columns ...`. Never white: the bands can shrink to 32 columns (mem-review part E).
 
 ## v0.2.2 (in progress): upstream v0.10's robustness changes + the 2026-12-07 user reports
 

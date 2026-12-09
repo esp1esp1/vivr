@@ -333,6 +333,14 @@ static volatile bool g_vr_turn_ahead = false;
 #define VR_TV_NOCOPY_FLAG VIVR_DIR "ps5-fg-vr-tv-nocopy"
 static volatile bool g_vr_tv_nocopy = false;
 static uint64_t g_vr_tv_direct = 0; /* real frames flipped as the game's buffer (present thread; read as a sample) */
+/* THE GUARD BANDS SHOWN (batch B10, mem-review 2026-12-09 part E): Hmd2 reads past an eye's rectangle into the texture
+ * (vr_layer_fill), so each slot carries three black bands of g_vr_guard columns (576 at eye scale 1.40: 24 % of the
+ * texture, ~140 MiB over 7 slots). With this switch every band column further than VR_GUARD_SHOW_KEEP from an eye's
+ * rectangle is painted white, in every slot: if fast head turns never show white, the bands can shrink to that. A
+ * diagnostic; written from the VR thread when the switch changes (~140 MB of stores: one hitch). Live */
+#define VR_GUARD_SHOW_FLAG VIVR_DIR "ps5-fg-vr-guard-show"
+#define VR_GUARD_SHOW_KEEP 32u
+static bool g_vr_guard_shown = false;
 /* TWO WHEELS: on a motorbike, scooter or bicycle GTA's first-person camera sits low (owner 2026-12-11: "far too low",
  * the flat game with a first-person mod too). In first person while the player's vehicle is a two-wheeler
  * (vr_two_wheels) the camera is raised this many cm, straight up in the world (vr_cam_hook). 0 = off, -30 .. 80. Live.
@@ -4019,6 +4027,27 @@ static uintptr_t vr_module_base(uint32_t id, const char *file, uint32_t anchor, 
     return ok ? base : 0;
 }
 
+/* VR_GUARD_SHOW_FLAG: every slot's band columns further than VR_GUARD_SHOW_KEEP from an eye's rectangle white
+ * (0xffffffff, white as 8:8:8:8 and as 2:10:10:10), or black again (vr_stereo_init's 0xc0000000) */
+static void vr_guard_paint(bool show)
+{
+    const uint32_t keep = VR_GUARD_SHOW_KEEP < g_vr_guard / 2u ? VR_GUARD_SHOW_KEEP : g_vr_guard / 2u;
+    /* per band, the columns past `keep` from the eyes beside it: the first band has an eye on its right only, the
+     * middle one on both sides, the last on its left only */
+    const uint32_t lo[3] = {0u, g_vr_guard + g_vr_eye_w + keep, 2u * g_vr_guard + 2u * g_vr_eye_w + keep};
+    const uint32_t hi[3] = {g_vr_guard - keep, 2u * g_vr_guard + g_vr_eye_w - keep, g_vr_tex_w};
+    const uint32_t word = show ? 0xffffffffu : 0xc0000000u;
+    for (uint32_t s = 0; s < VR_EYES; s++)
+        for (uint32_t y = 0; y < g_vr_eye_h; y++)
+            for (uint32_t band = 0; band < 3u; band++)
+            {
+                uint32_t *const w = (uint32_t *)(g_vr_eye + (size_t)s * g_vr_eye_bytes) + (size_t)y * g_vr_tex_w;
+                for (uint32_t x = lo[band]; x < hi[band]; x++)
+                    w[x] = word;
+                ps5vk_flush_cpu_cache(w + lo[band], (hi[band] - lo[band]) * 4u);
+            }
+}
+
 /* direct memory for the VR runtime (HLA's direct_alloc), zeroed */
 static void *vr_alloc(uint64_t size, uint64_t align)
 {
@@ -6173,6 +6202,17 @@ static bool vr_poll_flag(void)
     g_vr_menu_scale = vr_read_number(VR_MENU_SCALE_FLAG, VR_MENU_SCALE_DEFAULT, 0.3f, 1.0f);
     g_vr_gaze_on = sw_on(VR_GAZE_FLAG);
     g_vr_turn_mode = (uint32_t)(vr_read_number(VR_TURN_FLAG, 1.0f, 0.0f, 2.0f) + 0.5f);
+    {
+        const bool on = sw_on(VR_GUARD_SHOW_FLAG);
+        if (on != g_vr_guard_shown && g_vr_eye && g_vr_eye_bytes)
+        {
+            g_vr_guard_shown = on;
+            vr_guard_paint(on);
+            flog(VR_LOG, "guard bands: %s\n",
+                 on ? "painted white past 32 columns from the eye images (a diagnostic: does the headset show them?)"
+                    : "black again");
+        }
+    }
     {
         const bool on = sw_on(VR_TV_NOCOPY_FLAG);
         if (on != g_vr_tv_nocopy)
