@@ -329,6 +329,12 @@
       <Line Type="bytes" Address="0x0936bdc0" Value="803de5a1850500750ac5fa104f64e922db33fd31c0c3" />
     </PatchList>
   </Metadata>
+  <Metadata Title="the game" Name="Projection switch (VR menu)" Note="The VR menu's Projection row (VR picture page), live: the game draws a taller view at the same width and render size (taller pixels), so more of the headset's height shows the game. On its own it changes nothing. Applied by itself at a VR launch." Author="nayr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x00e7a30c" Value="e92f1a4f08909090" />
+      <Line Type="bytes" Address="0x0936bd40" Value="c5fa100dd0fd8405833d59a28505007412c5f25e0d4fa28505c70545a2850500000000e9ace5b0f7" />
+    </PatchList>
+  </Metadata>
   <Metadata Title="the game" Name="Script tick (Fly like Superman)" Note="Lets the mod run its per-frame code on the game's script threads (through the PLAYER_PED_ID native), which the in-game menu's Fly like Superman needs. On its own it changes nothing. Applied by itself at every launch." Author="nayr" PatchVer="1.0" AppVer="01.002.001" AppElf="eboot.bin">
     <PatchList>
       <Line Type="bytes" Address="0x0707c1d0" Value="e92bfc2e0290" />

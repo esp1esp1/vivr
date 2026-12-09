@@ -237,6 +237,9 @@ static VkSampler g_fg_sampler = VK_NULL_HANDLE;
  * FSR2's cameraFovAngleVertical; 0 if implausible) for vr.inc's eye pairs, recorded after it */
 static uint64_t g_fg_block_count = 0;
 static float g_fg_block_near = 0.05f, g_fg_block_vfov = 0.0f;
+/* the block's real frame was drawn this many times taller in tangent than 16:9 at its width (vr.inc VR_PROJ_FLAG:
+ * taller pixels; vr_block_head, from the frame's tag): the half-width tangent is tan(vfov / 2) x 16/9 / this. 1 = 16:9 */
+static float g_fg_block_proj = 1.0f;
 
 /* out_image / out_alloc (optional): what the view's image is, for a caller that frees it */
 static VkImageView fg_image(VkDevice device, VmaAllocator allocator, uint32_t w, uint32_t h,
@@ -1015,7 +1018,7 @@ static void fg_run(VkCommandBuffer cmd, bool classic, int pass, VkDescriptorSet 
         memcpy(c.q_ab, pc.q_ab, sizeof(c.q_ab));
         memcpy(c.q_prev, g_fg_head.q_prev, sizeof(c.q_prev));
         c.tan_[1] = pc.tan_[1];
-        c.tan_[0] = pc.tan_[1] * (float)base_w / (float)base_h;
+        c.tan_[0] = pc.tan_[1] * (float)base_w / (float)base_h / g_fg_block_proj;
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_fgc_pipe[pass]);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_fgc_playout[pass], 0, 1, &set, 0, nullptr);
         vkCmdPushConstants(cmd, g_fgc_playout[pass], VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(c), &c);
@@ -1303,7 +1306,7 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
         pc.hud_mask |= 32u; /* bit 5: HEAD (mvfg.comp head_map) */
         memcpy(pc.q_ab, g_fg_head.q_ab, sizeof(pc.q_ab));
         pc.tan_[1] = tanf(0.5f * g_fg_block_vfov);
-        pc.tan_[0] = pc.tan_[1] * (float)FG_RW / (float)FG_RH;
+        pc.tan_[0] = pc.tan_[1] * (float)FG_RW / (float)FG_RH / g_fg_block_proj;
     }
     /* did the game run its upscaler (new motion) since the last block? */
     const uint64_t calls = g_mv_calls;

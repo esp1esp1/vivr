@@ -819,6 +819,8 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRDEAD, VR_HEAD_DEAD_FLAG, VR_HEAD_DEAD_DEFAULT, 4, {0.0f, 0.5f, 1.0f, 2.0f}},
     {IT_VRFOVEATE, VR_FOVEATE_FLAG, VR_FOVEATE_DEFAULT, 5, {0.0f, 5.0f, 10.0f, 15.0f, 20.0f}},
     {IT_VRWIDE, VR_MIN_FOV_FLAG, VR_MIN_FOV_DEFAULT, 4, {0.0f, 60.0f, 70.0f, 80.0f}},
+    /* Projection: absent = TODAY (0); the share of the black height filled, percent (vr.inc VR_PROJ_FLAG) */
+    {IT_VRPROJ, VR_PROJ_FLAG, 0.0f, 4, {0.0f, 50.0f, 75.0f, 100.0f}},
     {IT_VRTURN, VR_TURN_FLAG, 1.0f, 3, {0.0f, 1.0f, 2.0f}},
     {IT_VRBIKE, VR_BIKE_RAISE_FLAG, VR_BIKE_RAISE_DEFAULT, 5, {0.0f, 10.0f, 20.0f, 30.0f, 40.0f}},
     {IT_VRCAR, VR_CAR_RAISE_FLAG, 0.0f, 7, {-10.0f, -5.0f, 0.0f, 5.0f, 10.0f, 15.0f, 20.0f}},
@@ -1520,8 +1522,8 @@ static void spawn_step(uint64_t now)
 #define FLY_VA_CAMERA 0xd826970ull /* the camera frame: +0x10 its forward row */
 #define FLY_VA_TIME_MS 0xe799610ull /* game time, ms (vr.inc VR_CAM_TIME_MS) */
 #define FLY_VA_TICK_SLOT 0xe7c5fa0ull /* the .bss qword the script tick's stub calls through (make_xml.py TICK_SLOT) */
-static_assert(FLY_VA_TICK_SLOT >= 0xe7c55d8ull && FLY_VA_TICK_SLOT + 8u <= 0xe7c5facull,
-              "the free .bss after mvview.inc's mv_pub, below vr.inc VR_VA_HAZE_OFF");
+static_assert(FLY_VA_TICK_SLOT >= 0xe7c55d8ull && FLY_VA_TICK_SLOT + 8u <= 0xe7c5fa8ull,
+              "the free .bss after mvview.inc's mv_pub, below vr.inc VR_VA_PROJ_K");
 #define FLY_VA_SET_VELOCITY 0x6b61490ull /* SET_ENTITY_VELOCITY's handler (gta6-dump natives.json) */
 #define FLY_VA_SET_PED_FLAG 0x6c3ee80ull /* SET_PED_CONFIG_FLAG's */
 #define FLY_VA_SET_INVINCIBLE 0x6b63a70ull /* SET_ENTITY_INVINCIBLE's: the entity, a BOOL at +0x10 (its handler) */

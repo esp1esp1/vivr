@@ -91,6 +91,7 @@ enum
     IT_VRHIST,    /* the history gap fill: vrhist.inc VR_FILL_HISTORY_FLAG */
     IT_VRSIZE,
     IT_VRWIDE, /* the least field of view outside first person: VR_MIN_FOV_FLAG (vr.inc vr_cam_hook) */
+    IT_VRPROJ, /* the projection, taller pixels: VR_PROJ_FLAG (vr.inc vr_cam_hook) */
     IT_VRTURN, /* the camera's turns: VR_TURN_FLAG (vr.inc vr_block_head) */
     IT_VRHEAD,
     IT_VRDEAD,
@@ -259,7 +260,7 @@ static const md_item MD_IT[IT_COUNT] = {
      "Your own patches in the PS Patch System's XML format,\nfrom " VIVR_DIR "ps5-fg-patches/ or its xml_prospero folder."},
     {"◉", "VR headset", 2, {"OFF", "ON"},
      "ON: the game starts in your PS VR2 when it is on.\nOFF: always on the TV.", false, true},
-    {"◈", "VR picture", 0, {}, "Dark areas, HDR white, the edge fade, the eye\nresolution and the HUD in view."},
+    {"◈", "VR picture", 0, {}, "Dark areas, HDR white, the edge fade, the eye\nresolution, the HUD in view and the projection."},
     {"▦", "VR 3D & head", 0, {}, "3D strength, the nearest depth, gaps beside near\nthings, the screen's size and head tracking."},
     {"◈", "Sharpening", 4, {"OFF", "LOW", "MED", "HIGH", "OTHER"},
      "The headset's own sharpening (not the TV's Sharpness).\nApplies at once."},
@@ -299,6 +300,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "The screen against the game's field of view: 100% is\ntrue size. Applies at once."},
     {"▣", "Wide 3rd person", 4, {"OFF", "60°", "70°", "80°", "OTHER"},
      "Third person and cut scenes drawn at least this wide\n(degrees tall), to fill the headset. At once."},
+    {"▣", "Projection", 4, {"TODAY", "50%", "75%", "FULL", "OTHER"},
+     "The game drawn taller (taller pixels), filling this\nmuch of the black above and below. At once."},
     {"↻", "Stick turns", 3, {"FRAMEGEN", "ROTATE", "ROTATE ALL", "OTHER"},
      "Turning the camera with the stick: FRAMEGEN interpolates\nit; ROTATE (first person) turns the picture exactly."},
     {"↻", "Head turns camera", 2, {"ON", "OFF"},
@@ -625,6 +628,7 @@ static void md_build_pages(const md_state &s)
     pic[npic++] = IT_VRHUD;
     pic[npic++] = IT_VRUIDEPTH;
     pic[npic++] = IT_VRTILT; /* from the head & ride page, for the gap rows (2026-12-08) */
+    pic[npic++] = IT_VRPROJ; /* the eighth with HDR's VR white (2026-12-08) */
     /* eight rows at most (MD_MAX_ITEMS): the rest of the head's on page 9 */
     static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPS, IT_VRGAPEDGE, IT_VRGAPBAND, IT_VRSIZE, IT_VRHEAD, IT_VRMORE};
     /* Head dead zone stays OFF, on no page (its /data switch still works); Bike eye height is on VR settings. Wide 3rd

@@ -49,6 +49,7 @@ Game patch id (`/data/vivr/ps5-fg-patch-<id>`) to its section.
 - `vol-low`, `rtshadows-off`, `bvh-low`, `shadows-1280`, `reflections-half` — [GPU headroom](#gpu-headroom-vol-low-rtshadows-off-bvh-low-shadows-1280-reflections-half)
 - `blink-off` — [blink-off: no camera-cut blink](#blink-off-no-camera-cut-blink-c111u)
 - `haze-live` — [Heat haze switch](#heat-haze-switch-haze-live)
+- `proj-live` — [Projection switch](#projection-switch-proj-live)
 - `script-tick` — [Script tick — Fly like Superman](#script-tick--fly-like-superman-script-tick)
 
 ## blink-off: no camera-cut blink (c111u)
@@ -554,6 +555,51 @@ leave the haze wrong until AUTO turns it off.
 
 **Status:** tested on the console (c97b, 2026-12-04): the stub and the row's AUTO / OFF / ON behave as above.
 
+## Projection switch (proj-live)
+
+**Purpose.** Owner / tester, 2026-12-08: in the headset the game's window covers about +-38 of the lens's +-53 degrees
+tall in first person (70 degrees tall, Screen size 110 %, window half-width tangent 1.37), while sideways it already
+covers ~97 of ~105 degrees per eye: the black is mostly above and below. The plan: draw the game taller at the same
+width and render size (taller pixels, an anamorphic projection), filling part of that height with real picture.
+
+**Evidence (static, the memory image ~/tmp/ebootdump and the shim; runtime addresses).** The camera-to-viewport
+function 0xe776f0 (where `vr.inc` `vr_cam_hook` already runs, at 0xe784cc) builds the drawn view's projection:
+
+- 0xe783b2..0xe7841c: the game's field of view 0xdc269c0 (clamped 1..130) to the frame's +0x50 (rbp-0xe30), near
+  0xdc269c4 (at least 0.01) to +0x54, far 0xdc269c8 to +0x58. `vr_cam_hook` raises +0x50 after this.
+- 0xe7a30c `vmovss xmm1, [0xebbbb18]`: the aspect, a global (16/9 in the dump), written only by the settings apply
+  (0x4373e17, `vdivss`: width / height) and 0x7378180 - not per frame. It is copied to 0xc36df70 (and `> 1` to
+  0xc36df6c), and to rbp-0xee0.
+- 0xe7a3c7..0xe7a42e: the viewport r13 gets the aspect at `+0x6ec`, the field of view at `+0x6e8`, near / far at
+  `+0x6e0`, `tan(fov x pi / 360)` (0x93689b0 = tanf) at `+0x704` and that x aspect at `+0x700` (tan_v, tan_h); then
+  0x1d6c4a0(r13 + 0x10) builds the matrices: `P[0][0] = 1 / tan / aspect` (+0x80), `P[1][1] = 1 / tan` (+0x94), and
+  the same from last frame's values (+0x6f8 / +0x6fc, saved at `+0x880..0x88c`) at +0x180. So the field of view is
+  vertical and the aspect only divides the horizontal; everything after (frustum, last frame's projection for the
+  motion, `+0x880`) comes from these fields.
+- The other readers of 0xebbbb18 (0xe73500 = 0xe734d0, 0x3adc53b, 0x3adcee0, 0x68fe0c7, 0x7239321 / 505 / bd3,
+  0x88e5a6b, 0x66b5878) are other cameras' copies of the same inlined pattern, not this view's.
+- The upscaler's input +0x48 (vertical field of view, radians) follows +0x50 [INFERENCE: the window's auto size has relied on it since the Wide 3rd person row].
+
+**Patch.** `proj_live`, two lines: 0xe7a30c (8 bytes) jumps to a 40-byte stub at 0x936bd40, which loads the aspect as
+before and, while the .bss float PROJ_K (0xebc5fa8, `vr.inc` `VR_VA_PROJ_K`) is not zero, divides it by PROJ_K and
+clears it, then jumps back to 0xe7a314 (a `vucomiss` that sets every flag the stub's `cmp` changed). Cave: 0x936bd40
+(between the PSSR stub's end 0x936bd31 and the haze stub 0x936bdc0). `vr_cam_hook` writes K (and raises +0x50 to
+`2 atan(K tan(+0x50 / 2))`) in the same camera call, so the view is K times taller in tangent at the same width; the
+clear keeps a call the hook skipped (paused, head tracking off) the game's own. On by itself at a VR launch; on its
+own (the float 0) it changes nothing. Menu: VR picture > Projection (`IT_VRPROJ`, `/data/vivr/ps5-fg-vr-proj`).
+The module follows K per frame (`vr_cam_rec.proj` by the near plane's tag -> `g_fg_block_proj`): the window's height
+(`vrstereo.comp` `win_th`, the TV path), the generator's head map (`tan_[0]`), the baseline's vertical step.
+
+**Risks (not tested on the console).** Draw distance / LOD: if the game scales detail by the vertical field of view,
+a taller one may lower detail or bring pop-in nearer. Culling: the frustum comes from the same viewport, so the top
+and bottom bands should be drawn; anything that culls with its own 16:9 frustum would leave holes there. The game's
+2D UI is drawn into the same pixels, so the HUD, subtitles and the phone show K times taller. Screen-space effects
+that assume square pixels (ambient occlusion, reflections, the upscaler's own use of the field of view) may differ
+slightly at the top and bottom. A VI-Patch / PS Patch System entry on 0xe7a30c (an ultrawide patch) would own the
+site.
+
+**Status:** static analysis and a host build only (2026-12-08); not run on the console yet.
+
 ## Script tick — Fly like Superman (script-tick)
 
 **Purpose.** Let the mod run its per-frame code on the game's script threads (through the `PLAYER_PED_ID` native),
@@ -616,8 +662,9 @@ Learned while finding the patches above; runtime addresses, 01.002.001.
 | 0x185c00000 | the game's GPU memory block size (6236 MiB) | one direct-memory block; the size is an imm64 at exactly 10 places (`arena_sites`), each compared with one "used" counter; `gpumem` makes it 1 GiB smaller |
 | 0x4fbe045 / 0x4fbd320 | view-mode controller camera function / the FOV camera function entry | `fp-toggle` jumps from 0x4fbe045 to its padding check; `fp-fov-vr` wraps the camera function (entry 0x4fbd320, the call at 0x4b26d54, the game's own FOV function 0xe77140) |
 | 0x9369480 | the FPS counter's duration helper | 36 bytes in the code's free tail; turns the game's 5-slot frame-start timestamp ring into `ring[i] - ring[i-1]` (the release build never does) |
-| .bss 0xebc5fa0 / 0xebc5fac / 0xebc5fb0 / 0xebc5fb4 / 0xe7bdd41 | the live modules' slots | TICK_SLOT (VA 0xe7c5fa0), HAZE_OFF, PSSR WANT, PSSR APPLIED, PSSR IN_RESET (VA 0xe3bdd41); written by `native/m3b3/vr.inc` and `menu.inc`, read by the cave stubs |
-| 0x936bc00..0x936c000 | the cave stubs in the text padding | FOV wrapper 0x936bc00, PSSR scale stub 0x936bd00, heat-haze stub 0x936bdc0, script-tick stub 0x936be00, prone 0x936be60; the FOV code is at 0x936a300, first person at 0x93692e0, `.rodata` starts 0x936c000 |
+| .bss 0xebc5fa0 / 0xebc5fa8 / 0xebc5fac / 0xebc5fb0 / 0xebc5fb4 / 0xe7bdd41 | the live modules' slots | TICK_SLOT (VA 0xe7c5fa0), PROJ_K, HAZE_OFF, PSSR WANT, PSSR APPLIED, PSSR IN_RESET (VA 0xe3bdd41); written by `native/m3b3/vr.inc` and `menu.inc`, read by the cave stubs |
+| 0xe776f0 / 0xe7a30c / 0xebbbb18 | camera-to-viewport function / its aspect load / the aspect (16/9) | the projection: +0x50 (degrees tall) and the aspect into the viewport (+0x6e8 / +0x6ec, tan_v +0x704, tan_h +0x700), matrices by 0x1d6c4a0; `proj-live` routes the load through a stub |
+| 0x936bc00..0x936c000 | the cave stubs in the text padding | FOV wrapper 0x936bc00, PSSR scale stub 0x936bd00, projection stub 0x936bd40, heat-haze stub 0x936bdc0, script-tick stub 0x936be00, prone 0x936be60; the FOV code is at 0x936a300, first person at 0x93692e0, `.rodata` starts 0x936c000 |
 
 **Telling events apart in a live trace.** Use the field-of-view global and the phone byte:
 

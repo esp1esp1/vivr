@@ -625,6 +625,10 @@ int one_patch_game(int pid) {
          * the VR patches page's Heat haze row (AUTO: off from the first live PSSR switch on) */
         if (strcmp(id, "haze-live") == 0)
             want[i] = vr;
+        /* the projection switch (make_xml.py proj_live): in at every VR launch, where native/m3b3/vr.inc vr_cam_hook
+         * sets its float from the VR picture page's Projection row (absent = TODAY: the float stays 0, no change) */
+        if (strcmp(id, "proj-live") == 0)
+            want[i] = vr;
         /* one render resolution at a time (the same site): the first in the table (the highest) wins. The PS Patch
          * System's own resolution entries write the same site after us, and theirs is what the game gets */
         if (strncmp(id, "res-", 4) == 0 && want[i]) {

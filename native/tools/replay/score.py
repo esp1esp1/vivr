@@ -122,9 +122,10 @@ def flicker(cur, prev, holes_c, holes_p, bd, b, bd_prev):
     rw, rh, sx, sy = b["rw"], b["rh"], vr["sx"], vr["sy"]
     at = lambda img, x, y: img[np.clip((y / sy).astype(np.int64), 0, rh - 1),  # noqa: E731
                                np.clip((x / sx).astype(np.int64), 0, rw - 1)]
-    th = vr["tw"] * 0.5625
+    # fov2 (the right eye's temple, = fov0) carries the projection's pk as fov2 / fov0 (vrstereo.comp win_th)
+    th = vr["tw"] * 0.5625 * (vr["fov2"] / vr["fov0"] if vr["fov0"] > 0 else 1.0)
     eye = (xs >= ew).astype(np.int64)
-    span_x = np.where(eye == 0, vr["fov0"] + vr["fov1"], vr["fov2"] + vr["fov3"])
+    span_x = np.where(eye == 0, vr["fov0"] + vr["fov1"], vr["fov0"] + vr["fov3"])
     e2x = (2 * vr["tw"] / W4) * ew / span_x  # eye px per 4K px, across
     e2y = (2 * th / H4) * eh / (vr["fov4"] + vr["fov5"])
     # q is the far surface's frame point at the edge (the probe), whose pixel carries the edge's anti-aliasing and
