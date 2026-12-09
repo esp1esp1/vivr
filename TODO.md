@@ -32,6 +32,11 @@ Built on `stack`, not yet run on the console. One commit an item; every new swit
   the switch on against off: the trailing side's gap in the in-between frames should show the true background more
   often, with no new 30 Hz pulse at the gap. VR log `history: generated pairs may take frame B's own background ...`;
   the `history: ... covered X %` share should rise. Replay scores: `docs/vr-gapfill.md` "Fill from the next frame".
+- B9 `ps5-fg-vr-tv-nocopy` (off): in VR, the switch on, watch the TV for tearing or lag, then measure as in
+  `docs/vr-tests.md` (20 s, menu shut): `ps5-lsfg-run.txt` `pipeline: ... copies N` should stop growing by ~30 a
+  second, and the VR log's `timing:` flips taken late (> 2 / > 5 ms) should drop. VR log `tv: the real frame shown
+  from the game's own buffer ...`; switching off logs how many frames went that way. Opening the menu brings the copy
+  back for as long as it is open.
 
 ## v0.2.2 (in progress): upstream v0.10's robustness changes + the 2026-12-07 user reports
 

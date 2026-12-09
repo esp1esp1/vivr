@@ -1363,13 +1363,30 @@ static void present_now(const present_job &j)
         g_real_only++;
     if (j.real)
     {
-        const uint32_t b = take_buffer(h);
         int32_t rc = 0;
-        (void)show(h, b, j.real, j.real_gpu, (int32_t)j.f.mode, (int64_t)j.f.arg, 30, &rc);
 #if G6_VR
-        if (rc == 0 && !to_headset)
-            vr_shown((int32_t)b);
+        /* VR_TV_NOCOPY_FLAG: a headset block's real frame goes to the TV as the game's own buffer, without the CPU copy
+         * into ours (~5 ms of the present thread a real frame, perf-review 2026-12-09 item 4), while nothing is blended
+         * onto the TV picture (menu, stats, FM radio). The game may draw into that buffer again while it shows: the
+         * TV may tear or lag. The menu's "on screen" time is kept, so it can still open */
+        if (to_headset && g_vr_tv_nocopy && !g_menu_open && !menu_stats_on() && !fm_shown())
+        {
+            g_menu_last_show = tsc();
+            rc = flip_retry(h, (int32_t)j.f.buf, (int32_t)j.f.mode, (int64_t)j.f.arg, 30);
+            if (rc == 0)
+                g_vo_flips++;
+            g_vr_tv_direct++;
+        }
+        else
 #endif
+        {
+            const uint32_t b = take_buffer(h);
+            (void)show(h, b, j.real, j.real_gpu, (int32_t)j.f.mode, (int64_t)j.f.arg, 30, &rc);
+#if G6_VR
+            if (rc == 0 && !to_headset)
+                vr_shown((int32_t)b);
+#endif
+        }
         if (capture)
             capture_image(j.real, j.seq, "real", j.gens, j.target);
         g_last_real_rc = rc;

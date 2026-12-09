@@ -325,6 +325,14 @@ static volatile uint32_t g_vr_turn_mode = 1;
  * 6224 / 4 / 309); a block whose C is not recorded yet shows today's turn. The running: line counts both. Live */
 #define VR_TURN_AHEAD_FLAG VIVR_DIR "ps5-fg-vr-turn-ahead"
 static volatile bool g_vr_turn_ahead = false;
+/* THE TV WITHOUT A COPY (batch B9, perf-review 2026-12-09 item 4): in VR the real frame went to the TV through a CPU
+ * copy into our display buffer (show -> menu_frame_copy: a 33 MB cache flush and streaming copy, 30 times a second on
+ * the present thread; the same routine measured 4.6 ms on the worker, 2026-12-07). With this switch a headset block
+ * flips the game's own buffer for the TV instead while nothing is blended onto it (loop_label_inline.inc present_now).
+ * Off by default: the game may draw into that buffer while the TV shows it (tearing, lag). Live */
+#define VR_TV_NOCOPY_FLAG VIVR_DIR "ps5-fg-vr-tv-nocopy"
+static volatile bool g_vr_tv_nocopy = false;
+static uint64_t g_vr_tv_direct = 0; /* real frames flipped as the game's buffer (present thread; read as a sample) */
 /* TWO WHEELS: on a motorbike, scooter or bicycle GTA's first-person camera sits low (owner 2026-12-11: "far too low",
  * the flat game with a first-person mod too). In first person while the player's vehicle is a two-wheeler
  * (vr_two_wheels) the camera is raised this many cm, straight up in the world (vr_cam_hook). 0 = off, -30 .. 80. Live.
@@ -6165,6 +6173,15 @@ static bool vr_poll_flag(void)
     g_vr_menu_scale = vr_read_number(VR_MENU_SCALE_FLAG, VR_MENU_SCALE_DEFAULT, 0.3f, 1.0f);
     g_vr_gaze_on = sw_on(VR_GAZE_FLAG);
     g_vr_turn_mode = (uint32_t)(vr_read_number(VR_TURN_FLAG, 1.0f, 0.0f, 2.0f) + 0.5f);
+    {
+        const bool on = sw_on(VR_TV_NOCOPY_FLAG);
+        if (on != g_vr_tv_nocopy)
+            flog(VR_LOG, "tv: %s (%llu real frames flipped as the game's buffer so far)\n",
+                 on ? "the real frame shown from the game's own buffer, no copy, while nothing is blended onto it"
+                    : "the real frame copied into ours again",
+                 (unsigned long long)g_vr_tv_direct);
+        g_vr_tv_nocopy = on;
+    }
     {
         const bool on = sw_on(VR_TURN_AHEAD_FLAG);
         if (on != g_vr_turn_ahead)
