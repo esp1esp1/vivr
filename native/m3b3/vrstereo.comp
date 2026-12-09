@@ -99,14 +99,16 @@ vec2 frame_step(vec2 b, float e2s)
 float proj_k() { return pc.out_r == pc.out_l || pc.out_l <= 0.0 ? 1.0 : pc.out_r / pc.out_l; }
 // THE PROJECTION'S EXTRAS (vr.inc vr_record_begin: VR_PROJ_HUD_FLAG, VR_OUTER_FLAG). Their bits ride in pc.in_r, the
 // right eye's nose tangent, which is the left's (pc.in_l): XOR'd into its low 4 bits, so 0 = in_r == in_l, as every
-// frame and capture before them; the geometry reads in_l. Bits 0-1: the outer fill (0 off, 1 DIM, 2 MORE); bit 2: the
-// HUD at its own 16:9 shape (only while the UI layer is mapped and the game runs); bit 3 free
+// frame and capture before them; the geometry reads in_l. Bits 0-1 and 3: the outer fill's level (outer_level); bit 2:
+// the HUD at its own 16:9 shape (only while the UI layer is mapped and the game runs)
 uint extras()
 {
     const uint x = floatBitsToUint(pc.in_r) ^ floatBitsToUint(pc.in_l);
     return x < 16u ? x : 0u;
 }
 bool ui_fix() { return (extras() & 4u) != 0u && proj_k() > 1.0005; }
+// the outer fill's level: 0 off, 1 DIM, 2 MORE, 3 STRONG (bits 0-1), 4 MAX (bit 3)
+uint outer_level() { const uint x = extras(); return (x & 3u) | ((x >> 1u) & 4u); }
 // THE HUD AT ITS OWN SHAPE (extras bit 2): the game draws its 2D UI into its 3840x2160 layer at 16:9, and the frame
 // it blends it onto is shown pk times taller, so the HUD showed pk times taller too (console 2026-12-09). With the fix
 // the layer is shown in the 16:9 window of the frame's width (today's, pk times less tall, centred): the UI at the
@@ -352,20 +354,34 @@ vec4 ui_at(vec2 u)
 {
     return u.y < 0.0 || u.y >= float(SRC_H) ? vec4(0.0) : textureLod(ui, u / vec2(float(SRC_W), float(SRC_H)), 0.0);
 }
+// the HUD fix's rows of the layer: its top 17 % and bottom 20 % (the fixed HUD: help boxes, money and stars, the
+// compass, the minimap and its bars, subtitles - make_ui.py's places). The UI between them is left as the game drew
+// it into the taller frame: markers on things in the world (waypoints, blips over cars and people) sit at the right
+// place there and move with the picture, while the layer is the real frame's (in a generated frame the frame's copy is
+// the generator's, moved by the motion under it) and maybe a game frame ahead - redrawn at 16:9 they sat off their
+// target and the frame's copy was only partly taken out (console 2026-12-09: "world-anchored markers deform")
+const float UI_ROWS_TOP = 0.17, UI_ROWS_BOTTOM = 0.80;
+bool ui_hud_row(float y) { return y < UI_ROWS_TOP * float(SRC_H) || y >= UI_ROWS_BOTTOM * float(SRC_H); }
+// the layer at u, its fixed HUD rows only (ui_hud_row)
+vec4 ui_hud_at(vec2 u) { return ui_hud_row(u.y) ? ui_at(u) : vec4(0.0); }
 // how much UI the game blended into the frame around its 4K position q (the layer at q itself, not ui_pos): the most
-// of five reads, q and 6 px either way across and down, so the UI's edges and a layer a little off the frame's (in
-// generated frames the UI's pixels are the generator's) are covered too
-float ui_cover(vec2 q)
+// of five reads, q and g px either way across and down, so the UI's edges and a layer a little off the frame's (in
+// generated frames the UI's pixels are the generator's) are covered too. 6 for the HUD pull's darkening, 8 for the HUD
+// fix (a little more of the generator's)
+float ui_cover(vec2 q, float g)
 {
     const vec2 inv = 1.0 / vec2(float(SRC_W), float(SRC_H));
+    const vec2 dx = vec2(g, 0.0), dy = vec2(0.0, g);
     float a = textureLod(ui, q * inv, 0.0).a;
-    a = max(a, max(textureLod(ui, (q + vec2(6.0, 0.0)) * inv, 0.0).a, textureLod(ui, (q - vec2(6.0, 0.0)) * inv, 0.0).a));
-    return max(a, max(textureLod(ui, (q + vec2(0.0, 6.0)) * inv, 0.0).a, textureLod(ui, (q - vec2(0.0, 6.0)) * inv, 0.0).a));
+    a = max(a, max(textureLod(ui, (q + dx) * inv, 0.0).a, textureLod(ui, (q - dx) * inv, 0.0).a));
+    return max(a, max(textureLod(ui, (q + dy) * inv, 0.0).a, textureLod(ui, (q - dy) * inv, 0.0).a));
 }
-// the UI's opacity over the frame's 4K position f: the layer there, or with the HUD fix at ui_pos(f)
+// the UI's opacity over the frame's 4K position f: the layer there, or with the HUD fix its fixed HUD rows at
+// ui_pos(f) and the rest at f (left in the frame)
 float ui_alpha(vec2 f)
 {
-    return ui_fix() ? ui_at(ui_pos(f)).a : textureLod(ui, f / vec2(float(SRC_W), float(SRC_H)), 0.0).a;
+    const float a = textureLod(ui, f / vec2(float(SRC_W), float(SRC_H)), 0.0).a;
+    return ui_fix() ? max(ui_hud_at(ui_pos(f)).a, ui_hud_row(f.y) ? 0.0 : a) : a;
 }
 // a pause menu, the map or a weapon wheel is up: the UI layer covered at 3 or more of 8 points around the middle (the
 // HUD itself never is there; the crosshair at the very middle is left out). Any coverage, not only opaque: the map
@@ -681,34 +697,57 @@ void gap_mark(uvec2 o, bool blk)
 
 // the HUD fix: the picture under the UI the game blended into the frame at q - q itself and the frame around it, 8 ways
 // at 12, 28, 63 and 146 4K px, each read with the layer's blend taken back out ((frame - ui) / (1 - alpha), SDR: the
-// HDR frame's blend is not known, so there the frame as it is) and weighted by how clear the layer is there, cubed
-// (the nearer rings more): see-through panels give back what is under them, a subtitle's letters take the picture
-// just beside them, a large opaque panel's middle the far ring. Where the layer is not the frame's (the generated
-// frames' UI pixels are the generator's), what is left of it is spread thin. c where nothing is clear
+// HDR frame's blend is not known, so there the frame as it is) where the layer is under 0.35 opaque (its soft edges,
+// glows), weighted by how clear it is, cubed (the nearer rings more): a subtitle's letters take the picture just beside
+// them, a panel's middle (see-through ones too: their picture taken back out was right only where the frame's UI is
+// the layer's) the far ring. Then once more, each read weighted
+// down by how far it is from that first mean: where the frame's UI is not the layer's (a generated frame's UI pixels
+// are the generator's, moved), reads that land on its copies (console 2026-12-09: "a little blob with 4-5 copies of
+// the same icon") are outliers among the picture's, and dropped. The blend taken out at most multiplies a mismatch by
+// 1.5 (it was up to 10 times, reads 0.9 opaque: rings of the minimap's outline). c where nothing is clear
 vec4 ui_under(vec2 q, vec4 c)
 {
     const vec2 size = vec2(float(SRC_W), float(SRC_H));
-    vec4 sum = vec4(0.0);
+    vec4 m = c, sum = vec4(0.0);
     float n = 0.0;
-    [[dont_unroll]] for (int k = 0; k < 33; ++k)
+    [[dont_unroll]] for (int k = 0; k < 66; ++k)
     {
-        const int ring = (k - 1) >> 3;
-        const float rad = k == 0 ? 0.0 : 12.0 * pow(2.3, float(ring)); // 0, 12, 28, 63, 146
-        const float ang = float((k - 1) & 7) * 0.7853982 + float(ring & 1) * 0.3926991;
+        const int i = k % 33;
+        if (k == 33)
+        {
+            if (n <= 0.02)
+                return c;
+            m = sum / n;
+            sum = vec4(0.0);
+            n = 0.0;
+        }
+        const int ring = (i - 1) >> 3;
+        const float rad = i == 0 ? 0.0 : 12.0 * pow(2.3, float(ring)); // 0, 12, 28, 63, 146
+        const float ang = float((i - 1) & 7) * 0.7853982 + float(ring & 1) * 0.3926991;
         const vec2 p = clamp(q + rad * vec2(cos(ang), sin(ang)), vec2(0.5), size - 0.5);
         const vec4 u = textureLod(ui, p / size, 0.0);
+        // the layer 5 px round the read too: a frame's UI a few px off the layer's (the generator's) leaves slivers of
+        // it where the layer is clear, which read as copies of its outlines
+        float near = u.a;
+        for (int d = 0; d < 4; ++d)
+            near = max(near, textureLod(ui, (p + vec2((d & 1) != 0 ? 5.0 : -5.0, (d & 2) != 0 ? 5.0 : -5.0)) / size, 0.0).a);
         vec4 f = frame_at(p);
         if ((pc.flags & 1u) == 0u)
-            f.rgb = clamp((f.rgb - u.rgb) / max(1.0 - u.a, 0.1), 0.0, 1.0);
-        const float clear = 1.0 - u.a;
-        const float w = clear * clear * clear * (k == 0 ? 2.0 : exp2(-float(ring)));
+            f.rgb = clamp((f.rgb - u.rgb) / max(1.0 - u.a, 0.65), 0.0, 1.0);
+        const float clear = (1.0 - u.a) * (1.0 - smoothstep(0.15, 0.35, near));
+        float w = clear * clear * clear * (i == 0 ? 2.0 : exp2(-float(ring)));
+        if (k >= 33)
+        {
+            const vec3 d = f.rgb - m.rgb;
+            w *= exp(-dot(d, d) * 40.0); // about 1/e at 0.16 away
+        }
         sum += f * w;
         n += w;
     }
-    return n > 0.02 ? sum / n : c;
+    return n > 0.005 ? sum / n : m;
 }
 
-// THE OUTER FILL (extras bits 0-1, vr.inc VR_OUTER_FLAG: 1 DIM, 2 MORE). Past the window, out to the eye image's
+// THE OUTER FILL (outer_level, vr.inc VR_OUTER_FLAG: 1 DIM, 2 MORE, 3 STRONG, 4 MAX). Past the window, out to the eye image's
 // edge, a dim, very low-detail continuation of the picture's edge instead of black, so the window's edge stops reading
 // as a hard frame. Phase 0 keeps one colour per cell along each edge of the frame (OUT_NX across the top and the
 // bottom, OUT_NY down each side) in land after the gap marks: each the mean of 32 reads over two cells' length of
@@ -783,9 +822,10 @@ vec3 outer_fill(vec2 t, float th, vec3 ray, float left_t, float right_t)
         c += wr * outer_strip(t.y < 0.0 ? 0u : OUT_NX, OUT_NX, p.x);
     if (wr < 1.0)
         c += (1.0 - wr) * outer_strip(2u * OUT_NX + (t.x < 0.0 ? 0u : OUT_NY), OUT_NY, p.y);
-    const bool more = (extras() & 3u) >= 2u;
-    c *= more ? 0.6 : 0.35;
-    const float l = dot(c, LUMA), cap = more ? 0.35 : 0.2;
+    // the level's gain and luma cap (DIM, MORE, STRONG, MAX): at most the edge's own colour, so a dark scene stays dark
+    const uint lv = clamp(outer_level(), 1u, 4u);
+    c *= lv == 1u ? 0.35 : lv == 2u ? 0.6 : lv == 3u ? 0.8 : 1.0;
+    const float l = dot(c, LUMA), cap = lv == 1u ? 0.2 : lv == 2u ? 0.35 : lv == 3u ? 0.5 : 0.7;
     if (l > cap)
         c *= cap / l;
     // how far past the window (radians) against how far on to the eye image's edge
@@ -816,7 +856,7 @@ void main()
     {
         if (gl_GlobalInvocationID.x == 0u && gl_GlobalInvocationID.y == 0u)
             land.v[2u * ew() * eh()] = say.h[7]; // this pair's fovea (fovea_word)
-        if ((extras() & 3u) != 0u && gl_GlobalInvocationID.y == 0u && gl_GlobalInvocationID.x < OUT_CELLS)
+        if (outer_level() != 0u && gl_GlobalInvocationID.y == 0u && gl_GlobalInvocationID.x < OUT_CELLS)
             outer_update(gl_GlobalInvocationID.x); // the outer fill's edge cells (52 threads of the first row)
         splat();
         return;
@@ -888,7 +928,7 @@ void main()
     // the outer fill (extras bits 0-1) where it can show: past the window, in its edge fade, and in the outer fifth
     // across, where the disparity can take a pixel past the frame's edge. One call (each call site is a copy in the
     // compiled shader, which the game's heap compiles)
-    const bool outer = (extras() & 3u) != 0u;
+    const bool outer = outer_level() != 0u;
     const vec3 oc = outer && wr.z <= -1e-4 && (past || edge < 1.0 || abs(t.x) > 0.8 * pc.tw)
                         ? outer_fill(t, th, ray, left_t, right_t)
                         : vec3(0.0);
@@ -1208,8 +1248,8 @@ void main()
     bool fix_on = false;
     if (ui_fix())
     {
-        const float cov = ui_cover(q);
-        uf = ui_at(ui_pos(q));
+        const float cov = ui_hud_row(q.y) ? ui_cover(q, 8.0) : 0.0; // the frame's own UI in the fixed HUD's rows only
+        uf = ui_hud_at(ui_pos(q));
         if ((cov > 0.02 || uf.a > 0.0) && !ui_menu())
         {
             fix_on = true;
@@ -1232,7 +1272,7 @@ void main()
     const bool in_strip = q.x < HUD_STRIP_L || q.x >= float(SRC_W) - HUD_STRIP_R;
     if (hud_on && !fix_on && (pc.flags & 1u) == 0u && in_strip)
     {
-        const float a = ui_cover(q);
+        const float a = ui_cover(q, 6.0);
         if (a > 0.02 && !ui_menu())
             c.rgb *= 1.0 - smoothstep(0.02, 0.3, a);
     }
@@ -1265,7 +1305,7 @@ void main()
             vec3 cj = c.rgb;
             if (own)
             {
-                const vec4 u = j == 0u ? uf : ui_at(ui_pos(q + dj));
+                const vec4 u = j == 0u ? uf : ui_hud_at(ui_pos(q + dj));
                 cj = cj * (1.0 - u.a) + u.rgb;
             }
             vec4 h = hud_on ? hud_at(f + dj, th, thu) : vec4(0.0);

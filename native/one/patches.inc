@@ -394,7 +394,7 @@ static int gp_read_int(const char *path, int dflt) {
  * the taller view gets real rows. Read at launch, the render size holds for the launch (a live Projection change later
  * changes the view only, still the right geometry, the pixels just not square any more):
  *   /data/vivr/ps5-fg-vr-proj-square   absent / 0 = TALL (today); 1 = SQUARE at the VR resolution's PSSR scale;
- *                                      2 = SQUARE at PSSR 40 % (about PSSR 45 %'s pixel count and GPU time: 1536x1166
+ *                                      2 = SQUARE at PSSR 40 % (about PSSR 45 %'s pixel count and GPU time: 1536x1192
  *                                      at the 50 % Projection, against 1728x972).
  * PSSR only (a PS5 Pro, a VR launch with PSSR kept): TAA's (base PS5) render size is one scale for both axes */
 #define GP_VR_SQUARE_FLAG VIVR_DIR "ps5-fg-vr-proj-square"
@@ -406,11 +406,12 @@ static int gp_vr_square(void) {
     return v == 1 || v == 2 ? v : 0;
 }
 /* the projection's first-person K at launch, x100, from the Projection row's percent: vr_cam_hook's
- * tan(a0 + pj (a1 - a0)) / tan(a0) at the game's 72.6 degrees tall (a0 36.3) and the lens's 53 degrees (a1) - console
- * 2026-12-09 at 50 %: "the frame drawn x1.35 taller ... (89.4 degrees tall, 16:9 72.6)". Linear between those points
+ * tan(a0 + pj (a1 - a0)) / tan(a0) on foot, at the first-person FOV patch's 70.0 degrees tall (a0 35) and the lens's
+ * 53 degrees (a1) - console 2026-12-09: "the frame drawn x1.38 / x1.62 / x1.90 taller ... (16:9 70.0)" at 50 / 75 /
+ * 100 %. Linear between those points
  * (no libm in the loader) */
 static int gp_proj_k100(int pj) {
-    static const int P[] = {0, 25, 50, 75, 100}, K[] = {100, 116, 135, 156, 181};
+    static const int P[] = {0, 25, 50, 75, 100}, K[] = {100, 118, 138, 162, 190};
     if (pj <= 0)
         return 100;
     if (pj >= 100)
@@ -451,7 +452,7 @@ static void gp_vr_tall_pick(int pct, char *id, size_t cap, int say) {
     }
     if (!best) {
         if (say)
-            out("game patches: VR launch: square pixels: no factor (x1.29 .. x1.81) at most the Projection's x%d.%02d "
+            out("game patches: VR launch: square pixels: no factor (x1.29 .. x1.90) at most the Projection's x%d.%02d "
                 "keeps the generator's %d rows at PSSR %d %% - tall pixels\n", want / 100, want % 100, GP_FG_ROWS, pct);
         return;
     }

@@ -368,9 +368,10 @@ def settings(b, a):
             b[k] = int(v, 0)
         elif k == "proj":  # the projection's pk: fov2 = fov0 x pk (vrstereo.comp win_th), as vr_record_begin sets it
             vr["fov2"] = w2f(f2w(vr["fov0"] * float(v)))
-        elif k in ("outer", "uifix"):  # vrstereo.comp extras(): XOR'd into fov3's low bits (outer 0-1, uifix bit 2)
+        elif k in ("outer", "uifix"):  # vrstereo.comp extras(): XOR'd into fov3's low bits (outer 0-1 and 3, uifix bit 2)
             x = f2w(vr["fov3"]) ^ f2w(vr["fov1"])
-            x = (x & ~3 | int(v, 0) & 3) if k == "outer" else (x & ~4 | (4 if int(v, 0) else 0))
+            lv = int(v, 0)
+            x = (x & ~11 | lv & 3 | (8 if lv & 4 else 0)) if k == "outer" else (x & ~4 | (4 if lv else 0))
             vr["fov3"] = w2f(f2w(vr["fov1"]) ^ x)
         elif k == "gapaa":  # vrgapaa.comp: 1 Gap AA, 2 Gap rows, 3 both (eye_geom bits 28-29)
             vr["eye_geom"] = (vr["eye_geom"] & ~0x30000000) | ((int(v, 0) & 3) << 28)
@@ -453,14 +454,19 @@ def ui_layer(bd, out, png, hdr):
     if hdr:
         sys.exit("--ui: an SDR capture only (the HDR frame's UI blend is not modelled)")
     rel = lambda p: os.path.relpath(p, REPO).replace(os.sep, "/")  # noqa: E731
-    u = np.asarray(Image.open(png).convert("RGBA"), np.float32) / 255.0
-    if u.shape[:2] != (H4, W4):
-        sys.exit(f"--ui: {png} is {u.shape[1]}x{u.shape[0]}, not {W4}x{H4}")
-    pm = np.concatenate([u[..., :3] * u[..., 3:], u[..., 3:]], -1)
+    def load(path):
+        u = np.asarray(Image.open(path).convert("RGBA"), np.float32) / 255.0
+        if u.shape[:2] != (H4, W4):
+            sys.exit(f"--ui: {path} is {u.shape[1]}x{u.shape[0]}, not {W4}x{H4}")
+        return np.concatenate([u[..., :3] * u[..., 3:], u[..., 3:]], -1)
+    # LAYER[:FRAME]: the frame can get another UI than the layer (a generated frame's: the generator's warped UI)
+    lp, _, fp = png.partition(":")
+    pm = load(lp)
+    pf = load(fp) if fp else pm
     pm8 = (pm * 255.0 + 0.5).astype(np.uint8)
     fr = np.fromfile(os.path.join(bd, "frame.words"), np.uint32)[:W4 * H4].reshape(H4, W4)
     rgb = np.stack([((fr >> s) & 255) for s in (0, 8, 16, 24)], -1).astype(np.float32) / 255.0
-    rgb[..., :3] = rgb[..., :3] * (1.0 - pm[..., 3:]) + pm[..., :3]
+    rgb[..., :3] = rgb[..., :3] * (1.0 - pf[..., 3:]) + pf[..., :3]
     f8 = (rgb * 255.0 + 0.5).astype(np.uint32)
     (f8[..., 0] | f8[..., 1] << 8 | f8[..., 2] << 16 | f8[..., 3] << 24).astype(np.uint32).tofile(out + ".frame.words")
     w = pm8.astype(np.uint32)
@@ -533,7 +539,7 @@ def add_settings(p):
     p.add_argument("--not", dest="not_flags", default="0", help="hex, cleared from flags")
     p.add_argument("--set", action="append", help="<field>=<value>: any push constant (replay.VR_FIELDS), phase0, "
                    "phase1, fovea, hud, gapaa (1 Gap AA, 2 Gap rows, 3 both), proj (pk: the projection's taller frame), "
-                   "outer (1 DIM, 2 MORE), uifix (1: the HUD at its own shape), or prep.<field>; ints take 0x..")
+                   "outer (1 DIM, 2 MORE, 3 STRONG, 4 MAX), uifix (1: the HUD at its own shape), or prep.<field>; ints take 0x..")
     p.add_argument("--fovea", help="the fovea word: 'console' (the capture's), or hex (default 0: off)")
     p.add_argument("--console", action="store_true", help="the console's push constants as they were (UI bits, head "
                    "pose, foveation); the UI layer itself stays transparent")
@@ -559,7 +565,7 @@ p.add_argument("--prep", action="store_true", help="make the depth with the VR g
                "(and compare it with the captured one) instead of using the captured depth")
 p.add_argument("--no-build", action="store_true", help="skip recompiling")
 p.add_argument("--stereo", action="store_true", help="accepted for upstream's command line: every run here is stereo")
-p.add_argument("--ui", help="a 3840x2160 RGBA PNG as the game's UI layer, also blended into the frame (SDR sets): "
+p.add_argument("--ui", help="LAYER[:FRAME]: a 3840x2160 RGBA PNG as the game's UI layer, also blended into the frame (SDR sets; FRAME: another UI for the frame, a generated frame's): "
                "with --set proj=<pk> --set uifix=1, the HUD at its own shape")
 add_settings(p)
 p.set_defaults(fn=cmd_run)

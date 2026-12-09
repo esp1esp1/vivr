@@ -50,7 +50,7 @@ Game patch id (`/data/vivr/ps5-fg-patch-<id>`) to its section.
 - `blink-off` — [blink-off: no camera-cut blink](#blink-off-no-camera-cut-blink-c111u)
 - `haze-live` — [Heat haze switch](#heat-haze-switch-haze-live)
 - `proj-live` — [Projection switch](#projection-switch-proj-live)
-- `pssr-tall-129` .. `pssr-tall-181` — [Square pixels](#square-pixels-pssr-tall-nnn)
+- `pssr-tall-129` .. `pssr-tall-190` — [Square pixels](#square-pixels-pssr-tall-nnn)
 - `script-tick` — [Script tick — Fly like Superman](#script-tick--fly-like-superman-script-tick)
 
 ## blink-off: no camera-cut blink (c111u)
@@ -631,18 +631,18 @@ free gap 0x936bd68..0x936bdc0 (after `proj_live`'s stub, before the haze stub):
 `c5fa59c2 c5fa590514000000 c5fa2cc1 8906 c5fa2cc0 83e0fc e984ae37fd cccc` + float K = `vmulss xmm0, xmm0, xmm2`
 (the site's), `vmulss xmm0, xmm0, [K]`, `vcvttss2si eax, xmm1; mov [rsi], eax` (the width as the game stored it),
 `vcvttss2si eax, xmm0; and eax, -4` (the height x K, a multiple of 4), `jmp 0x66e6c22`. Six variants, K = 1.29,
-1.35, 1.48, 1.56, 1.66, 1.81: the Projection's first-person K at 50 / 75 / 100 % (1.35 read on the console at 50 %;
-1.56 / 1.81 from `vr_cam_hook`'s formula at 72.6 degrees tall and the lens's 53) and the most each PSSR rung takes
+1.38, 1.48, 1.62, 1.66, 1.90: the Projection's first-person K at 50 / 75 / 100 % (1.38 / 1.62 / 1.90 read on the
+console on foot at 70.0 degrees tall) and the most each PSSR rung takes
 within the VR generator's 1440 rows (52 %: 1.29, 45 %: 1.48, 40 %: 1.66; `mvfg.inc` FG_RH, a taller render falls
 back to the fixed 2560x1440 size). The loader (`native/one/patches.inc` `gp_vr_tall_pick`) puts in at most one, at a
 VR launch with PSSR live, from `/data/vivr/ps5-fg-vr-proj-square` (1 = at the VR resolution's scale, 2 = at PSSR
-40 %: 1536x1166 at 50 %, about PSSR 45 %'s pixel count) and the launch's `/data/vivr/ps5-fg-vr-proj`: the largest
+40 %: 1536x1192 at 50 %, about PSSR 45 %'s pixel count) and the launch's `/data/vivr/ps5-fg-vr-proj`: the largest
 variant at most the Projection's K that fits 1440 rows. Never by its own switch. The module (`vr.inc`) leaves the UI layer
 to the UI layer search (the layer's memory moves with the render size, `VR_UI_PSSR` is per rung) and logs
 `RENDER SIZE (...)` from 0xdafabb0 at VR set-up and after each live PSSR switch.
 
 **Risks (not tested on the console).** Memory: at least ~73 bytes a render pixel (from the UI layer's shifts between
-rungs), 1728x972 -> 1728x1312 is >= 43 MB, plausibly 80-120 MB, against VR's margin (PSSR 35 % once left 118 MiB;
+rungs), 1728x972 -> 1728x1340 is >= 47 MB, plausibly 80-120 MB, against VR's margin (PSSR 35 % once left 118 MiB;
 `stereo: ... after setup` free memory in the VR log). Whether PSSR's model takes unequal x / y upscales (2.22 x 1.65
 at 45 % x 1.35). Sizes the game aliases (exactly 1920x1080 put the HUD target on the motion vectors). The ~180
 readers of the render size take width and height apart, but a reader assuming 16:9 would draw wrong. A Projection

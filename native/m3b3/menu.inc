@@ -821,8 +821,8 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRWIDE, VR_MIN_FOV_FLAG, VR_MIN_FOV_DEFAULT, 4, {0.0f, 60.0f, 70.0f, 80.0f}},
     /* Projection: absent = TODAY (0); the share of the black height filled, percent (vr.inc VR_PROJ_FLAG) */
     {IT_VRPROJ, VR_PROJ_FLAG, 0.0f, 4, {0.0f, 50.0f, 75.0f, 100.0f}},
-    /* Outer fill: absent = OFF (0); 1 DIM, 2 MORE (vr.inc VR_OUTER_FLAG) */
-    {IT_VROUTER, VR_OUTER_FLAG, 0.0f, 3, {0.0f, 1.0f, 2.0f}},
+    /* Outer fill: absent = OFF (0); 1 DIM, 2 MORE, 3 STRONG, 4 MAX (vr.inc VR_OUTER_FLAG) */
+    {IT_VROUTER, VR_OUTER_FLAG, 0.0f, 5, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f}},
     /* Pixels: absent = TALL (0); 1 SQUARE, 2 SQUARE at PSSR 40 % (vr.inc VR_PROJ_SQUARE_FLAG; read at launch) */
     {IT_VRPROJSQ, VR_PROJ_SQUARE_FLAG, 0.0f, 3, {0.0f, 1.0f, 2.0f}},
     {IT_VRTURN, VR_TURN_FLAG, 1.0f, 3, {0.0f, 1.0f, 2.0f}},

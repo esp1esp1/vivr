@@ -161,6 +161,13 @@ into the DualSense in any vehicle but aircraft. With the wheel plugged in (power
   HUD in generated frames (the layer is the real frame's), world markers sitting nearer the middle row than their
   target by pk, the fill's look in dark scenes and toward the sun, its cost (`block:` GPU times, on vs off), and that
   the eye pass still compiles (it grew ~16 % after inlining; the game's heap ran out once at 4 copies of the warp).
+- Console 2026-12-09 (d85f7f8 era): outer fill "not too distracting" -> STRONG / MAX added. HUD 16:9: world markers
+  deformed and blobs of 4-5 icon copies. Replay with a mismatched frame UI (`--ui ui-m.png:ui-m-frame.png`,
+  /tmp/immersion-build/make_ui_markers.py) reproduced both: the fill's ring reads landed on slivers of the frame's UI
+  where the layer is clear, and opaque reads' blend taken out amplified any mismatch up to 10x. Now: the fix only in
+  the layer's top 17 % / bottom 20 % (markers between stay as drawn), fill reads 5 px clear of the layer, under 0.35
+  opaque, and a second, outlier-rejecting pass. To check in the headset: no copies; big see-through panels filled
+  from around them (some streaks); markers in the bands.
 - Square pixels: built in 81ee585, not on the console yet (`ps5-fg-vr-proj-square`, menu Projection > Pixels, next
   launch; loader `SQUARE PIXELS - PSSR renders ...`, VR log `RENDER SIZE (...)`). To check in the headset: the
   RENDER SIZE line shows the taller render, free memory `after setup`, PSSR's picture at unequal upscales, `hud:` the

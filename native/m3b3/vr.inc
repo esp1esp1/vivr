@@ -294,7 +294,7 @@ static void vr_log_render_size(const char *when)
 static volatile bool g_vr_proj_hud = false;
 /* THE OUTER FILL (vrstereo.comp outer_fill): past the window out to the eye image's edge a dim, very low-detail
  * continuation of the picture's edge instead of black. The file's number: 1 = DIM (0.35 of the edge, luma at most
- * 0.2), 2 = MORE (0.6, 0.35); absent / 0 = OFF. Live. Its cells live in g_vr_land after the gap marks */
+ * 0.2), 2 = MORE (0.6, 0.35), 3 = STRONG (0.8, 0.5), 4 = MAX (1, 0.7); absent / 0 = OFF. Live. Its cells live in g_vr_land after the gap marks */
 #define VR_OUTER_FLAG VIVR_DIR "ps5-fg-vr-outer"
 #define VR_OUTER_WORDS 256u /* vrstereo.comp OUT_CELLS (52) x 4 words, rounded up */
 static volatile int g_vr_outer = 0;
@@ -3682,8 +3682,9 @@ static bool vr_record_begin(uint64_t seq)
     pc.fov[2] = pk != 1.0f ? g_vr_fov[0] * pk : g_vr_fov[0];
     pc.fov[3] = g_vr_fov[1]; /* and its nose on the left */
     { /* and the projection's extras XOR'd into its low 4 bits (vrstereo.comp extras(): the shader reads the nose from
-       * fov[1]): bits 0-1 the outer fill, bit 2 the HUD at its own shape (only while the UI layer is mapped) */
-        const uint32_t x = (uint32_t)(g_vr_outer & 3) |
+       * fov[1]): bits 0-1 and 3 the outer fill's level, bit 2 the HUD at its own shape (only while the UI layer is
+       * mapped) */
+        const uint32_t x = (uint32_t)(g_vr_outer & 3) | (g_vr_outer & 4 ? 8u : 0u) |
                            (g_vr_proj_hud && pk != 1.0f && g_vr_ui_mapped && !g_vr_paused ? 4u : 0u);
         uint32_t w;
         memcpy(&w, &pc.fov[3], sizeof(w));
@@ -6057,12 +6058,14 @@ static bool vr_poll_flag(void)
                       "UI layer)"
                     : "drawn into the taller frame with it (stretched)");
         g_vr_proj_hud = ph;
-        const int ol = (int)vr_read_number(VR_OUTER_FLAG, 0.0f, 0.0f, 2.0f);
+        const int ol = (int)vr_read_number(VR_OUTER_FLAG, 0.0f, 0.0f, 4.0f);
         if (ol != g_vr_outer)
             flog(VR_LOG, "outer fill: %s\n",
                  ol == 0   ? "OFF, black past the window"
                  : ol == 1 ? "DIM - the picture's edge continued past the window, 0.35 of it, luma at most 0.2"
-                           : "MORE - the picture's edge continued past the window, 0.6 of it, luma at most 0.35");
+                 : ol == 2 ? "MORE - the picture's edge continued past the window, 0.6 of it, luma at most 0.35"
+                 : ol == 3 ? "STRONG - the picture's edge continued past the window, 0.8 of it, luma at most 0.5"
+                           : "MAX - the picture's edge continued past the window, all of it, luma at most 0.7");
         g_vr_outer = ol;
     }
     g_vr_aim_fov = vr_read_number(VR_AIM_FOV_FLAG, VR_AIM_FOV_DEFAULT, 0.0f, 90.0f);

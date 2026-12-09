@@ -148,12 +148,11 @@ def pssr_tall(k):
     assert len(stub) == 36 * 2
     return [(TALL_SITE + BASE, "c5fa59c2c5fa2cc18906c5fa2cc0", "e9" + rel(TALL_SITE, 5, S) + "90" * 9),
             (TALL_STUB + BASE, "00" * 36, stub)]
-# the K of each variant: the Projection row's first-person stretch at 50 / 75 / 100 % (1.35 read on the console
-# 2026-12-09 at 72.6 degrees tall; 1.56 and 1.81 from vr.inc vr_cam_hook's formula at that height and the lens's 53
-# degrees) and the most that keeps the render within the VR generator's 1440 rows at each PSSR rung (52 %: 1.29,
+# the K of each variant: the Projection row's first-person stretch at 50 / 75 / 100 % (1.38 / 1.62 / 1.90, read on the
+# console 2026-12-09 on foot at the first-person FOV patch's 70.0 degrees tall; at 72.6, 1.35 / 1.56 / 1.81) and the most that keeps the render within the VR generator's 1440 rows at each PSSR rung (52 %: 1.29,
 # 45 %: 1.48, 40 %: 1.66; mvfg.inc FG_RH; 60 %'s 1.11 left out: the heaviest rung would gain 140 rows). The loader
 # picks one (native/one/patches.inc gp_vr_tall_pick)
-TALL_KS = (1.29, 1.35, 1.48, 1.56, 1.66, 1.81)
+TALL_KS = (1.29, 1.38, 1.48, 1.62, 1.66, 1.90)
 pssr_35 = pssr_scale(0.35)
 # PSSR's sub-pixel jitter length (upstream 0d8af16, bsk193; PS5 Pro, VR, applied by the loader where PSSR is kept -
 # native/one/patches.inc). The PSSR upscaler makes its own Halton 2,3 jitter (vtable slot 10, VA 0x62e69d0) and wraps

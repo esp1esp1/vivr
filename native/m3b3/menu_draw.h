@@ -310,7 +310,7 @@ static const md_item MD_IT[IT_COUNT] = {
      "The game drawn taller (taller pixels), filling this\nmuch of the black above and below. At once."},
     {"▣", "HUD shape", 2, {"STRETCHED", "16:9"},
      "16:9: the game's HUD at its own shape in today's\nwindow, not drawn taller with the game. At once."},
-    {"▣", "Outer fill", 3, {"OFF", "DIM", "MORE", "OTHER"},
+    {"▣", "Outer fill", 5, {"OFF", "DIM", "MORE", "STRONG", "MAX", "OTHER"},
      "Past the picture, out to the lens: a dim blur of its\nedge instead of black. At once."},
     {"▣", "Pixels", 3, {"TALL", "SQUARE", "SQUARE 40%", "OTHER"},
      "SQUARE: PSSR renders more rows for the taller view\n(a Pro; more GPU time). 40%: at PSSR 40 %.", false, true},
