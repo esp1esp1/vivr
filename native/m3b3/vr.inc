@@ -313,6 +313,14 @@ static volatile int g_vr_outer = 0;
  * position moves too), 2 = every view. Live */
 #define VR_TURN_FLAG VIVR_DIR "ps5-fg-vr-turn"
 static volatile uint32_t g_vr_turn_mode = 1;
+/* STICK TURNS A FRAME AHEAD (batch B6, vr-research 2026-12-09 item 12): with the camera's turn taken out, a pair at t
+ * shows the window turned back from B's direction by the (1 - t) share of A -> B. With this switch the window is turned
+ * forward from B's direction by t of B -> C instead (the real pair by all of it), C the camera call after B's, and the
+ * render pose the head's between B's and C's: one game frame less stick-turn lag, from real data. The camera hook is a
+ * frame or more ahead of the block in 98 % of blocks (VR log, 2026-12-09: camera calls behind at flip 0/1/2/3+ 121 /
+ * 6224 / 4 / 309); a block whose C is not recorded yet shows today's turn. The running: line counts both. Live */
+#define VR_TURN_AHEAD_FLAG VIVR_DIR "ps5-fg-vr-turn-ahead"
+static volatile bool g_vr_turn_ahead = false;
 /* TWO WHEELS: on a motorbike, scooter or bicycle GTA's first-person camera sits low (owner 2026-12-11: "far too low",
  * the flat game with a first-person mod too). In first person while the player's vehicle is a two-wheeler
  * (vr_two_wheels) the camera is raised this many cm, straight up in the world (vr_cam_hook). 0 = off, -30 .. 80. Live.
@@ -1667,6 +1675,10 @@ static volatile bool g_vr_head_raw = false; /* VR_HEAD_RAW_FLAG */
 static bool g_vr_turn_on = false;                /* this block's generated frames: the camera's turn taken out */
 static float g_vr_turn_q[4] = {0.0f, 0.0f, 0.0f, 1.0f}; /* A's view rays into B's (the window's turn at t = 0) */
 static uint64_t g_vr_turn_blocks = 0, g_vr_turn_big = 0;
+static bool g_vr_turn_ahead_on = false;               /* this block: the turn B -> C (VR_TURN_AHEAD_FLAG) */
+static float g_vr_turn_next_q[4] = {0.0f, 0.0f, 0.0f, 1.0f}; /* C's view rays into B's (the window's turn at t = 1) */
+static vr_pose g_vr_pose_next;                        /* the head pose C was drawn from */
+static uint64_t g_vr_turn_ahead_n = 0, g_vr_turn_ahead_miss = 0; /* blocks turned ahead; without C's record */
 static float g_vr_turn_max = 0.0f; /* radians, since the last counters line */
 static volatile float g_vr_head_dead = VR_HEAD_DEAD_DEFAULT * 0.017453293f; /* VR_HEAD_DEAD_FLAG, radians */
 static volatile bool g_vr_freeze = false;   /* VR_FREEZE_FLAG: no new pairs (the worker records none) */
@@ -3157,6 +3169,25 @@ static bool vr_cam_lookup(uint32_t near_bits, int32_t off, vr_pose *out, uint32_
     return true;
 }
 
+/* camera call `want`'s record, if the ring still holds it whole: its rows, pose and view mode */
+static bool vr_cam_rec_read(uint32_t want, float *rows, vr_pose *pose, bool *fp)
+{
+    const vr_cam_rec &r = g_vr_cam_ring[want & (VR_CAM_TAGS - 1u)];
+    const uint32_t nb = __atomic_load_n(&r.near_bits, __ATOMIC_ACQUIRE);
+    const uint32_t rs = r.seq;
+    float rw[9];
+    memcpy(rw, r.rows, sizeof(rw));
+    const vr_pose p = r.pose;
+    const bool f = r.fp;
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    if (nb == 0u || rs != want || __atomic_load_n(&r.near_bits, __ATOMIC_ACQUIRE) != nb)
+        return false;
+    memcpy(rows, rw, sizeof(rw));
+    *pose = p;
+    *fp = f;
+    return true;
+}
+
 /* the turn between two drawn camera frames (rows right, forward, up; world): b's view rays into a's, in the view's
  * axes x right, y up, -z ahead (mvfg head_map's), as M_a^T M_b with M's columns right, up, -forward. False when it
  * is a half turn or more (no rotation to take out: a cut) */
@@ -3191,6 +3222,7 @@ static void vr_block_head(uint64_t seq, uint32_t near_bits, uint32_t cam_latest)
     static float s_proj = 1.0f; /* the last tagged frame's projection K (vr_cam_hook) */
     g_fg_head.on = false;
     g_vr_turn_on = false;
+    g_vr_turn_ahead_on = false;
     if (!g_vr_head_on)
     {
         s_run = 0;
@@ -3267,6 +3299,24 @@ static void vr_block_head(uint64_t seq, uint32_t near_bits, uint32_t cam_latest)
             const float ang = 2.0f * acosf(fminf(1.0f, fabsf(qt[3])));
             if (ang > g_vr_turn_max)
                 g_vr_turn_max = ang;
+            if (g_vr_turn_ahead && found)
+            { /* C: the camera call after B's (not the newest), the same limits as A -> B; its head pose with the
+               * offset VR_HEAD_LAG_FLAG gives B's */
+                float rc[9], rl[9], qn[4];
+                vr_pose pc_, pl;
+                bool fc = false, fl = false;
+                const int32_t lag = g_vr_head_lag;
+                if (vr_cam_rec_read(cs + 1u, rc, &pc_, &fc) && (tm >= 2u || fc) && vr_cam_turn_quat(rows, rc, qn) &&
+                    fabsf(qn[3]) >= lim && (lag == 0 || vr_cam_rec_read(cs + 1u - (uint32_t)lag, rl, &pl, &fl)))
+                {
+                    memcpy(g_vr_turn_next_q, qn, sizeof(qn));
+                    g_vr_pose_next = lag == 0 ? pc_ : pl;
+                    g_vr_turn_ahead_on = true;
+                    g_vr_turn_ahead_n++;
+                }
+                else
+                    g_vr_turn_ahead_miss++;
+            }
         }
         else
             g_vr_turn_big++;
@@ -3855,8 +3905,13 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
      * window turned back from B's by the turn's share still to come, and its render pose the head's at t, so Hmd2
      * corrects only from there */
     const bool turn = g_vr_turn_on && g_fg_head.applied && !g_vr_paused;
-    g_vr_frame_pose[frame & 7u] =
-        g_fg_head.applied && !turn ? g_vr_pose_cur : vr_pose_lerp(g_vr_pose_prev, g_vr_pose_cur, t);
+    /* a frame ahead (VR_TURN_AHEAD_FLAG): the window turned forward from B's by tt of B -> C, the render pose the
+     * head's between B's and C's */
+    const bool ahead = turn && g_vr_turn_ahead_on;
+    const float tt = gen >= 0 ? t : 1.0f;
+    g_vr_frame_pose[frame & 7u] = ahead ? vr_pose_lerp(g_vr_pose_cur, g_vr_pose_next, tt)
+                                  : g_fg_head.applied && !turn ? g_vr_pose_cur
+                                                               : vr_pose_lerp(g_vr_pose_prev, g_vr_pose_cur, t);
     vr_stereo_push pc = g_vr_block_pc;
     VkDescriptorSet set = gen >= 0 ? g_vr_st_gen[gen][target & 1u] : g_vr_st_real[g_fg_block_count % 3];
     /* HDR: the frame through its 2_10_10_10 view (g_vr_hw_view), its words in for this pair's dispatches only. HDR
@@ -3883,14 +3938,15 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
         ps5vk_flush_cpu_cache(hw, VR_HANDS_SLOT_WORDS * 4u);
     }
     pc.tg = gen >= 0 ? t : 1.0f;
-    const uint32_t turned = turn && gen >= 0 && t < 1.0f ? 16u : 0u; /* vrstereo.comp: the window's turned edges */
+    /* vrstereo.comp: the window's turned edges (a frame ahead the real pair is turned too, by B -> C) */
+    const uint32_t turned = ahead || (turn && gen >= 0 && t < 1.0f) ? 16u : 0u;
     const uint32_t guide = g_vr_edge_guide ? 32u : 0u;               /* vrstereo.comp disparity: edge-guided depth */
     if (turned)
     {
         vr_pose id = {}, tq = {};
         id.quat[3] = 1.0f;
-        memcpy(tq.quat, g_vr_turn_q, sizeof(tq.quat));
-        vr_quat_matrix(vr_pose_lerp(id, tq, 1.0f - t).quat, pc.rot);
+        memcpy(tq.quat, ahead ? g_vr_turn_next_q : g_vr_turn_q, sizeof(tq.quat));
+        vr_quat_matrix(vr_pose_lerp(id, tq, ahead ? tt : 1.0f - t).quat, pc.rot);
     }
     pc.eye_geom |= vrgapaa_begin(cmd, pc.slot, pc.eye_geom); /* Gap AA / Gap rows: its marks (binds its own pipeline) */
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vr_st_pipe);
@@ -6098,6 +6154,12 @@ static bool vr_poll_flag(void)
     g_vr_menu_scale = vr_read_number(VR_MENU_SCALE_FLAG, VR_MENU_SCALE_DEFAULT, 0.3f, 1.0f);
     g_vr_gaze_on = sw_on(VR_GAZE_FLAG);
     g_vr_turn_mode = (uint32_t)(vr_read_number(VR_TURN_FLAG, 1.0f, 0.0f, 2.0f) + 0.5f);
+    {
+        const bool on = sw_on(VR_TURN_AHEAD_FLAG);
+        if (on != g_vr_turn_ahead)
+            flog(VR_LOG, "turn ahead: %s\n", on ? "on (stick turns shown from the next camera call)" : "off");
+        g_vr_turn_ahead = on;
+    }
     g_vr_bike_raise = vr_read_number(VR_BIKE_RAISE_FLAG, VR_BIKE_RAISE_DEFAULT, -30.0f, 80.0f) * 0.01f;
     g_vr_car_raise = vr_read_number(VR_CAR_RAISE_FLAG, 0.0f, -30.0f, 40.0f) * 0.01f;
     g_vr_gaze_dx = vr_read_number(VR_GAZE_DX_FLAG, 0.0f, -15.0f, 15.0f) * 0.017453293f;
@@ -6269,6 +6331,10 @@ static bool vr_poll_flag(void)
 static void vr_counters(const char *why)
 {
     const bool q = strcmp(why, "running") == 0; /* the 10 s line: queued (vr_line); the others at once */
+    char ahead[96] = ""; /* VR_TURN_AHEAD_FLAG's counts, once it was on */
+    if (g_vr_turn_ahead || g_vr_turn_ahead_n || g_vr_turn_ahead_miss)
+        snprintf(ahead, sizeof(ahead), " | turn ahead %llu blocks, %llu without the next camera call",
+                 (unsigned long long)g_vr_turn_ahead_n, (unsigned long long)g_vr_turn_ahead_miss);
     vr_line(q,
          "%s: state %d output %d starts %llu | frames %llu ok %llu (eye pairs %llu) begin fails %llu (last 0x%08x) queue "
          "full %llu no frame %llu submit fails %llu (param 0x%08x flip 0x%08x) | latest %d device restarts %llu | "
@@ -6277,7 +6343,8 @@ static void vr_counters(const char *why)
          "hooks %llu, poses found %llu missing %llu, camera calls behind at flip 0/1/2/3+ %llu %llu %llu %llu, pose "
          "offset %d (not there %llu) | %u Hz, vblank "
          "%llu late %llu, queue drops %llu holds %llu trims %llu stale %llu | plans 1/2/3 frames %llu %llu %llu, "
-         "resets %llu skips %llu shed %llu locked %llu, rounds+ %llu | flips vs game frame time %.2f ms, one behind %.2f ms (%llu)\n",
+         "resets %llu skips %llu shed %llu locked %llu, rounds+ %llu | flips vs game frame time %.2f ms, one behind "
+         "%.2f ms (%llu)%s\n",
          why, g_vr_state, (int)g_vr_output, (unsigned long long)g_vr_starts, (unsigned long long)g_vr_frames,
          (unsigned long long)g_vr_ok, (unsigned long long)g_vr_stereo_frames, (unsigned long long)g_vr_begin_fails,
          (unsigned)g_vr_last_begin_rc, (unsigned long long)g_vr_queue_full, (unsigned long long)g_vr_no_frame,
@@ -6300,7 +6367,7 @@ static void vr_counters(const char *why)
          (unsigned long long)g_fg_extra_rounds,
          g_fg_clock_n ? (double)g_fg_clock_err_us[0] / 1000.0 / (double)g_fg_clock_n : 0.0,
          g_fg_clock_n ? (double)g_fg_clock_err_us[1] / 1000.0 / (double)g_fg_clock_n : 0.0,
-         (unsigned long long)g_fg_clock_n);
+         (unsigned long long)g_fg_clock_n, ahead);
     vr_line(q, "turn: %llu blocks with the camera's turn taken out of the motion (mode %u), the largest %.1f degrees; "
          "%llu over 29 degrees (left to the motion)\n", (unsigned long long)g_vr_turn_blocks, (unsigned)g_vr_turn_mode,
          (double)(g_vr_turn_max * 57.29578f), (unsigned long long)g_vr_turn_big);

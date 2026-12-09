@@ -20,6 +20,10 @@ Built on `stack`, not yet run on the console. One commit an item; every new swit
   before. Check they still come, whole (the `running:` line is ~700 bytes), every 10 s with none missing (the queue
   drops a line only when 64 wait). Start-up and error lines stay synchronous, so one may now land a few ms before a
   queued line.
+- B6 `ps5-fg-vr-turn-ahead` (off): in first person turn with the stick, the switch on against off. On should feel a
+  frame (33 ms) less laggy, with no extra judder or black strip at the trailing edge (the real pair's edges are now
+  held like the generated pairs'). VR log: `turn ahead: on ...`, and the `running:` line's `turn ahead N blocks, M
+  without the next camera call` (M should be a few % of N).
 
 ## v0.2.2 (in progress): upstream v0.10's robustness changes + the 2026-12-07 user reports
 
