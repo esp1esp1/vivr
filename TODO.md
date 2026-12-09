@@ -168,7 +168,13 @@ into the DualSense in any vehicle but aircraft. With the wheel plugged in (power
   the layer's top 17 % / bottom 20 % (markers between stay as drawn), fill reads 5 px clear of the layer, under 0.35
   opaque, and a second, outlier-rejecting pass. To check in the headset: no copies; big see-through panels filled
   from around them (some streaks); markers in the bands.
-- Square pixels: built in 81ee585, not on the console yet (`ps5-fg-vr-proj-square`, menu Projection > Pixels, next
+- Square pixels: on the console 2026-12-09. The first two launches crashed 4 s in (`SYSTEM_XO_VIOLATION` in the
+  stub: it read K from the execute-only code area; K is an immediate since ddc3410). SQUARE 40% at Projection 50 %
+  then ran: 1536x1192, the ring 1536x1196, 352 MiB free after setup. The tester: it works, with a performance cost.
+  One session's VR log at that render, by Projection (frames with the game's GPU frame in our block; skipped flips
+  a second): TODAY 68 %, 2.6 (58 s); 50 % 86 %, 3.8 (125 s); FULL 100 %, 9.7 (19 s) - the taller view costs by
+  itself. SQUARE 35% (value 3, 1344x1040, about PSSR 40 %'s pixel count) added after it: not on the console yet.
+  Open: TALL against SQUARE at one spot, one launch each. Built in 81ee585 (`ps5-fg-vr-proj-square`, menu Projection > Pixels, next
   launch; loader `SQUARE PIXELS - PSSR renders ...`, VR log `RENDER SIZE (...)`). To check in the headset: the
   RENDER SIZE line shows the taller render, free memory `after setup`, PSSR's picture at unequal upscales, `hud:` the
   search finds the UI layer, `block:` GPU times. The static findings behind it (a taller render, 2026-12-09). The 4K output, the display buffer and the UI layer

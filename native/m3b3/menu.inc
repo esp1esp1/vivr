@@ -823,8 +823,8 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRPROJ, VR_PROJ_FLAG, 0.0f, 4, {0.0f, 50.0f, 75.0f, 100.0f}},
     /* Outer fill: absent = OFF (0); 1 DIM, 2 MORE, 3 STRONG, 4 MAX (vr.inc VR_OUTER_FLAG) */
     {IT_VROUTER, VR_OUTER_FLAG, 0.0f, 5, {0.0f, 1.0f, 2.0f, 3.0f, 4.0f}},
-    /* Pixels: absent = TALL (0); 1 SQUARE, 2 SQUARE at PSSR 40 % (vr.inc VR_PROJ_SQUARE_FLAG; read at launch) */
-    {IT_VRPROJSQ, VR_PROJ_SQUARE_FLAG, 0.0f, 3, {0.0f, 1.0f, 2.0f}},
+    /* Pixels: absent = TALL (0); 1 SQUARE, 2 / 3 SQUARE at PSSR 40 / 35 % (vr.inc VR_PROJ_SQUARE_FLAG; read at launch) */
+    {IT_VRPROJSQ, VR_PROJ_SQUARE_FLAG, 0.0f, 4, {0.0f, 1.0f, 2.0f, 3.0f}},
     {IT_VRTURN, VR_TURN_FLAG, 1.0f, 3, {0.0f, 1.0f, 2.0f}},
     {IT_VRBIKE, VR_BIKE_RAISE_FLAG, VR_BIKE_RAISE_DEFAULT, 5, {0.0f, 10.0f, 20.0f, 30.0f, 40.0f}},
     {IT_VRCAR, VR_CAR_RAISE_FLAG, 0.0f, 7, {-10.0f, -5.0f, 0.0f, 5.0f, 10.0f, 15.0f, 20.0f}},

@@ -628,15 +628,18 @@ option, off by default.
 
 **Patch.** `pssr_tall(K)`, two lines: 0x66e6c14 (14 bytes) -> `jmp` 0x936bd80 + 9 `nop`; the 36-byte stub in the
 free gap 0x936bd68..0x936bdc0 (after `proj_live`'s stub, before the haze stub):
-`c5fa59c2 c5fa590514000000 c5fa2cc1 8906 c5fa2cc0 83e0fc e984ae37fd cccc` + float K = `vmulss xmm0, xmm0, xmm2`
-(the site's), `vmulss xmm0, xmm0, [K]`, `vcvttss2si eax, xmm1; mov [rsi], eax` (the width as the game stored it),
-`vcvttss2si eax, xmm0; and eax, -4` (the height x K, a multiple of 4), `jmp 0x66e6c22`. Six variants, K = 1.29,
+`c5fa59c2 c5fa2cc1 8906 b8<float K> c5f96ec8 c5fa59c1 c5fa2cc0 83e0fc e97fae37fd cc` = `vmulss xmm0, xmm0, xmm2`
+(the site's), `vcvttss2si eax, xmm1; mov [rsi], eax` (the width as the game stored it), `mov eax, K; vmovd xmm1, eax;
+vmulss xmm0, xmm0, xmm1`, `vcvttss2si eax, xmm0; and eax, -4` (the height x K, a multiple of 4), `jmp 0x66e6c22`.
+K is an immediate: the first stub read it from the stub's own bytes (`vmulss xmm0, xmm0, [rip + ...]`) and the game
+died 4 s into start-up, both launches (console 2026-12-09, kernel log: `SYSTEM_XO_VIOLATION`, fault address
+0x936bda0, rip 0x936bd84) - the code area is execute-only, a stub's data has to be an immediate or in .bss. Six variants, K = 1.29,
 1.38, 1.48, 1.62, 1.66, 1.90: the Projection's first-person K at 50 / 75 / 100 % (1.38 / 1.62 / 1.90 read on the
 console on foot at 70.0 degrees tall) and the most each PSSR rung takes
 within the VR generator's 1440 rows (52 %: 1.29, 45 %: 1.48, 40 %: 1.66; `mvfg.inc` FG_RH, a taller render falls
 back to the fixed 2560x1440 size). The loader (`native/one/patches.inc` `gp_vr_tall_pick`) puts in at most one, at a
 VR launch with PSSR live, from `/data/vivr/ps5-fg-vr-proj-square` (1 = at the VR resolution's scale, 2 = at PSSR
-40 %: 1536x1192 at 50 %, about PSSR 45 %'s pixel count) and the launch's `/data/vivr/ps5-fg-vr-proj`: the largest
+40 %: 1536x1192 at 50 %, about PSSR 45 %'s pixel count; 3 = at PSSR 35 %: 1344x1040, about PSSR 40 %'s) and the launch's `/data/vivr/ps5-fg-vr-proj`: the largest
 variant at most the Projection's K that fits 1440 rows. Never by its own switch. The module (`vr.inc`) leaves the UI layer
 to the UI layer search (the layer's memory moves with the render size, `VR_UI_PSSR` is per rung) and logs
 `RENDER SIZE (...)` from 0xdafabb0 at VR set-up and after each live PSSR switch.

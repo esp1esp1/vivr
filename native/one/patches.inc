@@ -394,16 +394,21 @@ static int gp_read_int(const char *path, int dflt) {
  * the taller view gets real rows. Read at launch, the render size holds for the launch (a live Projection change later
  * changes the view only, still the right geometry, the pixels just not square any more):
  *   /data/vivr/ps5-fg-vr-proj-square   absent / 0 = TALL (today); 1 = SQUARE at the VR resolution's PSSR scale;
- *                                      2 = SQUARE at PSSR 40 % (about PSSR 45 %'s pixel count and GPU time: 1536x1192
- *                                      at the 50 % Projection, against 1728x972).
+ *                                      2 = SQUARE at PSSR 40 % (about PSSR 45 %'s pixel count: 1536x1192 at the
+ *                                      50 % Projection, against 1728x972); 3 = SQUARE at PSSR 35 % (about PSSR
+ *                                      40 %'s: 1344x1040 against 1536x864 - console 2026-12-09, the tester: 2
+ *                                      works, with a performance cost).
  * PSSR only (a PS5 Pro, a VR launch with PSSR kept): TAA's (base PS5) render size is one scale for both axes */
 #define GP_VR_SQUARE_FLAG VIVR_DIR "ps5-fg-vr-proj-square"
 #define GP_VR_PROJ_FLAG VIVR_DIR "ps5-fg-vr-proj"
-#define GP_VR_SQUARE_PSSR 40 /* the middle option's PSSR scale */
+/* the PSSR scale an option brings with it (2: 40 %, 3: 35 %); 0 = the VR resolution row's */
+static int gp_vr_square_pssr(int sq) {
+    return sq == 2 ? 40 : sq == 3 ? 35 : 0;
+}
 #define GP_FG_ROWS 1440      /* the VR generator's image height (native/m3b3/mvfg.inc FG_RH): a taller render falls back */
 static int gp_vr_square(void) {
     const int v = gp_read_int(GP_VR_SQUARE_FLAG, 0);
-    return v == 1 || v == 2 ? v : 0;
+    return v >= 1 && v <= 3 ? v : 0;
 }
 /* the projection's first-person K at launch, x100, from the Projection row's percent: vr_cam_hook's
  * tan(a0 + pj (a1 - a0)) / tan(a0) on foot, at the first-person FOV patch's 70.0 degrees tall (a0 35) and the lens's
@@ -462,18 +467,19 @@ static void gp_vr_tall_pick(int pct, char *id, size_t cap, int say) {
             "at %d %% wants x%d.%02d in first person%s)%s\n", gp_pssr_w(pct), (h * best / 100) & ~3, gp_pssr_w(pct), h,
             best / 100, best % 100, pj, want / 100, want % 100,
             best < want - 2 ? ", capped by the generator's 1440 rows" : "",
-            sq == 2 ? " - the middle option, at PSSR 40 %" : "");
+            sq == 2 ? " - at PSSR 40 %" : sq == 3 ? " - at PSSR 35 %" : "");
 }
 static int gp_vr_res(int model, char *id, size_t cap, int say) {
     int p = gp_read_int(GP_VR_RES_FLAG, 0);
     if (p == 50)
         p = 52; /* a flag the former 50 % rung saved */
     const int set = p > 0;
-    if (model == GP_MODEL_PRO && gp_vr_square() == 2 && gp_read_int(GP_VR_PROJ_FLAG, 0) > 0) {
-        if (say && p != GP_VR_SQUARE_PSSR)
-            out("game patches: VR launch: square pixels at PSSR %d %% (" GP_VR_SQUARE_FLAG " = 2) - over the VR "
-                "resolution%s\n", GP_VR_SQUARE_PSSR, set ? " row's pick" : "'s default");
-        p = GP_VR_SQUARE_PSSR;
+    const int sq = gp_vr_square(), sqp = gp_vr_square_pssr(sq);
+    if (model == GP_MODEL_PRO && sqp && gp_read_int(GP_VR_PROJ_FLAG, 0) > 0) {
+        if (say && p != sqp)
+            out("game patches: VR launch: square pixels at PSSR %d %% (" GP_VR_SQUARE_FLAG " = %d) - over the VR "
+                "resolution%s\n", sqp, sq, set ? " row's pick" : "'s default");
+        p = sqp;
     }
     if (gp_vr_pssr_scale(p) && model != GP_MODEL_PRO) {
         if (say)
