@@ -4127,6 +4127,9 @@ static int vr_init(void)
     }
     flog(VR_LOG, "reprojection: work %llu display %llu bytes, lead %u us, init 0x%08x\n", (unsigned long long)wb.size,
          (unsigned long long)db.size, VR_REP_LEAD_US, (unsigned)prc);
+    /* the real low point: "after setup" is logged before the menu and Hmd2's tracker, work and display memory (129 MiB
+     * on a Pro, 13.60) are taken (mem-review 2026-12-09 part F) */
+    vr_log_free_dmem("after the headset library started");
     return prc == 0 ? VR_READY : VR_FAILED;
 }
 
