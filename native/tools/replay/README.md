@@ -98,6 +98,10 @@ How a run is set up:
 - **Hole mask** (`-holes.png`, red): the eye pixels that took the hole branch. The replay runs a second copy of the
   pass with one side write (`build.sh` "probe"; its eye texture is checked word for word against the module's).
 - **Speed**: about 6 to 7 s per block. Runs are deterministic: byte-identical across runs and lavapipe thread counts.
+- **Pass times**: the host prints `history: ... pass N ms` and `gap aa: N ms` (lavapipe: compare variants with each
+  other only). lavapipe compiles a pipeline at its first dispatch, so with `REPLAY_WARM=1` in the environment each timed
+  pass runs once before (into scratch: the outputs stay the same) and the times are the runs' alone. A pass's
+  workgroup size is read from its SPIR-V, so a variant may tile otherwise.
 - `--stereo` is accepted and changes nothing: every run is stereo.
 
 `check` replays the last block with the console's push constants and compares it with the eye texture the console

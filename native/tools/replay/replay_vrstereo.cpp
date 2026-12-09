@@ -275,6 +275,7 @@ struct Pass
     VkPipelineLayout pl;
     VkPipeline p;
     std::vector<VkDescriptorType> types;
+    uint32_t lx, ly; // the shader's workgroup size (OpExecutionMode LocalSize): a variant may tile otherwise
 };
 static Pass make_pass(const std::string &spv, std::vector<VkDescriptorType> types, uint32_t push_bytes)
 {
@@ -295,6 +296,11 @@ static Pass make_pass(const std::string &spv, std::vector<VkDescriptorType> type
     pci.pPushConstantRanges = &pr;
     CK(vkCreatePipelineLayout(dev, &pci, nullptr, &r.pl));
     std::vector<char> code = read_file(spv);
+    r.lx = r.ly = 8u;
+    const uint32_t *cw = (const uint32_t *)code.data();
+    for (size_t i = 5, n = code.size() / 4; i < n && (cw[i] >> 16) != 0u; i += cw[i] >> 16)
+        if ((cw[i] & 0xffffu) == 16u /* OpExecutionMode */ && i + 4 < n && cw[i + 2] == 17u /* LocalSize */)
+            r.lx = cw[i + 3], r.ly = cw[i + 4];
     VkShaderModuleCreateInfo sci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     sci.codeSize = code.size();
     sci.pCode = (const uint32_t *)code.data();
@@ -572,6 +578,15 @@ int main(int argc, char **argv)
     const bool gapaa = (eye_geom & 0x18000000u) != 0u;
     Pass aa_pass = gapaa ? make_pass(spv + "/vrgapaa.spv", {SB, SB}, 12) : Pass{};
     VkDescriptorSet aa_set = gapaa ? make_set(aa_pass, {{nullptr, &eye}, {nullptr, &land}}) : VK_NULL_HANDLE;
+    const bool warm = getenv("REPLAY_WARM") != nullptr; /* the timed passes run once before (lavapipe compiles a
+                                                          * pipeline at its first dispatch): the times are the runs' */
+    if (gapaa && warm)
+    { /* a clear of the marks (flags bit 0): pair() starts from zeroed land anyway */
+        VkCommandBuffer cb = begin();
+        const uint32_t apc[3] = {vr[1], eye_geom, 1u};
+        run(cb, aa_pass, aa_set, apc, sizeof(apc), (ew / 16u + 7u) / 8u, (eh + 7u) / 8u);
+        submit(cb);
+    }
     ((uint32_t *)say.p)[7] = fovea; /* vr_gaze_poll's word: phase 0 copies it for the pair */
     ((uint32_t *)tags.p)[3] = hud;  /* mvfg_classic.comp PASS 7's answer: the minimap / compass boxes up */
 
@@ -593,13 +608,20 @@ int main(int argc, char **argv)
         pc[10] = (phase1 & ~3u) | 3u;
         run(cb, ps, set, pc, sizeof(pc), (ew + 7u) / 8u, ((eh + 1u) / 2u + 7u) / 8u);
         if (gapaa)
-        {
+        { /* in a submission of its own, timed (lavapipe: compare variants only with each other) */
+            submit(cb);
+            const auto ta = std::chrono::steady_clock::now();
+            cb = begin();
             uint32_t apc[3] = {pc[1], eye_geom, vr[9] & 4u}; /* slot, eye_geom, flags: smooth (the layer's format) */
             run(cb, aa_pass, aa_set, apc, sizeof(apc), (ew / 16u + 7u) / 8u, (eh + 7u) / 8u);
             apc[2] = 1u; /* then clear the marks */
             run(cb, aa_pass, aa_set, apc, sizeof(apc), (ew / 16u + 7u) / 8u, (eh + 7u) / 8u);
+            submit(cb);
+            fprintf(stderr, "gap aa: %.1f ms (lavapipe)\n",
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ta).count());
         }
-        submit(cb);
+        else
+            submit(cb);
         return std::vector<uint32_t>((uint32_t *)eye.p, (uint32_t *)eye.p + eye_words);
     };
     /* the history fill: its image (rw x 2 rh: two halves, vrhist.inc), state words, and pass (vrhist_record) */
@@ -638,10 +660,22 @@ int main(int argc, char **argv)
         hpc[10] = (vr[9] & 1u) | ((vr[29] & 1u) << 1) | (reset ? 4u : 0u); /* HDR, steadied depth, start again */
         VkDescriptorSet hs = make_set(hpass, {{&src}, {nullptr, &snapb}, {nullptr, &tags}, {nullptr, &hstate}, {&hist},
                                               {&dep}, {&stabz}});
+        if (warm)
+        { /* into a scratch history and state */
+            Img hist2 = make_img(VK_FORMAT_R32G32_UINT, rw, 2u * rh, 8);
+            to_general(hist2);
+            Buf hstate2 = make_buf(64);
+            memcpy(hstate2.p, hstate.p, 64);
+            VkDescriptorSet hs2 = make_set(hpass, {{&src}, {nullptr, &snapb}, {nullptr, &tags}, {nullptr, &hstate2},
+                                                   {&hist2}, {&dep}, {&stabz}});
+            VkCommandBuffer cb = begin();
+            run(cb, hpass, hs2, hpc, sizeof(hpc), (rw + hpass.lx - 1u) / hpass.lx, (rh + hpass.ly - 1u) / hpass.ly);
+            submit(cb);
+        }
         const uint32_t resets0 = ((uint32_t *)hstate.p)[4];
         const auto t0 = std::chrono::steady_clock::now();
         VkCommandBuffer cb = begin();
-        run(cb, hpass, hs, hpc, sizeof(hpc), (rw + 7u) / 8u, (rh + 7u) / 8u);
+        run(cb, hpass, hs, hpc, sizeof(hpc), (rw + hpass.lx - 1u) / hpass.lx, (rh + hpass.ly - 1u) / hpass.ly);
         submit(cb);
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         const std::vector<char> hc = download(hist, rw, 2u * rh);
