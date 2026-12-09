@@ -4742,6 +4742,33 @@ static void vr_timing_sample(void)
     }
 }
 
+/* the VR thread's periodic lines (timing:, running: and the ones with them) go through the housekeeping thread's
+ * queue (loop_label_inline.inc dlog_put): flog's open / write / close on /data from the thread that paces the
+ * headset's frames was a stall risk (perf-review 2026-12-09, "CPU, smaller"). Same text, same order among themselves;
+ * formatted here into one buffer (only the VR thread calls this with queued). Start-up and error lines stay
+ * synchronous (flog) */
+static void vr_line(bool queued, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void vr_line(bool queued, const char *fmt, ...)
+{
+    static char msg[DLOG_MSG];
+    char own[DLOG_MSG];
+    char *const m = queued ? msg : own;
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(m, DLOG_MSG, fmt, ap);
+    va_end(ap);
+    if (n <= 0)
+        return;
+    if (n >= (int)DLOG_MSG)
+    {
+        n = (int)DLOG_MSG - 1;
+        m[DLOG_MSG - 2] = '\n'; /* cut short: still a line of its own */
+    }
+    if (queued)
+        dlog_put(VR_LOG, m, n);
+    else
+        flog(VR_LOG, "%s", m);
+}
 static void vr_timing_log(void)
 {
     vr_timing &m = g_vr_tm;
@@ -4752,7 +4779,7 @@ static void vr_timing_log(void)
     static uint64_t s_holds = 0, s_skips = 0, s_wait_ns = 0, s_waits = 0;
     const uint64_t holds = g_vr_q_holds, skips = g_vr_plan_skips, wait_ns = g_vr_gpu_wait_ns, waits = g_vr_gpu_waits;
     const double wait_ms = waits > s_waits ? (double)(wait_ns - s_wait_ns) / 1e6 / (double)(waits - s_waits) : 0.0;
-    flog(VR_LOG, "timing: flipped %llu (skipped %llu, no new flip %llu) | flipped - predicted %.2f +- %.2f ms [%.2f, "
+    vr_line(true, "timing: flipped %llu (skipped %llu, no new flip %llu) | flipped - predicted %.2f +- %.2f ms [%.2f, "
          "%.2f], taken late > 2 ms %u, > 5 ms %u | predicted - begin [%.1f, %.1f] ms | flips pending <= %d | queue "
          "%u..%u, trims %llu | phase %u us | camera pose %s, longest %u us | holds %llu skips %llu, GPU wait %.1f ms a "
          "block\n",
@@ -4770,7 +4797,7 @@ static void vr_timing_log(void)
         const double sum = g_vr_ph_sum;
         const float skip = g_vr_ph_skip_max;
         g_vr_ph_skip_max = 0.0f;
-        flog(VR_LOG, "pitch hold (%.2f): %llu frames measured, %llu pulls taken back, %.3f degrees each on average, "
+        vr_line(true, "pitch hold (%.2f): %llu frames measured, %llu pulls taken back, %.3f degrees each on average, "
              "%llu toward level, %llu the other way from the frame before's | largest let through %.1f degrees\n",
              g_vr_pitch_hold, (unsigned long long)(f - s_f), (unsigned long long)(x - s_x),
              x > s_x ? (sum - s_sum) / (double)(x - s_x) * 57.29578 : 0.0, (unsigned long long)(lv - s_l),
@@ -4790,16 +4817,17 @@ static void vr_timing_log(void)
         g_vr_cf_hot = 0;
         static const char *const car[] = {"none", "getting in", "seated", "getting out", "out"};
         const int cs = g_vr_cf_car;
-        flog(VR_LOG, "comfort (third person over %.0f degrees/s): %u frames measured, %u over, the largest unexplained "
-             "turn %.0f degrees/s | switched to third %u times, back %u | car: %s, view mode %d%s\n",
+        vr_line(true, "comfort (third person over %.0f degrees/s): %u frames measured, %u over, the largest "
+             "unexplained turn %.0f degrees/s | switched to third %u times, back %u | car: %s, view mode %d%s\n",
              (double)(g_vr_comfort_thr * 57.29578f), n, hot, (double)(peak * 57.29578f), (unsigned)g_vr_cf_to3,
              (unsigned)g_vr_cf_back, cs >= 0 && cs <= 4 ? car[cs] : "?", (int)g_vr_cf_mode,
              g_vr_fp_patch ? "" : " (the \"First person\" patch is not in: measured only)");
     }
-    flog(VR_LOG, "tilt stereo: the eyes' baseline at the last block rolled %.1f degrees\n", (double)(g_vr_roll_last * 57.29578f));
+    vr_line(true, "tilt stereo: the eyes' baseline at the last block rolled %.1f degrees\n",
+            (double)(g_vr_roll_last * 57.29578f));
     if (g_vr_6dof > 0.0f) /* VR_6DOF_FLAG: the head's offset in the last camera call (read across threads: a sample) */
     {
-        flog(VR_LOG, "6dof (x%.2f): the head %.1f cm right, %.1f cm up, %.1f cm back of the recentre point | "
+        vr_line(true, "6dof (x%.2f): the head %.1f cm right, %.1f cm up, %.1f cm back of the recentre point | "
              "publisher calls %u, moves %u (published frame %u) | camera: drawn frame had the move %u, moved here %u | "
              "the headset %.1f cm above the tracker's origin\n",
              g_vr_6dof,
@@ -4808,15 +4836,16 @@ static void vr_timing_log(void)
         for (int i = 0; i < 5; i++)
             g_vr_6dof_n[i] = 0;
     }
-    flog(VR_LOG, "hmd2 catch-ups %llu: a block of ours on the GPU 0-4 ms before %llu, 4-8 %llu, 8-12 %llu | all frames "
-         "%llu: %llu, %llu, %llu\n", (unsigned long long)g_vr_cu[0][0], (unsigned long long)g_vr_cu[0][1],
+    vr_line(true, "hmd2 catch-ups %llu: a block of ours on the GPU 0-4 ms before %llu, 4-8 %llu, 8-12 %llu | all "
+         "frames %llu: %llu, %llu, %llu\n", (unsigned long long)g_vr_cu[0][0], (unsigned long long)g_vr_cu[0][1],
          (unsigned long long)g_vr_cu[0][2], (unsigned long long)g_vr_cu[0][3], (unsigned long long)g_vr_cu[1][0],
          (unsigned long long)g_vr_cu[1][1], (unsigned long long)g_vr_cu[1][2], (unsigned long long)g_vr_cu[1][3]);
     memset(g_vr_cu, 0, sizeof(g_vr_cu));
     {
         static uint64_t s_sum = 0, s_n = 0, s_all = 0;
         const uint64_t sum = g_vr_blk_ns_sum, n = g_vr_blk_ns_n, all = g_vr_blk_all;
-        flog(VR_LOG, "block: our GPU work after the game's frame %.2f ms mean, %.2f max (%llu of %llu blocks measured)\n",
+        vr_line(true, "block: our GPU work after the game's frame %.2f ms mean, %.2f max (%llu of %llu blocks "
+                      "measured)\n",
              n > s_n ? (double)(sum - s_sum) / 1e6 / (double)(n - s_n) : 0.0, (double)g_vr_blk_ns_max / 1e6,
              (unsigned long long)(n - s_n), (unsigned long long)(all - s_all));
         s_sum = sum;
@@ -4837,7 +4866,8 @@ static void vr_timing_log(void)
             s_n[k] = g_vr_prof_n[k];
         }
         s_b = b;
-        flog(VR_LOG, "stages (GPU clock, ms a block, %llu blocks; unstamped %llu, unread %llu in all): copyin %.2f snap %.2f prep %.2f "
+        vr_line(true, "stages (GPU clock, ms a block, %llu blocks; unstamped %llu, unread %llu in all): copyin %.2f snap "
+             "%.2f prep %.2f "
              "scatter %.2f pyramids %.2f resolves %.2f | second rounds %.2f (%.2f a block) | eye pairs: marks %.2f, "
              "warp %.2f (%.2f a block), clears %.2f (%.2f a block) | first to last stamp %.2f\n",
              (unsigned long long)nb, (unsigned long long)g_vr_prof_unstamped, (unsigned long long)g_vr_prof_unread,
@@ -4848,7 +4878,7 @@ static void vr_timing_log(void)
         /* vr_game_time: how late our block started after the game handed its frame in (the GPU still on the game's
          * frame, or on the copy our block waits for), and the CPU's time from our block before to the hand-in */
         const double n = (double)g_vr_gt_n;
-        flog(VR_LOG, "game: our block started %.2f ms after the hand-in (mean; max %.2f), over 0.5 ms in %llu of %llu "
+        vr_line(true, "game: our block started %.2f ms after the hand-in (mean; max %.2f), over 0.5 ms in %llu of %llu "
              "frames (the GPU still on the game's frame) | hand-in %.2f ms after our block before | not measured %llu | "
              "GPU clock %+.0f ppm off 100 MHz\n",
              n ? g_vr_gt_lag / n / 1e6 : 0.0, g_vr_gt_lag_max / 1e6, (unsigned long long)g_vr_gt_late,
@@ -4857,7 +4887,7 @@ static void vr_timing_log(void)
         g_vr_gt_n = g_vr_gt_late = g_vr_gt_skip = 0;
         g_vr_gt_lag = g_vr_gt_lag_max = g_vr_gt_span = 0.0;
     }
-    flog(VR_LOG, "vr thread: prediction to flip max %.2f ms (SetParam %.2f, SubmitFlip %.2f), over 3 ms %llu | woke "
+    vr_line(true, "vr thread: prediction to flip max %.2f ms (SetParam %.2f, SubmitFlip %.2f), over 3 ms %llu | woke "
          "late > 2 ms %u (max %.2f ms), BeginFrame held > 2 ms %u (max %.2f ms)\n",
          (double)g_vr_sub_max_ns / 1e6, (double)g_vr_par_max_ns / 1e6, (double)g_vr_flp_max_ns / 1e6,
          (unsigned long long)g_vr_sub_slow, g_vr_wake_slow, (double)g_vr_wake_max_us / 1e3,
@@ -6238,7 +6268,8 @@ static bool vr_poll_flag(void)
 
 static void vr_counters(const char *why)
 {
-    flog(VR_LOG,
+    const bool q = strcmp(why, "running") == 0; /* the 10 s line: queued (vr_line); the others at once */
+    vr_line(q,
          "%s: state %d output %d starts %llu | frames %llu ok %llu (eye pairs %llu) begin fails %llu (last 0x%08x) queue "
          "full %llu no frame %llu submit fails %llu (param 0x%08x flip 0x%08x) | latest %d device restarts %llu | "
          "stereo blocks %llu (depth steadied %llu, from scratch %llu), ring releases %llu | pose fails %llu (last "
@@ -6270,10 +6301,10 @@ static void vr_counters(const char *why)
          g_fg_clock_n ? (double)g_fg_clock_err_us[0] / 1000.0 / (double)g_fg_clock_n : 0.0,
          g_fg_clock_n ? (double)g_fg_clock_err_us[1] / 1000.0 / (double)g_fg_clock_n : 0.0,
          (unsigned long long)g_fg_clock_n);
-    flog(VR_LOG, "turn: %llu blocks with the camera's turn taken out of the motion (mode %u), the largest %.1f degrees; "
+    vr_line(q, "turn: %llu blocks with the camera's turn taken out of the motion (mode %u), the largest %.1f degrees; "
          "%llu over 29 degrees (left to the motion)\n", (unsigned long long)g_vr_turn_blocks, (unsigned)g_vr_turn_mode,
          (double)(g_vr_turn_max * 57.29578f), (unsigned long long)g_vr_turn_big);
-    flog(VR_LOG, "snap: %.0f degrees a step, %llu steps (%llu dropped), %llu marked cuts%s; the upscaler's cuts %llu\n",
+    vr_line(q, "snap: %.0f degrees a step, %llu steps (%llu dropped), %llu marked cuts%s; the upscaler's cuts %llu\n",
          (double)g_vr_snap_deg, (unsigned long long)g_vr_snaps, (unsigned long long)g_vr_snap_dropped,
          (unsigned long long)g_vr_snap_cuts, g_vr_snap_cut ? "" : " (marking off: ps5-fg-vr-snap-nocut)",
          (unsigned long long)g_mv_cuts);
@@ -6468,7 +6499,7 @@ static void *vr_thread(void *arg)
                     if (at < (int)sizeof(tl) - 64)
                         at += snprintf(tl + at, sizeof(tl) - (size_t)at, " %x+%x %llu/%llu", t.ptr_va, t.off,
                                        (unsigned long long)t.turns, (unsigned long long)t.reused);
-                flog(VR_LOG, "aim: mode %d | publisher turns %llu, camera calls %llu | look input calls %llu, frames "
+                vr_line(true, "aim: mode %d | publisher turns %llu, camera calls %llu | look input calls %llu, frames "
                      "%llu | copies turned/left as written:%s\n",
                      g_vr_aim_mode, (unsigned long long)g_vr_aim_calls, (unsigned long long)g_vr_cam_calls,
                      (unsigned long long)g_vr_look_calls, (unsigned long long)g_vr_look_frames, tl);

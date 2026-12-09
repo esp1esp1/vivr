@@ -41,27 +41,19 @@ static uint64_t g_arms = 1, g_pauses = 0, g_real_fallback_flips = 0;
  * hook, pad hook) or on the worker while it builds a block, where one /data stall (100-200 ms) costs frames. Dropped
  * (counted) when DLOG_N already wait; without the housekeeping thread, written at once as before */
 #define DLOG_N 64u
+#define DLOG_MSG 1024u /* flog's line: the VR thread's `running:` line is ~700 bytes (vr.inc vr_line) */
 struct dlog_ent
 {
     const char *path;
-    char msg[240];
+    char msg[DLOG_MSG];
 };
 static dlog_ent g_dlog[DLOG_N];
 static volatile uint32_t g_dlog_head = 0, g_dlog_tail = 0, g_dlog_lock = 0;
 static uint64_t g_dlog_dropped = 0;
 static bool g_hk_ok = false;
-static void dlog(const char *path, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
-static void dlog(const char *path, const char *fmt, ...)
+/* a formatted line (n bytes, NUL-terminated, n < DLOG_MSG) into the queue */
+static void dlog_put(const char *path, const char *msg, int n)
 {
-    char msg[240];
-    va_list ap;
-    va_start(ap, fmt);
-    const int n = vsnprintf(msg, sizeof(msg), fmt, ap);
-    va_end(ap);
-    if (n <= 0)
-        return;
-    if (n >= (int)sizeof(msg))
-        msg[sizeof(msg) - 2] = '\n'; /* cut short: still a line of its own */
     if (!g_hk_ok)
     {
         flog(path, "%s", msg);
@@ -73,12 +65,29 @@ static void dlog(const char *path, const char *fmt, ...)
     if (t - __atomic_load_n(&g_dlog_head, __ATOMIC_ACQUIRE) < DLOG_N)
     {
         g_dlog[t % DLOG_N].path = path;
-        memcpy(g_dlog[t % DLOG_N].msg, msg, sizeof(msg));
+        memcpy(g_dlog[t % DLOG_N].msg, msg, (size_t)n + 1u);
         __atomic_store_n(&g_dlog_tail, t + 1u, __ATOMIC_RELEASE);
     }
     else
         g_dlog_dropped++;
     __atomic_store_n(&g_dlog_lock, 0u, __ATOMIC_RELEASE);
+}
+static void dlog(const char *path, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void dlog(const char *path, const char *fmt, ...)
+{
+    char msg[240]; /* on the caller's stack: the game's threads (flip hook, pad hook) */
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(msg, sizeof(msg), fmt, ap);
+    va_end(ap);
+    if (n <= 0)
+        return;
+    if (n >= (int)sizeof(msg))
+    {
+        n = (int)sizeof(msg) - 1;
+        msg[sizeof(msg) - 2] = '\n'; /* cut short: still a line of its own */
+    }
+    dlog_put(path, msg, n);
 }
 static void dlog_drain(void) /* hk_thread */
 {

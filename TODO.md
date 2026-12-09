@@ -15,6 +15,11 @@ Built on `stack`, not yet run on the console. One commit an item; every new swit
 - B4 foveation kept under the menu panel, a banner or the gaze ring: only blocks on their rectangles (or near the
   ring) are drawn a pixel at a time. Check the VR log's `stages` warp with the menu open against shut, same spot
   (before: about 6.5 against 4.2 ms); the menu's and a banner's text should look as sharp as before, also off-centre.
+- B5 the VR thread's periodic lines (`running:`, `turn:`, `snap:`, `aim:`, and with `ps5-fg-vr-timing` the
+  `timing:` group) are written by the housekeeping thread: same lines, same order among themselves, every 10 s as
+  before. Check they still come, whole (the `running:` line is ~700 bytes), every 10 s with none missing (the queue
+  drops a line only when 64 wait). Start-up and error lines stay synchronous, so one may now land a few ms before a
+  queued line.
 
 ## v0.2.2 (in progress): upstream v0.10's robustness changes + the 2026-12-07 user reports
 
