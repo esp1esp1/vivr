@@ -68,7 +68,8 @@ layout(push_constant) uniform PC
     float out_l, in_l, out_r, in_r, top, bottom; // the headset's tangents per eye: temple, nose, up, down. The right
                   // eye's temple is the left's (out_l): out_r carries the projection as out_l x pk (win_th())
     float rot[9]; // the head's frame to the window's, rows (x right, y up, -z ahead)
-    float sharp;  // contrast-adaptive sharpening, 0 = off .. 1
+    float sharp;  // the fovea's sharpening, 0 = off .. 1: CAS's light form, or FSR 1's RCAS when negative (its sign is
+                  // the switch, vr.inc VR_SHARP_RCAS_FLAG; batch B7)
     float white;  // HDR output: the nits shown as the headset's white
     uint stab;    // bit 0: B's depth steadied over frames (mvfg.comp PASS 1) is in stabz; bit 1: the HUD pulled in; bits 2-7:
                   // the aiming eye's bias (eye_share); bits 8-15: the HUD's pull; bits 16-31: baseline()'s roll
@@ -1215,18 +1216,40 @@ void main()
     {
         const float fw = fovea(ray);
         c = frame_fine(q, spp, fw);
-        if (pc.sharp > 0.0 && fw > 0.0)
+        if (pc.sharp != 0.0 && fw > 0.0)
         {
-            // AMD's contrast-adaptive sharpening (FidelityFX CAS, its light form): the neighbours one eye pixel away
-            // in the frame, weighted by the room the local contrast leaves
+            // the neighbours one eye pixel away in the frame, read once for either sharpening (each frame_at call site
+            // is a copy in the compiled shader, which the game's heap compiles)
             const vec2 step = max(vec2(1.0), spp);
             const vec3 n = frame_at(q - vec2(0.0, step.y)).rgb, so = frame_at(q + vec2(0.0, step.y)).rgb;
             const vec3 we = frame_at(q - vec2(step.x, 0.0)).rgb, ea = frame_at(q + vec2(step.x, 0.0)).rgb;
-            const vec3 mn = min(c.rgb, min(min(n, so), min(we, ea)));
-            const vec3 mx = max(c.rgb, max(max(n, so), max(we, ea)));
-            const vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-5)), 0.0, 1.0));
-            const vec3 wgt = amp * (-fw / mix(8.0, 5.0, clamp(pc.sharp, 0.0, 1.0)));
-            c.rgb = clamp((c.rgb + (n + so + we + ea) * wgt) / (1.0 + 4.0 * wgt), 0.0, 1.0);
+            if (pc.sharp > 0.0)
+            {
+                // AMD's contrast-adaptive sharpening (FidelityFX CAS, its light form), weighted by the room the local
+                // contrast leaves
+                const vec3 mn = min(c.rgb, min(min(n, so), min(we, ea)));
+                const vec3 mx = max(c.rgb, max(max(n, so), max(we, ea)));
+                const vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-5)), 0.0, 1.0));
+                const vec3 wgt = amp * (-fw / mix(8.0, 5.0, clamp(pc.sharp, 0.0, 1.0)));
+                c.rgb = clamp((c.rgb + (n + so + we + ea) * wgt) / (1.0 + 4.0 * wgt), 0.0, 1.0);
+            }
+            else
+            {
+                // FSR 1's RCAS (pc.sharp negative, batch B7; post_rcas.comp apply_rcas: AMD FidelityFX's
+                // FSR_RCAS_LIMIT lobe bound and luma noise damping), faded by the fovea weight; the strength maps as
+                // CAS's does: 5/8 of the bound at 0, all of it at 1
+                const vec3 lw = vec3(0.25, 0.5, 0.25); // rcas_luma
+                const float bl = dot(n, lw), dl = dot(we, lw), el = dot(c.rgb, lw), fl = dot(ea, lw), hl = dot(so, lw);
+                const float lmax = max(max(max(bl, dl), max(fl, hl)), el);
+                const float lmin = min(min(min(bl, dl), min(fl, hl)), el);
+                const float nz =
+                    1.0 - 0.5 * clamp(abs(0.25 * (bl + dl + fl + hl) - el) / max(lmax - lmin, 1e-5), 0.0, 1.0);
+                const vec3 mn = min(min(min(n, we), min(ea, so)), c.rgb), mx = max(max(max(n, we), max(ea, so)), c.rgb);
+                const vec3 mag = min(mn / max(4.0 * mx, vec3(1e-5)), (1.0 - mx) / max(4.0 * (1.0 - mn), vec3(1e-5)));
+                const float lobe = -min(min(mag.r, min(mag.g, mag.b)), 0.1875) * nz * fw *
+                                   (5.0 / mix(8.0, 5.0, clamp(-pc.sharp, 0.0, 1.0)));
+                c.rgb = clamp((c.rgb + lobe * (n + we + ea + so)) / (1.0 + 4.0 * lobe), 0.0, 1.0);
+            }
         }
     }
     // THE HISTORY FILL (pc.phase bit 2, vr.inc VR_FILL_HISTORY_FLAG; docs/vr-gapfill.md "History fill"): over the fill

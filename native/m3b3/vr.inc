@@ -49,6 +49,10 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_IPD_DEFAULT 63.0f
 #define VR_SHARP_FLAG VIVR_DIR "ps5-fg-vr-sharp" /* contrast-adaptive sharpening of the eye pairs, 0 .. 1, live */
 #define VR_SHARP_DEFAULT 1.0f
+/* FSR 1's RCAS in the fovea instead of the CAS-style sharpening (batch B7; TODO.md "RCAS in the eye pass instead of
+ * CAS", tester 2026-12-07): the same four neighbours and fovea fade, the strength still VR_SHARP_FLAG's. It rides in
+ * pc.sharp's sign (negative = RCAS: vrstereo.comp main), the push constants having no bit left. Live */
+#define VR_SHARP_RCAS_FLAG VIVR_DIR "ps5-fg-vr-sharp-rcas"
 #define VR_WHITE_FLAG VIVR_DIR "ps5-fg-vr-white" /* HDR output: the nits shown as the headset's white, live */
 #define VR_WHITE_DEFAULT 0.0f    /* AUTO (no file, or not a number): from the game's Paper White, vr_white_auto */
 #define VR_WHITE_FALLBACK 500.0f /* AUTO when the game's settings can't be read: between AUTO's 449 and 578 at Paper
@@ -661,6 +665,7 @@ static bool g_vr_win_place = false; /* paused just now: the window goes where th
 static float g_vr_fov[4] = {1.842f, 0.947f, 1.329f, 1.329f}; /* the headset's tangents: temple, nose, up, down */
 static volatile float g_vr_ipd_mm = VR_IPD_DEFAULT; /* the eye baseline; 0 = flat (both eyes the TV's frame) */
 static volatile float g_vr_sharp = VR_SHARP_DEFAULT;
+static volatile bool g_vr_sharp_rcas = false; /* VR_SHARP_RCAS_FLAG */
 static volatile bool g_vr_10bit = true; /* the eye layers' T# FORMAT 50, vrstereo.comp flags bit 2; set at output start */
 static volatile float g_vr_white = VR_WHITE_FALLBACK;
 static volatile float g_vr_gamma = VR_GAMMA_DEFAULT;
@@ -3815,7 +3820,7 @@ static bool vr_record_begin(uint64_t seq)
     }
     pc.fov[4] = g_vr_fov[2];
     pc.fov[5] = g_vr_fov[3];
-    pc.sharp = g_vr_sharp;
+    pc.sharp = g_vr_sharp_rcas ? -g_vr_sharp : g_vr_sharp; /* negative: RCAS (VR_SHARP_RCAS_FLAG) */
     pc.white = g_vr_white;
     vr_ui_take(); /* a new UI-layer descriptor, installed here on the recording thread (vr_ui_poll) */
     /* the HUD pulled in: not while paused - the pause menu's layer is see-through over the world GTA draws again
@@ -6062,6 +6067,12 @@ static bool vr_poll_flag(void)
     {
         g_vr_sharp = sh;
         flog(VR_LOG, "stereo: sharpening %.2f\n", (double)sh);
+    }
+    const bool rcas = sw_on(VR_SHARP_RCAS_FLAG);
+    if (rcas != g_vr_sharp_rcas)
+    {
+        g_vr_sharp_rcas = rcas;
+        flog(VR_LOG, "stereo: sharpening by %s\n", rcas ? "RCAS (FSR 1's)" : "CAS (the default)");
     }
     const float wset = vr_read_number(VR_WHITE_FLAG, VR_WHITE_DEFAULT, 40.0f, 2000.0f);
     int pw = -1;
