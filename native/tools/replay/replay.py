@@ -349,7 +349,7 @@ def settings(b, a):
     on), the head pose fixed (rot = identity, no roll: stab bits 16-31, no aiming eye: stab
     bits 2-7) and foveation off (fovea word 0) unless --fovea."""
     b = {**b, "vr": dict(b["vr"]), "prep": dict(b["prep"])}
-    vr = b["vr"]
+    vr, captured_fovea = b["vr"], b["fovea"]
     if not a.console:
         vr["flags"] &= ~(2 | 8 | 64)
         b["phase0"] &= ~64
@@ -361,7 +361,7 @@ def settings(b, a):
             vr[f"rot{i}"] = 1.0 if i % 4 == 0 else 0.0
         b["fovea"], b["hud"] = 0, 0
     if a.fovea is not None:
-        b["fovea"] = b["fovea"] if a.fovea == "console" else int(a.fovea, 16)
+        b["fovea"] = captured_fovea if a.fovea == "console" else int(a.fovea, 16)
     vr["flags"] = (vr["flags"] | int(a.flags, 16)) & ~int(a.not_flags, 16)
     for s in a.set or []:
         k, v = s.split("=", 1)
