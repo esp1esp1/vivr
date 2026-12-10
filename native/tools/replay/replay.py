@@ -442,6 +442,8 @@ def cmd_run(a):
         out = os.path.join(d, "out", f"{tag}-{k}")
         t0 = time.time()
         extra = ui_layer(bd, out, a.ui, b["vr"]["flags"] & 1) if a.ui else None
+        if a.outer:
+            extra = (extra or []) + ["outer " + os.path.relpath(os.path.abspath(a.outer), REPO).replace(os.sep, "/")]
         sys.stdout.write(replay_block(bd, b, out, spv, prep=prep, extra=extra))
         L, R, holes = load_eyes(out, b["vr"])
         Image.fromarray(L).save(out + "-L.png")
@@ -574,6 +576,8 @@ p.add_argument("--crop", help="x0,y0,w,h in eye px: a full-size L | R crop")
 p.add_argument("--prep", action="store_true", help="make the depth with the VR generator's PASS 1 from the snapshot "
                "(and compare it with the captured one) instead of using the captured depth")
 p.add_argument("--no-build", action="store_true", help="skip recompiling")
+p.add_argument("--outer", help="FILE: the outer fill's colours before the pair (an earlier replay's <out>.outer; "
+                                "default: none, the pair starts from its own)")
 p.add_argument("--stereo", action="store_true", help="accepted for upstream's command line: every run here is stereo")
 p.add_argument("--ui", help="LAYER[:FRAME]: a 3840x2160 RGBA PNG as the game's UI layer, also blended into the frame (SDR sets; FRAME: another UI for the frame, a generated frame's): "
                "with --set proj=<pk> --set uifix=1, the HUD at its own shape")
