@@ -171,9 +171,9 @@ vec4 guess_at(ivec2 r, float u, int xe, float cut)
     return vec4(mix(na > 0.0 ? sa : b, b, 0.5), 1.0);
 }
 // a guess stored: the kept one (old.a its weight) pulled toward this frame's (fresh.a 0 = none), at depth z
-void store_guess(ivec2 at, vec4 old, vec4 fresh, float z)
+void store_guess(ivec2 at, vec4 old, vec4 fresh, float z, float keep)
 {
-    const vec3 c = old.a > 0.25 ? (fresh.a > 0.0 ? mix(fresh.rgb, old.rgb / old.a, SPRITE_KEEP) : old.rgb / old.a) : fresh.rgb;
+    const vec3 c = old.a > 0.25 ? (fresh.a > 0.0 ? mix(fresh.rgb, old.rgb / old.a, keep) : old.rgb / old.a) : fresh.rgb;
     imageStore(hist, at, old.a > 0.25 || fresh.a > 0.0
                              ? uvec4(pack10(c), (floatBitsToUint(max(z, 0.0)) & ZMASK) | GUESS, 0u, 0u)
                              : uvec4(nothing(), 0u, 0u));
@@ -265,7 +265,7 @@ void main()
                 {
                     const float u = nl > pd + 1.0 ? 1.0 : -1.0;
                     const int xe = r.x - int(u) * (DISP_NEAR(r - ivec2(int(u), 0)) > pd + 1.0 ? 0 : 1);
-                    store_guess(r + o, old, guess_at(r, u, xe, 0.5 * (pd + max(nl, nr))), depth_at(r));
+                    store_guess(r + o, old, guess_at(r, u, xe, 0.5 * (pd + max(nl, nr))), depth_at(r), SPRITE_KEEP);
                     return;
                 }
             }
@@ -327,7 +327,15 @@ void main()
             else
                 lo = mid;
         }
-        store_guess(r + o, old, guess_at(r, float(u), r.x + u * hi, 0.5 * (pd + far_p)), depth_at(far_r));
+#ifdef SPRITE_STATIC
+        // a trial (after Muddala et al. 2016): a static hole - the step and its background move alike - keeps its guess
+        const vec2 rel = unpackHalf2x16(snap.px[sbase + uint(r.y) * MAX_RW + uint(r.x)].x) -
+                         unpackHalf2x16(snap.px[sbase + uint(far_r.y) * MAX_RW + uint(clamp(far_r.x, 0, int(pc.rw) - 1))].x);
+        const float keep = dot(rel, rel) < SPRITE_STATIC * SPRITE_STATIC ? 1.0 : SPRITE_KEEP;
+#else
+        const float keep = SPRITE_KEEP;
+#endif
+        store_guess(r + o, old, guess_at(r, float(u), r.x + u * hi, 0.5 * (pd + far_p)), depth_at(far_r), keep);
     }
     else
         imageStore(hist, r + o, uvec4(nothing(), 0u, 0u));

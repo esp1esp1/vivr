@@ -124,6 +124,15 @@ def pack_half2(x, y):
     return hx | (hy << 16)
 
 
+def halton(i, b):
+    f, r = 1.0, 0.0
+    while i > 0:
+        f /= b
+        r += f * (i % b)
+        i //= b
+    return r
+
+
 def eye_geom(scale):
     """vr.inc vr_compute_eye_geom"""
     ew = int(1920 * scale / 32 + 0.5) * 32
@@ -173,7 +182,11 @@ def cmd_make(a):
         # the snapshot (render size): depth near / z, motion to the previous frame (the camera was dx to the left:
         # a point at depth z sat dx / z further right in tangent), in render px
         vel = np.zeros(txr.shape, np.float32)
-        _, zr = trace(cx, txr, tyr, k, vel)
+        # --jitter: the depth and motion sampled a sub-texel off (a Halton 2, 3 point a frame, +-0.5 render px, as
+        # the game's projection jitter moves its depth's steps); the colour frame stays where it is
+        jx, jy = ((halton(k + 1, 2) - 0.5) * sx, (halton(k + 1, 3) - 0.5) * sy) if a.jitter else (0.0, 0.0)
+        txj, tyj = window_tangents((rx + jx).astype(np.float32), (ry + jy).astype(np.float32))
+        _, zr = trace(cx, txj, tyj, k, vel)
         mvx = ((cx - cams[k - 1] - vel) / zr) / TW * (0.5 * W4) / sx if k > 0 else np.zeros_like(zr)
         snap = np.empty((rh, rw, 2), np.uint32)
         snap[..., 0] = pack_half2(mvx.astype(np.float32), np.zeros_like(zr))
@@ -369,6 +382,7 @@ p.add_argument("--step", type=float, default=0.05, help="metres the camera moves
 p.add_argument("--frames", type=int, default=3, help="frames (blocks)")
 p.add_argument("--sway", type=float, default=0, help="sway with this period (frames) instead of walking")
 p.add_argument("--gen", type=float, default=0, help="blocks after the first: a generated pair at this t (0 < t < 1)")
+p.add_argument("--jitter", action="store_true", help="the depth sampled +-0.5 render px off, another point a frame")
 p.add_argument("--busy", action="store_true", help="a hard checker on the wall")
 p.add_argument("--mover", type=float, default=0, help="a striped panel sliding along the wall, metres a frame")
 p.add_argument("--pole-walk", help="V,STOP: the pole moves V metres a frame until frame STOP")
