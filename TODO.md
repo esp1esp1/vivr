@@ -1,5 +1,13 @@
 # TODO
 
+## Thin objects in the gap band (2026-12-09)
+
+`ps5-fg-vr-fill-thin` (off, live): with Gap band 6 / Gap edges 8 a pale copy beside thin bright bars (railings,
+hoops) and combed picket edges, still. Switch it on and off standing still beside a railing or a picket fence (band
+6 and band 3): the pale strip beside each bar and the comb should go, the bars keep their width. VR log `fill thin:
+on - ...` / `off - ...`. Not for the trail beside thin bars while strafing (the game's own frame is smeared there).
+`docs/vr-gapfill.md` "Thin objects in the band".
+
 ## Arena fix (2026-12-09)
 
 Flat launches died in the eye pass's shader compile (`SYSTEM HEAP REFUSED malloc 32816 bytes`, four launches at

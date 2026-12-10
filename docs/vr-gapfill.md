@@ -537,6 +537,35 @@ log's `history: on, ... covered X %` should stay near 0-3 % standing still.
 - A capture (`vrcap`) has the band in its `eye_geom` (bits 29-31): `replay.py run` replays it as taken; score.py's
   fifth variant field sets it.
 
+### Thin objects in the band (2026-12-09)
+
+Agent ghost-edge, replaying the tester's captures `vr-pan-1209`, `vr-ghost-1209`, `vr-jaggy-1209` (the replay equals
+the console in the gaps to 99.9-100 %): with band 6 + edges 8 a thin bright object lost ~8 px on its gap side to the
+band (the band takes the object's side too; the thin-object test asks only 2 bands + 1 = 13 px and a railing bar is
+18.8), and the soft edge then drew the gap's last 8 px as a ramp toward one sample of the object's colour (~60 % of
+it): a pale copy beside every bar, and a combed picket edge (the amount differs row to row). History, MIX50, Gap AA
+and Gap rows have no part in it.
+
+`ps5-fg-vr-fill-thin` (off by default; vrstereo.comp THIN OBJECTS, `extras()` bit 21): the band takes at most 2 eye px
+of the near object (BAND_OBJ, also in the thin-object test and the edges' gap width), and while the band is set the
+object side's edge blend is 0.25 of the background side's (EDGE_OBJ_THIN; with the band off nothing changes). The
+port gives the trial's pictures (`bo2eo25`) pixel for pixel on the three captures; switch off = the pass before, byte
+for byte. The pan-1209 bars (`measure2.py`, 1240 rows of 6 bars, left eye):
+
+| | gap px | spill (pale copy, px of bar colour) | bar lost (px) | edge ramp (px) |
+|---|---|---|---|---|
+| band 6, edges 8 | 30.3 | 0.18 | 2.51 | 6.9 |
+| band 6 + thin | 25.0 | -0.21 | 1.23 | 2.1 |
+| band 3, edges 8 | 22.3 | 1.88 | 0.83 | 7.3 |
+| band 3 + thin | 21.1 | -0.17 | 1.28 | 2.1 |
+
+jaggy-1209 (band 6): the picket's lit face back, luma 105 -> 156.5 (163 with the band off); ghost-1209's pole 4 px
+inside 161 -> 177 (the pole 185). score.py over spot1, walk1, foliage-turn-1209 (flicker / seam_bg / seam_obj / line_bg
+/ line_obj / flicker_end): 8.08 / 19.55 / 23.40 / 12.68 / 14.19 / 7.69 -> 7.16 / 17.45 / 21.83 / 10.08 / 14.55 / 7.90;
+line_obj on spot1 13.17 -> 15.33 is worse. Dead ends: the band cap alone (more spill), EDGE_OBJ 0 (the bar eaten as
+with hard edges). Not this: the trail beside thin bars while strafing (band 3, edges hard too), where the game's own
+frame is smeared. Sheets: `~/tmp/vivr/session-1209/cap/thinfix/`.
+
 ## Gap AA and Gap rows (2026-12-08)
 
 The tester: the gap fills and the Gap band show stair steps along the gap's boundary, small ones (1-3 eye px) and big
