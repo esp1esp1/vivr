@@ -69,7 +69,7 @@ for l in lines:
 # <source> <passes> <width const> <height const, or - (vrcap.comp: the stride only)>
 check() {
     local src=$1 npass=$2 cw=$3 ch=$4 fail=0
-    for size in 2560x1440 1728x972 1344x760 1920x1080 1288x720 1728x1316 1536x1168 1728x1440 640x360; do
+    for size in 2560x1440 1728x972 1344x760 1920x1080 1288x720 1728x1316 1536x1168 1728x1440 1984x1116 640x360; do
         local w=${size%x*} h=${size#*x}
         sed -e "s/^layout(constant_id = 0) const uint $cw = 2560u;/const uint $cw = ${w}u;/" \
             -e "s/^layout(constant_id = 1) const uint $ch = 1440u;/const uint $ch = ${h}u;/" "$HERE/$src" > "$T/a.comp"
