@@ -64,6 +64,59 @@ worker log `heap: arena after the eye pass's pipeline: ... requests it had no ro
 MiB, peak K KiB; 0 to the game's heap, 0 of them reallocs of its own blocks)` - M is 1 or 2, the game's heap 0 (or
 only reallocs); no `SYSTEM HEAP REFUSED` in `/data/vivr/ps5-heap.txt` from that launch.
 
+## Arena 2: three prototypes, each behind a switch that is off (2026-12-09)
+
+Built on `arena-fix`, verified on the PC only (heap.cpp as the process's malloc under lavapipe's compiler, MOTION's 18
+pipelines then the eye pass; `native/m3b3/tests/run_heap_tests.sh`). One console launch a switch.
+
+- **`ps5-fg-arena-merge`: a merging allocator in the compile arena** (TLSF; `heap.cpp` `ma_*`). The size classes cut
+  the 32 MiB for whichever sizes came first and could not serve one size from another's free blocks: 2 extra arenas
+  of 16 MiB on the console with 31.3 MiB in use at the most. PC: the eye pass's compile peaks at 24,449 KiB in use,
+  24,691 KiB reached, no extra arena (size classes: 24,787 KiB, one extra arena, 4,989 requests past the first); batch
+  B's larger eye shader 24,789 KiB. The console's compiler (ACO) uses more: if the classes' 31,346 KiB shrink as the
+  PC's did (-1.4 %), it needs ~31 MiB of the 32 - it may fit, or take one extra arena of 4 MiB (the merging allocator's
+  are 4 MiB, up to 8). Check: worker log `heap: the compile arena is run by the merging allocator this launch`, then
+  `heap: arena after the eye pass's pipeline: ... (N from M extra arenas of 4 MiB, ...; 0 to the game's heap, ...);
+  blocks taken by T threads; merging allocator: at the most in use the first arena had F KiB free in B blocks, the
+  largest L KiB` - M = 0 saves 32 MiB of direct memory against today, M = 1 saves 28. Compare the `startup:` stamps
+  around `generators' pipelines` and `VR set up` with a launch without the switch (the allocator must not make the
+  compiles slower; the PC run took the same time). T is new in both modes: which threads allocate while a compile
+  scope is open (the scope is the module's, not a thread's).
+
+- **`ps5-fg-arena-abort`: a compile out of memory fails, the game keeps running** (`heap.cpp` `compile_no_memory`,
+  `lsfg_test.cpp` `compile_guard`). PC, memory truly out (a 16 MiB arena, no extra arena, the "game's heap" refusing,
+  lavapipe's compiler): without the switch the process dies with SIGSEGV as the console's flat launches did; with it
+  the compile is aborted, the process lives and every later build is refused. Aborted on purpose at six points of the
+  eye pass's compile (0.3 to 20 MiB in), later compiles run anyway: 6 of 6 finished - the held-lock hang did not show
+  on the PC, the refusal stays (Mesa's type cache allocates under a lock). NOT known for the console: whether a
+  SIGABRT raised with `pthread_kill` reaches the driver's handler inside the game's process (no console log at hand shows the driver's
+  wrapper catching one there; it would print `[ps5vk] compile raised` into `/data/vivr/ps5-lsfg-stdout.txt`). One
+  launch with `ps5-fg-arena-abort-test` (a file; VR or flat) answers it: worker log `heap: TEST - the eye pass's
+  compile gets 1024 KiB and is then aborted on purpose`, `compile: OUT OF MEMORY - the shader compiler was aborted
+  ...`, VR log `stereo: the eye pass's pipeline (N words) -> NOT built in M ms: its compile ran out of memory and was aborted`, and the
+  game keeps running with frame generation on the TV. If the game closes instead, the kernel log near it and
+  `ps5-heap.txt`'s last line (`COMPILE ABORTED (the test ...)` written = the signal was sent; `COMPILE ABORT TEST, not
+  run: ...` = the thread or the handler was not recognised, and the compile then ran on normally). What a failed
+  `vr_stereo_init` leaves at a VR launch is today's: `stereo: ... FAILED: flat only`, and the VR thread still starts
+  the headset's output with the flat frame (`vr_output_start`: `nbuf = g_vr_eye ? VR_NBUF : VR_EYE_BASE`) - read
+  from the code, never seen on the console.
+
+- **`ps5-fg-vr-eye-late`: no eye-pass build at a flat start** (`vr.inc` `vr_eye_pipe_build`, `vr_eye_pipe_late`).
+  Not runnable on the PC (module code); the build passes and the PC replay of the compiles in that order (MOTION,
+  FSR3's 17, RCAS's 2, then the eye pass, the history, Gap AA) fits as the start-up order does. Console, flat launch
+  (headset unplugged): VR log `stereo: the eye pass's pipeline is NOT built at this launch`, worker log: MOTION's
+  `heap: arena ...` line with `0 from 0 extra arenas` and no eye-pass line; free direct memory 32 MiB above a flat
+  launch without the switch (the two extra arenas never mapped; `stereo: direct memory ... (after setup)`). Then plug
+  the headset in: `stereo: VR starts for the first time this session ...`, `stereo: the eye pass's pipeline (37759
+  words) -> built in M ms` (M is the cost: frame generation pauses that long), `heap: arena after the eye pass's
+  pipeline: ...`, and VR starts as after any plug-in (the VR patches still only go in at launch). Its failure path
+  (`stereo: the eye pass could not be built - VR stays OFF for this session`, a notification, no Hmd2 call) can be
+  forced with `ps5-fg-arena-abort-test` beside it.
+- Found on the way, not changed: three pipelines are built outside any compile scope, so their compiler blocks still
+  come from the game's heap (the frame copy-in `copyin.inc`, the motion-vector view `mvview.inc` and its calibration
+  `mvcalib.inc`; small shaders). `ps5-fg-arena-abort` puts every build in a scope; without it they are as before.
+  And a flat launch still allocates the eye buffers (573 MiB at scale 1.40 in `session-1209/gapopt-flat-vr.txt`).
+
 ## Batch B (2026-12-09)
 
 Built on `stack`, not yet run on the console. One commit an item; every new switch is off by default. What to check:

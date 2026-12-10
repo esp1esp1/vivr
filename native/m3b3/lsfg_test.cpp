@@ -238,7 +238,53 @@ extern "C" void lsfg_heap_arena_stats(size_t *size, size_t *used, size_t *live, 
                                       unsigned long long *full);
 extern "C" void lsfg_heap_arena_extra(unsigned long long *game_realloc, unsigned long long *extra_cuts, int *extra_maps,
                                       unsigned long long *map_fails, size_t *extra_peak, unsigned long long *game);
+extern "C" void lsfg_heap_arena_mode(int merge);              /* heap.cpp: 1 = the merging allocator, before the first block */
+extern "C" bool lsfg_heap_arena_merge(unsigned long long v[12]); /* heap.cpp: its numbers (false: the size classes) */
 extern "C" void lsfg_heap_add_chunk(void *base, size_t size); /* heap.cpp: a chunk the module hands over */
+/* arena2 (2026-12-09), an A/B switch read once at module start: present = the compile arena is run by heap.cpp's
+ * merging allocator (freed blocks join, large ones are split) instead of the size classes, and its extra arenas are
+ * 4 MiB each. One launch each way: compare the worker log's `heap: arena after ...` lines */
+#define ARENA_MERGE_FLAG VIVR_DIR "ps5-fg-arena-merge"
+/* arena2, off by default, read once at module start: present = a shader compile that finds no memory left (the
+ * arena, its extra arenas, the game's heap) is aborted and its pipeline fails, instead of the compiler writing through
+ * NULL and the game closing (heap.cpp "a compile that runs out of memory fails"). After one abort no shader is
+ * compiled again this session (compile_guard below). The TEST switch (a file holding a number of KiB, 1024 without
+ * one; it turns the first switch on too): the eye pass's compile gets that much and is then aborted on purpose, to
+ * prove the path on the console in one launch */
+#define ARENA_ABORT_FLAG VIVR_DIR "ps5-fg-arena-abort"
+#define ARENA_ABORT_TEST_FLAG VIVR_DIR "ps5-fg-arena-abort-test"
+extern "C" void lsfg_heap_abort_mode(int on);
+extern "C" void lsfg_heap_abort_test(long long bytes);
+extern "C" int lsfg_heap_compile_dead(void);
+extern "C" void lsfg_heap_abort_stats(unsigned long long v[4]);
+static long long g_arena_abort_test_kib = -1; /* ARENA_ABORT_TEST_FLAG's number; -1: no test */
+static void flog(const char *path, const char *fmt, ...);
+/* every vkCreateComputePipelines of the module (ours, FSR3's, lsfg-vk's: they all call through the loader's pointer)
+ * while ARENA_ABORT_FLAG is on. The build runs in a compile scope (three pipelines are built outside one otherwise:
+ * the frame copy-in, the motion-vector view, its calibration), and once a compile was aborted every later build is
+ * refused: the abort jumped out of the compiler wherever it stood, and a lock it held then would hang the next one */
+static PFN_vkCreateComputePipelines g_real_create_compute = nullptr;
+static VKAPI_ATTR VkResult VKAPI_CALL compile_guard(VkDevice device, VkPipelineCache cache, uint32_t n,
+                                                    const VkComputePipelineCreateInfo *infos,
+                                                    const VkAllocationCallbacks *alloc, VkPipeline *pipelines)
+{
+    if (lsfg_heap_compile_dead())
+    {
+        for (uint32_t i = 0; i < n; i++)
+            pipelines[i] = VK_NULL_HANDLE;
+        flog(VIVR_DIR "ps5-worker.txt", "compile: a pipeline refused - an earlier shader compile ran out of memory and "
+                                     "was aborted, the compiler is not run again this session\n");
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
+    lsfg_heap_scope(1);
+    const VkResult r = g_real_create_compute(device, cache, n, infos, alloc, pipelines);
+    lsfg_heap_scope(-1);
+    if (lsfg_heap_compile_dead())
+        flog(VIVR_DIR "ps5-worker.txt", "compile: OUT OF MEMORY - the shader compiler was aborted instead of taking the "
+             "game down (vkCreateComputePipelines %d; " VIVR_DIR "ps5-heap.txt `COMPILE ABORTED`): this pipeline is "
+             "not built, and no shader is compiled again this session\n", (int)r);
+    return r;
+}
 /* the compile arena's state in the worker log (heap.cpp), after MOTION's pipelines or the eye pass's. The arena fix's
  * counts after "no room for": blocks cut from our extra arenas of direct memory, and requests that still went to the
  * game's heap - 0 but for reallocs of its own older blocks (a flat launch's eye pass died there, console 2026-12-09) */
@@ -256,11 +302,30 @@ static void heap_arena_log(bool eye_pass)
     else
         snprintf(h, sizeof(h), "heap: arena for the shader compiler %zu MiB: MOTION's pipelines took %llu blocks",
                  a_size >> 20, a_allocs);
+    /* arena2: the threads that took arena blocks so far, and with the merging allocator (ARENA_MERGE_FLAG) the first
+     * arena's free space when the blocks in use were at their most, and when it first had no block for a request */
+    unsigned long long v[12] = {};
+    const bool merge = lsfg_heap_arena_merge(v);
+    char m[224] = "";
+    if (merge)
+    {
+        int n = snprintf(m, sizeof(m), "; merging allocator: at the most in use the first arena had %llu KiB free in "
+                         "%llu blocks, the largest %llu KiB", v[0] >> 10, v[1], v[2] >> 10);
+        if (v[3] && n > 0 && (size_t)n < sizeof(m))
+            snprintf(m + n, sizeof(m) - (size_t)n, "; first overflow: a %llu-byte request with %llu KiB free, the largest "
+                     "%llu KiB", v[3], v[4] >> 10, v[5] >> 10);
+    }
     flog(VIVR_DIR "ps5-worker.txt",
          "%s, %zu KiB at the most, %zu KiB still held, %llu requests it had no room for (%llu from %d extra "
-         "arenas of 16 MiB, peak %zu KiB%s; %llu to the game's heap, %llu of them reallocs of its own blocks)\n",
-         h, a_peak >> 10, a_live >> 10, a_full, cuts, maps, x_peak >> 10, fails ? ", the kernel refused one" : "", game,
-         game_re);
+         "arenas of %llu MiB, peak %zu KiB%s; %llu to the game's heap, %llu of them reallocs of its own blocks); blocks "
+         "taken by %llu threads%s\n",
+         h, a_peak >> 10, a_live >> 10, a_full, cuts, maps, v[11] >> 20, x_peak >> 10,
+         fails ? ", the kernel refused one" : "", game, game_re, v[9], m);
+    unsigned long long ab[4] = {};
+    lsfg_heap_abort_stats(ab);
+    if (ab[0]) /* ARENA_ABORT_FLAG */
+        flog(VIVR_DIR "ps5-worker.txt", "heap: compiles aborted for want of memory so far: %llu (requests that found none "
+             "and could not be aborted: %llu; signals that came back: %llu)\n", ab[1], ab[2], ab[3]);
 }
 #define HEAP_FROM_POOL (64ull << 20) /* the pool's last 64 MiB for the heap, when the kernel gives it no chunk */
 static uint64_t g_heap_from_pool = 0;
@@ -1747,7 +1812,39 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
          * own 32 MiB compile stacks then found no room in the heap's chunk on 13.00). It becomes the heap's arena
          * for small blocks while shaders are compiled (heap.cpp, lsfg_heap_scope). */
         if (stk)
+        {
             lsfg_heap_arena(stk, 32u * 1024u * 1024u);
+            struct stat merge_st;
+            if (stat(ARENA_MERGE_FLAG, &merge_st) == 0)
+            {
+                lsfg_heap_arena_mode(1);
+                flog(VIVR_DIR "ps5-worker.txt", "heap: the compile arena is run by the merging allocator this launch ("
+                     ARENA_MERGE_FLAG "; extra arenas of 4 MiB)\n");
+            }
+            struct stat abort_st;
+            if (stat(ARENA_ABORT_TEST_FLAG, &abort_st) == 0)
+            {
+                g_arena_abort_test_kib = 1024;
+                char t[16] = "";
+                if (FILE *const f = fopen(ARENA_ABORT_TEST_FLAG, "r"))
+                {
+                    t[fread(t, 1, sizeof(t) - 1, f)] = 0;
+                    fclose(f);
+                }
+                if (atoll(t) > 0)
+                    g_arena_abort_test_kib = atoll(t);
+            }
+            if (g_arena_abort_test_kib >= 0 || stat(ARENA_ABORT_FLAG, &abort_st) == 0)
+            {
+                lsfg_heap_abort_mode(1);
+                flog(VIVR_DIR "ps5-worker.txt", "heap: a shader compile that runs out of memory is aborted and its "
+                     "pipeline fails, the game keeps running (" ARENA_ABORT_FLAG "; 256 KiB of the arena kept back for "
+                     "after one)\n");
+                if (g_arena_abort_test_kib >= 0)
+                    flog(VIVR_DIR "ps5-worker.txt", "heap: TEST - the eye pass's compile gets %lld KiB and is then aborted "
+                         "on purpose (" ARENA_ABORT_TEST_FLAG ")\n", g_arena_abort_test_kib);
+            }
+        }
     }
 
     /* 1. load the driver's global vk* functions, then create the instance */
@@ -1934,6 +2031,15 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
     if (!vkGetPhysicalDeviceFormatProperties) return 12;
     if (!vkCreateSampler) return 13;
     if (!vkCreateComputePipelines) return 14;
+    {
+        unsigned long long ab[4] = {};
+        lsfg_heap_abort_stats(ab);
+        if (ab[0] && !g_real_create_compute) /* ARENA_ABORT_FLAG: every pipeline build through compile_guard */
+        {
+            g_real_create_compute = vkCreateComputePipelines;
+            vkCreateComputePipelines = compile_guard;
+        }
+    }
     if (!vkCreateImage) return 15;
     if (!vkCreateImageView) return 16;
     if (!vkCreateDescriptorPool) return 17;
@@ -2367,7 +2473,8 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         startup_stamp("generators' pipelines");
 #if G6_VR
         vr_stereo_init(device, allocator); /* step 2's eye pairs (vr.inc), from mvfg's images */
-        heap_arena_log(true);
+        if (!g_vr_eye_late) /* VR_EYE_LATE_FLAG at a flat launch: logged when the pipeline is built (vr_eye_pipe_late) */
+            heap_arena_log(true);
         vr_start(); /* the PSVR2 output (vr.inc), idle until /data/vivr/ps5-fg-vr */
 #endif
         startup_stamp("VR set up (eye buffers, output thread)");
