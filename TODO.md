@@ -23,9 +23,12 @@ one build for outside testers; the menu's version reads `V0.2.4 T1`. Take the te
   on the console). `extras()` bits 4-6 are free again; bits 22-23 are kept for the outer fill's work (branch `outer2`).
 - **64 MiB VMA blocks (batch B1) on a PS5 Pro only**: a base PS5's VR launch keeps v0.2.4's block size (worker log
   `vma: block size ...` says which and why; "Batch B" below).
+- **Merged later the same day**: `outer2` (the outer fill's SOFT look, `ps5-fg-vr-outer-soft`, `extras()` bit 22, menu VR
+  picture > Projection > Outer fill look) and `gencap` (capture and replay of generated pairs, `ps5-fg-vrcap-gen`).
+  The eye pass is 44784 words with them (PC model: 1 extra arena, peak 8370 KiB).
 - **Not run on a console in this build**: the hud switches, the arena switches, the eye pass late, fill-next; the three
   small pipelines now built in a compile scope (`copyin.inc`, `mvview.inc`, `mvcalib.inc`); the merged eye pass as a
-  whole (42788 words; PC model: 1 extra arena, peak 6915 KiB). First launch: read the worker log's `heap: arena after
+  whole. First launch: read the worker log's `heap: arena after
   the eye pass's pipeline` line, VR and flat.
 - Fixed on the way: off the headset `md_build_pages` put nine rows into `vrs[MD_MAX_ITEMS]` (eight), the ninth past
   the array. The array is one longer now; Heat haze, the ninth, is still on no page off the headset (as it was: the
