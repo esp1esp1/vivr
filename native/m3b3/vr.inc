@@ -4063,8 +4063,9 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
     if (tag > VR_LAND_TAGS - VR_LAND_CLEAR_RUN)
         vr_pair_phase(cmd, pc, 2u | (tag << 16), eye_gx, eye_gy, BLK_CLEAR);
     vrgapaa_end(cmd, pc.slot, pc.eye_geom, pc.flags); /* the gaps' ends smoothed, its marks cleared (after the eye pass) */
-    if (gen < 0) /* the replay capture (vrcap.inc), only while armed: this pair's inputs and push constants */
-        vrcap_record(cmd, pc, ui_front | (tag << 16), 1u | turned | guide | show | (tag << 16));
+    /* the replay capture (vrcap.inc), only while armed: this pair's inputs and push constants (a generated pair's only
+     * with VRCAP_GEN_FLAG) */
+    vrcap_record(cmd, pc, ui_front | (tag << 16), 1u | turned | guide | show | (tag << 16), gen, target);
     if (hw >= 0)
         ps5vk_ps5_set_raw_view(g_vr_hw_view[hw], nullptr); /* recorded: the slot back to the driver's table */
     return frame;

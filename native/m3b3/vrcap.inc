@@ -21,10 +21,23 @@
  * logs each buffer's mapping and protection (sceKernelQueryMemoryProtection), and no capture starts on memory the
  * CPU cannot read or the GPU cannot write.
  * Bisecting: words in the switch file limit the copy - frame, depth, snap, eye (any of them; none = all), or
- * nodispatch (arm and record with no copy at all, nothing saved): `replay.py capture <name> --parts <words>`. */
+ * nodispatch (arm and record with no copy at all, nothing saved): `replay.py capture <name> --parts <words>`.
+ *
+ * Generated pairs (2026-12-10; the switch VRCAP_GEN_FLAG, read at the arm; off by default): ONE block instead of
+ * VRCAP_N - its generated pairs (the first two: vr_record_pair's gen 0 and 1) into slots 0 and 1, its real pair into
+ * slot 2 - so the three pairs the headset showed in a row can be replayed and looked at. A generated pair's slot holds
+ * what its eye pass read: the generator's output image where the real pair's has the 4K frame, the generator's level 0
+ * at the pair's time (g_fg_lvl[gen][0]: motion, depth, valid) where it has the dilated depth, the steadied depth; no
+ * snapshot (those words are left as allocated). vrcap.comp is unchanged: only the sets' bindings differ. Every pair's
+ * eye texture is copied, so two more eye buffers (2 x g_vr_eye_bytes: 2 x 86 MB at eye scale 1.40, ~458 MB armed in
+ * all) are allocated at the arm, only with the switch; when they cannot be had the capture goes on without the
+ * generated pairs' eye textures. The block's three copy dispatches run in one block (about 3 x the plain capture's
+ * last block). A block without a generated pair is not taken (the 30 s limit ends the wait). */
 #include "vrcap_spv.h"
 #define VRCAP_FLAG VIVR_DIR "ps5-fg-vr-capture"
+#define VRCAP_GEN_FLAG VIVR_DIR "ps5-fg-vrcap-gen" /* generated pairs too: one block, its pairs (the header) */
 #define VRCAP_N 3u
+#define VRCAP_GENS 2u /* generated pairs taken with VRCAP_GEN_FLAG: slots 0 and 1, the real pair's is VRCAP_N - 1 */
 #define VRCAP_TRIES 8u
 #define VRCAP_HDR 64u   /* header words before the frame (vrcap.comp) */
 #define VRCAP_GRID 4096u /* vrcap.comp's grid width in threads */
@@ -64,6 +77,7 @@ struct vrcap_slot
     uint64_t seq;
     uint32_t ring, phase0, phase1;
     bool classic;
+    int gen; /* VRCAP_GEN_FLAG: the generated pair's index (set[target & 1]); -1 the real pair */
     vr_stereo_push pc; /* the pair's, as vr_record_pair dispatched it (pc.phase: see phase0 / phase1) */
     fg_push_c prep;    /* the generator's pass 1 this block, as fg_run sent it (classic) */
 };
@@ -76,6 +90,11 @@ static size_t g_vrcap_bytes = 0;
 static uint64_t g_vrcap_armed_tsc = 0;
 static uint32_t g_vrcap_parts = VRCAP_ALL; /* the switch file's words (vrcap_mode) */
 static bool g_vrcap_nodispatch = false;
+static bool g_vrcap_gen = false; /* VRCAP_GEN_FLAG at the arm: one block's generated pairs and its real pair */
+static uint32_t g_vrcap_have = 0;  /* with it: the slots recorded for the block being taken (bit i = slot i) */
+static VkBuffer g_vrcap_geye[VRCAP_GENS] = {}; /* the generated pairs' eye textures (only with VRCAP_GEN_FLAG) */
+static VmaAllocation g_vrcap_geye_alloc[VRCAP_GENS] = {};
+static uint32_t *g_vrcap_geye_map[VRCAP_GENS] = {};
 static uint64_t g_vrcap_last = ~0ull; /* the last block whose chain uses the buffers (~0: none since the arm) */
 static bool marker_reached(uint64_t seq); /* loop_label_inline.inc: block seq's chain has run on the GPU */
 
@@ -98,6 +117,14 @@ static void vrcap_free(void)
     g_vrcap_eye = VK_NULL_HANDLE;
     g_vrcap_eye_alloc = VK_NULL_HANDLE;
     g_vrcap_eye_map = nullptr;
+    for (uint32_t g = 0; g < VRCAP_GENS; g++)
+    {
+        if (g_vrcap_geye[g])
+            vmaDestroyBuffer(g_vrcap_vma, g_vrcap_geye[g], g_vrcap_geye_alloc[g]);
+        g_vrcap_geye[g] = VK_NULL_HANDLE;
+        g_vrcap_geye_alloc[g] = VK_NULL_HANDLE;
+        g_vrcap_geye_map[g] = nullptr;
+    }
     if (g_vrcap_pool)
         vkResetDescriptorPool(g_vrcap_dev, g_vrcap_pool, 0);
 }
@@ -264,11 +291,29 @@ static void vrcap_arm(void)
     }
     const uint64_t t0 = tsc();
     vrcap_mode();
+    g_vrcap_gen = sw_on(VRCAP_GEN_FLAG);
     g_vrcap_bytes = ((size_t)VRCAP_HDR + (size_t)FG_OW * FG_OH + (size_t)rw * rh * 5u) * 4u;
     bool ok = true;
     for (uint32_t i = 0; ok && i < VRCAP_N; i++)
         ok = (g_vrcap[i].map = vrcap_buffer(g_vrcap_bytes, &g_vrcap[i].buf, &g_vrcap[i].alloc)) != nullptr;
     ok = ok && (g_vrcap_eye_map = vrcap_buffer(g_vr_eye_bytes, &g_vrcap_eye, &g_vrcap_eye_alloc)) != nullptr;
+    bool geye = ok && g_vrcap_gen; /* the generated pairs' eye textures: without them the capture still goes on */
+    for (uint32_t g = 0; geye && g < VRCAP_GENS; g++)
+        geye = (g_vrcap_geye_map[g] = vrcap_buffer(g_vr_eye_bytes, &g_vrcap_geye[g], &g_vrcap_geye_alloc[g])) != nullptr &&
+               vrcap_probe(g_vrcap_geye_map[g], g_vr_eye_bytes, g ? "generated eye buffer 1" : "generated eye buffer 0");
+    if (ok && g_vrcap_gen && !geye)
+    {
+        flog(VR_LOG, "vrcap: 2 x %zu bytes for the generated pairs' eye textures: allocation FAILED - their inputs are "
+                     "captured, their eye textures not\n", g_vr_eye_bytes);
+        for (uint32_t g = 0; g < VRCAP_GENS; g++)
+        {
+            if (g_vrcap_geye[g])
+                vmaDestroyBuffer(g_vrcap_vma, g_vrcap_geye[g], g_vrcap_geye_alloc[g]);
+            g_vrcap_geye[g] = VK_NULL_HANDLE;
+            g_vrcap_geye_alloc[g] = VK_NULL_HANDLE;
+            g_vrcap_geye_map[g] = nullptr;
+        }
+    }
     VkDescriptorSetLayout layouts[3] = {g_vrcap_dsl, g_vrcap_dsl, g_vrcap_dsl};
     for (uint32_t i = 0; ok && i < VRCAP_N; i++)
     {
@@ -279,18 +324,21 @@ static void vrcap_arm(void)
         ok = vkAllocateDescriptorSets(g_vrcap_dev, &ai, g_vrcap[i].set) == VK_SUCCESS;
         for (uint32_t r = 0; ok && r < 3; r++)
         {
-            const VkImageView src = g_backend->FrameView((uint64_t)r);
-            ok = src != VK_NULL_HANDLE;
+            /* a generated pair's slot (VRCAP_GEN_FLAG): what vr_stereo_init's g_vr_st_gen[i][r] binds, by output
+             * set r = target & 1 (its third set is never bound: written as the first) */
+            const bool gs = g_vrcap_gen && i < VRCAP_GENS;
+            const VkImageView src = gs ? g_backend->OutputView(i, r & 1u) : g_backend->FrameView((uint64_t)r);
+            ok = src != VK_NULL_HANDLE && (!gs || g_fg_lvl[i][0]);
             fg_writer w;
             w.begin(g_vrcap[i].set[r]);
             w.image(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, src, g_fg_sampler);
-            w.image(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, g_fg_dil);
+            w.image(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, gs ? g_fg_lvl[i][0] : g_fg_dil);
             w.image(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, g_fg_stab_z);
             w.buffer(g_fg_snap, g_fg_snap_bytes); /* the ring's size (mvfg_init) */
             w.buffer(g_vr_land, g_vr_land_bytes);
             w.buffer(g_vr_eye_buf, (VkDeviceSize)g_vr_eye_bytes * VR_EYES);
             w.buffer(g_vrcap[i].buf, g_vrcap_bytes);
-            w.buffer(g_vrcap_eye, g_vr_eye_bytes);
+            w.buffer(gs && g_vrcap_geye[i] ? g_vrcap_geye[i] : g_vrcap_eye, g_vr_eye_bytes);
             w.buffer(g_fg_tags, 64);
             if (ok)
                 w.commit(g_vrcap_dev);
@@ -322,6 +370,10 @@ static void vrcap_arm(void)
     for (uint32_t i = 0; i < VRCAP_N; i++) /* only now: the flush touches every line, so after the probe */
         ps5vk_flush_cpu_cache(g_vrcap[i].map, g_vrcap_bytes);
     ps5vk_flush_cpu_cache(g_vrcap_eye_map, g_vr_eye_bytes);
+    for (uint32_t g = 0; g < VRCAP_GENS; g++)
+        if (g_vrcap_geye_map[g])
+            ps5vk_flush_cpu_cache(g_vrcap_geye_map[g], g_vr_eye_bytes);
+    g_vrcap_have = 0;
     g_vrcap_rw = rw;
     g_vrcap_rh = rh;
     g_vrcap_n = 0;
@@ -329,27 +381,51 @@ static void vrcap_arm(void)
     g_vrcap_last = ~0ull;
     g_vrcap_armed_tsc = tsc();
     __atomic_store_n(&g_vrcap_state, VRCAP_ARMED, __ATOMIC_RELEASE);
+    if (g_vrcap_gen)
+        flog(VR_LOG, "vrcap: generated pairs too (%s) - one block: its generated pairs, then its real pair; %u eye "
+                     "buffers of %zu bytes\n", VRCAP_GEN_FLAG, g_vrcap_geye[0] ? 1u + VRCAP_GENS : 1u, g_vr_eye_bytes);
     flog(VR_LOG, "vrcap: armed - %u real frames in a row at render %ux%u (%u x %zu + %zu bytes, %llu ms), copying%s%s%s%s%s\n",
-         VRCAP_N, rw, rh, VRCAP_N, g_vrcap_bytes, g_vr_eye_bytes, (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull),
+         g_vrcap_gen ? 1u : VRCAP_N, rw, rh, VRCAP_N, g_vrcap_bytes, g_vr_eye_bytes, (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull),
          g_vrcap_nodispatch ? " nothing (nodispatch)" : "", !g_vrcap_nodispatch && (g_vrcap_parts & VRCAP_FRAME) ? " frame" : "",
          !g_vrcap_nodispatch && (g_vrcap_parts & VRCAP_DEPTH) ? " depth" : "",
          !g_vrcap_nodispatch && (g_vrcap_parts & VRCAP_SNAP) ? " snap" : "",
          !g_vrcap_nodispatch && (g_vrcap_parts & VRCAP_EYE) ? " eye" : "");
 }
 
-/* vr_record_pair, the real frame's pair just recorded (the worker): this block into the next slot */
-static void vrcap_record(VkCommandBuffer cmd, const vr_stereo_push &pc, uint32_t phase0, uint32_t phase1)
+/* vr_record_pair, a pair just recorded (the worker): the real frame's (gen < 0) into the next slot; with
+ * VRCAP_GEN_FLAG one block's generated pairs (gen 0 and 1, output set target & 1) into slots 0 and 1 and its real
+ * pair, which ends the capture, into the last */
+static void vrcap_record(VkCommandBuffer cmd, const vr_stereo_push &pc, uint32_t phase0, uint32_t phase1, int gen,
+                         uint32_t target)
 {
     if (__atomic_load_n(&g_vrcap_state, __ATOMIC_ACQUIRE) != VRCAP_ARMED)
+        return;
+    if (gen >= 0 && !g_vrcap_gen)
         return;
     uint32_t c = g_vrcap_n;
     if ((uint32_t)g_fg_round.seq != pc.seq || g_fg_round.rw != g_vrcap_rw || g_fg_round.rh != g_vrcap_rh)
         return; /* not this block's round, or another render size: a gap, the sequence starts over below */
-    if (c > 0 && g_fg_round.seq != g_vrcap[c - 1].seq + 1u)
+    if (g_vrcap_gen)
+    {
+        if (g_vrcap_have && g_vrcap[g_vrcap_have & 1u ? 0u : 1u].seq != g_fg_round.seq)
+            g_vrcap_have = 0; /* generated pairs of a block whose real pair never came: this block starts over */
+        if (gen >= 0)
+        { /* the first pair of each generated image only: a third one (mvfg_record_extra) is drawn into output 0 again */
+            if ((uint32_t)gen >= VRCAP_GENS || (g_vrcap_have & (1u << gen)))
+                return;
+            c = (uint32_t)gen;
+        }
+        else if (!g_vrcap_have)
+            return; /* a block without generated pairs: not the one wanted */
+        else
+            c = VRCAP_N - 1u;
+    }
+    else if (c > 0 && g_fg_round.seq != g_vrcap[c - 1].seq + 1u)
         c = 0;
     vrcap_slot &s = g_vrcap[c];
     s.seq = g_fg_round.seq;
-    s.ring = (uint32_t)(g_fg_block_count % 3u);
+    s.ring = gen >= 0 ? (target & 1u) : (uint32_t)(g_fg_block_count % 3u);
+    s.gen = gen;
     s.classic = g_fg_round.classic;
     s.pc = pc;
     s.phase0 = phase0;
@@ -385,8 +461,11 @@ static void vrcap_record(VkCommandBuffer cmd, const vr_stereo_push &pc, uint32_t
     cp.snap_base = (pc.seq % 3u) * g_fg_cap_w * g_fg_cap_h; /* mvfg_classic.comp PASS 1: slot_of(pc.seq), the ring's size */
     cp.land_last = 2u * g_vr_eye_w * g_vr_eye_h;
     cp.eye_base = (pc.slot & 0xffffu) * (uint32_t)(g_vr_eye_bytes / 4u); /* bit 16: the gap marks' half */
-    cp.eye_n = last && (g_vrcap_parts & VRCAP_EYE) ? (uint32_t)(g_vr_eye_bytes / 4u) : 0u;
-    cp.parts = g_vrcap_parts;
+    /* the eye texture: the last block's; with VRCAP_GEN_FLAG every pair's that has a buffer for it */
+    const bool eye = gen >= 0 ? g_vrcap_geye[gen] != VK_NULL_HANDLE : last;
+    cp.eye_n = eye && (g_vrcap_parts & VRCAP_EYE) ? (uint32_t)(g_vr_eye_bytes / 4u) : 0u;
+    /* a generated pair has no snapshot of its own; without its eye buffer the set's binding 7 is the real pair's */
+    cp.parts = gen >= 0 ? g_vrcap_parts & ~((uint32_t)VRCAP_SNAP | (eye ? 0u : (uint32_t)VRCAP_EYE)) : g_vrcap_parts;
     size_t n = (g_vrcap_parts & VRCAP_FRAME) ? (size_t)FG_OW * FG_OH : (size_t)g_vrcap_rw * g_vrcap_rh;
     if (cp.eye_n > n)
         n = cp.eye_n;
@@ -401,6 +480,7 @@ static void vrcap_record(VkCommandBuffer cmd, const vr_stereo_push &pc, uint32_t
     }
     g_vrcap_last = s.seq; /* recorded with nodispatch too: the sets are bound to the block either way */
     g_vrcap_n = c + 1u;
+    g_vrcap_have |= 1u << c;
     if (last)
         __atomic_store_n(&g_vrcap_state, VRCAP_RECORDED, __ATOMIC_RELEASE);
 }
@@ -418,6 +498,7 @@ static void vrcap_check(void)
         return;
     }
     uint32_t bad = 0;
+    const uint32_t have = g_vrcap_gen ? g_vrcap_have : (1u << VRCAP_N) - 1u; /* the slots this capture recorded */
     for (uint32_t i = 0; i < VRCAP_N; i++)
         if (!vrcap_probe(g_vrcap[i].map, 64, nullptr))
         {
@@ -428,7 +509,7 @@ static void vrcap_check(void)
     for (uint32_t i = 0; i < VRCAP_N; i++)
     {
         ps5vk_flush_cpu_cache(g_vrcap[i].map, 64);
-        if (g_vrcap[i].map[0] != (uint32_t)g_vrcap[i].seq)
+        if ((have & (1u << i)) && g_vrcap[i].map[0] != (uint32_t)g_vrcap[i].seq)
             bad |= 1u << i;
     }
     if (!bad)
@@ -440,6 +521,7 @@ static void vrcap_check(void)
     flog(VR_LOG, "vrcap: try %u - blocks 0x%x of %llu.. did not run - %s\n", g_vrcap_tries, bad,
          (unsigned long long)g_vrcap[0].seq, g_vrcap_tries >= VRCAP_TRIES ? "giving up" : "again");
     g_vrcap_n = 0;
+    g_vrcap_have = 0;
     __atomic_store_n(&g_vrcap_state, g_vrcap_tries >= VRCAP_TRIES ? VRCAP_OFF : VRCAP_ARMED, __ATOMIC_RELEASE);
 }
 
@@ -480,8 +562,12 @@ static void vrcap_poll(void)
     g_vrcap_seen = want;
     if ((st == VRCAP_ARMED || st == VRCAP_RECORDED) && TSC_NS(g_vrcap_armed_tsc, tsc()) > 30000000000ull)
     { /* off now; the buffers go once the last recorded block has run (vrcap_release) */
-        flog(VR_LOG, "vrcap: no %u real frames in a row that ran, in 30 s (VR eye pairs running? the render size "
-                     "steady?) - giving up\n", VRCAP_N);
+        if (g_vrcap_gen)
+            flog(VR_LOG, "vrcap: no block with generated pairs and its real pair that ran, in 30 s (VR eye pairs "
+                         "running? generated frames shown? the render size steady?) - giving up\n");
+        else
+            flog(VR_LOG, "vrcap: no %u real frames in a row that ran, in 30 s (VR eye pairs running? the render size "
+                         "steady?) - giving up\n", VRCAP_N);
         __atomic_store_n(&g_vrcap_state, VRCAP_OFF, __ATOMIC_RELEASE);
         st = VRCAP_OFF;
     }
@@ -501,20 +587,36 @@ static void vrcap_save(void)
 {
     const uint64_t t0 = tsc();
     static char text[16384];
-    int n = snprintf(text, sizeof(text), "vrcap 1 blocks %u hdr_words %u eye_w %u eye_h %u guard %u tex_w %u\n", VRCAP_N,
-                     VRCAP_HDR, g_vr_eye_w, g_vr_eye_h, g_vr_guard, g_vr_tex_w);
+    /* with VRCAP_GEN_FLAG: "gen 1", and a line per pair of the one block ("gen" its generated image, -1 the real
+     * pair; its t is the push constants' tg), each with its eye texture when "eye 1" (ps5-vrcap-eye-<i>.bin; the real
+     * pair's stays ps5-vrcap-eye.bin) */
+    const uint32_t have = g_vrcap_gen ? g_vrcap_have : (1u << VRCAP_N) - 1u;
+    int n = snprintf(text, sizeof(text), "vrcap 1 blocks %u hdr_words %u eye_w %u eye_h %u guard %u tex_w %u gen %d\n",
+                     (uint32_t)__builtin_popcount(have), VRCAP_HDR, g_vr_eye_w, g_vr_eye_h, g_vr_guard, g_vr_tex_w,
+                     g_vrcap_gen ? 1 : 0);
     for (uint32_t i = 0; i < VRCAP_N; i++)
     {
+        if (!(have & (1u << i)))
+            continue;
         const vrcap_slot &s = g_vrcap[i];
+        const bool gs = g_vrcap_gen && s.gen >= 0;
+        if (gs && g_vrcap_geye_map[i])
+        {
+            char epath[96];
+            snprintf(epath, sizeof(epath), VIVR_DIR "ps5-vrcap-eye-%u.bin", i);
+            ps5vk_flush_cpu_cache(g_vrcap_geye_map[i], g_vr_eye_bytes);
+            cal_write_file(epath, g_vrcap_geye_map[i], g_vr_eye_bytes);
+        }
         ps5vk_flush_cpu_cache(s.map, g_vrcap_bytes); /* the GPU wrote it; its lines were clean */
         char path[96];
         snprintf(path, sizeof(path), VIVR_DIR "ps5-vrcap-%u.bin", i);
         cal_write_file(path, s.map, g_vrcap_bytes);
         n += snprintf(text + n, sizeof(text) - (size_t)n,
-                      "%u seq %llu ring %u rw %u rh %u classic %d tex %ux%u fovea %08x hud %08x eye %d | phase0 %08x phase1 %08x "
-                      "| vr",
+                      "%u seq %llu ring %u rw %u rh %u classic %d tex %ux%u fovea %08x hud %08x eye %d gen %d | phase0 %08x "
+                      "phase1 %08x | vr",
                       i, (unsigned long long)s.seq, s.ring, g_vrcap_rw, g_vrcap_rh, (int)s.classic, s.map[1], s.map[2],
-                      s.map[3], s.map[4], i + 1u == VRCAP_N ? 1 : 0, s.phase0, s.phase1);
+                      s.map[3], s.map[4], (gs ? g_vrcap_geye_map[i] != nullptr : i + 1u == VRCAP_N) ? 1 : 0,
+                      g_vrcap_gen ? s.gen : -1, s.phase0, s.phase1);
         uint32_t w[32];
         static_assert(sizeof(vr_stereo_push) == sizeof(w), "vr_stereo_push is 32 words (vrstereo.comp)");
         memcpy(w, &s.pc, sizeof(w));
@@ -531,8 +633,13 @@ static void vrcap_save(void)
     ps5vk_flush_cpu_cache(g_vrcap_eye_map, g_vr_eye_bytes);
     cal_write_file(VIVR_DIR "ps5-vrcap-eye.bin", g_vrcap_eye_map, g_vr_eye_bytes);
     cal_write_file(VIVR_DIR "ps5-vrcap-index.txt", text, (size_t)n);
-    flog(VR_LOG, "vrcap: saved %u blocks (%llu..%llu, render %ux%u) in %llu ms\n", VRCAP_N,
-         (unsigned long long)g_vrcap[0].seq, (unsigned long long)g_vrcap[VRCAP_N - 1u].seq, g_vrcap_rw, g_vrcap_rh,
-         (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull));
+    if (g_vrcap_gen)
+        flog(VR_LOG, "vrcap: saved block %llu's pairs (generated%s%s, then the real one; render %ux%u) in %llu ms\n",
+             (unsigned long long)g_vrcap[VRCAP_N - 1u].seq, have & 1u ? " 0" : "", have & 2u ? " 1" : "", g_vrcap_rw,
+             g_vrcap_rh, (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull));
+    else
+        flog(VR_LOG, "vrcap: saved %u blocks (%llu..%llu, render %ux%u) in %llu ms\n", VRCAP_N,
+             (unsigned long long)g_vrcap[0].seq, (unsigned long long)g_vrcap[VRCAP_N - 1u].seq, g_vrcap_rw, g_vrcap_rh,
+             (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull));
     __atomic_store_n(&g_vrcap_state, VRCAP_OFF, __ATOMIC_RELEASE);
 }
