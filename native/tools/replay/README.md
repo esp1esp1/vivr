@@ -165,6 +165,13 @@ pass, as `vrhist_record` runs it, block 0 from nothing and each next block from 
 `history:` line. `replay.py run` clears phase1 bits 2 and 3 unless `--console`. The probe's hole marks are binding 13
 (11 and 12 are the history's).
 
+The HUD trials (`ps5-fg-vr-hud-rows`, `-hud-fill`, `-hud-lock`; TODO.md "HUD fixes on trial") need a UI layer: `run <name>
+--console --ui layer.png` (the capture's HUD bits kept), then `--set seq=<seq | 0x40000000>` (rows), `| 0x80000000`
+(fill; a capture does not hold these two bits) and `--set stab=<stab | 0x8000>` (lock). A turned generated pair:
+`--set phase1=<phase1 | 0x10> --set tg=0.3333 --set rot0=.. rot2=.. rot6=.. rot8=..` (a yaw of the turn's share) with
+`--ui layer.png:frame-ui.png`, the second the UI the generated frame holds (the fixed HUD at t of its opacity plus
+A's copy a turn aside, or with the generator's fix the layer itself). The generator's resolve is not replayed.
+
 ## Synthetic set
 
 ```bash

@@ -41,7 +41,8 @@ const uint SRC_W = 3840u, SRC_H = 2160u; // the source 4K frame; the eye geometr
 
 layout(push_constant) uniform PC
 {
-    uint seq;     // the block (HUD answer freshness)
+    uint seq;     // the block (HUD answer freshness: its low 30 bits); bit 30: HUD in view moves only the fixed HUD's
+                  // rows (hud_rows); bit 31: the hidden HUD filled from the picture around (hud_fill)
     uint slot;    // bits 0-15: which eye texture of the buffer (eye_slot()); bit 16 (phases 1, 3): the gap marks go to
                   // their second half (gap_mark; vr.inc vrgapaa.inc, ps5-fg-vr-gapopt-marks2)
     uint rw, rh;  // active render size (the depth's)
@@ -72,7 +73,8 @@ layout(push_constant) uniform PC
                   // the switch, vr.inc VR_SHARP_RCAS_FLAG; batch B7)
     float white;  // HDR output: the nits shown as the headset's white
     uint stab;    // bit 0: B's depth steadied over frames (mvfg.comp PASS 1) is in stabz; bit 1: the HUD pulled in; bits 2-7:
-                  // the aiming eye's bias (eye_share); bits 8-15: the HUD's pull; bits 16-31: baseline()'s roll
+                  // the aiming eye's bias (eye_share); bits 8-14: the HUD's pull; bit 15: the fixed HUD locked to the view
+                  // in a turned frame (hud_lock); bits 16-31: baseline()'s roll
     float tg;     // this pair's content time (1 = the real frame)
     uint eye_geom; // packed: bits 0-9 eye_w/32, 10-19 eye_h/8, 20-26 guard/32 (tex_w = 2*eye_w + 3*guard; at most
                    // 4064); bits 27-28 (phases 1, 3): Gap AA (27) and Gap rows (28), vrgapaa.comp's - while either is
@@ -336,10 +338,25 @@ const float HUD_STRIP_L = 720.0, HUD_STRIP_R = 880.0; // 4K px from each side: t
 // how far in (above); 0 while the sides are in view anyway (nothing is moved)
 float hud_pull()
 {
-    const uint pull_c = (pc.stab >> 8u) & 0xffu;
+    const uint pull_c = (pc.stab >> 8u) & 0x7fu;
     const float pull = pull_c != 0u ? float(pull_c) * 0.01 : 0.85;
     return pc.tw > pull * pc.in_l ? pull : 0.0;
 }
+// THE HUD TRIALS (hud-fix 2026-12-09; vr.inc VR_HUD_ROWS_FLAG, VR_HUD_FILL_FLAG, VR_HUD_LOCK_FLAG: each a switch, off
+// by default, and with all three off the pass is what it was, word for word in its output):
+// - hud_rows (pc.seq bit 30): the strips' UI is moved only in the fixed HUD's rows (ui_hud_row: the top 17 %, the
+//   bottom 20 %). The pull took every piece of UI in the strips - a marker on something in the world near the left or
+//   right edge was blacked out at its target and drawn again ~0.7 tangents nearer the middle (tester 2026-12-09: the
+//   marker "pushed", "a blob behind"; gone with HUD in view off).
+// - the fill (pc.seq bit 31): the HUD's originals are filled from the picture around (hud_fill) instead of
+//   blacked out (tester 2026-12-09: "a black square the same size as the minimap to its left").
+// - hud_lock (pc.stab bit 15): in a generated frame turned back by the camera's turn (pc.phase bit 4) the fixed HUD
+//   stays where the real frame shows it: main() reads the frame unturned where the layer has UI in the HUD's rows,
+//   fills the strip the turned frame's own HUD leaves beside it, and places the pulled-in copies by the unturned
+//   window (tester 2026-12-09: the minimap and the top UI "three ghost images" in turns)
+bool hud_rows() { return (pc.seq & 0x40000000u) != 0u; }
+bool hud_lock() { return (pc.stab & 0x8000u) != 0u; }
+bool ui_hud_row(float y);
 // th: the window's half-height tangent; thu: the UI's (th, or with the HUD fix its 16:9 one)
 vec4 hud_at(vec2 f, float th, float thu)
 {
@@ -355,6 +372,8 @@ vec4 hud_at(vec2 f, float th, float thu)
     if (abs(ty) >= thu || abs(tx) >= pc.tw || abs(tx) < pc.tw - strip)
         return vec4(0.0);
     const vec2 g = (vec2(tx, ty) / vec2(pc.tw, thu) + 1.0) * vec2(0.5 * float(SRC_W), 0.5 * float(SRC_H));
+    if (hud_rows() && !ui_hud_row(g.y))
+        return vec4(0.0); // the middle rows stay where the game drew them
     return textureLod(ui, g / vec2(float(SRC_W), float(SRC_H)), 0.0);
 }
 // the UI layer at its 4K position u (ui_pos), none past its top and bottom (the sampler would repeat its edge rows)
@@ -372,6 +391,11 @@ const float UI_ROWS_TOP = 0.17, UI_ROWS_BOTTOM = 0.80;
 bool ui_hud_row(float y) { return y < UI_ROWS_TOP * float(SRC_H) || y >= UI_ROWS_BOTTOM * float(SRC_H); }
 // the layer at u, its fixed HUD rows only (ui_hud_row)
 vec4 ui_hud_at(vec2 u) { return ui_hud_row(u.y) ? ui_at(u) : vec4(0.0); }
+// the frame's 4K position q is in a strip HUD in view moves (with hud_rows: in the fixed HUD's rows of it)
+bool in_hud_strip(vec2 q)
+{
+    return (q.x < HUD_STRIP_L || q.x >= float(SRC_W) - HUD_STRIP_R) && (!hud_rows() || ui_hud_row(q.y));
+}
 // how much UI the game blended into the frame around its 4K position q (the layer at q itself, not ui_pos): the most
 // of five reads, q and g px either way across and down, so the UI's edges and a layer a little off the frame's (in
 // generated frames the UI's pixels are the generator's) are covered too. 6 for the HUD pull's darkening, 8 for the HUD
@@ -597,7 +621,7 @@ float ui_disparity(ivec2 r, float d)
     const vec2 s = vec2(pc.sx, pc.sy), f = (vec2(r) + 0.5) * s; // the texel's centre, 4K px
     if (all(lessThan(abs(f - 0.5 * vec2(float(SRC_W), float(SRC_H))), vec2(48.0))))
         return d;
-    if ((pc.stab & 2u) != 0u && hud_pull() != 0.0 && (f.x < HUD_STRIP_L || f.x >= float(SRC_W) - HUD_STRIP_R))
+    if ((pc.stab & 2u) != 0u && hud_pull() != 0.0 && in_hud_strip(f))
         return d;
     // covered: two bilinear reads a quarter of the texel either side of its centre (a glyph's stroke is ~3-6 4K px),
     // else any of 8 around it, 8 and 16 4K px out
@@ -772,6 +796,24 @@ void gap_mark(uvec2 o, bool blk)
         if (p.x < 2u * ew() && p.y < eh())
             atomicOr(land.v[base + p.y * (ew() / 16u) + (p.x >> 5u)], 1u << (p.x & 31u));
     }
+}
+
+// THE HIDDEN HUD FILLED (pc.seq bit 31, and the strip a locked HUD leaves: main): the mean of the frame around q where
+// the layer is clear - three rings of 8 reads 60, 141 and 331 4K px out (the minimap's middle is ~170 px from its
+// edge), each ring turned 15 degrees on and counting half the one before. Very soft: these places are at the lenses'
+// rim or under a turn. SDR only (the callers). Black where nothing clear is in reach, as before
+vec3 hud_fill(vec2 q)
+{
+    const vec2 size = vec2(float(SRC_W), float(SRC_H));
+    vec4 sum = vec4(0.0);
+    [[dont_unroll]] for (int i = 0; i < 24; ++i)
+    {
+        const float ring = float(i >> 3), ang = float(i) * 0.7853982 + ring * 0.2617994;
+        const vec2 p = clamp(q + 60.0 * exp2(1.2327 * ring) * vec2(cos(ang), sin(ang)), vec2(0.5), size - 0.5);
+        const float w = (1.0 - smoothstep(0.02, 0.3, textureLod(ui, p / size, 0.0).a)) * exp2(-ring);
+        sum += vec4(textureLod(src, p / vec2(textureSize(src, 0)), 0.0).rgb, 1.0) * w;
+    }
+    return sum.a > 0.01 ? sum.rgb / sum.a : vec3(0.0);
 }
 
 // the HUD fix: the picture under the UI the game blended into the frame at q - q itself and the frame around it, 8 ways
@@ -1035,6 +1077,18 @@ void main()
     const vec2 t0 = turned ? vec2(ray.x, -ray.y) / max(-ray.z, 1e-6) : t;
     if (turned && wr.z <= -1e-4 && abs(t0.x) < pc.tw && abs(t0.y) < th)
         t = clamp(t, -0.999 * vec2(pc.tw, th), 0.999 * vec2(pc.tw, th));
+    // THE HUD LOCKED (hud_lock): where the layer has UI in the fixed HUD's rows at the unturned window's place, this
+    // pixel reads the frame there, unturned: the HUD stays put through the block's three frames
+    const vec2 f0 = (t0 / vec2(pc.tw, th) + 1.0) * 0.5 * vec2(float(SRC_W), float(SRC_H));
+    const bool lock = turned && hud_lock();
+    bool locked = false;
+    if (lock)
+    {
+        locked = all(lessThan(abs(t0), vec2(pc.tw, th))) && ui_hud_row(f0.y) &&
+                 textureLod(ui, f0 / vec2(float(SRC_W), float(SRC_H)), 0.0).a > 0.02;
+        if (locked)
+            t = t0;
+    }
     const bool past = wr.z > -1e-4 || abs(t.x) >= pc.tw || abs(t.y) >= th;
     // the window's edges fade to black over the last (flags bits 24-31) tenths of a degree: an edge is where GTA's
     // camera looked some frames ago, and a hard one swimming against the head's motion catches the eye
@@ -1422,12 +1476,19 @@ void main()
     // pixels are the generator's, not the frame the layer belongs to, and their edges did not line up. Darkened under
     // the UI instead, grown by 6 px, so nothing of them is left at the lenses' rim but their dark shapes.
     // (With the HUD fix they are taken out above, and not drawn again at 16:9 in the strips.)
-    const bool in_strip = q.x < HUD_STRIP_L || q.x >= float(SRC_W) - HUD_STRIP_R;
-    if (hud_on && !fix_on && (pc.flags & 1u) == 0u && in_strip)
+    // (hud_lock: so is the fixed HUD a turned frame shows beside the locked one, the strip the turn moved it by.)
+    const bool in_strip = in_hud_strip(q);
+    const bool beside = lock && !locked && ui_hud_row(q.y);
+    if (((hud_on && in_strip) || beside) && !fix_on && (pc.flags & 1u) == 0u)
     {
         const float a = ui_cover(q, 6.0);
         if (a > 0.02 && !ui_menu())
-            c.rgb *= 1.0 - smoothstep(0.02, 0.3, a);
+        {
+            const float k = smoothstep(0.02, 0.3, a);
+            c.rgb *= 1.0 - k;
+            if (beside || (pc.seq & 0x80000000u) != 0u)
+                c.rgb += k * hud_fill(q);
+        }
     }
     if (hole != 0.0 && (pc.eye_geom & 0x18000000u) != 0u)
         gap_mark(o, blk);
@@ -1461,7 +1522,7 @@ void main()
                 const vec4 u = j == 0u ? uf : ui_hud_at(ui_pos(q + dj));
                 cj = cj * (1.0 - u.a) + u.rgb;
             }
-            vec4 h = hud_on ? hud_at(f + dj, th, thu) : vec4(0.0);
+            vec4 h = hud_on ? hud_at((lock ? f0 : f) + dj, th, thu) : vec4(0.0);
             if (h.a > 0.0 && ui_menu())
                 h = vec4(0.0);
             cj = cj * (1.0 - h.a) + h.rgb;
