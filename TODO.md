@@ -371,6 +371,13 @@ into the DualSense in any vehicle but aircraft. With the wheel plugged in (power
   HUD in generated frames (the layer is the real frame's), world markers sitting nearer the middle row than their
   target by pk, the fill's look in dark scenes and toward the sun, its cost (`block:` GPU times, on vs off), and that
   the eye pass still compiles (it grew ~16 % after inlining; the game's heap ran out once at 4 copies of the warp).
+- Outer fill, a second look 2026-12-10 (branch `outer2`, not on the console yet) after the tester's "smears ...
+  similar to a bad lens ... goes into infinity" at MAX and "more like a border" at DIM: `ps5-fg-vr-outer-soft` (menu
+  Outer fill look: SOFT), the first look kept as CLASSIC. SOFT: the levels set the reach (gone by 8 / 13 / 20 / 30
+  degrees), the edge's own colour at the edge, broader and greyer outward, eased over 0.3 to 0.5 s (`vrstereo.comp`
+  THE OUTER FILL'S SOFT LOOK, its `OUT_*` constants). Replays only so far. To judge in the headset: looking ahead it
+  should not be noticed as a thing; a glance at it should show nothing recognisable; no border at any level; nothing
+  sliding in it while the head pans; which level; whether a lamp or the sun at the edge leads it.
 - Console 2026-12-09 (d85f7f8 era): outer fill "not too distracting" -> STRONG / MAX added. HUD 16:9: world markers
   deformed and blobs of 4-5 icon copies. Replay with a mismatched frame UI (`--ui ui-m.png:ui-m-frame.png`,
   /tmp/immersion-build/make_ui_markers.py) reproduced both: the fill's ring reads landed on slivers of the frame's UI

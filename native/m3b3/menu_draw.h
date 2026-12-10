@@ -104,6 +104,7 @@ enum
     IT_VRPROJ, /* the projection, taller pixels: VR_PROJ_FLAG (vr.inc vr_cam_hook) */
     IT_VRPROJHUD, /* the HUD at its own shape: VR_PROJ_HUD_FLAG (vrstereo.comp ui_fix) */
     IT_VROUTER,   /* the outer fill: VR_OUTER_FLAG (vrstereo.comp outer_fill) */
+    IT_VROUTERSOFT, /* its soft look: VR_OUTER_SOFT_FLAG (vrstereo.comp outer_soft_fill) */
     IT_VRPROJSQ,  /* square pixels: VR_PROJ_SQUARE_FLAG (native/one/patches.inc gp_vr_tall_pick), next launch */
     IT_VRTURN, /* the camera's turns: VR_TURN_FLAG (vr.inc vr_block_head) */
     IT_VRHEAD,
@@ -350,6 +351,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "16:9: the game's HUD at its own shape in today's\nwindow, not drawn taller with the game. At once."},
     {"▣", "Outer fill", 5, {"OFF", "DIM", "MORE", "STRONG", "MAX", "OTHER"},
      "Past the picture, out to the lens: a dim blur of its\nedge instead of black. At once."},
+    {"▣", "Outer fill look", 2, {"CLASSIC", "SOFT"},
+     "SOFT: the edge's colour fading out, no streaks or\nborder; the level is then how far it reaches. At once."},
     {"▣", "Pixels", 4, {"TALL", "SQUARE", "SQUARE 40%", "SQUARE 35%", "OTHER"},
      "SQUARE: PSSR renders more rows for the taller view\n(a Pro; more GPU time). 40% / 35%: at that PSSR scale.", false, true},
     {"↻", "Stick turns", 3, {"FRAMEGEN", "ROTATE", "ROTATE ALL", "OTHER"},
@@ -751,7 +754,7 @@ static void md_build_pages(const md_state &s)
     md_page_set(8, SPAWN, (int)(sizeof(SPAWN) / sizeof(SPAWN[0])), s);
     md_page_set(9, RIDE, (int)(sizeof(RIDE) / sizeof(RIDE[0])), s);
     md_page_set(MD_GAPS_PAGE, GAPS, (int)(sizeof(GAPS) / sizeof(GAPS[0])), s);
-    static const int PROJ[] = {IT_VRPROJ, IT_VRPROJHUD, IT_VROUTER, IT_VRPROJSQ};
+    static const int PROJ[] = {IT_VRPROJ, IT_VRPROJHUD, IT_VROUTER, IT_VROUTERSOFT, IT_VRPROJSQ};
     md_page_set(MD_PROJ_PAGE, PROJ, (int)(sizeof(PROJ) / sizeof(PROJ[0])), s);
     md_page_set(MD_PERIPH_PAGE, PERIPH, (int)(sizeof(PERIPH) / sizeof(PERIPH[0])), s);
     md_page_set(10, vrs, nvrs, s);

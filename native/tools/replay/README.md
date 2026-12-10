@@ -102,6 +102,9 @@ How a run is set up:
   other only). lavapipe compiles a pipeline at its first dispatch, so with `REPLAY_WARM=1` in the environment each timed
   pass runs once before (into scratch: the outputs stay the same) and the times are the runs' alone. A pass's
   workgroup size is read from its SPIR-V, so a variant may tile otherwise.
+- **The outer fill over time**: every run writes `<out>.outer` (the fill's colours after the pair, 256 words);
+  `run --outer <file>` (a file inside the repository) starts the pair from an earlier one's, so the easing runs as on
+  the console. Without it the pair starts from its own colours.
 - `--stereo` is accepted and changes nothing: every run is stereo.
 
 `check` replays the last block with the console's push constants and compares it with the eye texture the console

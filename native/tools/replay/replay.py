@@ -342,7 +342,7 @@ def cmd_build(a):
 # vrstereo.comp extras(): --set name=value -> (mask, shift) of its bits (outer: levels 1-3 bits 0-1, MAX bit 3)
 EXTRAS = {"outer": (0xb, 0), "uifix": (1, 2), "ovfovea": (1, 7),
           "fillnext": (1, 8),
-          "thin": (1, 21)}
+          "thin": (1, 21), "soft": (1, 22)}
 
 
 def settings(b, a):
@@ -441,6 +441,8 @@ def cmd_run(a):
         out = os.path.join(d, "out", f"{tag}-{k}")
         t0 = time.time()
         extra = ui_layer(bd, out, a.ui, b["vr"]["flags"] & 1) if a.ui else None
+        if a.outer:
+            extra = (extra or []) + ["outer " + os.path.relpath(os.path.abspath(a.outer), REPO).replace(os.sep, "/")]
         sys.stdout.write(replay_block(bd, b, out, spv, prep=prep, extra=extra))
         L, R, holes = load_eyes(out, b["vr"])
         Image.fromarray(L).save(out + "-L.png")
@@ -548,7 +550,7 @@ def add_settings(p):
     p.add_argument("--not", dest="not_flags", default="0", help="hex, cleared from flags")
     p.add_argument("--set", action="append", help="<field>=<value>: any push constant (replay.VR_FIELDS), phase0, "
                    "phase1, fovea, hud, gapaa (1 Gap AA, 2 Gap rows, 3 both), proj (pk: the projection's taller frame), "
-                   "outer (1 DIM, 2 MORE, 3 STRONG, 4 MAX), uifix (1: the HUD at its own shape), or prep.<field>; ints take 0x..")
+                   "outer (1 DIM, 2 MORE, 3 STRONG, 4 MAX), soft (1: the outer fill's soft look), uifix (1: the HUD at its own shape), or prep.<field>; ints take 0x..")
     p.add_argument("--fovea", help="the fovea word: 'console' (the capture's), or hex (default 0: off)")
     p.add_argument("--console", action="store_true", help="the console's push constants as they were (UI bits, head "
                    "pose, foveation); the UI layer itself stays transparent")
@@ -573,6 +575,8 @@ p.add_argument("--crop", help="x0,y0,w,h in eye px: a full-size L | R crop")
 p.add_argument("--prep", action="store_true", help="make the depth with the VR generator's PASS 1 from the snapshot "
                "(and compare it with the captured one) instead of using the captured depth")
 p.add_argument("--no-build", action="store_true", help="skip recompiling")
+p.add_argument("--outer", help="FILE: the outer fill's colours before the pair (an earlier replay's <out>.outer; "
+                                "default: none, the pair starts from its own)")
 p.add_argument("--stereo", action="store_true", help="accepted for upstream's command line: every run here is stereo")
 p.add_argument("--ui", help="LAYER[:FRAME]: a 3840x2160 RGBA PNG as the game's UI layer, also blended into the frame (SDR sets; FRAME: another UI for the frame, a generated frame's): "
                "with --set proj=<pk> --set uifix=1, the HUD at its own shape")

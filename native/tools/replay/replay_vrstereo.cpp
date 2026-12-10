@@ -43,12 +43,14 @@
 //            snap.bin (rw x rh x (half2 motion, depth float bits))
 //   push.txt "rw <rw> rh <rh>", "src <w> <h>" (the frame image's size: its rows past 2160 are 0), "vr <32 hex words>"
 //            (vr_stereo_push), "phase0 <hex>", "phase1 <hex>", "fovea <hex>", "hud <hex>",
-//            "prep <0|1> [<26 hex words> (fg_push_c)]"
+//            "prep <0|1> [<26 hex words> (fg_push_c)]", "outer <file>" (the outer fill's colours before the pair,
+//            256 words as <out>.outer: the pair eases from them as the console's does from the last pair's)
 //   spv-dir: vrstereo.spv, with probe vrstereo_probe.spv, with prep mvfgc1.spv, with the history vrhist.spv, with
 //            Gap AA / Gap rows vrgapaa.spv
 //   writes:  <out>.eye (the eye texture), with probe <out>.holes (2 eye_w x eye_h words, both eyes side by side: 0, or
 //            for a pixel that took the hole branch 0x80000000 | y << 16 | x, where it looks into the frame, 4K px),
-//            with prep <out>.dil, <out>.stabz (what PASS 1 made, rw x rh), with the history <out>.hist, <out>.hstate
+//            with prep <out>.dil, <out>.stabz (what PASS 1 made, rw x rh), with the history <out>.hist, <out>.hstate,
+//            <out>.outer (the outer fill's colours after the pair: vrstereo.comp outer_base, 4 words a colour)
 #include <vulkan/vulkan.h>
 #include <cstdio>
 #include <cstdlib>
@@ -447,6 +449,21 @@ int main(int argc, char **argv)
         if (at != std::string::npos)
             hist_prev = prevp;
     }
+    /* the outer fill's colours from an earlier pair: "outer <file>" (vrstereo.comp outer_update) */
+    std::vector<char> outer_prev;
+    {
+        const size_t at = ("\n" + text).find("\nouter ");
+        char f[1024] = {};
+        if (at != std::string::npos)
+        {
+            if (sscanf(text.c_str() + at, "outer %1023s", f) != 1)
+            {
+                fprintf(stderr, "push.txt: outer <file>\n");
+                return 1;
+            }
+            outer_prev = read_file(f, 1024);
+        }
+    }
     if (src_wh[0] != W4 || src_wh[1] < H4 || src_wh[1] > 4096)
     {
         fprintf(stderr, "frame image %ux%u: the eye pass reads a 3840-wide frame of 2160 rows or more\n", src_wh[0], src_wh[1]);
@@ -586,6 +603,7 @@ int main(int argc, char **argv)
     const bool gapaa = (eye_geom & 0x18000000u) != 0u;
     Pass aa_pass = gapaa ? make_pass(spv + "/vrgapaa.spv", {SB, SB}, 12) : Pass{};
     VkDescriptorSet aa_set = gapaa ? make_set(aa_pass, {{nullptr, &eye}, {nullptr, &land}}) : VK_NULL_HANDLE;
+    const size_t outer_at = cells + 64u + cells / 32u; /* vrstereo.comp outer_base, vr.inc VR_OUTER_WORDS (256) */
     const bool warm = getenv("REPLAY_WARM") != nullptr; /* the timed passes run once before (lavapipe compiles a
                                                           * pipeline at its first dispatch): the times are the runs' */
     if (gapaa && warm)
@@ -620,6 +638,13 @@ int main(int argc, char **argv)
         memset(holes.p, 0, holes.n);
         uint32_t pc[32];
         memcpy(pc, vr, sizeof(pc));
+        if (!outer_prev.empty())
+        { /* as the last pair left them: fresh (their seq word the one before this pair's) */
+            uint32_t *o = (uint32_t *)land.p + outer_at;
+            memcpy(o, outer_prev.data(), 1024);
+            for (uint32_t i = 0; i < 64u; i++)
+                o[4u * i + 3u] = pc[0] - 1u;
+        }
         const uint32_t tag = phase1 & 0xffff0000u, eye_gx = (2u * ew) / 8u, eye_gy = eh / 8u;
         VkCommandBuffer cb = begin();
         pc[10] = tag | 2u; /* the marks from nothing, as for the first frames (frame < VR_LAND_CLEAR_RUN) */
@@ -741,6 +766,7 @@ int main(int argc, char **argv)
     fprintf(stderr, "pair: %.1f ms (lavapipe)\n",
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tp0).count());
     write_file(outp + ".eye", out.data(), out.size() * 4);
+    write_file(outp + ".outer", (const uint32_t *)land.p + outer_at, 1024);
     if (hist_on)
     {
         const uint32_t *w = (const uint32_t *)hstate.p;
