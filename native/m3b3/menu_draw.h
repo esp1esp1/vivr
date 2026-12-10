@@ -320,7 +320,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"▣", "HUD shape", 2, {"STRETCHED", "16:9"},
      "16:9: the game's HUD at its own shape in today's\nwindow, not drawn taller with the game. At once."},
     {"▣", "Outer fill", 5, {"OFF", "DIM", "MORE", "STRONG", "MAX", "OTHER"},
-     "Past the picture, out to the lens: a dim blur of its\nedge instead of black. At once."},
+     "Past the picture: its edge's colour fading out instead\nof black. The level is how far it reaches. At once."},
     {"▣", "Pixels", 4, {"TALL", "SQUARE", "SQUARE 40%", "SQUARE 35%", "OTHER"},
      "SQUARE: PSSR renders more rows for the taller view\n(a Pro; more GPU time). 40% / 35%: at that PSSR scale.", false, true},
     {"↻", "Stick turns", 3, {"FRAMEGEN", "ROTATE", "ROTATE ALL", "OTHER"},

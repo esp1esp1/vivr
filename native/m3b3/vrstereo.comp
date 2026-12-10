@@ -826,41 +826,74 @@ vec4 ui_under(vec2 q, vec4 c)
     return n > 0.005 ? sum / n : m;
 }
 
-// THE OUTER FILL (outer_level, vr.inc VR_OUTER_FLAG: 1 DIM, 2 MORE, 3 STRONG, 4 MAX). Past the window, out to the eye image's
-// edge, a dim, very low-detail continuation of the picture's edge instead of black, so the window's edge stops reading
-// as a hard frame. Phase 0 keeps one colour per cell along each edge of the frame (OUT_NX across the top and the
-// bottom, OUT_NY down each side) in land after the gap marks: each the mean of 32 reads over two cells' length of
-// the edge and a band into the frame (12 % of its height, 8 % of its width), bright reads counting less (1 / (1 + 4
-// luma), Karis's average: a lamp or the sun at the edge spreads instead of making a streak), in display SDR (HDR's
-// frame through hdr_to_sdr), eased toward each pair's by OUT_EASE (temporally steady; a cell not updated in the last
-// two blocks starts again from the pair's). Phase 1 / 3 read the nearest edge's cells, mixed smoothly along it, times
-// the level's gain (never brighter than the edge, so a dark scene stays dark) and under the level's luma cap, fading
-// to black as the eye image's edge nears. The window's edge fade then goes to that colour instead of black
-const uint OUT_NX = 16u, OUT_NY = 10u, OUT_CELLS = 2u * (OUT_NX + OUT_NY); // vr.inc VR_OUTER_WORDS: 4 words a cell
-const float OUT_EASE = 0.08; // per pair (~90 a second): about 0.1 s to follow the edge
+// THE OUTER FILL (outer_level, vr.inc VR_OUTER_FLAG: 1 DIM, 2 MORE, 3 STRONG, 4 MAX = how far out it reaches). Past the
+// window a dim, structureless continuation of the picture's edge instead of black, so the window's edge stops reading
+// as a hard frame. Made for the eye's periphery (tester 2026-12-10: the first one, each cell's colour carried outward
+// unchanged at one gain a level, "smears things ... similar to a bad lens ... goes into infinity" at MAX and "feels
+// more like a border" at DIM; wanted: "trick you that there's more there without making it look like there are
+// things that aren't there just copied from the image edge"). So, with a = the angle past the window's edge:
+//  - at the edge (a = 0) it is the edge's own colour at every level: no brightness step, no border;
+//  - its strength falls with a (outer_gone: gone by the level's angle, half at OUT_HALF of it), and the last
+//    OUT_RIM_DEG before the eye image's edge fade to black;
+//  - the scale along the edge grows with a: at the edge the mean over two cells' length (OUT_NX cells across the top
+//    and the bottom, OUT_NY down each side), by OUT_FINE_DEG the edge's two halves, by OUT_MEAN_DEG the whole edge's
+//    mean, so nothing the size of an object is carried outward (no radial streaks);
+//  - the colour goes OUT_GREY of the way to grey by OUT_GREY_DEG (colour vision weakens out there);
+//  - past a corner the two edges' colours cross over smoothly (OUT_CORNER), no seam along the diagonal;
+//  - slow in time: the cells ease toward each pair's over ~0.3 s, the halves over ~0.5 s (the periphery sees motion
+//    and flicker first), so an object passing the edge barely moves it.
+// Phase 0 keeps the colours in land after the gap marks: each cell the mean of 32 reads over two cells' length of the
+// edge and the frame's outermost OUT_BAND (a plain mean of what is at the edge: with the first one's deep band and
+// bright reads counting less the fill began 14 to 22 levels of 255 under the picture, a border at any gain; replay
+// of vr-pan-1209, 2026-12-10), each half of an edge the mean of 64 over its length and OUT_BAND_WIDE into the
+// frame, bright reads counting less (1 / (1 + OUT_KARIS_WIDE luma), Karis's average: a lamp or the sun at the edge
+// does not lead the far part), in display SDR (HDR's frame through hdr_to_sdr); a colour not updated in the last
+// two blocks starts again from the pair's. Never brighter than the edge's mean. The window's edge fade goes to it
+// instead of black
+const uint OUT_NX = 16u, OUT_NY = 10u, OUT_FINE = 2u * (OUT_NX + OUT_NY);
+const uint OUT_CELLS = OUT_FINE + 8u; // + each edge's two halves; vr.inc VR_OUTER_WORDS: 4 words a cell
+const float OUT_EASE = 0.037;      // the cells, per pair (~90 a second): about 0.3 s to follow the edge
+const float OUT_EASE_WIDE = 0.022; // the halves: about 0.5 s
+const float OUT_HALF_Q = 0.7565;   // half strength at OUT_HALF = 0.4 of the level's angle: log(0.5) / log(OUT_HALF)
+const float OUT_FINE_DEG = 5.0, OUT_MEAN_DEG = 12.0; // the cells are the halves by the first, the edge's mean by the second
+const float OUT_GREY = 0.7, OUT_GREY_DEG = 15.0;
+const float OUT_RIM_DEG = 3.0;
+const float OUT_BAND = 0.03, OUT_BAND_WIDE = 0.12; // how far into the frame a cell and a half read, of the frame's height
+const float OUT_KARIS = 0.0, OUT_KARIS_WIDE = 4.0; // bright reads count less: 1 / (1 + this x luma)
+const float OUT_CORNER = 0.12; // tangent: the corner's cross-over between the two edges' colours (~6 degrees)
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+// the level's reach, degrees past the window: DIM, MORE, STRONG, MAX
+float outer_gone()
+{
+    const uint lv = outer_level();
+    return lv <= 1u ? 8.0 : lv == 2u ? 13.0 : lv == 3u ? 20.0 : 30.0;
+}
 uint outer_base() { return gap_mask_base() + ew() * eh() / 16u; } // after the gap marks (2 eye_w / 32 words a row)
-// phase 0, cell i: 0 .. NX - 1 the top edge's, NX .. 2 NX - 1 the bottom's, then NY the left's, NY the right's
+// phase 0, colour i: 0 .. NX - 1 the top edge's cells, NX .. 2 NX - 1 the bottom's, then NY the left's, NY the
+// right's; from OUT_FINE the halves, two an edge: top, bottom, left, right
 void outer_update(uint i)
 {
-    const bool row = i < 2u * OUT_NX;
-    const uint j = row ? i % OUT_NX : (i - 2u * OUT_NX) % OUT_NY;
-    const bool far_side = row ? i >= OUT_NX : i >= 2u * OUT_NX + OUT_NY;
-    const float n = float(row ? OUT_NX : OUT_NY);
+    const bool wide = i >= OUT_FINE;
+    const bool row = wide ? i < OUT_FINE + 4u : i < 2u * OUT_NX;
+    const uint j = wide ? i & 1u : row ? i % OUT_NX : (i - 2u * OUT_NX) % OUT_NY;
+    const bool far_side = wide ? (i & 2u) != 0u : row ? i >= OUT_NX : i >= 2u * OUT_NX + OUT_NY;
+    const float n = wide ? 2.0 : float(row ? OUT_NX : OUT_NY);
+    const int na = wide ? 16 : 8;            // reads along the edge, 4 deep
+    const float span = wide ? 1.0 : 2.0;     // over this many cells' length
     const vec2 size = vec2(float(SRC_W), float(SRC_H));
-    const float along = row ? size.x : size.y, depth = row ? 0.12 * size.y : 0.08 * size.x;
+    const float along = row ? size.x : size.y, depth = (wide ? OUT_BAND_WIDE : OUT_BAND) * size.y;
     vec3 sum = vec3(0.0);
     float wsum = 0.0;
-    [[dont_unroll]] for (int k = 0; k < 32; ++k)
+    [[dont_unroll]] for (int k = 0; k < 4 * na; ++k)
     {
-        const float u = (float(j) + 0.5 + (float(k & 7) - 3.5) * 0.25) / n * along; // two cells along the edge
-        const float v = (float(k >> 3) + 0.5) * 0.25 * depth;                       // into the frame
+        const float u = (float(j) + 0.5 + ((float(k % na) + 0.5) / float(na) - 0.5) * span) / n * along;
+        const float v = (float(k / na) + 0.5) * 0.25 * depth; // into the frame
         const vec2 p = clamp(row ? vec2(u, far_side ? size.y - v : v) : vec2(far_side ? size.x - v : v, u), vec2(0.5),
                              size - 0.5);
         vec3 c = frame_at(p).rgb;
         if ((pc.flags & 1u) != 0u)
             c = hdr_to_sdr(c);
-        const float w = 1.0 / (1.0 + 4.0 * dot(c, LUMA));
+        const float w = 1.0 / (1.0 + (wide ? OUT_KARIS_WIDE : OUT_KARIS) * dot(c, LUMA));
         sum += c * w;
         wsum += w;
     }
@@ -869,7 +902,7 @@ void outer_update(uint i)
     const vec3 prev = vec3(uintBitsToFloat(land.v[at]), uintBitsToFloat(land.v[at + 1u]), uintBitsToFloat(land.v[at + 2u]));
     const bool fresh = pc.seq - land.v[at + 3u] <= 2u && all(greaterThanEqual(prev, vec3(0.0))) &&
                        all(lessThanEqual(prev, vec3(1.0)));
-    const vec3 nv = fresh ? mix(prev, cur, OUT_EASE) : cur;
+    const vec3 nv = fresh ? mix(prev, cur, wide ? OUT_EASE_WIDE : OUT_EASE) : cur;
     land.v[at] = floatBitsToUint(nv.r);
     land.v[at + 1u] = floatBitsToUint(nv.g);
     land.v[at + 2u] = floatBitsToUint(nv.b);
@@ -880,38 +913,39 @@ vec3 outer_cell(uint i)
     const uint at = outer_base() + 4u * i;
     return vec3(uintBitsToFloat(land.v[at]), uintBitsToFloat(land.v[at + 1u]), uintBitsToFloat(land.v[at + 2u]));
 }
-// along one edge's n cells from `first`, at u (0 .. 1 along it): the two nearest mixed smoothly
+// along one edge's n colours from `first`, at u (0 .. 1 along it): the two nearest mixed smoothly
 vec3 outer_strip(uint first, uint n, float u)
 {
     const float x = clamp(u * float(n) - 0.5, 0.0, float(n) - 1.0);
     const uint i0 = uint(x), i1 = min(i0 + 1u, n - 1u);
     return mix(outer_cell(first + i0), outer_cell(first + i1), smoothstep(0.0, 1.0, x - float(i0)));
 }
-// the outer fill at window tangent t (y down; the window tw x th): the nearest edge's colour - past a corner both
-// edges' by how far past each, inside the window (its edge fade) the nearer edge's - dimmed and capped, fading to
-// black toward the eye image's edge (ray: the head-frame ray, its image's tangents left_t, right_t, pc.top, bottom)
+// the outer fill at window tangent t (y down; the window tw x th; ray: the head-frame ray, its image's tangents
+// left_t, right_t, pc.top, bottom). Inside the window (its edge fade) a = 0: the nearer edge's cells
 vec3 outer_fill(vec2 t, float th, vec3 ray, float left_t, float right_t)
 {
     const vec2 hw = vec2(pc.tw, th), d = abs(t) - hw; // > 0: past that edge
     const vec2 p = (clamp(t, -hw, hw) / hw + 1.0) * 0.5;
-    const float wr = d.x > 0.0 && d.y > 0.0 ? d.y / (d.x + d.y) : d.y > 0.0 ? 1.0 : d.x > 0.0 ? 0.0
-                                                                   : d.x / min(d.x + d.y, -1e-6); // the top / bottom's share
+    const float a = degrees(length(max(atan(abs(t)) - atan(hw), vec2(0.0))));
+    const float wide = smoothstep(0.0, OUT_FINE_DEG, a), all_ = smoothstep(0.0, OUT_MEAN_DEG, a);
+    const float wr = smoothstep(-OUT_CORNER, OUT_CORNER, d.y - d.x); // the top / bottom's share
     vec3 c = vec3(0.0);
-    if (wr > 0.0)
-        c += wr * outer_strip(t.y < 0.0 ? 0u : OUT_NX, OUT_NX, p.x);
-    if (wr < 1.0)
-        c += (1.0 - wr) * outer_strip(2u * OUT_NX + (t.x < 0.0 ? 0u : OUT_NY), OUT_NY, p.y);
-    // the level's gain and luma cap (DIM, MORE, STRONG, MAX): at most the edge's own colour, so a dark scene stays dark
-    const uint lv = clamp(outer_level(), 1u, 4u);
-    c *= lv == 1u ? 0.35 : lv == 2u ? 0.6 : lv == 3u ? 0.8 : 1.0;
-    const float l = dot(c, LUMA), cap = lv == 1u ? 0.2 : lv == 2u ? 0.35 : lv == 3u ? 0.5 : 0.7;
-    if (l > cap)
-        c *= cap / l;
-    // how far past the window (radians) against how far on to the eye image's edge
-    const float a = length(max(atan(abs(t)) - vec2(atan(pc.tw), atan(th)), vec2(0.0)));
-    const float b = max(min(min(atan(ray.x) + atan(left_t), atan(right_t) - atan(ray.x)),
-                            min(atan(pc.top) - atan(ray.y), atan(ray.y) + atan(pc.bottom))), 0.0);
-    c *= smoothstep(0.0, 1.0, b / max(a + b, 1e-4));
+    [[dont_unroll]] for (uint k = 0u; k < 2u; k++) // the top / bottom edge's, then the side's
+    {
+        const float w = k == 0u ? wr : 1.0 - wr;
+        if (w <= 0.0)
+            continue;
+        const uint n = k == 0u ? OUT_NX : OUT_NY, far_side = (k == 0u ? t.y : t.x) < 0.0 ? 0u : 1u;
+        const float u = k == 0u ? p.x : p.y;
+        // the halves at the edge's middle are its mean
+        c += w * mix(outer_strip(k * 2u * OUT_NX + far_side * n, n, u),
+                     outer_strip(OUT_FINE + 4u * k + 2u * far_side, 2u, mix(u, 0.5, all_)), wide);
+    }
+    c = mix(c, vec3(dot(c, LUMA)), OUT_GREY * smoothstep(0.0, OUT_GREY_DEG, a));
+    // how far on to the eye image's edge, degrees
+    const float b = degrees(min(min(atan(ray.x) + atan(left_t), atan(right_t) - atan(ray.x)),
+                                min(atan(pc.top) - atan(ray.y), atan(ray.y) + atan(pc.bottom))));
+    c *= (1.0 - smoothstep(0.0, 1.0, pow(min(a / outer_gone(), 1.0), OUT_HALF_Q))) * smoothstep(0.0, OUT_RIM_DEG, b);
     // the eye images' gamma lift, as the picture has it (main)
     const uint lift = (pc.flags >> 8u) & 0xffu;
     return lift != 0u ? pow(max(c, vec3(0.0)), vec3(1.0 / (1.0 + float(lift) * 0.01))) : c;
@@ -965,7 +999,7 @@ void main()
             fbox_place(fw);                // and its box (THE FOVEA BOX)
         }
         if (outer_level() != 0u && gl_GlobalInvocationID.y == 0u && gl_GlobalInvocationID.x < OUT_CELLS)
-            outer_update(gl_GlobalInvocationID.x); // the outer fill's edge cells (52 threads of the first row)
+            outer_update(gl_GlobalInvocationID.x); // the outer fill's edge colours (60 threads of the first row)
         splat();
         return;
     }

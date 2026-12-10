@@ -303,11 +303,13 @@ static void vr_log_render_size(const char *when)
  * mapped (HUD in view's, vr_ui_poll); not while paused, nor while a menu, the map or a wheel covers the middle. Live */
 #define VR_PROJ_HUD_FLAG VIVR_DIR "ps5-fg-vr-proj-hud"
 static volatile bool g_vr_proj_hud = false;
-/* THE OUTER FILL (vrstereo.comp outer_fill): past the window out to the eye image's edge a dim, very low-detail
- * continuation of the picture's edge instead of black. The file's number: 1 = DIM (0.35 of the edge, luma at most
- * 0.2), 2 = MORE (0.6, 0.35), 3 = STRONG (0.8, 0.5), 4 = MAX (1, 0.7); absent / 0 = OFF. Live. Its cells live in g_vr_land after the gap marks */
+/* THE OUTER FILL (vrstereo.comp outer_fill): past the window a dim, structureless continuation of the picture's edge
+ * instead of black: the edge's own colour at the edge, weaker, broader along the edge and greyer with the angle past
+ * it. The file's number is how far out it reaches (vrstereo.comp outer_gone): 1 = DIM (gone by 8 degrees), 2 = MORE
+ * (13), 3 = STRONG (20), 4 = MAX (30); half strength at 0.4 of that; absent / 0 = OFF. Live. Its colours live in
+ * g_vr_land after the gap marks */
 #define VR_OUTER_FLAG VIVR_DIR "ps5-fg-vr-outer"
-#define VR_OUTER_WORDS 256u /* vrstereo.comp OUT_CELLS (52) x 4 words, rounded up */
+#define VR_OUTER_WORDS 256u /* vrstereo.comp OUT_CELLS (60) x 4 words, rounded up */
 static volatile int g_vr_outer = 0;
 /* gap-opt trial (2026-12-09, off by default, live): the history fill's log samples every 16th or 32nd hole pixel each
  * way instead of every 8th (vrstereo.comp extras() bits 4-5: fewer atomic adds on two words from every pair). The
@@ -6394,10 +6396,10 @@ static bool vr_poll_flag(void)
         if (ol != g_vr_outer)
             flog(VR_LOG, "outer fill: %s\n",
                  ol == 0   ? "OFF, black past the window"
-                 : ol == 1 ? "DIM - the picture's edge continued past the window, 0.35 of it, luma at most 0.2"
-                 : ol == 2 ? "MORE - the picture's edge continued past the window, 0.6 of it, luma at most 0.35"
-                 : ol == 3 ? "STRONG - the picture's edge continued past the window, 0.8 of it, luma at most 0.5"
-                           : "MAX - the picture's edge continued past the window, all of it, luma at most 0.7");
+                 : ol == 1 ? "DIM - the edge's colour fading out past the window, half by 3 degrees, gone by 8"
+                 : ol == 2 ? "MORE - the edge's colour fading out past the window, half by 5 degrees, gone by 13"
+                 : ol == 3 ? "STRONG - the edge's colour fading out past the window, half by 8 degrees, gone by 20"
+                           : "MAX - the edge's colour fading out past the window, half by 12 degrees, gone by 30");
         g_vr_outer = ol;
         const float hl = vr_read_number(VR_GAPOPT_HISTLOG_FLAG, 8.0f, 8.0f, 32.0f);
         const uint32_t hs = hl >= 31.0f ? 2u : hl >= 15.0f ? 1u : 0u;
