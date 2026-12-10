@@ -2,8 +2,9 @@
  * with G6_VR=1; idle until /data/vivr/ps5-fg-vr exists.
  *
  * The headset path is HLA-PSVR2's (GPL-3.0, ps5xr/runtime/src/psvr2.c) as ported in gta6-dump/vr/vrpresent.c:
- *   load libSceHmd2 (sysmodule 0x12a) + libSceVrTracker2 (0x12b), bind their 13.60 exports by module base + offset
- *   after a rodata anchor check; sceHmd2Initialize -> Open(foreground user) -> tracker QueryMemory/Initialize/
+ *   load libSceHmd2 (sysmodule 0x12a) + libSceVrTracker2 (0x12b), bind their exports by name through the loader
+ *   (vr_bind, vr_syms.h), else by a firmware table's module base + offset after a rodata anchor check;
+ *   sceHmd2Initialize -> Open(foreground user) -> tracker QueryMemory/Initialize/
  *   RegisterDevice -> reprojection QuerySizeAlign/Initialize (~129 MiB of direct memory) -> EnableVrMode(120 Hz) ->
  *   VideoOut bus 32 with one type-0x10 layer per buffer -> wait for VR-port vblanks -> per frame BeginFrame ->
  *   SetParam (FOV tangents, render pose, predicted display time) -> SubmitFlip.
@@ -566,30 +567,12 @@ struct vr_module_info
 };
 extern "C" int32_t sceKernelGetModuleInfo(int32_t handle, vr_module_info *info);
 
-/* 13.60 export offsets (HLA's vr_exports_1360.h) and the anchors that prove the build */
-#define HMD2_INITIALIZE 0x2a670u
-#define HMD2_OPEN 0x2a740u
-#define HMD2_GET_FOV 0x27940u
-#define HMD2_REP_QUERY_BUFFER 0x218c0u
-#define HMD2_REP_QUERY_DISPLAY 0x21940u
-#define HMD2_REP_INITIALIZE 0x21a00u
-#define HMD2_REP_ENABLE 0x21f00u
-#define HMD2_REP_DISABLE 0x21f90u
-#define HMD2_REP_BEGIN 0x220d0u
-#define HMD2_REP_PREDICT 0x220e0u
-#define HMD2_REP_SET_PARAM 0x22110u
-#define HMD2_ANCHOR 0x7c686u
-#define HMD2_ANCHOR_TEXT "Not Initialized"
-/* not an export: Hmd2's own module start, which opens /dev/hmd2_cmd + /dev/hmd2_imu once (step 0, VR-DESIGN.md §2),
- * and the cmd fd it keeps */
-#define HMD2_DEVICE_START 0x2b140u
-#define HMD2_CMD_FD 0xb803cu
-/* gaze (not exports; read from the 13.60 module, unverified on the console). Hmd2's init (+0x2aed0) opens
- * /dev/hmd2_gaze; InternalGazeStart / Stop send the stream's on / off ioctl (0x8004bc08) on the cmd fd; GazeGetResult
- * (param, result) checks param's size 0x10 and result's 0x38 and fills the newest sample */
-#define HMD2_GAZE_START 0x31b60u
-#define HMD2_GAZE_STOP 0x31b80u
-#define HMD2_GAZE_RESULT 0x35510u
+/* The exports VIVR calls are bound by name where the loader can look them up, else by a firmware table's offsets
+ * (vr_bind, k_vr_fw; ../vr_syms.h has the names). Not exports, so from the table only (13.60's): Hmd2's own module
+ * start, which opens /dev/hmd2_cmd + /dev/hmd2_imu once (step 0, VR-DESIGN.md §2), and the cmd fd it keeps.
+ * Gaze (read from the 13.60 module, unverified on the console): Hmd2's init (+0x2aed0) opens /dev/hmd2_gaze;
+ * InternalGazeStart / Stop send the stream's on / off ioctl (0x8004bc08) on the cmd fd; GazeGetResult (param, result)
+ * checks param's size 0x10 and result's 0x38 and fills the newest sample */
 struct vr_gaze_param
 {
     uint32_t size; /* 0x10 */
@@ -606,13 +589,6 @@ struct vr_gaze_result
     uint32_t more[6]; /* not yet known (pupils, openness?) */
 };
 static_assert(sizeof(vr_gaze_param) == 0x10 && sizeof(vr_gaze_result) == 0x38, "Hmd2's gaze structs");
-#define TRK_QUERY_MEMORY 0xe0u
-#define TRK_INITIALIZE 0x230u
-#define TRK_REGISTER_DEVICE 0x11e0u
-#define TRK_GET_RESULT 0x2890u
-#define TRK_ANCHOR 0x1225e5u
-#define TRK_ANCHOR_TEXT "MININLIERS-FOR-MULTICAMSTRICTGRAVITYBOOT"
-
 struct vr_size_align
 {
     uint64_t size, align;
@@ -4177,34 +4153,51 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
     return frame;
 }
 
-/* the lowest segment of sysmodule `id`, if it is `file` and the anchor text sits in one of its readable segments */
-static uintptr_t vr_module_base(uint32_t id, const char *file, uint32_t anchor, const char *text)
+/* sysmodule `id`'s segments, if it is `file`: the address of its lowest segment (0: not loaded, or another module) */
+static uintptr_t vr_module_find(uint32_t id, const char *file, vr_module_info *mi)
 {
     int32_t h = -1;
     const int32_t hrc = sceSysmoduleGetModuleHandleInternal(id, &h);
-    vr_module_info mi;
-    memset(&mi, 0, sizeof(mi));
-    mi.size = sizeof(mi);
-    const int32_t irc = hrc == 0 ? sceKernelGetModuleInfo(h, &mi) : -1;
+    memset(mi, 0, sizeof(*mi));
+    mi->size = sizeof(*mi);
+    const int32_t irc = hrc == 0 ? sceKernelGetModuleInfo(h, mi) : -1;
     uintptr_t base = 0;
-    bool ok = false;
-    if (irc == 0 && strcmp(mi.name, file) == 0)
+    if (irc == 0 && strcmp(mi->name, file) == 0)
     {
-        for (uint32_t s = 0; s < mi.nseg && s < 4; s++)
-            if (!base || mi.seg[s].addr < base)
-                base = (uintptr_t)mi.seg[s].addr;
-        const uintptr_t want = base + anchor;
-        const size_t len = strlen(text) + 1;
-        for (uint32_t s = 0; s < mi.nseg && s < 4; s++)
-        {
-            const uintptr_t lo = (uintptr_t)mi.seg[s].addr, hi = lo + mi.seg[s].size;
-            if (want >= lo && want + len <= hi && (mi.seg[s].prot & 1))
-                ok = memcmp((const void *)want, text, len) == 0;
-        }
+        if (mi->nseg > 4)
+            mi->nseg = 4;
+        for (uint32_t s = 0; s < mi->nseg; s++)
+            if (!base || mi->seg[s].addr < base)
+                base = (uintptr_t)mi->seg[s].addr;
     }
-    flog(VR_LOG, "sysmodule 0x%x: handle rc 0x%08x h 0x%x, info rc 0x%08x name %.64s base %p -> anchor %s\n", id,
-         (unsigned)hrc, (unsigned)h, (unsigned)irc, mi.name, (void *)base, ok ? "ok" : "NOT FOUND");
-    return ok ? base : 0;
+    else
+        mi->nseg = 0;
+    flog(VR_LOG, "sysmodule 0x%x: handle rc 0x%08x h 0x%x, info rc 0x%08x name %.64s base %p, %u segments\n", id,
+         (unsigned)hrc, (unsigned)h, (unsigned)irc, mi->name, (void *)base, (unsigned)mi->nseg);
+    return base;
+}
+
+/* a firmware table row's anchor: its text at base + anchor, in a readable segment of the module */
+static bool vr_module_anchor(const vr_module_info *mi, uintptr_t base, uint32_t anchor, const char *text)
+{
+    const uintptr_t want = base + anchor;
+    const size_t len = strlen(text) + 1;
+    for (uint32_t s = 0; s < mi->nseg; s++)
+    {
+        const uintptr_t lo = (uintptr_t)mi->seg[s].addr, hi = lo + mi->seg[s].size;
+        if (want >= lo && want + len <= hi && (mi->seg[s].prot & 1))
+            return memcmp((const void *)want, text, len) == 0;
+    }
+    return false;
+}
+
+/* addr inside one of the module's segments */
+static bool vr_module_holds(const vr_module_info *mi, uintptr_t addr)
+{
+    for (uint32_t s = 0; s < mi->nseg; s++)
+        if (addr >= (uintptr_t)mi->seg[s].addr && addr < (uintptr_t)mi->seg[s].addr + mi->seg[s].size)
+            return true;
+    return false;
 }
 
 /* VR_GUARD_SHOW_FLAG: every slot's band columns further than VR_GUARD_SHOW_KEEP from an eye's rectangle white
@@ -4262,97 +4255,202 @@ static void vr_notify(const char *msg)
     (void)sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
 }
 
-/* firmware table: picked by anchor match (offsets from theghostonline's PS5VR vr_exports_*.h) */
+#include "vr_syms.h" /* the exports' names, and the loader's answer (native/vr_syms.h) */
+
+/* firmware table: picked by anchor match (offsets from theghostonline's PS5VR vr_exports_*.h; pull request #11).
+ * The way the exports are bound when the loader cannot resolve them by name (vr_bind), and what a bind by name is
+ * checked against */
 struct vr_fw_row
 {
     const char *name;
     uint32_t hmd2_anchor; const char *hmd2_text;
     uint32_t trk_anchor; const char *trk_text;
-    uint32_t init, open, fov, qbuf, qdisp, rinit, renable, rdisable, rbegin, rpredict, rsetparam;
-    uint32_t gstart, gstop, gresult;
-    uint32_t tquery, tinit, treg, tresult;
-    uint32_t device_start, cmd_fd; /* 13.60 only; 0 = late-headset retry off */
+    uint32_t off[VR_SYMS_N]; /* in vr_syms.h's order: Hmd2's 14, VrTracker2's 4 */
+    uint32_t device_start, cmd_fd; /* not exports, 13.60 only; 0 = late-headset retry and ring release off */
 };
 #define VR_NI "Not Initialized"
 #define VR_MIN "MININLIERS-FOR-MULTICAMSTRICTGRAVITYBOOT"
 static const vr_fw_row k_vr_fw[] = {
     {"13.00-13.60", 0x7c686u, VR_NI, 0x1225e5u, VR_MIN,
-     0x2a670u, 0x2a740u, 0x27940u, 0x218c0u, 0x21940u, 0x21a00u, 0x21f00u, 0x21f90u, 0x220d0u, 0x220e0u, 0x22110u,
-     0x31b60u, 0x31b80u, 0x35510u, 0xe0u, 0x230u, 0x11e0u, 0x2890u, 0x2b140u, 0xb803cu},
+     {0x2a670u, 0x2a740u, 0x27940u, 0x218c0u, 0x21940u, 0x21a00u, 0x21f00u, 0x21f90u, 0x220d0u, 0x220e0u, 0x22110u,
+      0x31b60u, 0x31b80u, 0x35510u, 0xe0u, 0x230u, 0x11e0u, 0x2890u},
+     0x2b140u, 0xb803cu},
     {"12.20-12.40", 0x7c67eu, VR_NI, 0x1232e5u, VR_MIN,
-     0x2a260u, 0x2a330u, 0x27520u, 0x21470u, 0x214f0u, 0x215b0u, 0x21ab0u, 0x21b40u, 0x21c80u, 0x21c90u, 0x21cc0u,
-     0x31760u, 0x31780u, 0x35110u, 0xe0u, 0x230u, 0x11b0u, 0x2870u, 0u, 0u},
+     {0x2a260u, 0x2a330u, 0x27520u, 0x21470u, 0x214f0u, 0x215b0u, 0x21ab0u, 0x21b40u, 0x21c80u, 0x21c90u, 0x21cc0u,
+      0x31760u, 0x31780u, 0x35110u, 0xe0u, 0x230u, 0x11b0u, 0x2870u},
+     0u, 0u},
     {"11.40-11.60", 0x136ab2u, VR_NI, 0x11ae8du, VR_MIN,
-     0x2a0c0u, 0x2a190u, 0x27360u, 0x21340u, 0x213c0u, 0x21480u, 0x21980u, 0x21a10u, 0x21b50u, 0x21b60u, 0x21b90u,
-     0x315a0u, 0x315c0u, 0x34f50u, 0xe0u, 0x230u, 0x11a0u, 0x2860u, 0u, 0u},
+     {0x2a0c0u, 0x2a190u, 0x27360u, 0x21340u, 0x213c0u, 0x21480u, 0x21980u, 0x21a10u, 0x21b50u, 0x21b60u, 0x21b90u,
+      0x315a0u, 0x315c0u, 0x34f50u, 0xe0u, 0x230u, 0x11a0u, 0x2860u},
+     0u, 0u},
     {"10.00-10.60", 0x136686u, VR_NI, 0x11aa7du, VR_MIN,
-     0x29f40u, 0x2a000u, 0x27240u, 0x212a0u, 0x21320u, 0x213c0u, 0x21890u, 0x21920u, 0x21a70u, 0x21a80u, 0x21ab0u,
-     0x31400u, 0x31420u, 0x34de0u, 0xe0u, 0x230u, 0x11a0u, 0x2880u, 0u, 0u},
+     {0x29f40u, 0x2a000u, 0x27240u, 0x212a0u, 0x21320u, 0x213c0u, 0x21890u, 0x21920u, 0x21a70u, 0x21a80u, 0x21ab0u,
+      0x31400u, 0x31420u, 0x34de0u, 0xe0u, 0x230u, 0x11a0u, 0x2880u},
+     0u, 0u},
     {"9.00", 0x13b4e2u, VR_NI, 0x115a3du, VR_MIN,
-     0x2a310u, 0x2a3d0u, 0x275b0u, 0x215a0u, 0x21620u, 0x216c0u, 0x21ba0u, 0x21c30u, 0x21d80u, 0x21d90u, 0x21dc0u,
-     0x31870u, 0x31890u, 0x35ec0u, 0xe0u, 0x220u, 0x1170u, 0x2870u, 0u, 0u},
+     {0x2a310u, 0x2a3d0u, 0x275b0u, 0x215a0u, 0x21620u, 0x216c0u, 0x21ba0u, 0x21c30u, 0x21d80u, 0x21d90u, 0x21dc0u,
+      0x31870u, 0x31890u, 0x35ec0u, 0xe0u, 0x220u, 0x1170u, 0x2870u},
+     0u, 0u},
     {"8.40", 0x13ae30u, "warped depth mip chain R", 0x115421u, "SceVrtMtxDepthMapWork",
-     0x29a30u, 0x29af0u, 0x26d00u, 0x21060u, 0x210e0u, 0x21180u, 0x21650u, 0x216e0u, 0x21810u, 0x21820u, 0x21850u,
-     0x30a60u, 0x30a80u, 0x34950u, 0xe0u, 0x220u, 0x1170u, 0x2880u, 0u, 0u},
+     {0x29a30u, 0x29af0u, 0x26d00u, 0x21060u, 0x210e0u, 0x21180u, 0x21650u, 0x216e0u, 0x21810u, 0x21820u, 0x21850u,
+      0x30a60u, 0x30a80u, 0x34950u, 0xe0u, 0x220u, 0x1170u, 0x2880u},
+     0u, 0u},
     {"7.20-7.61", 0x1306c3u, "Awarped depth mip chain R", 0x116779u, "SceVrtMtxDepthMapWork",
-     0x22f60u, 0x23020u, 0x20300u, 0x1ea90u, 0x1eb10u, 0x1eba0u, 0x1f060u, 0x1f0f0u, 0x1f220u, 0x1f230u, 0x1f260u,
-     0x29b50u, 0x29b70u, 0x2e0a0u, 0xe0u, 0x230u, 0xbf0u, 0x22f0u, 0u, 0u},
+     {0x22f60u, 0x23020u, 0x20300u, 0x1ea90u, 0x1eb10u, 0x1eba0u, 0x1f060u, 0x1f0f0u, 0x1f220u, 0x1f230u, 0x1f260u,
+      0x29b50u, 0x29b70u, 0x2e0a0u, 0xe0u, 0x230u, 0xbf0u, 0x22f0u},
+     0u, 0u},
 };
-static uint32_t g_vr_cmd_fd = 0;
-static bool g_vr_is_1360 = false;
+static uint32_t g_vr_cmd_fd = 0;   /* Hmd2's cmd fd, as an offset (the table row's; 0: not known for this firmware) */
+static bool g_vr_is_1360 = false; /* the row's internal addresses hold: vr_ring_release may use 13.60's */
 
+/* VR_BIND_TABLE_FLAG: the exports are bound by the firmware table's offsets alone, as before - the loader is not
+ * asked. For comparisons, and the way back */
+#define VR_BIND_TABLE_FLAG VIVR_DIR "ps5-fg-vr-bind-table"
+
+/* the loader's answer to "where are the PS VR2 exports in this process" (vr_syms.h). False when it did not answer in
+ * time: the loader serves requests from its wait loop (see vr_av_gate) */
+static bool vr_syms_ask(vr_syms *out)
+{
+    static char text[VR_SYMS_TEXT_MAX];
+    memset(out, 0, sizeof(*out));
+    const uint64_t t0 = sceKernelGetProcessTime();
+    const uint64_t nonce = t0 | 1u; /* ours, not an earlier session's answer */
+    size_t n = 0;
+    (void)vr_syms_put(text, sizeof(text), &n, "vr-syms", nonce);
+    unlink(VR_SYMS_ANS);
+    int fd = open(VR_SYMS_REQ, O_WRONLY | O_CREAT | O_TRUNC, 0777);
+    if (fd < 0)
+    {
+        flog(VR_LOG, "bind: cannot write %s\n", VR_SYMS_REQ);
+        return false;
+    }
+    (void)!write(fd, text, n);
+    close(fd);
+    for (;;)
+    {
+        fd = open(VR_SYMS_ANS, O_RDONLY);
+        if (fd >= 0)
+        {
+            const ssize_t k = read(fd, text, sizeof(text) - 1);
+            close(fd);
+            text[k > 0 ? k : 0] = 0;
+            if (k > 0 && vr_syms_parse(text, out) && out->nonce == nonce)
+                break;
+        }
+        if (sceKernelGetProcessTime() - t0 > 20000000u)
+        {
+            unlink(VR_SYMS_REQ);
+            memset(out, 0, sizeof(*out));
+            flog(VR_LOG, "bind: the loader did not answer the request for the PS VR2 exports in 20 s\n");
+            return false;
+        }
+        usleep(20000);
+    }
+    flog(VR_LOG, "bind: the loader answered after %llu ms (its bases: libSceHmd2 %p, libSceVrTracker2 %p)\n",
+         (unsigned long long)((sceKernelGetProcessTime() - t0) / 1000u), (void *)(uintptr_t)out->base[0],
+         (void *)(uintptr_t)out->base[1]);
+    return true;
+}
+
+/* The two headset libraries loaded and their exports bound: by name when the loader resolved every one inside its
+ * library (any firmware that exports them), else by the firmware table row whose anchors match, else VR stays off.
+ * With both, each name's address is logged beside the table's: on a firmware in the table they must be the same.
+ * Only called behind vr_hmd_present(): loading libSceHmd2 with no headset brings up the system's screen */
 static bool vr_bind(void)
 {
     if (g_vr.hmd2_base && g_vr.trk_base)
         return true;
     const int32_t r1 = sceSysmoduleLoadModule(0x12a);
     const int32_t r2 = sceSysmoduleLoadModule(0x12b);
+    static vr_module_info mi[2];
+    const uintptr_t b[2] = {vr_module_find(0x12a, k_vr_sym_libs[0], &mi[0]), vr_module_find(0x12b, k_vr_sym_libs[1], &mi[1])};
     const vr_fw_row *R = nullptr;
-    uintptr_t hb = 0, tb = 0;
-    for (size_t i = 0; i < sizeof(k_vr_fw) / sizeof(k_vr_fw[0]) && !R; i++)
-    {
-        hb = vr_module_base(0x12a, "libSceHmd2.sprx", k_vr_fw[i].hmd2_anchor, k_vr_fw[i].hmd2_text);
-        tb = hb ? vr_module_base(0x12b, "libSceVrTracker2.sprx", k_vr_fw[i].trk_anchor, k_vr_fw[i].trk_text) : 0;
-        if (hb && tb)
+    for (size_t i = 0; b[0] && b[1] && i < sizeof(k_vr_fw) / sizeof(k_vr_fw[0]) && !R; i++)
+        if (vr_module_anchor(&mi[0], b[0], k_vr_fw[i].hmd2_anchor, k_vr_fw[i].hmd2_text) &&
+            vr_module_anchor(&mi[1], b[1], k_vr_fw[i].trk_anchor, k_vr_fw[i].trk_text))
             R = &k_vr_fw[i];
-    }
-    flog(VR_LOG, "load Hmd2 0x%08x VrTracker2 0x%08x; firmware table %s; bases %p %p\n", (unsigned)r1, (unsigned)r2,
-         R ? R->name : "none", (void *)hb, (void *)tb);
-    if (!R)
+    flog(VR_LOG, "load Hmd2 0x%08x VrTracker2 0x%08x; bases %p %p; firmware table row %s\n", (unsigned)r1, (unsigned)r2,
+         (void *)b[0], (void *)b[1], R ? R->name : "none");
+
+    const bool table_only = sw_on(VR_BIND_TABLE_FLAG);
+    static vr_syms S;
+    memset(&S, 0, sizeof(S));
+    const bool answered = b[0] && b[1] && !table_only && vr_syms_ask(&S);
+    int named = 0, agree = 0;
+    for (int i = 0; answered && i < VR_SYMS_N; i++)
     {
+        const int l = VR_SYM_LIB(i);
+        const uintptr_t by_name = (uintptr_t)S.addr[i], by_table = R ? b[l] + R->off[i] : 0;
+        const bool inside = by_name && vr_module_holds(&mi[l], by_name);
+        named += inside;
+        agree += inside && by_name == by_table;
+        if (inside)
+            flog(VR_LOG, "bind: %s: by name %p (base + 0x%llx), table %p -> %s\n", k_vr_sym_names[i], (void *)by_name,
+                 (unsigned long long)(by_name - b[l]), (void *)by_table,
+                 !R ? "no row" : by_name == by_table ? "same" : "DIFFERS");
+        else
+            flog(VR_LOG, "bind: %s: by name %p (%s), table %p -> %s\n", k_vr_sym_names[i], (void *)by_name,
+                 by_name ? "OUTSIDE the library" : "NOT FOUND", (void *)by_table, R ? "DIFFERS" : "no row");
+    }
+    const bool by_name = answered && named == VR_SYMS_N;
+    const char *const why = table_only   ? "ps5-fg-vr-bind-table is set: the loader was not asked"
+                            : !answered  ? "no answer from the loader"
+                            : by_name    ? "all inside their libraries"
+                                         : "the others not found or outside their library";
+    if (!by_name && !R)
+    {
+        /* a firmware whose headset libraries VIVR can bind neither way: VR stays off, and without a word the headset
+         * just shows the TV picture in its cinematic mode, which looks like VIVR did not load (2026-12-07) */
         static bool s_said = false;
         if (!s_said)
         {
             s_said = true;
-            flog(VR_LOG, "VR: no firmware table matched the headset libraries - VR stays off\n");
-            vr_notify("VIVR: VR could not start.\nThis system software's PS VR2 libraries are not in VIVR's "
-                      "firmware table. The game stays on the TV.");
+            flog(VR_LOG, "VR: %d of %d PS VR2 exports resolved by name (%s) and no firmware table row matches the "
+                         "headset libraries - VR stays off\n", named, (int)VR_SYMS_N, why);
+            vr_notify("VIVR: VR could not start.\nThis system software's PS VR2 libraries could not be bound "
+                      "(ps5-vr.txt says why). The game stays on the TV.");
         }
         return false;
     }
-    g_vr.init = (int (*)(const void *))(hb + R->init);
-    g_vr.open = (int (*)(int32_t, int32_t, int32_t, const void *))(hb + R->open);
-    g_vr.get_fov = (int (*)(float *))(hb + R->fov);
-    g_vr.rep_qbuf = (vr_size_align (*)(void))(hb + R->qbuf);
-    g_vr.rep_qdisp = (vr_size_align (*)(void))(hb + R->qdisp);
-    g_vr.rep_init = (int (*)(const void *, const void *))(hb + R->rinit);
-    g_vr.rep_enable = (int (*)(uint64_t))(hb + R->renable);
-    g_vr.rep_disable = (int (*)(void))(hb + R->rdisable);
-    g_vr.rep_begin = (int (*)(uint64_t))(hb + R->rbegin);
-    g_vr.rep_predict = (int (*)(uint64_t, uint64_t *))(hb + R->rpredict);
-    g_vr.rep_set_param = (int (*)(uint32_t, uint64_t, const void *, const void *))(hb + R->rsetparam);
-    g_vr.device_start = (int (*)(uint64_t, uint64_t))(hb + R->device_start);
-    g_vr.gaze_start = (int (*)(void))(hb + R->gstart);
-    g_vr.gaze_stop = (int (*)(void))(hb + R->gstop);
-    g_vr.gaze_result = (int (*)(const vr_gaze_param *, vr_gaze_result *))(hb + R->gresult);
-    g_vr.trk_query = (int (*)(const void *, void *))(tb + R->tquery);
-    g_vr.trk_init = (int (*)(const void *))(tb + R->tinit);
-    g_vr.trk_register = (int (*)(int32_t, int32_t))(tb + R->treg);
-    g_vr.trk_result = (int (*)(const void *, void *))(tb + R->tresult);
-    g_vr_cmd_fd = R->cmd_fd;
-    g_vr_is_1360 = R->cmd_fd != 0;
-    g_vr.hmd2_base = hb;
-    g_vr.trk_base = tb;
+    uintptr_t a[VR_SYMS_N];
+    for (int i = 0; i < VR_SYMS_N; i++)
+        a[i] = by_name ? (uintptr_t)S.addr[i] : b[VR_SYM_LIB(i)] + R->off[i];
+    g_vr.init = (int (*)(const void *))a[VR_SYM_INIT];
+    g_vr.open = (int (*)(int32_t, int32_t, int32_t, const void *))a[VR_SYM_OPEN];
+    g_vr.get_fov = (int (*)(float *))a[VR_SYM_FOV];
+    g_vr.rep_qbuf = (vr_size_align (*)(void))a[VR_SYM_REP_QBUF];
+    g_vr.rep_qdisp = (vr_size_align (*)(void))a[VR_SYM_REP_QDISP];
+    g_vr.rep_init = (int (*)(const void *, const void *))a[VR_SYM_REP_INIT];
+    g_vr.rep_enable = (int (*)(uint64_t))a[VR_SYM_REP_ENABLE];
+    g_vr.rep_disable = (int (*)(void))a[VR_SYM_REP_DISABLE];
+    g_vr.rep_begin = (int (*)(uint64_t))a[VR_SYM_REP_BEGIN];
+    g_vr.rep_predict = (int (*)(uint64_t, uint64_t *))a[VR_SYM_REP_PREDICT];
+    g_vr.rep_set_param = (int (*)(uint32_t, uint64_t, const void *, const void *))a[VR_SYM_REP_SET_PARAM];
+    g_vr.gaze_start = (int (*)(void))a[VR_SYM_GAZE_START];
+    g_vr.gaze_stop = (int (*)(void))a[VR_SYM_GAZE_STOP];
+    g_vr.gaze_result = (int (*)(const vr_gaze_param *, vr_gaze_result *))a[VR_SYM_GAZE_RESULT];
+    g_vr.trk_query = (int (*)(const void *, void *))a[VR_SYM_TRK_QUERY];
+    g_vr.trk_init = (int (*)(const void *))a[VR_SYM_TRK_INIT];
+    g_vr.trk_register = (int (*)(int32_t, int32_t))a[VR_SYM_TRK_REGISTER];
+    g_vr.trk_result = (int (*)(const void *, void *))a[VR_SYM_TRK_RESULT];
+    /* the addresses that are not exports (Hmd2's device start and cmd fd, vr_ring_release's) are a row's, and only
+     * 13.60's row has them. A row the names contradict is not this library's: its internal addresses stay unused */
+    const bool internals = R && R->device_start && R->cmd_fd && (!by_name || agree == VR_SYMS_N);
+    g_vr.device_start = internals ? (int (*)(uint64_t, uint64_t))(b[0] + R->device_start) : nullptr;
+    g_vr_cmd_fd = internals ? R->cmd_fd : 0;
+    g_vr_is_1360 = internals;
+    if (!by_name)
+        flog(VR_LOG, "bind: %d of %d resolved by name (%s): bound by table row %s\n", named, (int)VR_SYMS_N, why, R->name);
+    else if (!R)
+        flog(VR_LOG, "bind: %d of %d resolved by name, no table row for this firmware: bound by name only\n", named,
+             (int)VR_SYMS_N);
+    else
+        flog(VR_LOG, "bind: %d of %d resolved by name, table row %s agrees on %d%s\n", named, (int)VR_SYMS_N, R->name,
+             agree, agree == VR_SYMS_N ? "" : " - NOT ALL: bound by name, the row is not this firmware's");
+    flog(VR_LOG, "bind: Hmd2's internal addresses (late-headset retry, the frame ring's release) %s\n",
+         internals ? "on: 13.60's, from the table row" : "off: known for 13.60 only");
+    g_vr.hmd2_base = b[0];
+    g_vr.trk_base = b[1];
     return true;
 }
 
@@ -4378,9 +4476,11 @@ static int vr_init(void)
     int32_t user = -1;
     const int32_t urc = sceUserServiceGetForegroundUser(&user);
     int hmd = g_vr.open(user, 0, 0, nullptr);
-    if (hmd == VR_NO_DEVICE && *(volatile int32_t *)(g_vr.hmd2_base + g_vr_cmd_fd) == -1)
+    if (hmd == VR_NO_DEVICE && g_vr.device_start && g_vr_cmd_fd &&
+        *(volatile int32_t *)(g_vr.hmd2_base + g_vr_cmd_fd) == -1)
     {
-        /* Hmd2 was loaded before the headset came up: its module start opens the devices only once */
+        /* Hmd2 was loaded before the headset came up: its module start opens the devices only once. Both addresses
+         * are 13.60's (vr_bind): on another firmware there is no retry, and open is tried again every 5 s */
         const int drc = g_vr.device_start(0, 0);
         g_vr_device_restarts++;
         hmd = g_vr.open(user, 0, 0, nullptr);
@@ -4779,7 +4879,7 @@ static uint64_t g_vr_release_log = 0; /* process time of the last log line */
 static void vr_ring_release(void)
 {
     if (!g_vr_is_1360)
-        return;
+        return; /* every address below is 13.60's (vr_bind): elsewhere a wedged ring stays wedged */
     uint8_t *const ring = (uint8_t *)(g_vr.hmd2_base + HMD2_RING_CONTEXT);
     void (*const lock)(void *) = (void (*)(void *))(g_vr.hmd2_base + HMD2_MUTEX_LOCK);
     void (*const unlock)(void *) = (void (*)(void *))(g_vr.hmd2_base + HMD2_MUTEX_UNLOCK);

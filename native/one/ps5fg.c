@@ -39,6 +39,7 @@
 #include "proc_write.h"
 
 #include "../vivr_dir.h"
+#include "../vr_syms.h" /* the PS VR2 exports the module asks for by name */
 #include "../vivr_dirs.inc"
 
 int m2inj_main(void);
@@ -1044,6 +1045,54 @@ static void hmd2_positional_probe(pid_t pid) {
         out("hmd2 positional: sceHmd2ReprojectionSetAllowPositionalReprojection (uv0Ae+jCeWY) is not there "
             "(libSceHmd2 handle %u, base 0x%lx, resolved 0x%lx)\n", (unsigned)h, (unsigned long)base, (unsigned long)a);
 }
+/* The PS VR2 libraries' exports by name, for the module (../vr_syms.h; vr.inc vr_bind): it asks once it has loaded
+ * libSceHmd2 and libSceVrTracker2 into the game (never before a PS VR2 is on USB), with a number of its own in
+ * VR_SYMS_REQ. Looked up in the kernel's module table of the game's process, as for the module's own imports
+ * (m3b3c.c lib_nid): kernel memory is read, nothing in the game is written or called. A library not loaded or a name
+ * not exported answers 0, and the module falls back to its firmware table. */
+__attribute__((unused)) static void vr_syms_service(pid_t pid) {
+    char req[24];
+    int fd = open(VR_SYMS_REQ, O_RDONLY);
+    if (fd < 0)
+        return; /* nothing asked */
+    const ssize_t rn = read(fd, req, sizeof(req) - 1);
+    close(fd);
+    if (rn <= 0)
+        return; /* being written: the next round */
+    req[rn] = 0;
+    struct vr_syms s;
+    memset(&s, 0, sizeof(s));
+    if (!vr_syms_take(req, "vr-syms", &s.nonce)) {
+        (void)unlink(VR_SYMS_REQ); /* not a request of this build's module */
+        return;
+    }
+    uint32_t h[2] = {0, 0};
+    int found = 0;
+    for (int l = 0; l < 2; l++) {
+        if (kernel_dynlib_handle(pid, k_vr_sym_libs[l], &h[l]) != 0)
+            h[l] = 0; /* handle 0 is the eboot: never one of these */
+        if (h[l])
+            s.base[l] = (uint64_t)kernel_dynlib_mapbase_addr(pid, h[l]);
+    }
+    for (int i = 0; i < VR_SYMS_N; i++) {
+        const uint32_t lh = h[VR_SYM_LIB(i)];
+        s.addr[i] = lh ? (uint64_t)kernel_dynlib_dlsym(pid, lh, k_vr_sym_names[i]) : 0;
+        found += s.addr[i] != 0;
+    }
+    char text[VR_SYMS_TEXT_MAX];
+    const size_t n = vr_syms_format(&s, text, sizeof(text));
+    int ok = 0;
+    fd = n ? open(VR_SYMS_ANS ".tmp", O_WRONLY | O_CREAT | O_TRUNC, 0777) : -1;
+    if (fd >= 0) {
+        ok = write(fd, text, n) == (ssize_t)n;
+        close(fd);
+        ok = ok && rename(VR_SYMS_ANS ".tmp", VR_SYMS_ANS) == 0; /* the module never reads half an answer */
+    }
+    (void)unlink(VR_SYMS_REQ);
+    out("vr symbols: %d of %d PS VR2 exports found by name in the game (libSceHmd2 handle %u base 0x%lx, "
+        "libSceVrTracker2 handle %u base 0x%lx; looked up, not called)%s\n", found, (int)VR_SYMS_N, (unsigned)h[0],
+        (unsigned long)s.base[0], (unsigned)h[1], (unsigned long)s.base[1], ok ? "" : " - the answer could not be written");
+}
 /* the live switches in /data that are not the normal settings: diagnostics that change what frame generation does
  * (nohudextra, hidegens, off, testpad, keep-pssr, ...). A forgotten one cost several test rounds (an 11.60 session's HUD
  * rules were off for days), so they are listed at every start. Not listed (v0.5.1): what the in-game menu writes - the
@@ -1099,6 +1148,8 @@ int main(void) {
     proc_set_name(ONE_PROC_NAME); /* listed (and endable) in a payload manager; how a newer send finds this one */
     signal(SIGPIPE, SIG_IGN); /* a dropped 9021 client must not kill us mid-run */
     (void)unlink(AV_REQ); /* no request from an earlier session */
+    (void)unlink(VR_SYMS_REQ);
+    (void)unlink(VR_SYMS_ANS);
 #if !ONE_CONTROL
     (void)unlink(VR_HMD_FILE); /* a session's own: written once its game launches */
 #endif
@@ -1323,6 +1374,7 @@ int main(void) {
     for (int i = 0; i < ONE_REG_WATCH_S * 2 && proc_stopped(pid) >= 0; i++) {
         watch_registrations(pid, base, "after the module load");
         av_gate_service(1);
+        vr_syms_service(pid);
         vr_hmd_note();
         sleep_ms(500);
     }
@@ -1339,6 +1391,7 @@ int main(void) {
     if (r == 0 || r == 5) {
         drop_armed_lock();
         while (lock_proc_start(pid) >= 0) {
+            vr_syms_service(pid); /* before the gate: the module binds first, then asks for the gate */
             av_gate_service(1);
             vr_hmd_note();
             hmd2_positional_probe(pid);

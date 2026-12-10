@@ -181,6 +181,7 @@ when frame generation loads.
 | `ps5-fg-vr-warp` | lens matching | 1.3 | yes |
 | `ps5-fg-vr-edge-fade` | fade the window's edge to black over this many degrees | 3 | yes |
 | `ps5-fg-vr-hz` | `120` = the headset's 120 Hz mode (the game at 40 fps: over the GPU budget in busy places). On no menu page | 90 Hz | no (next VR start) |
+| `ps5-fg-vr-bind-table` | present = the PS VR2 libraries' functions are bound by VIVR's firmware table alone (the old way) instead of by name through the loader; for comparisons and as the way back. The VR log's `bind:` lines say which way was taken | by name, the table as the fallback | no (next launch) |
 | `ps5-fg-vr-8bit` | present = 8-bit eye images instead of 10-bit | 10-bit | no |
 | `ps5-fg-vr-gen92` | present = upstream's frame generator in VR (more GPU time; for comparisons) | the VR generator | yes |
 | `ps5-fg-vr-timing` | present = per-stage GPU timings, the headset's flip timing and its catch-ups in the VR log, measured only while present (2026-12-05: no measuring work by default) | off | yes |
