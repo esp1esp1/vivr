@@ -296,6 +296,43 @@ static float vr_fly_turn_step(uint32_t now)
     const float r = g_vr_fly_turn;
     return r != 0.0f && dms < 200u ? r * (float)dms * 0.001f : 0.0f;
 }
+/* SNAP TURN (M2): the Sense right stick on foot (sense.inc sense_apply) asks for a step of g_vr_snap_deg; the look hook
+ * puts it into the game's look input in one game frame, as the fly's turn, and the camera hook marks that frame a
+ * camera cut (the frame's flags | 0xc, VR_SNAP_CUT), so frame generation shows the nearer real frame instead of
+ * smearing a 30-degree jump it cannot take out (vr_block_head stops at 29) and the game drops its own history.
+ * VR_SNAP_FLAG: degrees a step (default 30; 0: the Sense right stick turns smoothly as the DualSense's);
+ * VR_SNAP_NOCUT_FLAG: no cut mark (an A/B). The DualSense's right stick always turns smoothly */
+#define VR_SNAP_FLAG VIVR_DIR "ps5-fg-vr-snap"
+#define VR_SNAP_NOCUT_FLAG VIVR_DIR "ps5-fg-vr-snap-nocut"
+#define VR_SNAP_DEFAULT 30.0f
+#define VR_SNAP_CUT 0xcu       /* the camera frame's cut bits (+0xa4; docs/game-patches.md blink-off: tested & 0xc) */
+#define VR_SNAP_STALE_NS 250000000ull /* a step not taken this soon (no look hook: head tracking off) is dropped */
+static volatile float g_vr_snap_deg = VR_SNAP_DEFAULT;
+static volatile bool g_vr_snap_cut = true;
+static volatile int32_t g_vr_snap_req = 0;     /* the step asked for: +1 left, -1 right, 0 none */
+static volatile uint64_t g_vr_snap_req_tsc = 0;
+static volatile bool g_vr_snap_pend = false;   /* a step went in: the camera hook marks this game frame a cut */
+static uint64_t g_vr_snaps = 0, g_vr_snap_cuts = 0, g_vr_snap_dropped = 0;
+/* the asked-for step (radians, + = left) once in this game frame; 0 at a second call in the same frame */
+static float vr_snap_step(uint32_t now)
+{
+    static uint32_t s_t = 0;
+    const int32_t r = __atomic_exchange_n(&g_vr_snap_req, 0, __ATOMIC_ACQ_REL);
+    if (!r)
+        return 0.0f;
+    if (now == s_t || TSC_NS(g_vr_snap_req_tsc, tsc()) > VR_SNAP_STALE_NS)
+    {
+        if (now == s_t)
+            __atomic_store_n(&g_vr_snap_req, r, __ATOMIC_RELEASE); /* the next frame's */
+        else
+            g_vr_snap_dropped++;
+        return 0.0f;
+    }
+    s_t = now;
+    g_vr_snaps++;
+    g_vr_snap_pend = g_vr_snap_cut;
+    return (r > 0 ? 1.0f : -1.0f) * g_vr_snap_deg * 0.017453293f;
+}
 static bool g_vr_fp_patch = false; /* the "First person" patch (fp-toggle) is in the game: VR_GAME_PATCHES_FILE */
 #define VR_QUEUE_FULL ((int32_t)0x8a72001a)
 #define VR_NO_DEVICE ((int32_t)0x8a720007) /* sceHmd2Open: the device fds are -1 (Hmd2 loaded before the headset) */
@@ -757,6 +794,12 @@ static uint32_t *g_vr_say = nullptr;
 #define VR_PANEL_HALF_W 0.40f /* tangents: ~44 degrees across, 1280 texels a tangent - about the panel's density */
 #define VR_PANEL_Y (-0.04f)   /* its centre's tangent y, a little below straight ahead */
 static uint32_t *g_vr_panel = nullptr;
+/* the Sense controllers drawn in the headset (sense.inc sense_hands_fill): after the panel in the eye buffer,
+ * vrstereo.comp binding 10 (hands_at). One slot of VR_HANDS_SLOT_WORDS per eye texture slot (frame % VR_EYES), filled
+ * when the pair is recorded with that pair's render pose, so a slot lives as long as its eye texture */
+#define VR_HANDS_SLOT_WORDS 32u
+#define VR_HANDS_WORDS (VR_EYES * VR_HANDS_SLOT_WORDS)
+static uint32_t *g_vr_hands = nullptr;
 static uint64_t g_vr_say_until = 0;       /* tsc the banner hides at; 0 = no timer */
 static int64_t g_vr_say_mtime = 0;        /* VR_SAY_FLAG's modification time last seen (ns; 0 = no file) */
 static bool g_vr_say_from_file = false;   /* the banner shows VR_SAY_FLAG's text */
@@ -1133,9 +1176,9 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     }
     const VkDescriptorType CS = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, ST = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                            SB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    const VkDescriptorType types[10] = {CS, ST, SB, SB, SB, ST, ST, SB, SB, CS};
-    VkDescriptorSetLayoutBinding b[10] = {};
-    for (uint32_t i = 0; i < 10; i++)
+    const VkDescriptorType types[11] = {CS, ST, SB, SB, SB, ST, ST, SB, SB, CS, SB};
+    VkDescriptorSetLayoutBinding b[11] = {};
+    for (uint32_t i = 0; i < 11; i++)
     {
         b[i].binding = i;
         b[i].descriptorType = types[i];
@@ -1143,7 +1186,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         b[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     }
     VkDescriptorSetLayoutCreateInfo lci = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    lci.bindingCount = 10;
+    lci.bindingCount = 11;
     lci.pBindings = b;
     VkPushConstantRange range = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(vr_stereo_push)};
     VkPipelineLayoutCreateInfo pci = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -1178,8 +1221,10 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     /* the eye buffer (one dedicated host-visible allocation, its mapping = GPU address, 256-byte aligned) and the
      * landing marks (GPU-only, phase 0 -> phase 1). A failed allocation steps the scale down by 0.05 to 1.0: the
      * largest that fits (1.25's 457 MiB did, 1.4's 573 MiB did not, console 2026-12-05). */
-    VkDeviceSize eye_bytes = 0, say_off = 0, panel_off = 0; /* the banner (VR_SAY_WORDS) after the slots, then the menu
-                                                             * panel (VR_PANEL_WORDS), each 256-byte aligned */
+    VkDeviceSize eye_bytes = 0, say_off = 0, panel_off = 0, hands_off = 0; /* the banner (VR_SAY_WORDS) after the slots,
+                                                                            * then the menu panel (VR_PANEL_WORDS), then
+                                                                            * the hands (VR_HANDS_WORDS), each 256-byte
+                                                                            * aligned */
     VkBuffer eye = VK_NULL_HANDLE;
     void *mapped = nullptr;
     VmaAllocation eye_alloc = VK_NULL_HANDLE, land_alloc = VK_NULL_HANDLE;
@@ -1188,12 +1233,13 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         eye_bytes = (VkDeviceSize)g_vr_eye_bytes * VR_EYES;
         say_off = (eye_bytes + 255u) & ~(VkDeviceSize)255u;
         panel_off = (say_off + VR_SAY_WORDS * 4u + 255u) & ~(VkDeviceSize)255u;
+        hands_off = (panel_off + VR_PANEL_WORDS * 4u + 255u) & ~(VkDeviceSize)255u;
         flog(VR_LOG, "stereo: eye images %ux%u (scale %.2f), slot %llu MiB, %u slots = %llu MiB\n",
              (unsigned)g_vr_eye_w, (unsigned)g_vr_eye_h, (double)g_vr_eye_scale, (unsigned long long)(g_vr_eye_bytes >> 20),
              (unsigned)VR_EYES, (unsigned long long)(eye_bytes >> 20));
         vr_log_free_dmem("before eye buffer");
         VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        bci.size = panel_off + VR_PANEL_WORDS * 4u;
+        bci.size = hands_off + VR_HANDS_WORDS * 4u;
         bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
         VmaAllocationCreateInfo aci = {};
         aci.usage = VMA_MEMORY_USAGE_CPU_TO_GPU;
@@ -1271,6 +1317,9 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         uint32_t *const panel = (uint32_t *)((uint8_t *)mapped + panel_off);
         memset(panel, 0, 8u * 4u); /* its header: nothing shown */
         ps5vk_flush_cpu_cache(panel, 8u * 4u);
+        uint32_t *const hands = (uint32_t *)((uint8_t *)mapped + hands_off);
+        memset(hands, 0, VR_HANDS_WORDS * 4u); /* every slot: nothing drawn */
+        ps5vk_flush_cpu_cache(hands, VR_HANDS_WORDS * 4u);
         g_vr_dmap = fg_image(device, allocator, FG_RW, FG_RH, VK_FORMAT_R32_SFLOAT);
         ok = g_vr_dmap != VK_NULL_HANDLE;
     }
@@ -1347,7 +1396,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     VkDescriptorPool pool = VK_NULL_HANDLE;
     if (ok)
     {
-        VkDescriptorPoolSize ps[3] = {{CS, 14}, {ST, 21}, {SB, 35}};
+        VkDescriptorPoolSize ps[3] = {{CS, 14}, {ST, 21}, {SB, 42}};
         VkDescriptorPoolCreateInfo ci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         ci.maxSets = 7;
         ci.poolSizeCount = 3;
@@ -1374,6 +1423,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         w.buffer(eye, VR_SAY_WORDS * 4u, say_off);
         w.buffer(eye, VR_PANEL_WORDS * 4u, panel_off);
         w.image(CS, g_vr_ui_view ? g_vr_ui_view : src, g_fg_sampler); /* without the UI view: never read (stab bit 1) */
+        w.buffer(eye, VR_HANDS_WORDS * 4u, hands_off);
         w.commit(device);
         return s;
     };
@@ -1387,6 +1437,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         g_vr_eye = (uint8_t *)mapped;
         g_vr_say = (uint32_t *)((uint8_t *)mapped + say_off);
         g_vr_panel = (uint32_t *)((uint8_t *)mapped + panel_off);
+        g_vr_hands = (uint32_t *)((uint8_t *)mapped + hands_off);
     }
     flog(VR_LOG, "stereo: pass + %llu MiB eye buffer at %p + 7 sets -> %s\n", (unsigned long long)(eye_bytes >> 20), mapped,
          ok ? "ready (eye pairs while VR is on and mvfg runs)" : "FAILED: flat only");
@@ -1407,6 +1458,7 @@ struct vr_plan
     float t[3]; /* their times; 1 = the real frame */
 };
 static uint64_t g_vr_cursor = 0, g_vr_last_block = 0;
+static uint64_t g_vr_block_span_us = 0; /* this block's real frame after the last one's (vr_plan_block); 0: a first */
 static uint64_t g_vr_plan_resets = 0, g_vr_plan_skips = 0, g_vr_plan_locked = 0, g_vr_plan_shed = 0,
                 g_vr_plan_n[4] = {0, 0, 0, 0};
 
@@ -1817,7 +1869,7 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
         static uint32_t s_ptime = 0;
         s_seeded = false;
         g_vr_look_yaw = 0.0f;
-        helper[0] += vr_fly_turn_step(now);
+        helper[0] += vr_fly_turn_step(now) + vr_snap_step(now);
         if ((g_vr_aim_on && g_vr_aim_mode != VR_AIM_LATE) || now == s_ptime)
             return;
         s_ptime = now;
@@ -1839,7 +1891,7 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
         return;
     }
     s_time = now;
-    s_d[0] = vr_fly_turn_step(now), s_d[1] = 0.0f; /* the fly's turn, then the head's */
+    s_d[0] = vr_fly_turn_step(now) + vr_snap_step(now), s_d[1] = 0.0f; /* the fly's turn and a snap, then the head's */
     helper[0] += s_d[0];
     if (g_vr_pitch_hold > 0.0f)
     { /* the level pull the camera hook measured in the frame before, taken back */
@@ -2729,6 +2781,25 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
     if (!g_vr_head_on || !vr_active() || g_vr_paused) /* paused: the menu's background stays still (record_begin) */
         return;
     g_vr_cam_calls++;
+    { /* a snap went into this game frame's look input (vr_snap_step): every camera of the frame is marked a cut, the
+       * stack copy drawn from here and the published frame the post effects test */
+        static uint32_t s_cut_time = 0;
+        static bool s_cut_on = false;
+        const uint32_t cn = *(volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
+        if (g_vr_snap_pend)
+        {
+            g_vr_snap_pend = false;
+            s_cut_on = true, s_cut_time = cn;
+            g_vr_snap_cuts++;
+        }
+        else if (s_cut_on && cn != s_cut_time)
+            s_cut_on = false;
+        if (s_cut_on)
+        {
+            frame[0xa4] |= (uint8_t)VR_SNAP_CUT;
+            *(volatile uint8_t *)(uintptr_t)(VR_AIM_FRAME + 0xa4) |= (uint8_t)VR_SNAP_CUT;
+        }
+    }
     /* comfort in every aim mode: its car steps run in AIM too (GUN drops to AIM in a vehicle); it measures only
      * frames the look hook sent input for (vr_cf_measure) */
     vr_cf_measure((const float *)frame);
@@ -3171,6 +3242,7 @@ static vr_plan vr_plan_block(uint64_t now)
     vr_plan p = {};
     const uint64_t b0 = g_vr_last_block, period = NS_TO_TSC(1000000000ull / g_vr_hz);
     g_vr_last_block = now;
+    g_vr_block_span_us = b0 && now > b0 && TSC_NS(b0, now) <= 200000000ull ? TSC_NS(b0, now) / 1000u : 0u;
     if (!b0 || now <= b0 || TSC_NS(b0, now) > 200000000ull)
     { /* the first block, or after a pause: the real frame, and the grid starts a period after it */
         g_vr_plan_resets++;
@@ -3539,6 +3611,7 @@ static void vr_pair_phase(VkCommandBuffer cmd, vr_stereo_push &pc, uint32_t phas
  * per-time depth: read before the generator's next round overwrites them), or the real frame (gen < 0: its ring
  * image and the dilated snapshot), at content time t (1 = the real frame). Its number; its render pose is the
  * block's at t (g_vr_frame_pose): B's when the generator kept B's head orientation (vr_block_head). */
+static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us); /* sense.inc: this pair's view */
 static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, float t)
 {
     const uint64_t frame = g_vr_next_frame++;
@@ -3551,6 +3624,15 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
     vr_stereo_push pc = g_vr_block_pc;
     VkDescriptorSet set = gen >= 0 ? g_vr_st_gen[gen][target & 1u] : g_vr_st_real[g_fg_block_count % 3];
     pc.slot = (uint32_t)(frame % VR_EYES);
+    if (g_vr_hands)
+    { /* the controllers, in this pair's render pose's frame, where they are when it shows: the pairs show a refresh
+       * apart, the real frame (t = 1) last, so a pair at t shows (1 - t) of the block's span before it */
+        uint32_t *const hw = g_vr_hands + pc.slot * VR_HANDS_SLOT_WORDS;
+        const float early = gen >= 0 ? 1.0f - t : 0.0f;
+        sense_hands_fill(hw, g_vr_frame_pose[frame & 7u],
+                         sceKernelGetProcessTime() + VR_RENDER_AHEAD_US - (uint64_t)(early * (float)g_vr_block_span_us));
+        ps5vk_flush_cpu_cache(hw, VR_HANDS_SLOT_WORDS * 4u);
+    }
     pc.tg = gen >= 0 ? t : 1.0f;
     const uint32_t turned = turn && gen >= 0 && t < 1.0f ? 16u : 0u; /* vrstereo.comp: the window's turned edges */
     const uint32_t guide = g_vr_edge_guide ? 32u : 0u;               /* vrstereo.comp disparity: edge-guided depth */
@@ -5719,6 +5801,8 @@ static bool vr_poll_flag(void)
                            : vr_read_number(VR_COMFORT_FLAG, VR_COMFORT_DEFAULT, 30.0f, 2000.0f) * 0.017453293f;
     g_vr_car_exit_delay = vr_read_number(VR_CAR_EXIT_DELAY_FLAG, VR_CAR_EXIT_DELAY_DEFAULT, 0.0f, 4.0f);
     g_vr_6dof = sw_on(VR_6DOF_OFF_FLAG) ? 0.0f : vr_read_number(VR_6DOF_FLAG, 1.0f, 0.1f, 3.0f);
+    g_vr_snap_deg = vr_read_number(VR_SNAP_FLAG, VR_SNAP_DEFAULT, 0.0f, 90.0f);
+    g_vr_snap_cut = !sw_on(VR_SNAP_NOCUT_FLAG);
     {
         const int m = (int)(vr_read_number(VR_6DOF_PHONE_FLAG, 1.0f, 0.0f, 4.0f) + 0.5f); /* absent: 1 */
         if (m != g_vr_6dof_phone)
@@ -5853,6 +5937,10 @@ static void vr_counters(const char *why)
     flog(VR_LOG, "turn: %llu blocks with the camera's turn taken out of the motion (mode %u), the largest %.1f degrees; "
          "%llu over 29 degrees (left to the motion)\n", (unsigned long long)g_vr_turn_blocks, (unsigned)g_vr_turn_mode,
          (double)(g_vr_turn_max * 57.29578f), (unsigned long long)g_vr_turn_big);
+    flog(VR_LOG, "snap: %.0f degrees a step, %llu steps (%llu dropped), %llu marked cuts%s; the upscaler's cuts %llu\n",
+         (double)g_vr_snap_deg, (unsigned long long)g_vr_snaps, (unsigned long long)g_vr_snap_dropped,
+         (unsigned long long)g_vr_snap_cuts, g_vr_snap_cut ? "" : " (marking off: ps5-fg-vr-snap-nocut)",
+         (unsigned long long)g_mv_cuts);
     g_vr_turn_max = 0.0f;
 }
 
