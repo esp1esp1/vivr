@@ -105,6 +105,9 @@ How a run is set up:
 - **Double-buffered gap marks** (`ps5-fg-vr-gapopt-marks2`): with `REPLAY_MARKS2=1` and Gap AA / Gap rows on, the pair
   marks the second half (`pc.slot` bit 16) and its one vrgapaa dispatch clears the first, which starts full; the host
   prints `marks2: the other half cleared (0 words not 0)`.
+- **The outer fill over time**: every run writes `<out>.outer` (the fill's colours after the pair, 256 words);
+  `run --outer <file>` (a file inside the repository) starts the pair from an earlier one's, so the easing runs as on
+  the console. Without it the pair starts from its own colours.
 - `--stereo` is accepted and changes nothing: every run is stereo.
 
 `check` replays the last block with the console's push constants and compares it with the eye texture the console
