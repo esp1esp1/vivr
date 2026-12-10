@@ -342,7 +342,7 @@ def cmd_build(a):
 # vrstereo.comp extras(): --set name=value -> (mask, shift) of its bits (outer: levels 1-3 bits 0-1, MAX bit 3)
 EXTRAS = {"outer": (0xb, 0), "uifix": (1, 2), "histlog": (3, 4), "histunroll": (1, 6), "ovfovea": (1, 7),
           "fillnext": (1, 8),
-          "thin": (1, 21)}
+          "thin": (1, 21), "soft": (1, 22)}
 
 
 def settings(b, a):
@@ -551,7 +551,7 @@ def add_settings(p):
     p.add_argument("--not", dest="not_flags", default="0", help="hex, cleared from flags")
     p.add_argument("--set", action="append", help="<field>=<value>: any push constant (replay.VR_FIELDS), phase0, "
                    "phase1, fovea, hud, gapaa (1 Gap AA, 2 Gap rows, 3 both), proj (pk: the projection's taller frame), "
-                   "outer (1 DIM, 2 MORE, 3 STRONG, 4 MAX), uifix (1: the HUD at its own shape), or prep.<field>; ints take 0x..")
+                   "outer (1 DIM, 2 MORE, 3 STRONG, 4 MAX), soft (1: the outer fill's soft look), uifix (1: the HUD at its own shape), or prep.<field>; ints take 0x..")
     p.add_argument("--fovea", help="the fovea word: 'console' (the capture's), or hex (default 0: off)")
     p.add_argument("--console", action="store_true", help="the console's push constants as they were (UI bits, head "
                    "pose, foveation); the UI layer itself stays transparent")
