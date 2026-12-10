@@ -60,6 +60,7 @@ OBJECTS = [(5.0, 0.30 + 0.35 * i - 1.6, 0.33 + 0.35 * i - 1.6, -1.2 + 0.2 * (i %
 
 
 BUSY = False  # --busy
+GAIN = {}  # --flash: frame -> the light's gain
 PANEL = (-2.5, -1.0)  # --mover: the panel's x at frame 0, metres
 SHIFT = {}  # kind -> (frame k -> metres the object has moved along x): --mover, --pole-walk
 
@@ -101,7 +102,7 @@ def trace(ox, tx, ty, k=0, vel=None):
         z[hit] = oz
         if vel is not None:
             vel[hit] = dx - shift(kind, k - 1) if k > 0 else 0.0
-    return rgb, z
+    return rgb * GAIN.get(k, 1.0), z
 
 
 def window_tangents(fx, fy):
@@ -150,6 +151,8 @@ def cmd_make(a):
     if a.mover:
         OBJECTS.append((WALL - 0.5, *PANEL, -3.0, 3.0, "panel"))
         SHIFT["panel"] = lambda k: a.mover * k
+    if a.flash:
+        GAIN.update({k: 0.6 for k in range(a.flash)})
     if a.pole_walk:
         v, stop = a.pole_walk.split(",")
         SHIFT["pole"] = lambda k: float(v) * min(k, int(stop))
@@ -382,6 +385,7 @@ p.add_argument("--step", type=float, default=0.05, help="metres the camera moves
 p.add_argument("--frames", type=int, default=3, help="frames (blocks)")
 p.add_argument("--sway", type=float, default=0, help="sway with this period (frames) instead of walking")
 p.add_argument("--gen", type=float, default=0, help="blocks after the first: a generated pair at this t (0 < t < 1)")
+p.add_argument("--flash", type=int, default=0, help="the light at 0.6 before this frame, full from it on")
 p.add_argument("--jitter", action="store_true", help="the depth sampled +-0.5 render px off, another point a frame")
 p.add_argument("--busy", action="store_true", help="a hard checker on the wall")
 p.add_argument("--mover", type=float, default=0, help="a striped panel sliding along the wall, metres a frame")

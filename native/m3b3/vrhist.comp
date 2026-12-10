@@ -173,6 +173,16 @@ vec4 guess_at(ivec2 r, float u, int xe, float cut)
 // a guess stored: the kept one (old.a its weight) pulled toward this frame's (fresh.a 0 = none), at depth z
 void store_guess(ivec2 at, vec4 old, vec4 fresh, float z, float keep)
 {
+#ifdef SPRITE_ADAPT
+    // a trial (tester 2026-12-10: "the fill should update at the rate of new information"): the kept guess held as it
+    // is while this frame's differs from it by less than SPRITE_ADAPT (the jitter's noise), replaced at once from
+    // SPRITE_ADAPT1 on (a real change), between them pulled the faster the larger the change
+    if (old.a > 0.25 && fresh.a > 0.0)
+    {
+        const vec3 dc = abs(fresh.rgb - old.rgb / old.a);
+        keep = 1.0 - smoothstep(SPRITE_ADAPT, SPRITE_ADAPT1, max(dc.r, max(dc.g, dc.b)));
+    }
+#endif
     const vec3 c = old.a > 0.25 ? (fresh.a > 0.0 ? mix(fresh.rgb, old.rgb / old.a, keep) : old.rgb / old.a) : fresh.rgb;
     imageStore(hist, at, old.a > 0.25 || fresh.a > 0.0
                              ? uvec4(pack10(c), (floatBitsToUint(max(z, 0.0)) & ZMASK) | GUESS, 0u, 0u)
@@ -332,6 +342,27 @@ void main()
         const vec2 rel = unpackHalf2x16(snap.px[sbase + uint(r.y) * MAX_RW + uint(r.x)].x) -
                          unpackHalf2x16(snap.px[sbase + uint(far_r.y) * MAX_RW + uint(clamp(far_r.x, 0, int(pc.rw) - 1))].x);
         const float keep = dot(rel, rel) < SPRITE_STATIC * SPRITE_STATIC ? 1.0 : SPRITE_KEEP;
+#elif defined(SPRITE_INFO)
+        // a trial (tester 2026-12-10: "the fill should update at the rate of new information"): how much the visible
+        // background beside the hole changed since the last frame - this frame at the point a real history texel 3
+        // texels past the step's far side showed, against that texel - holds the guess (below SPRITE_INFO: no news),
+        // replaces it at once (from SPRITE_INFO1 on), or pulls it the faster the larger the change. The guess's own
+        // change is no measure: it is the flicker
+        float keep = SPRITE_KEEP;
+        {
+            const ivec2 fq = clamp(ivec2(r.x + u * (hi + 3), r.y), ivec2(0), ivec2(int(pc.rw) - 1, int(pc.rh) - 1));
+            const vec2 mv = unpackHalf2x16(snap.px[sbase + uint(fq.y) * MAX_RW + uint(fq.x)].x);
+            const ivec2 t = ivec2(floor(vec2(fq) + 0.5 + mv));
+            if (!reset && all(greaterThanEqual(t, ivec2(0))) && t.x < int(pc.rw) && t.y < int(pc.rh))
+            {
+                const uvec2 v = imageLoad(hist, t + oq).xy;
+                if ((v.y & 255u) < uint(HIST_AGE) && abs(disp(uintBitsToFloat(v.y & ZMASK)) - far_p) <= 1.0)
+                {
+                    const vec3 dc = abs(frame_at((vec2(t) + 0.5 - mv) * vec2(pc.sx, pc.sy)) - unpack10(v.x));
+                    keep = 1.0 - smoothstep(SPRITE_INFO, SPRITE_INFO1, max(dc.r, max(dc.g, dc.b)));
+                }
+            }
+        }
 #else
         const float keep = SPRITE_KEEP;
 #endif
