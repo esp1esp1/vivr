@@ -60,6 +60,7 @@ OBJECTS = [(5.0, 0.30 + 0.35 * i - 1.6, 0.33 + 0.35 * i - 1.6, -1.2 + 0.2 * (i %
 
 
 BUSY = False  # --busy
+PANEL = (-2.5, -1.0)  # --mover: the panel's x at frame 0, metres
 SHIFT = {}  # kind -> (frame k -> metres the object has moved along x): --mover, --pole-walk
 
 
@@ -79,7 +80,8 @@ def colour(kind, X, Y):
         t = 0.5 + 0.5 * np.sin(X * 2 * np.pi / 0.2) * np.sin(Y * 2 * np.pi / 0.2)
         return np.stack([0.85 * np.ones_like(X), 0.35 + 0.3 * t, 0.1 + 0.1 * t], -1)
     if kind == "panel":
-        t = (np.sin(X * 2 * np.pi / 0.6) > 0).astype(np.float32)
+        # stripes with --busy; plain otherwise: a fresh guess is then right and a kept one wrong while it passes
+        t = (np.sin(X * 2 * np.pi / 0.6) > 0).astype(np.float32) if BUSY else np.ones_like(X)
         return np.stack([0.9 * np.ones_like(X), 0.15 + 0.75 * t, 0.1 + 0.8 * t], -1)
     if kind == "pole":
         return np.stack([0.15 + 0.1 * np.sin(Y * 8) ** 2, 0.2 * np.ones_like(X), 0.75 * np.ones_like(X)], -1)
@@ -137,7 +139,7 @@ def cmd_make(a):
     d = replay.run_dir(a.name)
     BUSY = a.busy
     if a.mover:
-        OBJECTS.append((WALL - 0.5, -5.5, -1.5, -3.0, 3.0, "panel"))
+        OBJECTS.append((WALL - 0.5, *PANEL, -3.0, 3.0, "panel"))
         SHIFT["panel"] = lambda k: a.mover * k
     if a.pole_walk:
         v, stop = a.pole_walk.split(",")
@@ -232,7 +234,7 @@ def load_scene(d):
     busy, mover, walk = open(path).read().split()
     BUSY = busy == "1"
     if float(mover):
-        OBJECTS.append((WALL - 0.5, -5.5, -1.5, -3.0, 3.0, "panel"))
+        OBJECTS.append((WALL - 0.5, *PANEL, -3.0, 3.0, "panel"))
         SHIFT["panel"] = lambda k: float(mover) * k
     if walk != "-":
         v, stop = walk.split(",")

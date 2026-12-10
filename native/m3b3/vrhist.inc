@@ -26,6 +26,11 @@
  * hidden point moved to B's time is plainly visible in B (batch B8, vr-research 2026-12-09 item 5: B holds most of the
  * trailing side's gap while walking sideways). vrstereo.comp extras() bit 8 (vr.inc vr_record_begin). Live */
 #define VR_FILL_NEXT_FLAG VIVR_DIR "ps5-fg-vr-fill-next"
+/* exists (with the history fill on): the stored gap guess - where the history has no real background a gap shows the
+ * fill's guess made once and kept on the background (vrhist.comp THE STORED GUESS, pc.flags bit 3), live; off by
+ * default (replay prototype 2026-12-10, not yet judged in the headset) */
+#define VR_FILL_SPRITE_FLAG VIVR_DIR "ps5-fg-vr-fill-sprite"
+static volatile bool g_vr_fill_sprite = false;
 static volatile bool g_vr_fill_next = false;
 struct vrhist_push /* vrhist.comp's push constants */
 {
@@ -285,7 +290,8 @@ static void vrhist_record(VkCommandBuffer cmd, uint64_t seq)
     hp.k = bp.k;
     hp.cap = bp.cap;
     hp.e2s = (float)FG_OW / (float)g_vr_eye_w;
-    hp.flags = (bp.flags & 1u) | ((bp.stab & 1u) << 1) | (!g_vrhist_was_on || g_vr_paused ? 4u : 0u);
+    hp.flags = (bp.flags & 1u) | ((bp.stab & 1u) << 1) | (!g_vrhist_was_on || g_vr_paused ? 4u : 0u) |
+               (g_vr_fill_sprite ? 8u | ((g_vr_band & 7u) << 4) : 0u);
     if (g_vrhist_old_want && !g_vrhist_old_failed && !g_vrhist_old_pipe)
     { /* the old pass's first use */
         const uint64_t t0 = tsc();
@@ -330,7 +336,7 @@ static void vrhist_poll(void)
         flog(VR_LOG, "history: %s\n", old ? "the old pass (a texel a thread, the same history)"
                                          : "the tiled pass (the depth read once a texel)");
     }
-    static uint32_t s_last[3] = {}, s_ticks = 0, s_skips = 0;
+    static uint32_t s_last[4] = {}, s_ticks = 0, s_skips = 0;
     static bool s_base = false;
     const bool next = sw_on(VR_FILL_NEXT_FLAG);
     if (next != g_vr_fill_next)
@@ -339,6 +345,14 @@ static void vrhist_poll(void)
         flog(VR_LOG, "history: generated pairs %s\n",
              next ? "may take frame B's own background (age 0; with the history fill on)"
                   : "take earlier frames' only");
+    }
+    const bool sprite = sw_on(VR_FILL_SPRITE_FLAG);
+    if (sprite != g_vr_fill_sprite)
+    {
+        g_vr_fill_sprite = sprite;
+        flog(VR_LOG, "history: the stored gap guess %s\n",
+             sprite ? "on (gaps without real history show a guess kept on the background; with the history fill on)"
+                    : "off");
     }
     if (want != g_vrhist_want)
     {
@@ -350,7 +364,8 @@ static void vrhist_poll(void)
     if (!want || !g_vrhist_ready || !g_vrhist_state_map || (++s_ticks & 1u) != 0u)
         return;
     ps5vk_flush_cpu_cache(g_vrhist_state_map, 64); /* the GPU wrote it */
-    const uint32_t now[3] = {g_vrhist_state_map[4], g_vrhist_state_map[5], g_vrhist_state_map[6]};
+    const uint32_t now[4] = {g_vrhist_state_map[4], g_vrhist_state_map[5], g_vrhist_state_map[6],
+                             g_vrhist_state_map[7]};
     const uint32_t skips = g_vrhist_skips;
     if (s_base)
     {
@@ -360,8 +375,10 @@ static void vrhist_poll(void)
                          "buffers' %ux%u)\n",
                  skips - s_skips, g_vrhist_w, g_vrhist_h);
         else
-            flog(VR_LOG, "history: on, %u resets, covered %.1f %% of hole pixels (%u sampled) in the last second\n",
-                 resets, holes ? 100.0 * (double)covered / (double)holes : 0.0, holes);
+            flog(VR_LOG, "history: on, %u resets, covered %.1f %% of hole pixels (%u sampled) in the last second, a "
+                         "stored guess %.1f %%\n",
+                 resets, holes ? 100.0 * (double)covered / (double)holes : 0.0, holes,
+                 holes ? 100.0 * (double)(now[3] - s_last[3]) / (double)holes : 0.0);
     }
     s_skips = skips;
     memcpy(s_last, now, sizeof(s_last));
