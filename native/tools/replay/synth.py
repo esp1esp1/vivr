@@ -24,6 +24,14 @@ object are uncovered in turn. The camera positions go to cams.txt.
 pc.tg = T) from an ideal generator: gen.words and gendil.bin (the frame and its depth and motion to A, drawn from the
 camera T of the way from k - 1 to k) beside B's frame and snapshot, which the history pass reads (replay_vrstereo.cpp);
 the truth and cams.txt are the generated pair's. For the history fill's age-0 test (batch B8, ps5-fg-vr-fill-next).
+
+  python3 -I native/tools/replay/synth.py gencap <new set> <--gen set> [<--gen set at another T>] [--block k]
+
+gencap checks the generated-pairs capture's round trip on the PC: it writes block k of one or two --gen sets (the same
+walk, so the same real frame) as the console's capture files (vrcap.inc with ps5-fg-vrcap-gen: ps5-vrcap-index.txt,
+ps5-vrcap-<i>.bin, ps5-vrcap-eye*.bin - the generated pairs in slots 0 and 1, the real pair in slot 2, their eye
+textures the replay's own), prepares them as a fetched capture and runs `replay.py check`: every pair must replay to
+the same eye words. It tests the PC side (the file layout as replay.py reads it), not the console's code.
 """
 import argparse
 import os
@@ -243,6 +251,62 @@ def cmd_score(a):
                 os.path.join(d, "out", f"err-{tag}-{k}.png"))
 
 
+def cmd_gencap(a):
+    d = replay.run_dir(a.name)
+    os.makedirs(os.path.join(d, "out"), exist_ok=True)
+    spv = replay.build(None, quiet=True)
+    lines, pairs = [], []
+    srcs = [os.path.join(replay.run_dir(s), "in", str(a.block)) for s in a.sets]
+    for bd in srcs:
+        if not os.path.exists(os.path.join(bd, "gen.words")):
+            sys.exit(f"{bd}: not a generated pair's block (synth.py make --gen, a block after the first)")
+    # the real pair: the first set's block without its generated frame, at tg = 1
+    real = os.path.join(d, "real-in")
+    os.makedirs(real, exist_ok=True)
+    rb = replay.read_push(srcs[0])
+    rb["vr"]["tg"], rb["tex"] = 1.0, rb["src"]
+    for f in ("frame.words", "snap.bin"):
+        replay.link(os.path.join(srcs[0], f), os.path.join(real, f))
+    replay.write_console_txt(real, rb, rb["hdr"])
+    for slot, bd, gen in [(i, bd, i) for i, bd in enumerate(srcs)] + [(2, real, -1)]:
+        b = replay.read_push(bd)
+        rw, rh, rn = b["rw"], b["rh"], b["rw"] * b["rh"]
+        out = os.path.join(d, "out", f"made-{slot}")
+        replay.replay_block(bd, b, out, spv, prep=True, probe=False)  # the "console": its eye texture and depth
+        words = lambda p: np.fromfile(p, np.uint32)  # noqa: E731
+        head = np.zeros(replay.HDR_WORDS, np.uint32)
+        head[:5] = [b["seq"] & 0xffffffff, b["src"][0], b["src"][1], b["fovea"], b["hud"]]
+        parts = [head, words(os.path.join(bd, "gen.words" if gen >= 0 else "frame.words")),
+                 words(os.path.join(bd, "gendil.bin")) if gen >= 0 else words(out + ".dil"), words(out + ".stabz"),
+                 np.full(2 * rn, 0xdeadbeef, np.uint32) if gen >= 0 else words(os.path.join(bd, "snap.bin"))]
+        blob = np.concatenate(parts)
+        assert blob.size == replay.HDR_WORDS + W4 * H4 + 5 * rn, blob.size
+        blob.tofile(os.path.join(d, f"ps5-vrcap-{slot}.bin"))
+        os.replace(out + ".eye", os.path.join(d, f"ps5-vrcap-eye-{slot}.bin" if gen >= 0 else "ps5-vrcap-eye.bin"))
+        hexw = lambda ws: " ".join(f"{w:08x}" for w in ws)  # noqa: E731
+        lines.append(f"{slot} seq {b['seq']} ring {max(gen, 0)} rw {rw} rh {rh} classic 1 tex {b['src'][0]}x{b['src'][1]} "
+                     f"fovea {b['fovea']:08x} hud {b['hud']:08x} eye 1 gen {gen} | phase0 {b['phase0']:08x} phase1 "
+                     f"{b['phase1']:08x} | vr {hexw(replay.encode(b['vr'], replay.VR_FIELDS, replay.VR_FLOATS))} | prep "
+                     f"{hexw(replay.encode(b['prep'], replay.PREP_FIELDS, replay.PREP_FLOATS))}")
+        pairs.append(b)
+    ew, eh, gw, tw = replay.geometry(pairs[0]["vr"])
+    open(os.path.join(d, "ps5-vrcap-index.txt"), "w").write(
+        f"vrcap 1 blocks {len(lines)} hdr_words {replay.HDR_WORDS} eye_w {ew} eye_h {eh} guard {gw} tex_w {tw} gen 1\n" +
+        "\n".join(lines) + "\n")
+    replay.prepare(d)
+    replay.cmd_check(argparse.Namespace(name=a.name))
+    bad = 0
+    for bd in replay.block_dirs(d):
+        k = os.path.basename(bd)
+        mine = np.fromfile(os.path.join(d, "out", f"check-{k}.eye"), np.uint32)
+        theirs = np.fromfile(replay.console_eye(d, bd), np.uint32)
+        same = mine.size == theirs.size and bool((mine == theirs).all())
+        bad += not same
+        print(f"round trip, pair {k} ({replay.pair_name(replay.read_push(bd))}): "
+              f"{'the same eye words' if same else 'DIFFERENT'}")
+    sys.exit(1 if bad else 0)
+
+
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 sp = ap.add_subparsers(dest="cmd", required=True)
 p = sp.add_parser("make")
@@ -258,6 +322,11 @@ p = sp.add_parser("score")
 p.add_argument("name")
 p.add_argument("tags", nargs="+")
 p.set_defaults(fn=cmd_score)
+p = sp.add_parser("gencap", help="the generated-pairs capture's round trip (the module docstring)")
+p.add_argument("name")
+p.add_argument("sets", nargs="+", help="one or two --gen sets of the same walk (two: slots 0 and 1)")
+p.add_argument("--block", type=int, default=1, help="their block (default 1)")
+p.set_defaults(fn=cmd_gencap)
 if __name__ == "__main__":
     a = ap.parse_args()
     a.fn(a)

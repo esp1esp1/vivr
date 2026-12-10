@@ -59,6 +59,99 @@ captured.
 The capture files stay in `/data/vivr/` (`ps5-vrcap-0..2.bin`, `ps5-vrcap-eye.bin`, `ps5-vrcap-index.txt`). The next
 capture overwrites them; delete them when done.
 
+## Generated pairs
+
+Two of the three eye pairs the headset shows are made from generated frames. `capture --gen` takes ONE block
+instead of 3 real frames: the block's generated pairs (t = 1/3 and 2/3 at 30 fps), then its real pair, each with
+what its eye pass read and the eye texture the console drew. Added 2026-12-10 for the ghost edge beside thin bright
+bars while strafing; **not run on a console yet**.
+
+```bash
+R=native/tools/replay
+python3 -I $R/replay.py capture <name> --gen        # makes /data/vivr/ps5-fg-vrcap-gen, then the capture switch
+python3 -I $R/replay.py check <name>                # every pair replayed as on the console, against its eye texture
+python3 -I $R/replay.py pairs <name> --console --crop x0,y0,w,h   # PNGs per pair, the strip sheet, the bar numbers
+python3 -I $R/synth.py gencap gc-cap gc33 gc66      # the PC side's round trip on synthetic sets (see synth.py)
+```
+
+- **What a generated pair's slot holds** (`vrcap.inc`, the header): the generator's output image (where a real
+  pair's slot has the 4K frame), the generator's level 0 at the pair's time (motion, depth, valid: `g_fg_lvl[g][0]`,
+  where a real pair has the dilated depth), the steadied depth, the pair's push constants (`tg` = its t, its
+  fovea box, its turned window), and its eye texture. No snapshot. The copy shader (`vrcap.comp`) is unchanged.
+- **On the console**: `ps5-vrcap-0.bin`, `-1.bin` (generated), `-2.bin` (real), `ps5-vrcap-eye-0.bin`, `-eye-1.bin`,
+  `ps5-vrcap-eye.bin`, `ps5-vrcap-index.txt` (`gen 1` in its first line, `gen <g>` per pair). 3 x 66.8 MB +
+  3 x 86 MB = 458 MB at PSSR 45 % on a Pro, eye scale 1.40.
+- **Memory**: the plain capture's 286 MB plus two eye buffers (2 x 86 MB = 172 MB, 164 MiB), allocated when the
+  capture is armed with the switch present, freed after the save. If the two cannot be had, the VR log says so and the
+  capture goes on without the generated pairs' eye textures (`check` then has only the real pair; `pairs` still
+  replays all three).
+- **Frame cost** (an estimate, not measured): the block taken runs three copy dispatches (about 150 MB each) where
+  the plain capture's heaviest block runs one, so expect one long block - a visible hitch of a few frames - at the
+  moment of the capture. Nothing else changes: no allocation and no CPU copy in the frame loop.
+- **A block without generated pairs** is not taken (`ps5-fg-hidegens`, a frozen picture, VR pairs off): after 30 s
+  the VR log says `vrcap: no block with generated pairs and its real pair that ran`.
+- **In the set**: `in/0`, `in/1` (generated: `gen.words`, `gendil.bin`, `stabz.bin`, `console-eye.words`, and links to
+  the real pair's frame, depth and snapshot), `in/2` (real), `frame-<k>.png` (the generated images and the real frame),
+  `console-<k>-L.png` / `-R.png` (`console-L.png` / `-R.png` for the real pair).
+- **`check`** differs from the console where it drew UI and, with the History fill on, in the gaps the history
+  filled (the replay's history starts from nothing at the captured block).
+- **`pairs`** takes `run`'s settings. Without `--console` the gap fill is reset to the blur and the band / edges /
+  history are off, as in `run`. `--set fill=N`, `--set edges=N`, `--set band=N`, `--set thin=1` change one field of
+  the captured words (with `--console`: the console's picture with only that changed).
+
+### The thin-bar capture (tester steps)
+
+1. A build with `ps5-fg-vrcap-gen` support, the game in VR. Settings as they are when the ghost edge shows; for a
+   clean comparison no banner, the menu closed (`ps5-fg-vr-hud-off` and `ps5-fg-vr-ui-depth-off` help `check`).
+2. Stand so the white hoop railing is in front of a darker background, 1 to 3 m away, near the centre of the view.
+3. Start strafing (left stick fully sideways, no head turn, no camera turn) and keep strafing: say "go" once the
+   ghost edge shows.
+4. On "go" the PC runs `python3 -I $R/replay.py capture rail-gen-1 --gen`. Keep strafing until the picture hitches
+   once (the capture; within about 2 s), then 2 s more. The fetch takes a few minutes (458 MB over FTP).
+5. Repeat once strafing the other way (`rail-gen-2`), and once standing still (`rail-gen-still`) as the reference.
+6. The files stay in `/data/vivr/` (`ps5-vrcap-*`, 458 MB): delete them when done.
+
+### The analysis
+
+1. `replay.py check rail-gen-1`: the three pairs should match the console outside UI and history-filled gaps. If a
+   generated pair does not, the capture is wrong (see "Not verified" below) and the console's own eye images
+   (`console-<k>-L.png`) are still good evidence.
+2. Find the railing in `console-2-L.png` (the real pair, 2688x3024 at eye scale 1.40) and pick a crop round one bar,
+   about 96x64 eye px, wide enough for the bar's place in all three pairs and both eyes.
+3. `replay.py pairs rail-gen-1 --console --crop x0,y0,w,h` writes `out/pairs-strip-L.png`, `-R.png` (columns: gen
+   t=1/3, gen t=2/3, real; rows: the console's eye image, the replay, the replay with its gap pixels red) and
+   `out/pairs-bar.txt`, a line per pair, eye and source:
+   - **bar x**, width: where the bar is in the crop. In a strafe it should move by equal steps from pair to pair; a
+     generated pair whose bar is doubled, wider or off the line is the generator's doing (look at `frame-0.png`,
+     `frame-1.png`: the generated images themselves, before our eye pass).
+   - **pale beside it** (left / right): the share of pixels within 12 px of the bar that are between the
+     background's and the bar's level - the ghost. Compare the generated pairs with the real pair and with the
+     standing-still capture. Pale in `frame-<k>.png` already = the generator (or the game's frame); pale only in the
+     eye images = our eye pass.
+   - **gaps**: where the replay's gap mask sits against the bar (left / right of it, on it, its centre's distance).
+     In the real pair the gap sits on the side the eye's offset uncovers. A gap that lies ON the bar or on the pale
+     pixels in a generated pair, or on the other side, means the generated pair's depth (level 0 at t) does not line
+     up with the generated image there: the fill, band and edges then smear the bar.
+4. Split it: the same command with `--set band=0 --set edges=0` (`--tag noband`), `--set fill=0` (`--tag blur`),
+   `--set thin=1`, and without `--console` (the plain blur, no band, no edges, no history). The pale share that stays
+   with all gap handling off is in the generated image; what goes away is ours.
+5. The depth itself: `in/0/gendil.bin` is the generated pair's level 0 (rw x rh x 4 half floats: motion x, y, depth,
+   valid), `in/2/dil.bin` the real pair's. A bar whose depth column is wider than, or beside, its picture in
+   `frame-0.png` (scaled by 3840 / rw) is the mismatch the gap mask shows.
+
+Levels: lo = the crop's median luma (the background), hi = its 99.5th percentile (the bar); a bar pixel is over
+lo + 0.6 (hi - lo), a pale one between lo + 0.2 (hi - lo) and that. A textured background inside the crop spoils
+them: keep the crop tight, and trust the sheet over the numbers.
+
+### Not verified
+
+Nothing of this ran on a console. Checked on the PC only: the module builds, and `synth.py gencap` (a synthetic
+generated-pairs capture written in the file layout `vrcap_save` writes, prepared and replayed) gives the same eye
+words for all three pairs. Open until a console capture: that the generator's output view and level 0 read through
+`vrcap.comp` as the real frame and the dilated depth do (same formats, other images), the HDR output image's words,
+the memory (458 MB armed) on a Pro and a base PS5, the hitch's length, and whether level 0 at the pair's time is still
+intact when the copy runs (it is recorded right after the pair's eye pass, before the generator's next round).
+
 ## Run
 
 ```bash
@@ -107,8 +200,8 @@ How a run is set up:
   the console. Without it the pair starts from its own colours.
 - `--stereo` is accepted and changes nothing: every run is stereo.
 
-`check` replays the last block with the console's push constants and compares it with the eye texture the console
-drew. On a synthetic-made capture it gave 99.97 % of words equal. Expect differences where the console drew UI.
+`check` replays the last block (every pair of a generated-pairs capture) with the console's push constants and
+compares it with the eye texture the console drew. On a synthetic-made capture it gave 99.97 % of words equal. Expect differences where the console drew UI.
 
 ## Score gap fills
 
@@ -195,6 +288,16 @@ from the real frames. Used for `ps5-fg-vr-fill-next` (`docs/vr-gapfill.md`, "Fil
 python3 -I $R/synth.py make synth-wg33 --frames 8 --step 0.047 --gen 0.333333  # walking pace, pairs at t 1/3
 ```
 
+`synth.py gencap <new set> <--gen set> [<--gen set at another t>]` writes block 1 of one or two `--gen` sets of the
+same walk as a generated-pairs capture's files ("Generated pairs"), prepares them and runs `check`: every pair must
+come back with the same eye words (exit 1 otherwise).
+
+```bash
+python3 -I $R/synth.py make gc33 --frames 2 --step 0.047 --gen 0.333333
+python3 -I $R/synth.py make gc66 --frames 2 --step 0.047 --gen 0.666667
+python3 -I $R/synth.py gencap gc-cap gc33 gc66
+```
+
 The fovea box (`ps5-fg-vr-fovea-box`, vrstereo.comp "THE FOVEA BOX", `native/m3b3/vrfovbox.h`): with
 `REPLAY_FBOX=auto` the host sizes the box from the block's fovea word as the module does and dispatches phase 1 over
 it; `REPLAY_FBOX=4x4` forces half sizes (32 eye px each). `REPLAY_POISON=1` starts the eye texture at 0x5a5a5a5a and
@@ -206,8 +309,9 @@ history nor Gap AA on, the pair runs once untimed first, so `pair: N ms` is the 
 
 - **The game's UI layer, the banner, the menu panel and the hands** are not captured. Runs draw no UI. `check`
   differs where the console drew any.
-- **Generated (in-between) frames' eye pairs** are not captured: only real frames' pairs (`vr_record_pair` with
-  `gen < 0`). The gap fill is the same code for both.
+- **Generated (in-between) frames' eye pairs**: only with `capture --gen` ("Generated pairs" above), and then one
+  block. A third generated pair of a block (a game frame slower than 30 fps: `mvfg_record_extra`) is not taken.
+  score.py reads a set's blocks as frames in a row, so it is not for a generated-pairs set.
 - **The steadied depth's history**: `--prep` starts without it (see Run). The captured depth is exact.
 - **Upstream's flat replays** (`replay_mvfg.cpp`'s MOTION / FSR3 paths) were not brought over. VIVR's generator
   shaders differ from upstream's, and this tool is for the eye pass.
