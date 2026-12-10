@@ -7,6 +7,7 @@
 #   vrhist.comp        -> vrhist.spv          (gen_vrhist_spv_h.sh: the history fill's pass, phase1 bit 2)
 #   vrgapaa.comp       -> vrgapaa.spv         (gen_vrgapaa_spv_h.sh: Gap AA / Gap rows, eye_geom bits 27-28)
 #   replay_vrstereo.cpp -> replay_vrstereo
+#   mvfg_classic.comp  -> mvfgc2..6.spv, replay_gen.cpp -> replay_gen (the generator's replay)
 # VRSTEREO_COMP=<file> compiles that vrstereo.comp instead of the tree's, into VRSTEREO_OUT (replay.py --comp).
 # REPLAY_ROOT: the repository (default /work, the image's mount); VULKAN_INC: Vulkan headers if the host has none.
 set -euo pipefail
@@ -76,5 +77,11 @@ INC=${VULKAN_INC:+-I$VULKAN_INC}
 if [ ! -x "$O/replay_vrstereo" ] || [ native/tools/replay/replay_vrstereo.cpp -nt "$O/replay_vrstereo" ] ||
    [ native/m3b3/vrfovbox.h -nt "$O/replay_vrstereo" ]; then
   g++ -O2 -std=c++17 $INC -o "$O/replay_vrstereo" native/tools/replay/replay_vrstereo.cpp -lvulkan
+fi
+# the generator's replay (replay_gen.cpp: mvfg_classic.comp passes 1 to 6 on two real frames in a row)
+for p in 2 3 4 5 6; do glsl "$O/mvfgc$p.spv" native/m3b3/mvfg_classic.comp -DPASS=$p; done
+if [ ! -x "$O/replay_gen" ] || [ native/tools/replay/replay_gen.cpp -nt "$O/replay_gen" ] ||
+   [ native/tools/replay/replay_vrstereo.cpp -nt "$O/replay_gen" ]; then
+  g++ -O2 -std=c++17 $INC -o "$O/replay_gen" native/tools/replay/replay_gen.cpp -lvulkan
 fi
 echo "replay: shaders + host built in $O (vrstereo from $SRC into $SO)"

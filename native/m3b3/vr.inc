@@ -254,6 +254,9 @@ static volatile bool g_vr_aim_ok = false; /* aiming down the sights in first per
 #define VR_HUD_FILL_FLAG VIVR_DIR "ps5-fg-vr-hud-fill"
 #define VR_HUD_LOCK_FLAG VIVR_DIR "ps5-fg-vr-hud-lock"
 #define VR_PAUSE_NOTURN_FLAG VIVR_DIR "ps5-fg-vr-pause-noturn"
+/* trials in the generator's resolve (mvfg_classic.comp SOFT EDGES / STILL AROUND, mvfg.inc), off by default, live */
+#define VR_GEN_EDGE_FLAG VIVR_DIR "ps5-fg-vr-gen-edge"
+#define VR_GEN_STILL_FLAG VIVR_DIR "ps5-fg-vr-gen-still"
 /* AIMING'S VIEW (owner 2026-12-06: holding L2 "narrows my FOV ... we only see the black border box zoom instead"; read
  * live: the game's view 81 -> 60, the Aim field of view, and the window with it, the picture at true size. c111m's
  * zoom in a window kept: "way too pronounced. let's just have it not zoom at all"). Off (absent or 0): aiming in first
@@ -6608,6 +6611,16 @@ static bool vr_poll_flag(void)
         g_vr_hud_lock = lock;
         g_fg_hud_turn = lock == 1u || lock == 3u;
         g_vr_pause_noturn = noturn;
+    }
+    {
+        const bool edge = sw_on(VR_GEN_EDGE_FLAG), still = sw_on(VR_GEN_STILL_FLAG);
+        if (edge != g_fg_soft_edge)
+            flog(VR_LOG, "gen: soft edges %s\n", edge ? "on - an object's soft edge moves with it in the generated frames"
+                                                     : "off");
+        if (still != g_fg_still_around)
+            flog(VR_LOG, "gen: still around %s\n", still ? "on - a still pixel needs still neighbours" : "off");
+        g_fg_soft_edge = edge;
+        g_fg_still_around = still;
     }
     g_vr_aim_zoom = vr_read_number(VR_AIM_ZOOM_FLAG, 0.0f, 0.0f, 1.0f) > 0.5f;
     g_vr_move_head = sw_on(VR_MOVE_HEAD_FLAG);

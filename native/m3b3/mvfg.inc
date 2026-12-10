@@ -82,6 +82,10 @@ static fg_head g_fg_head = {};
 /* the VR generator's resolve keeps what stays put on the screen through a turn it took out of the motion
  * (mvfg_classic.comp "THE HUD IN A TURN", hud_mask bit 3; vr.inc VR_HUD_LOCK_FLAG sets it, off by default) */
 static volatile bool g_fg_hud_turn = false;
+/* VR trials in the VR generator's resolve, off by default, live (vr.inc reads the switches): SOFT EDGES
+ * (mvfg_classic.comp, hud_mask bit 4, /data/vivr/ps5-fg-vr-gen-edge) and STILL AROUND (bit 5, ps5-fg-vr-gen-still).
+ * Only while VR is wanted: the TV's sub-1440p generator stays as it is */
+static volatile bool g_fg_soft_edge = false, g_fg_still_around = false;
 /* the fixed HUD rectangles (minimap, compass) shown from the nearer real frame while the shader sees that overlay up;
  * /data/vivr/ps5-fg-nohudmask turns it off */
 static volatile bool g_fg_hud_mask = true;
@@ -1202,7 +1206,8 @@ static void fg_run(VkCommandBuffer cmd, bool classic, int pass, VkDescriptorSet 
         c.t = pc.t;
         c.half_ = pc.half_;
         c.hud_mask = (pc.hud_mask & 3u) | ((pc.hud_mask & 32u) != 0u ? 4u : 0u) | /* HUD rectangles, 10-bit, HEAD */
-                     (g_fg_hud_turn ? 8u : 0u);                                     /* the HUD in a turn */
+                     (g_fg_hud_turn ? 8u : 0u) |                                   /* the HUD in a turn */
+                     (g_fg_vr_wants && g_fg_soft_edge ? 16u : 0u) | (g_fg_vr_wants && g_fg_still_around ? 32u : 0u);
         c.stale = pc.stale;
         c.rw = lvl_w ? lvl_w : base_w;
         c.rh = lvl_h ? lvl_h : base_h;

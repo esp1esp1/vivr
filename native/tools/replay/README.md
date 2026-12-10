@@ -305,6 +305,23 @@ prints `undrawn: N eye pixels` (words still so in the eye images; the bands keep
 `--fovea console`: without it foveation is off and the box changes nothing. With `REPLAY_WARM=1` and neither the
 history nor Gap AA on, the pair runs once untimed first, so `pair: N ms` is the warm pair's.
 
+## The generator's replay
+
+`replay_gen` (built by `replay.py build`) runs the VR generator itself (`mvfg_classic.comp` passes 1 to 6, the
+module's SPIR-V) on two real frames in a row of a set (an ordinary 3-frame capture, not `--gen`: that holds no frame
+A) and writes the two generated frames and level 0. Under a second a block on lavapipe.
+
+```bash
+docker run --rm --user $(id -u):$(id -g) -v $PWD:/work -w /work vivr-replay native/tools/replay/build/replay_gen \
+  native/m3b3/runs/vr-<name>/in/0 native/m3b3/runs/vr-<name>/in/1 native/tools/replay/build <out prefix> 1728 972 \
+  hud_mask=10     # hex: 1 HUD boxes (with hud=<tags word>), 4 HEAD (with q_ab, q_prev, tan), 10 soft edges, 20 still around
+```
+
+It writes `<out>.gen0` / `.gen1` (3840x2160 words, t0 / t1), `.lvl0` / `.lvl1` (level 0, rw x rh half4), `.keys0` /
+`.keys1` (0 = a hole) and `.dil`. Checked against the console (vr-genstrafe-1210, a `--gen` capture, its B as both
+frames): level 0's motion differs by more than 0.5 px in 0.01 % of texels (t0, t1 and the head turn were passed as
+decimals). The resolve is not checked against the console: no capture holds A, B and the generated frames.
+
 ## Left out
 
 - **The game's UI layer, the banner, the menu panel and the hands** are not captured. Runs draw no UI. `check`

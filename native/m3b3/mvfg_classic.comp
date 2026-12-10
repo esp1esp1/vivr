@@ -34,7 +34,8 @@ layout(push_constant) uniform PC
     uint half_;    // resolve / pyramid: which time (0, 1)
     uint hud_mask; // resolve: bit 0 = fixed HUD rectangles (/data/ps5-fg-nohudmask turns it off);
                    //          bit 1 = 10-bit HDR display buffers; bit 2 = HEAD (below); bit 3 = with HEAD, what stays
-                   //          put on the screen through the turn is kept (the resolve's "THE HUD IN A TURN")
+                   //          put on the screen through the turn is kept (the resolve's "THE HUD IN A TURN");
+                   //          bit 4 = SOFT EDGES, bit 5 = STILL AROUND (the resolve; VR trials, off by default)
     uint stale;    // snap: bit 0 = STALE (menu), bit 1 = CUT (camera cut)
     uint rw;       // active render width  (<= MAX_RW; pass 4: src_w; pass 5: fine_w)
     uint rh;       // active render height (<= MAX_RH; pass 4: src_h; pass 5: fine_h)
@@ -473,6 +474,52 @@ bool compass_in(sampler2D s)
  * shared memory instead left the boxes always on, then randomly on / the compass box never, in the game (shared memory
  * there did not behave as the offline checks of these tests on the screenshots said it should). */
 const uint HUD_MAP = 1u, HUD_COMPASS = 2u;
+/* SOFT EDGES (hud_mask bit 4, mvfg.inc g_fg_soft_edge, /data/vivr/ps5-fg-vr-gen-edge; off by default). While the camera
+ * moves sideways the game's picture has soft edges (a white railing bar at 1.4 m, console 2026-12-10: its edge a ramp
+ * of 14 4K px, 2-3 render texels either side) but its depth a hard one. A background pixel beside the bar's depth edge
+ * holds part of the bar's colour, and the generator treated it as background: A's passed the depth test and was
+ * blended in at 1 - t where the background's motion carries it, B's (past the one texel PASS 1 dilates) travelled
+ * with the background at t - a pale outline of the bar beside it in both generated frames, t x (the bar's motion less
+ * the background's) behind it and (1 - t) x ahead (tester 2026-12-10: "pale, patchy remnant" beside the bars while
+ * strafing, gone with real frames only). Upstream's generator has the A half (mvfg.comp "build 22").
+ * Where the two samples disagree: a pixel with something clearly nearer within SOFT_R texels at time t is that
+ * object's soft edge and takes its motion (the edge moves with its object); otherwise a sample that lies within
+ * SOFT_R texels of something nearer in its own frame gets no weight when the other does not. Level 0 and the depth
+ * the eye pass reads stay as they are. */
+const int SOFT_R = 3;
+const float SOFT_DIFF = 16.0;
+bool soft_on() { return (pc.hud_mask & 16u) != 0u; }
+/* the nearest depth (reversed-Z: the largest) up to SOFT_R texels left, right, above and below r in a snapshot */
+float near_beside(uint base, ivec2 r, ivec2 rlim)
+{
+    float d = 0.0;
+    for (int s = 1; s <= SOFT_R; ++s)
+        for (int k = 0; k < 4; ++k)
+        {
+            const ivec2 q = clamp(r + DIRS[k] * s, ivec2(0), rlim);
+            d = max(d, uintBitsToFloat(snap.px[base + uint(q.y) * MAX_RW + uint(q.x)].y));
+        }
+    return d;
+}
+/* STILL AROUND (hud_mask bit 5, g_fg_still_around, /data/vivr/ps5-fg-vr-gen-still; off by default). The still-pixel
+ * rule below keeps a pixel that is the same in A and B while the world moves: the HUD. A place of the moving world
+ * whose colour happens to be the same in both frames passes too - lines one pixel wide, the unwarped background drawn
+ * across a moving bar (console 2026-12-10: dark cracks in the white railing's generated frames; 16 % of the pixels
+ * there took the rule). With the bit a still pixel also needs 4 of its 8 neighbours still: a HUD piece's pixels have
+ * them, its edge's too (5); a line has 2. Costs up to 16 fetches on the pixels that pass the first test. */
+bool still_around(ivec2 p, ivec2 osz, float pq_scale)
+{
+    int n = 0;
+    for (int k = 0; k < 9 && n < 4; ++k)
+    {
+        if (k == 4)
+            continue;
+        const ivec2 q = clamp(p + ivec2(k % 3 - 1, k / 3 - 1), ivec2(0), osz - 1);
+        const vec3 d = abs(fetch(frameA, q).rgb - fetch(frameB, q).rgb);
+        n += max(d.r, max(d.g, d.b)) * pq_scale < 4.5 ? 1 : 0;
+    }
+    return n >= 4;
+}
 #if PASS == 7
 void main()
 {
@@ -534,8 +581,8 @@ void main()
     const bool hole = keys.k[pc.half_ * RN + uint(r.y) * MAX_RW + uint(r.x)] == 0u;
     const vec2 qA = head_on() ? head_map(pc.q_ab, c + pc.t * m, vec2(osz)) : c + pc.t * m; // where frame A holds it
     const vec2 qB = c - (1.0 - pc.t) * m;
-    const vec4 cA = bilinear(frameA, qA, fsz);
-    const vec4 cB = bilinear(frameB, qB, fsz);
+    vec4 cA = bilinear(frameA, qA, fsz);
+    vec4 cB = bilinear(frameB, qB, fsz);
     const vec2 lim = vec2(osz);
     const bool inA = all(greaterThanEqual(qA, vec2(0.0))) && all(lessThan(qA, lim));
     const bool inB = all(greaterThanEqual(qB, vec2(0.0))) && all(lessThan(qB, lim));
@@ -597,6 +644,45 @@ void main()
      * along its edges once the box shrank to the panel): a warped sample that lands on the panel carries the panel's
      * colours, so it gets no weight even when the other sample is a hole or hidden; when both land there, the nearer
      * real frame below. Two pixels grown for the bilinear footprint. */
+    if (soft_on() && prev_ok && inA && inB)
+    {
+        const vec3 dv = abs(cA.rgb - cB.rgb);
+        if (max(dv.r, max(dv.g, dv.b)) * (hdr() ? 2.15 : 1.0) > SOFT_DIFF)
+        {
+            const float zN = metres(v.z) * 0.90 - 0.05; /* clearly nearer than this pixel's point (upstream's 10 %) */
+            float dn = v.z;
+            vec2 mn = v.xy;
+            for (int s = 1; s <= SOFT_R; ++s)
+                for (int k = 0; k < 4; ++k)
+                {
+                    const vec4 w = imageLoad(lvl0, clamp(r + DIRS[k] * s, ivec2(0), rlim));
+                    if (w.z > dn)
+                    {
+                        dn = w.z;
+                        mn = w.xy;
+                    }
+                }
+            if (metres(dn) < zN)
+            { /* beside something nearer at time t: its soft edge, read where that object was and will be */
+                const vec2 m2 = mn * S2;
+                cA = bilinear(frameA, head_on() ? head_map(pc.q_ab, c + pc.t * m2, vec2(osz)) : c + pc.t * m2, fsz);
+                cB = bilinear(frameB, c - (1.0 - pc.t) * m2, fsz);
+                wA = 1.0 - pc.t;
+                both_vis = false;
+            }
+            else if (both_vis)
+            {
+                const ivec2 ra = clamp(ivec2(qA / S2), ivec2(0), rlim), rb = clamp(ivec2(qB / S2), ivec2(0), rlim);
+                const bool edgeA = metres(near_beside(slot_of(prev) * RN, ra, rlim)) < zN;
+                const bool edgeB = metres(near_beside(slot_of(pc.seq) * RN, rb, rlim)) < zN;
+                if (edgeA != edgeB)
+                {
+                    wA = edgeA ? 0.0 : 1.0;
+                    both_vis = false;
+                }
+            }
+        }
+    }
     bool panelA = false, panelB = false;
     if (map_up)
     {
@@ -638,7 +724,7 @@ void main()
     const vec3 dd = abs(a0.rgb - b0.rgb);
     const float du = max(dd.r, max(dd.g, dd.b)) * pq_scale;
     const float mlen = length(m);
-    if (du < 4.5 && max(mlen, turn_px) > 2.0)
+    if (du < 4.5 && max(mlen, turn_px) > 2.0 && ((pc.hud_mask & 32u) == 0u || still_around(p, osz, pq_scale)))
         o = (a0 + b0) * 0.5;
     else if (both_vis && mlen > 3.0)
     {
