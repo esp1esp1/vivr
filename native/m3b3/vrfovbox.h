@@ -1,4 +1,4 @@
-/* THE FOVEA BOX (ps5-fg-vr-fovea-box; pending-work C1, perf review 2026-12-09 item 1): phase 1 of the eye pass (a
+/* THE FOVEA BOX (on unless ps5-fg-vr-fovea-box-off; pending-work C1, perf review 2026-12-09 item 1): phase 1 of the eye pass (a
  * thread a pixel) dispatched only over a box round the fovea in each eye instead of over both whole eyes, where all but
  * the fovea's threads ended at once (block_full). The host sizes the box (here), the shader places it on the fovea
  * word phase 0 latched (vrstereo.comp fbox_place), so both phases see one box. A block the fovea reaches outside the

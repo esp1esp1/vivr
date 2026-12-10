@@ -332,15 +332,6 @@ static volatile bool g_vr_proj_hud = false;
 #define VR_OUTER_FLAG VIVR_DIR "ps5-fg-vr-outer"
 #define VR_OUTER_WORDS 256u /* vrstereo.comp OUT_CELLS (52) x 4 words, rounded up */
 static volatile int g_vr_outer = 0;
-/* gap-opt trial (2026-12-09, off by default, live): the history fill's log samples every 16th or 32nd hole pixel each
- * way instead of every 8th (vrstereo.comp extras() bits 4-5: fewer atomic adds on two words from every pair). The
- * picture is the same; the "history: ... (N sampled)" count drops 4 or 16 times. The file holds 16 or 32 */
-#define VR_GAPOPT_HISTLOG_FLAG VIVR_DIR "ps5-fg-vr-gapopt-histlog"
-static volatile uint32_t g_vr_histlog = 0u; /* 0: every 8th, 1: 16th, 2: 32nd */
-/* gap-opt trial (2026-12-09, off by default, live): the history fill's four reads in the eye pass unrolled, so they can
- * be in flight together instead of one after the other (vrstereo.comp extras() bit 6; the same picture) */
-#define VR_GAPOPT_HISTUNROLL_FLAG VIVR_DIR "ps5-fg-vr-gapopt-histunroll"
-static volatile bool g_vr_histunroll = false;
 /* thin objects kept from the gap band and the gap edges (vrstereo.comp THIN OBJECTS, extras() bit 21; agent ghost-edge
  * 2026-12-09: at band 6 a pale copy beside railing bars and combed picket edges): the band takes at most 2 px of the
  * near object, and with a band on the object side's edge blend is a quarter. Off by default, live */
@@ -348,15 +339,18 @@ static volatile bool g_vr_histunroll = false;
 static volatile bool g_vr_fill_thin = false;
 /* foveation kept while the menu, a banner or the gaze ring shows (batch B4, perf-review 2026-12-09 item 2: every 2x2
  * block drawn a pixel at a time while one shows cost ~2.3 ms a block, warp 6.45 against 4.2 ms with the menu open):
- * only the blocks on their rectangles stay full (vrstereo.comp block_full, extras() bit 7). Off by default, live */
-#define VR_OVERLAY_FOVEA_FLAG VIVR_DIR "ps5-fg-vr-overlay-fovea"
+ * only the blocks on their rectangles stay full (vrstereo.comp block_full, extras() bit 7). On by default since the
+ * testers build (console 2026-12-10: 1.96-2.07 ms a block with the gaze ring up, tester: looks good), live; the switch
+ * turns it off */
+#define VR_OVERLAY_FOVEA_OFF_FLAG VIVR_DIR "ps5-fg-vr-overlay-fovea-off"
 static volatile bool g_vr_overlay_fovea = false;
 /* THE FOVEA BOX (pending-work C1, perf review 2026-12-09 item 1: 0.8-1.8 ms a block estimated): phase 1 of the eye
  * pass dispatched over a box round the fovea in each eye instead of both whole eyes (vrfovbox.h sizes it from the
  * fovea word, vrstereo.comp places it on the word its phase 0 latches; extras() bits 9-20). A block the fovea reaches
  * past the box is drawn by phase 3. Not while an overlay shows (flags bit 6: the panel's text is phase 1's) nor with
- * foveation off. Off by default, live */
-#define VR_FOVEA_BOX_FLAG VIVR_DIR "ps5-fg-vr-fovea-box"
+ * foveation off. On by default since the testers build (console 2026-12-10: 1.09-1.13 ms a block, boxes 12.1 % of
+ * the eyes, tester after ~5 min of eye flicks: looks good), live; the switch turns it off */
+#define VR_FOVEA_BOX_OFF_FLAG VIVR_DIR "ps5-fg-vr-fovea-box-off"
 static volatile bool g_vr_fovea_box = false;
 static uint64_t g_vr_fbox_pairs = 0, g_vr_fbox_boxed = 0, g_vr_fbox_px = 0; /* pairs, of them boxed, their box px */
 /* THE CAMERA'S TURN out of the generator's motion (vr_block_head): the whole turn of the drawn camera between a block's
@@ -749,7 +743,7 @@ static uint8_t g_vr_attr[80];
  * VR_EYES side-by-side textures (guard band, left eye, band, right eye, band) in one host-visible buffer (its mapping
  * is its GPU address): per output set (the block's target), gen 1, gen 2 and the real frame. */
 #include "vrstereo_spv.h"
-#include "vrfovbox.h" /* the fovea box's size (VR_FOVEA_BOX_FLAG) */
+#include "vrfovbox.h" /* the fovea box's size (VR_FOVEA_BOX_OFF_FLAG) */
 struct vr_stereo_push
 {
     uint32_t seq, slot, rw, rh;
@@ -1346,10 +1340,9 @@ static void vr_compute_eye_geom(float s)
     }
     g_vr_eye_bytes = (size_t)g_vr_tex_w * g_vr_eye_h * 4u;
     /* + the pair's fovea word, room to word 64, the gap marks (vrstereo.comp gap_mark, vrgapaa.inc; 1.9 MB at 2592x2920),
-     * the outer fill's edge cells (vrstereo.comp outer_base), the gap marks' second half (ps5-fg-vr-gapopt-marks2) */
-    g_vr_land_bytes = ((size_t)2u * g_vr_eye_w * g_vr_eye_h + 64u + (size_t)2u * g_vr_eye_w * g_vr_eye_h / 32u +
-                       VR_OUTER_WORDS + (size_t)2u * g_vr_eye_w * g_vr_eye_h / 32u) *
-                      4u;
+     * the outer fill's edge cells (vrstereo.comp outer_base) */
+    g_vr_land_bytes =
+        ((size_t)2u * g_vr_eye_w * g_vr_eye_h + 64u + (size_t)2u * g_vr_eye_w * g_vr_eye_h / 32u + VR_OUTER_WORDS) * 4u;
 }
 
 /* log the free direct memory: the sum of all free extents and the largest, 2 MiB aligned. sceKernelAvailableDirectMemorySize
@@ -3920,12 +3913,12 @@ static bool vr_record_begin(uint64_t seq)
     pc.fov[3] = g_vr_fov[1]; /* and its nose on the left */
     { /* and the projection's extras XOR'd into its low 22 bits (vrstereo.comp extras(): the shader reads the nose from
        * fov[1]): bits 0-1 and 3 the outer fill's level, bit 2 the HUD at its own shape (only while the UI layer is
-       * mapped), bits 4-5 the history log's sampling (ps5-fg-vr-gapopt-histlog), bit 6 its reads unrolled, bit 7
-       * foveation kept under an overlay (VR_OVERLAY_FOVEA_FLAG), bit 8 the history fill's age 0 (VR_FILL_NEXT_FLAG);
+       * mapped), bits 4-6 free (the gap-opt trials dropped 2026-12-10), bit 7
+       * foveation kept under an overlay (VR_OVERLAY_FOVEA_OFF_FLAG), bit 8 the history fill's age 0 (VR_FILL_NEXT_FLAG);
        * bits 9-20 are the fovea box's, set for each pair (vr_fovea_box);
        * bit 21: thin objects kept from the band and edges (VR_FILL_THIN_FLAG) */
-        const uint32_t x = (uint32_t)(g_vr_outer & 3) | (g_vr_outer & 4 ? 8u : 0u) | (g_vr_histlog << 4) |
-                           (g_vr_histunroll ? 64u : 0u) | (g_vr_overlay_fovea ? 128u : 0u) |
+        const uint32_t x = (uint32_t)(g_vr_outer & 3) | (g_vr_outer & 4 ? 8u : 0u) |
+                           (g_vr_overlay_fovea ? 128u : 0u) |
                            (g_vr_fill_next ? 256u : 0u) |
                            (g_vr_fill_thin ? 0x200000u : 0u) |
                            (g_vr_proj_hud && pk != 1.0f && g_vr_ui_mapped && !g_vr_paused ? 4u : 0u);
@@ -4040,7 +4033,7 @@ static uint32_t vr_land_tag(uint64_t frame)
     return (uint32_t)(frame % VR_LAND_TAGS) + 1u;
 }
 
-/* the fovea box for this pair (VR_FOVEA_BOX_FLAG): its half sizes (vrfovbox.h, from the fovea word as it is now and
+/* the fovea box for this pair (VR_FOVEA_BOX_OFF_FLAG): its half sizes (vrfovbox.h, from the fovea word as it is now and
  * the pair's push constants; the last word's kept) into pc's extras() bits 9-20, and returned; 0 = no box */
 static uint32_t vr_fovea_box(vr_stereo_push &pc)
 {
@@ -6531,24 +6524,13 @@ static bool vr_poll_flag(void)
                  : ol == 3 ? "STRONG - the picture's edge continued past the window, 0.8 of it, luma at most 0.5"
                            : "MAX - the picture's edge continued past the window, all of it, luma at most 0.7");
         g_vr_outer = ol;
-        const float hl = vr_read_number(VR_GAPOPT_HISTLOG_FLAG, 8.0f, 8.0f, 32.0f);
-        const uint32_t hs = hl >= 31.0f ? 2u : hl >= 15.0f ? 1u : 0u;
-        if (hs != g_vr_histlog)
-            flog(VR_LOG, "history: the log samples every %uth hole pixel each way%s\n", 8u << hs,
-                 hs ? " (gap-opt trial: the sampled count drops, the share covered stays)" : "");
-        g_vr_histlog = hs;
-        const bool hu = sw_on(VR_GAPOPT_HISTUNROLL_FLAG);
-        if (hu != g_vr_histunroll)
-            flog(VR_LOG, "history: the eye pass reads its four texels %s\n",
-                 hu ? "together (gap-opt trial: the loop unrolled)" : "one after the other");
-        g_vr_histunroll = hu;
         const bool th = sw_on(VR_FILL_THIN_FLAG);
         if (th != g_vr_fill_thin)
             flog(VR_LOG, "fill thin: %s\n",
                  th ? "on - the gap band takes at most 2 px of a near object, its edge blend a quarter (with a band)"
                     : "off - the gap band and edges as before");
         g_vr_fill_thin = th;
-        const bool fb = sw_on(VR_FOVEA_BOX_FLAG);
+        const bool fb = !sw_on(VR_FOVEA_BOX_OFF_FLAG);
         if (fb != g_vr_fovea_box)
             flog(VR_LOG, "fovea box: %s\n",
                  fb ? "on - the eye pass's first phase only over a box round the fovea (pending-work C1)"
@@ -6567,7 +6549,7 @@ static bool vr_poll_flag(void)
             s_fbox_us = fb_now + 10000000u, s_fbox_p = g_vr_fbox_pairs, s_fbox_b = g_vr_fbox_boxed;
             s_fbox_px = g_vr_fbox_px;
         }
-        const bool of = sw_on(VR_OVERLAY_FOVEA_FLAG);
+        const bool of = !sw_on(VR_OVERLAY_FOVEA_OFF_FLAG);
         if (of != g_vr_overlay_fovea)
             flog(VR_LOG, "fovea: %s\n",
                  of ? "kept while the menu, a banner or the gaze ring shows (only their rectangles a pixel at a time)"

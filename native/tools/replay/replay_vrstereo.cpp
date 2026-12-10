@@ -578,8 +578,7 @@ int main(int argc, char **argv)
         upload(stabz, read_file(in + "/stabz.bin", (size_t)rw * rh * 4).data(), rw, rh);
     }
 
-    const size_t eye_words = (size_t)tex_w * eh, cells = 2u * (size_t)ew * eh, land_words =
-                 cells + 64u + cells / 32u + 256u + cells / 32u; /* + the gap marks' second half (marks2) */
+    const size_t eye_words = (size_t)tex_w * eh, cells = 2u * (size_t)ew * eh, land_words = cells + 64u + cells / 32u + 256u;
     Buf eye = make_buf(eye_words * 4), tags = make_buf(64), land = make_buf(land_words * 4);
     Buf say = make_buf(4096), panel = make_buf(4096), hands = make_buf(4096), holes = make_buf(cells * 4);
     /* Gap AA / Gap rows (eye_geom bits 27-28): vrgapaa.comp after the pair (vrgapaa_end) */
@@ -587,11 +586,6 @@ int main(int argc, char **argv)
     const bool gapaa = (eye_geom & 0x18000000u) != 0u;
     Pass aa_pass = gapaa ? make_pass(spv + "/vrgapaa.spv", {SB, SB}, 12) : Pass{};
     VkDescriptorSet aa_set = gapaa ? make_set(aa_pass, {{nullptr, &eye}, {nullptr, &land}}) : VK_NULL_HANDLE;
-    /* REPLAY_MARKS2: the gap marks double-buffered (vrgapaa.inc ps5-fg-vr-gapopt-marks2): the pair marks the second
-     * half (pc.slot bit 16) and its one smoothing dispatch clears the first, filled first as a last pair's marks
-     * would be */
-    const bool marks2 = gapaa && getenv("REPLAY_MARKS2") != nullptr;
-    const size_t half0 = cells + 64u, half_words = cells / 32u;
     const bool warm = getenv("REPLAY_WARM") != nullptr; /* the timed passes run once before (lavapipe compiles a
                                                           * pipeline at its first dispatch): the times are the runs' */
     if (gapaa && warm)
@@ -626,11 +620,6 @@ int main(int argc, char **argv)
         memset(holes.p, 0, holes.n);
         uint32_t pc[32];
         memcpy(pc, vr, sizeof(pc));
-        if (marks2)
-        {
-            memset((uint32_t *)land.p + half0, 0xff, half_words * 4);
-            pc[1] = (pc[1] & 0xffffu) | 0x10000u;
-        }
         const uint32_t tag = phase1 & 0xffff0000u, eye_gx = (2u * ew) / 8u, eye_gy = eh / 8u;
         VkCommandBuffer cb = begin();
         pc[10] = tag | 2u; /* the marks from nothing, as for the first frames (frame < VR_LAND_CLEAR_RUN) */
@@ -649,21 +638,11 @@ int main(int argc, char **argv)
             submit(cb);
             const auto ta = std::chrono::steady_clock::now();
             cb = begin();
-            /* slot, eye_geom, flags: smooth (the layer's format) */
-            uint32_t apc[3] = {pc[1] & 0xffffu, eye_geom, (vr[9] & 4u) | (marks2 ? 8u | 16u : 0u)};
+            uint32_t apc[3] = {pc[1], eye_geom, vr[9] & 4u}; /* slot, eye_geom, flags: smooth (the layer's format) */
             run(cb, aa_pass, aa_set, apc, sizeof(apc), (ew / 16u + 7u) / 8u, (eh + 7u) / 8u);
-            apc[2] = 1u; /* then clear the marks (double-buffered: done above, the other half) */
-            if (!marks2)
-                run(cb, aa_pass, aa_set, apc, sizeof(apc), (ew / 16u + 7u) / 8u, (eh + 7u) / 8u);
+            apc[2] = 1u; /* then clear the marks */
+            run(cb, aa_pass, aa_set, apc, sizeof(apc), (ew / 16u + 7u) / 8u, (eh + 7u) / 8u);
             submit(cb);
-            if (marks2)
-            {
-                size_t left = 0;
-                for (size_t i = 0; i < half_words; i++)
-                    left += ((uint32_t *)land.p)[half0 + i] != 0u;
-                fprintf(stderr, "marks2: the other half %s (%zu words not 0)\n", left ? "NOT CLEARED" : "cleared",
-                        left);
-            }
             fprintf(stderr, "gap aa: %.1f ms (lavapipe)\n",
                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ta).count());
         }

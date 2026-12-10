@@ -33,14 +33,6 @@ static VkDevice g_vrgapaa_dev = VK_NULL_HANDLE;
 static volatile bool g_vrgapaa_old_want = false;
 static bool g_vrgapaa_old_failed = false;
 static VkPipeline g_vrgapaa_old_pipe = VK_NULL_HANDLE;
-/* gap-opt trial (2026-12-09, off by default, live): the marks double-buffered. vrstereo.comp marks a pair's gaps into
- * one of two halves (pc.slot bit 16; the second after the outer fill's cells, g_vr_land_bytes), alternating pair by
- * pair, and the pair's smoothing dispatch clears the other half, which the next pair marks: no clear dispatch (and its
- * barrier) of its own, 9 a block. Both halves are cleared when the pass starts or the switch changes */
-#define VR_GAPOPT_MARKS2_FLAG VIVR_DIR "ps5-fg-vr-gapopt-marks2"
-static volatile bool g_vrgapaa_m2_want = false;
-static bool g_vrgapaa_m2 = false;   /* the way the marks are cleared now (the worker) */
-static uint32_t g_vrgapaa_half = 0u; /* the half the pair being recorded marks */
 
 /* vr_stereo_init: the device, for the first switch-on */
 static void vrgapaa_init(VkDevice device)
@@ -157,7 +149,7 @@ static void vrgapaa_dispatch(VkCommandBuffer cmd, uint32_t slot, uint32_t eye_ge
 
 /* vr_record_pair, before the eye pass (the worker): pc.eye_geom's bits 27-28 for this pair (0 = off); the first pair
  * after switching on clears the marks first. Binds its own pipeline: call it before vr_record_pair binds the eye pass */
-static uint32_t vrgapaa_begin(VkCommandBuffer cmd, uint32_t &slot, uint32_t eye_geom)
+static uint32_t vrgapaa_begin(VkCommandBuffer cmd, uint32_t slot, uint32_t eye_geom)
 {
     const uint32_t want = g_vrgapaa_want;
     if (!want || g_vrgapaa_failed)
@@ -180,21 +172,9 @@ static uint32_t vrgapaa_begin(VkCommandBuffer cmd, uint32_t &slot, uint32_t eye_
              (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull),
              g_vrgapaa_old_pipe ? "ready" : "FAILED: the default pass stays");
     }
-    const bool m2 = g_vrgapaa_m2_want;
-    if (!g_vrgapaa_was_on || m2 != g_vrgapaa_m2)
-    { /* the tail from nothing, or the other way of clearing it: the second half only matters double-buffered */
-        vrgapaa_dispatch(cmd, slot, eye_geom, 1u);
-        if (m2)
-            vrgapaa_dispatch(cmd, slot, eye_geom, 1u | 16u);
-        g_vrgapaa_half = 0u;
-    }
+    if (!g_vrgapaa_was_on)
+        vrgapaa_dispatch(cmd, slot, eye_geom, 1u); /* the tail from nothing */
     g_vrgapaa_was_on = true;
-    g_vrgapaa_m2 = m2;
-    if (m2)
-    {
-        g_vrgapaa_half ^= 1u;
-        slot |= g_vrgapaa_half << 16; /* vrstereo.comp gap_mark's half */
-    }
     return want << 27;
 }
 
@@ -203,14 +183,8 @@ static void vrgapaa_end(VkCommandBuffer cmd, uint32_t slot, uint32_t eye_geom, u
 {
     if ((eye_geom & 0x18000000u) == 0u)
         return;
-    slot &= 0xffffu; /* the eye texture (bit 16 was the marks' half) */
-    if (g_vrgapaa_m2) /* the pair's half smoothed, the other one cleared for the next pair */
-        vrgapaa_dispatch(cmd, slot, eye_geom, (flags & 4u) | 8u | (g_vrgapaa_half << 4));
-    else
-    {
-        vrgapaa_dispatch(cmd, slot, eye_geom, flags & 4u);
-        vrgapaa_dispatch(cmd, slot, eye_geom, 1u);
-    }
+    vrgapaa_dispatch(cmd, slot, eye_geom, flags & 4u);
+    vrgapaa_dispatch(cmd, slot, eye_geom, 1u);
     blk_stage(BLK_PAIR);
 }
 
@@ -218,13 +192,6 @@ static void vrgapaa_end(VkCommandBuffer cmd, uint32_t slot, uint32_t eye_geom, u
 static void vrgapaa_poll(void)
 {
     const uint32_t want = g_vrgapaa_failed ? 0u : (sw_on(VR_FILL_AA_FLAG) ? 1u : 0u) | (sw_on(VR_FILL_ROWS_FLAG) ? 2u : 0u);
-    const bool m2 = sw_on(VR_GAPOPT_MARKS2_FLAG);
-    if (m2 != g_vrgapaa_m2_want)
-    {
-        g_vrgapaa_m2_want = m2;
-        flog(VR_LOG, "fill aa: %s\n", m2 ? "the marks double-buffered (gap-opt trial: no clear dispatch of their own)"
-                                        : "the marks cleared by a dispatch of their own after each pair");
-    }
     const bool old = sw_on(VR_FILL_AA_OLD_FLAG);
     if (old != g_vrgapaa_old_want)
     {

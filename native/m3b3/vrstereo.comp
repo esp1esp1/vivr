@@ -43,8 +43,7 @@ layout(push_constant) uniform PC
 {
     uint seq;     // the block (HUD answer freshness: its low 30 bits); bit 30: HUD in view moves only the fixed HUD's
                   // rows (hud_rows); bit 31: the hidden HUD filled from the picture around (hud_fill)
-    uint slot;    // bits 0-15: which eye texture of the buffer (eye_slot()); bit 16 (phases 1, 3): the gap marks go to
-                  // their second half (gap_mark; vr.inc vrgapaa.inc, ps5-fg-vr-gapopt-marks2)
+    uint slot;    // which eye texture of the buffer
     uint rw, rh;  // active render size (the depth's)
     float sx, sy; // 4K px per render px
     float near_z; // metres
@@ -86,7 +85,6 @@ uint ew() { return (pc.eye_geom & 0x3ffu) * 32u; }         // per-eye width
 uint eh() { return ((pc.eye_geom >> 10) & 0x3ffu) * 8u; }  // eye height
 uint gw() { return ((pc.eye_geom >> 20) & 0x7fu) * 32u; }  // guard band
 uint tw_tex() { return 2u * ew() + 3u * gw(); }            // texture width
-uint eye_slot() { return pc.slot & 0xffffu; }              // the eye texture (pc.slot bit 16: gap_mark's half)
 // THE PROJECTION (vr.inc VR_PROJ_FLAG): the game drew the frame pk times taller in tangent than 16:9 at its width
 // (taller pixels, the render size kept). pc.out_r = pc.out_l x pk (the right eye's temple is the left's, so the word
 // was free); equal = 16:9, as every frame and capture before it, and then exactly the old numbers
@@ -102,13 +100,12 @@ vec2 frame_step(vec2 b, float e2s)
     return pc.out_r == pc.out_l || pc.out_l <= 0.0 ? v : vec2(v.x, v.y * (pc.out_l / pc.out_r));
 }
 float proj_k() { return pc.out_r == pc.out_l || pc.out_l <= 0.0 ? 1.0 : pc.out_r / pc.out_l; }
-// THE PROJECTION'S EXTRAS (vr.inc vr_record_begin: VR_PROJ_HUD_FLAG, VR_OUTER_FLAG, the gap-opt trials). Their bits
+// THE PROJECTION'S EXTRAS (vr.inc vr_record_begin: VR_PROJ_HUD_FLAG, VR_OUTER_FLAG, the test switches). Their bits
 // ride in pc.in_r, the right eye's nose tangent, which is the left's (pc.in_l): XOR'd into its low 22 bits, so 0 = in_r
 // == in_l, as every frame and capture before them; the geometry reads in_l. Bits 0-1 and 3: the outer fill's level
-// (outer_level); bit 2: the HUD at its own 16:9 shape (only while the UI layer is mapped and the game runs); bits 4-5:
-// the history fill's log samples every 8th (0), 16th (1) or 32nd (2) hole pixel each way (ps5-fg-vr-gapopt-histlog);
-// bit 6: the history fill's four reads unrolled (ps5-fg-vr-gapopt-histunroll); bit 7: foveation kept while an overlay
-// shows (block_full, ps5-fg-vr-overlay-fovea); bit 8: a generated pair's history fill may take age 0
+// (outer_level); bit 2: the HUD at its own 16:9 shape (only while the UI layer is mapped and the game runs); bits 4-6:
+// free (three gap-opt trials until 2026-12-10: no gain on the console); bit 7: foveation kept while an overlay
+// shows (block_full; off with ps5-fg-vr-overlay-fovea-off); bit 8: a generated pair's history fill may take age 0
 // (ps5-fg-vr-fill-next); bits 9-14 and 15-20: the fovea box's half width and height in 32 eye px (fbox_half);
 // bit 21: thin objects kept from the gap band and the gap edges (band_obj, ps5-fg-vr-fill-thin)
 uint extras()
@@ -282,7 +279,7 @@ float capsule_hit(vec3 o, vec3 d, vec3 a, vec3 b, float r)
 }
 vec4 hands_at(vec3 ray, int e)
 {
-    const uint s = eye_slot() * 32u;
+    const uint s = pc.slot * 32u;
     const uint on = hands.w[s];
     if (on == 0u)
         return vec4(0.0);
@@ -705,7 +702,7 @@ bool overlay_near(vec3 ray, int e)
     return g != 0u &&
            length(ray.xy - (vec2(float(g & 0xffffu), float(g >> 16u)) - 32768.0) / 8192.0) < 0.021 + OVERLAY_MARGIN;
 }
-// THE FOVEA BOX (vr.inc VR_FOVEA_BOX_FLAG, vrfovbox.h; pending-work C1): phase 1 dispatched over a box round the fovea
+// THE FOVEA BOX (vr.inc VR_FOVEA_BOX_OFF_FLAG, vrfovbox.h; pending-work C1): phase 1 dispatched over a box round the fovea
 // in each eye instead of both whole eyes (each of its threads outside the fovea only asked block_full and ended). The
 // host sizes it (extras() bits 9-20: half sizes in 32 eye px, 0 = no box), phase 0 places it on the fovea word it
 // latches (fbox_place: land words 1-3 after the fovea word), so phases 1 and 3 see one box. Phase 1 takes a block only
@@ -748,7 +745,7 @@ bool fbox_in(uvec2 o)
 
 // foveated: does 2x2 block o0 (even x, y) need each of its pixels worked out - within the fovea or its blend, across
 // the two eyes, or, while an overlay shows (flags 64), anywhere (their text; a second copy of overlay_at here would
-// grow the shader the game's heap compiles) - or with extras() bit 7 (ps5-fg-vr-overlay-fovea; batch B4) only on the
+// grow the shader the game's heap compiles) - or with extras() bit 7 (vr.inc VR_OVERLAY_FOVEA_OFF_FLAG; batch B4) only on the
 // menu panel, the banner or the gaze ring (overlay_near): every block full cost ~2.3 ms a block while the menu was open
 // (perf-review 2026-12-09: warp 6.45 against 4.2 ms, same spot). Phase 1 does those blocks a pixel a thread, phase 3
 // the rest one pixel for four; both ask this, so between them every block is drawn once
@@ -771,7 +768,7 @@ bool block_full(uvec2 o0)
 // texture, the right eye's at x + 2 GUARD); a block (phase 3): its four pixels
 void put(uvec2 o, bool blk, uint w)
 {
-    const uint base = eye_slot() * tw_tex() * eh();
+    const uint base = pc.slot * tw_tex() * eh();
     for (uint j = 0u; j < (blk ? 4u : 1u); j++)
     {
         const uvec2 p = o + uvec2(j & 1u, j >> 1u);
@@ -782,19 +779,15 @@ void put(uvec2 o, bool blk, uint w)
 
 // THE GAP MARKS for vrgapaa.comp (pc.eye_geom bits 27-28, vr.inc vrgapaa.inc: Gap AA / Gap rows): one bit an eye pixel
 // (both eyes side by side, 2 eye_w / 32 words a row) after the marks and the fovea word in land, set where a pixel shows
-// a gap (hole != 0, the band's pixels too). vrgapaa.comp smooths the gaps' ends from them and clears them after each
-// pair. With pc.slot bit 16 (ps5-fg-vr-gapopt-marks2: the marks double-buffered, 2026-12-09) they go to a second half
-// after the outer fill's cells (vr.inc VR_OUTER_WORDS, 256), and the pair's vrgapaa.comp dispatch clears the other
-// half, the one the next pair marks, so the clear needs no dispatch of its own
+// a gap (hole != 0, the band's pixels too). vrgapaa.comp smooths the gaps' ends from them and clears them after each pair
 uint gap_mask_base() { return 2u * ew() * eh() + 64u; }
 void gap_mark(uvec2 o, bool blk)
 {
-    const uint base = gap_mask_base() + ((pc.slot >> 16u) & 1u) * (ew() * eh() / 16u + 256u);
     for (uint j = 0u; j < (blk ? 4u : 1u); j++)
     {
         const uvec2 p = o + uvec2(j & 1u, j >> 1u);
         if (p.x < 2u * ew() && p.y < eh())
-            atomicOr(land.v[base + p.y * (ew() / 16u) + (p.x >> 5u)], 1u << (p.x & 31u));
+            atomicOr(land.v[gap_mask_base() + p.y * (ew() / 16u) + (p.x >> 5u)], 1u << (p.x & 31u));
     }
 }
 
@@ -980,20 +973,6 @@ vec3 outer_fill(vec2 t, float th, vec3 ray, float left_t, float right_t)
 bool thin_fix() { return (extras() & 0x200000u) != 0u; }
 // the near object's side of a band bw wide
 float band_obj(float bw) { return thin_fix() ? min(bw, BAND_OBJ) : bw; }
-
-// the history fill's texel j of the bilinear four (main, THE HISTORY FILL), summed in that order
-void hist_tap(int j, ivec2 i0, ivec2 last, ivec2 half_o, vec2 f, float hole_cut, float shown, float tol, float age_min,
-              inout vec3 hsum, inout float hn, inout float conf)
-{
-    const uvec2 v = imageLoad(hist, clamp(i0 + ivec2(j & 1, j >> 1), ivec2(0), last) + half_o).xy;
-    const float age = float(v.y & 255u), hz = uintBitsToFloat(v.y & ~4095u); // vrhist.comp ZMASK
-    const float hd = hz > 0.0 ? min(pc.k * hz / pc.near_z, pc.cap) : 0.0;
-    const float w = ((j & 1) != 0 ? f.x : 1.0 - f.x) * ((j >> 1) != 0 ? f.y : 1.0 - f.y) *
-                    (age >= age_min && age < HIST_AGE && hd <= hole_cut && abs(hd - shown) <= tol ? 1.0 : 0.0);
-    hsum += vec3(uvec3(v.x, v.x >> 10u, v.x >> 20u) & 1023u) * (w / 1023.0);
-    hn += w;
-    conf += w * (1.0 - age / HIST_AGE);
-}
 
 void main()
 {
@@ -1408,19 +1387,20 @@ void main()
         const float age_min = (extras() & 256u) != 0u && pc.tg < 1.0 ? 0.0 : 1.0; // VR_FILL_NEXT_FLAG
         vec3 hsum = vec3(0.0);
         float hn = 0.0, conf = 0.0;
-        if ((extras() & 64u) != 0u) // the four reads in flight together (ps5-fg-vr-gapopt-histunroll, 2026-12-09)
+        [[dont_unroll]] for (int j = 0; j < 4; ++j)
         {
-            [[unroll]] for (int j = 0; j < 4; ++j)
-                hist_tap(j, i0, last, half_o, f, hole_cut, shown, tol, age_min, hsum, hn, conf);
-        }
-        else
-        {
-            [[dont_unroll]] for (int j = 0; j < 4; ++j)
-                hist_tap(j, i0, last, half_o, f, hole_cut, shown, tol, age_min, hsum, hn, conf);
+            const uvec2 v = imageLoad(hist, clamp(i0 + ivec2(j & 1, j >> 1), ivec2(0), last) + half_o).xy;
+            const float age = float(v.y & 255u), hz = uintBitsToFloat(v.y & ~4095u); // vrhist.comp ZMASK
+            const float hd = hz > 0.0 ? min(pc.k * hz / pc.near_z, pc.cap) : 0.0;
+            const float w = ((j & 1) != 0 ? f.x : 1.0 - f.x) * ((j >> 1) != 0 ? f.y : 1.0 - f.y) *
+                            (age >= age_min && age < HIST_AGE && hd <= hole_cut && abs(hd - shown) <= tol ? 1.0 : 0.0);
+            hsum += vec3(uvec3(v.x, v.x >> 10u, v.x >> 20u) & 1023u) * (w / 1023.0);
+            hn += w;
+            conf += w * (1.0 - age / HIST_AGE);
         }
         if (hn > 0.0)
             c.rgb = mix(c.rgb, hsum / hn, conf);
-        if (!blk && ((o.x | o.y) & ((8u << ((extras() >> 4u) & 3u)) - 1u)) == 0u)
+        if (!blk && (o.x & 7u) == 0u && (o.y & 7u) == 0u)
         {
             atomicAdd(hst.w[5], 1u);
             if (hn > 0.0)

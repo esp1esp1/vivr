@@ -28,10 +28,7 @@ layout(push_constant) uniform PC
 {
     uint slot;     // the eye texture's slot in the eye buffer
     uint eye_geom; // vrstereo.comp's: bits 0-9 eye_w/32, 10-19 eye_h/8, 20-26 guard/32; 27 Gap AA, 28 Gap rows
-    uint flags;    // bit 0: clear the marks; bit 2: the eye layer is 2:10:10:10 UNORM (vrstereo.comp's flags bit 2);
-                   // bit 4: the marks' second half (vrstereo.comp pc.slot bit 16); bit 3 (smoothing): the marks are
-                   // double-buffered - each thread clears its word of the other half too, the half the next pair
-                   // marks (ps5-fg-vr-gapopt-marks2, 2026-12-09: the clear without a dispatch of its own)
+    uint flags;    // bit 0: clear the marks; bit 2: the eye layer is 2:10:10:10 UNORM (vrstereo.comp's flags bit 2)
 } pc;
 
 layout(std430, set = 0, binding = 0) buffer Eye { uint w[]; } eye;   // vrstereo.comp's binding 2
@@ -43,9 +40,7 @@ uint ew() { return (pc.eye_geom & 0x3ffu) * 32u; }
 uint eh() { return ((pc.eye_geom >> 10) & 0x3ffu) * 8u; }
 uint gw() { return ((pc.eye_geom >> 20) & 0x7fu) * 32u; }
 uint wpr() { return ew() / 16u; }                       // mask words a row (both eyes)
-// vrstereo.comp gap_mark's: gap_mask_base, the second half after the outer fill's 256 words
-uint half_base(uint h) { return 2u * ew() * eh() + 64u + h * (ew() * eh() / 16u + 256u); }
-uint mask_base() { return half_base((pc.flags >> 4u) & 1u); }
+uint mask_base() { return 2u * ew() * eh() + 64u; }     // vrstereo.comp gap_mask_base
 
 // the mask word wi of row y, 0 outside the eye [lo, hi) (word aligned: eye_w is a multiple of 32)
 uint mw(int y, int wi, int lo, int hi)
@@ -222,8 +217,6 @@ void main()
         land.v[mi] = 0u;
         return;
     }
-    if ((pc.flags & 8u) != 0u) // the other half's word: no thread here reads that half
-        land.v[half_base(((pc.flags >> 4u) & 1u) ^ 1u) + g.y * wpr() + g.x] = 0u;
     const uint w = land.v[mi];
     if (w == 0u)
         return;

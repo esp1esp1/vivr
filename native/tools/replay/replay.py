@@ -340,7 +340,7 @@ def cmd_build(a):
 
 
 # vrstereo.comp extras(): --set name=value -> (mask, shift) of its bits (outer: levels 1-3 bits 0-1, MAX bit 3)
-EXTRAS = {"outer": (0xb, 0), "uifix": (1, 2), "histlog": (3, 4), "histunroll": (1, 6), "ovfovea": (1, 7),
+EXTRAS = {"outer": (0xb, 0), "uifix": (1, 2), "ovfovea": (1, 7),
           "fillnext": (1, 8),
           "thin": (1, 21)}
 
@@ -361,7 +361,6 @@ def settings(b, a):
         b["phase0"] &= ~64
         b["phase1"] &= ~(4 | 8 | 16 | 128 | 0x7f00)
         vr["eye_geom"] &= ~0x18000000
-        vr["slot"] &= 0xffff  # bit 16: the gap marks' half (gapopt-marks2; REPLAY_MARKS2 runs it)
         vr["stab"] &= 0xff01  # keeps bit 0 (steadied depth) and 8-15 (HUD pull, unused without bit 1)
         for i in range(9):
             vr[f"rot{i}"] = 1.0 if i % 4 == 0 else 0.0
