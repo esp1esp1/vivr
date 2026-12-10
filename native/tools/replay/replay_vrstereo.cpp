@@ -717,6 +717,8 @@ int main(int argc, char **argv)
         memcpy(&hpc[4], &vr[4], 5 * 4); /* sx sy near_z k cap */
         memcpy(&hpc[9], &e2s, 4);
         hpc[10] = (vr[9] & 1u) | ((vr[29] & 1u) << 1) | (reset ? 4u : 0u); /* HDR, steadied depth, start again */
+        if (getenv("REPLAY_SPRITE"))
+            hpc[10] |= 8u | ((vr[31] >> 29) << 4); /* the stored guess (ps5-fg-vr-fill-sprite), the gap band */
         VkDescriptorSet hs = make_set(hpass, {{&src}, {nullptr, &snapb}, {nullptr, &tags}, {nullptr, &hstate}, {&hist},
                                               {&dep}, {&stabz}});
         if (warm)
@@ -771,8 +773,8 @@ int main(int argc, char **argv)
     {
         const uint32_t *w = (const uint32_t *)hstate.p;
         write_file(outp + ".hstate", w, 64);
-        fprintf(stderr, "history: covered %.1f %% of the sampled hole pixels (%u of %u, every 64th of phase 1)\n",
-                w[5] ? 100.0 * (double)w[6] / (double)w[5] : 0.0, w[6], w[5]);
+        fprintf(stderr, "history: covered %.1f %% of the sampled hole pixels (%u of %u, every 64th of phase 1), a stored guess %.1f %%\n",
+                w[5] ? 100.0 * (double)w[6] / (double)w[5] : 0.0, w[6], w[5], w[5] ? 100.0 * (double)w[7] / (double)w[5] : 0.0);
     }
     fprintf(stderr, "eye pair %ux%u per eye (texture %ux%u), render %ux%u, flags %08x, phase0 %08x, phase1 %08x, stab %08x, "
                     "fovea %08x%s\n",

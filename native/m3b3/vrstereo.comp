@@ -1467,17 +1467,26 @@ void main()
         const float age_min = (extras() & 256u) != 0u && pc.tg < 1.0 ? 0.0 : 1.0; // VR_FILL_NEXT_FLAG
         vec3 hsum = vec3(0.0);
         float hn = 0.0, conf = 0.0;
+        vec4 gs = vec4(0.0); // the stored guess: colour x weight, weight
         [[dont_unroll]] for (int j = 0; j < 4; ++j)
         {
             const uvec2 v = imageLoad(hist, clamp(i0 + ivec2(j & 1, j >> 1), ivec2(0), last) + half_o).xy;
             const float age = float(v.y & 255u), hz = uintBitsToFloat(v.y & ~4095u); // vrhist.comp ZMASK
             const float hd = hz > 0.0 ? min(pc.k * hz / pc.near_z, pc.cap) : 0.0;
-            const float w = ((j & 1) != 0 ? f.x : 1.0 - f.x) * ((j >> 1) != 0 ? f.y : 1.0 - f.y) *
-                            (age >= age_min && age < HIST_AGE && hd <= hole_cut && abs(hd - shown) <= tol ? 1.0 : 0.0);
-            hsum += vec3(uvec3(v.x, v.x >> 10u, v.x >> 20u) & 1023u) * (w / 1023.0);
+            const float wb = ((j & 1) != 0 ? f.x : 1.0 - f.x) * ((j >> 1) != 0 ? f.y : 1.0 - f.y);
+            const bool at = hd <= hole_cut && abs(hd - shown) <= tol;
+            const float w = wb * (age >= age_min && age < HIST_AGE && at ? 1.0 : 0.0);
+            const vec3 hc = vec3(uvec3(v.x, v.x >> 10u, v.x >> 20u) & 1023u) / 1023.0;
+            hsum += hc * w;
+            // a stored guess (vrhist.comp THE STORED GUESS: age 254, none unless its switch is on), by the same depth test
+            if (age == 254.0 && at)
+                gs += vec4(hc, 1.0) * wb;
             hn += w;
             conf += w * (1.0 - age / HIST_AGE);
         }
+        // THE STORED GUESS over the fill above (the guess made once and kept, the same in both eyes), under real history
+        if (gs.a > 0.0)
+            c.rgb = mix(c.rgb, gs.rgb / gs.a, min(gs.a, 1.0));
         if (hn > 0.0)
             c.rgb = mix(c.rgb, hsum / hn, conf);
         if (!blk && (o.x & 7u) == 0u && (o.y & 7u) == 0u)
@@ -1485,6 +1494,8 @@ void main()
             atomicAdd(hst.w[5], 1u);
             if (hn > 0.0)
                 atomicAdd(hst.w[6], 1u);
+            else if (gs.a > 0.0)
+                atomicAdd(hst.w[7], 1u);
         }
     }
     // the gap's edges (pc.phase bits 11-14: the width, eye px; 0 = hard): every fill stood out as a box at the gap's

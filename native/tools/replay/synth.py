@@ -32,6 +32,10 @@ walk, so the same real frame) as the console's capture files (vrcap.inc with ps5
 ps5-vrcap-<i>.bin, ps5-vrcap-eye*.bin - the generated pairs in slots 0 and 1, the real pair in slot 2, their eye
 textures the replay's own), prepares them as a fetched capture and runs `replay.py check`: every pair must replay to
 the same eye words. It tests the PC side (the file layout as replay.py reads it), not the console's code.
+Scenes for a fill that keeps something over frames (the stored guess, ps5-fg-vr-fill-sprite): --busy adds a hard
+checker (0.7 x 0.9 m) to the wall, so a guess can be wrong; --mover V slides a striped panel along the wall (0.5 m in
+front of it, V metres a frame, its motion in the snapshot) behind the pole and the box: the background changes where
+a guess was kept; --pole-walk V,STOP moves the pole V metres a frame until frame STOP, then it stands.
 """
 import argparse
 import os
@@ -55,29 +59,46 @@ OBJECTS = [(5.0, 0.30 + 0.35 * i - 1.6, 0.33 + 0.35 * i - 1.6, -1.2 + 0.2 * (i %
           [(2.5, 0.45, 1.25, -0.55, 0.25, "box"), (1.2, -0.06, 0.06, -5.0, 5.0, "pole")]
 
 
+BUSY = False  # --busy
+SHIFT = {}  # kind -> (frame k -> metres the object has moved along x): --mover, --pole-walk
+
+
+def shift(kind, k):
+    return SHIFT[kind](k) if kind in SHIFT else 0.0
+
+
 def colour(kind, X, Y):
     """a surface's colour (float RGB 0..1) at world x, y"""
     if kind == "wall":
         # smooth (no edges): at 40 m a 1.2 m period is ~29 eye px, so the frame's resampling stays close to the truth
         g = 0.4 + 0.25 * np.sin(X * 2 * np.pi / 3.0) * np.sin(Y * 2 * np.pi / 3.0) + 0.15 * np.sin(X * 2 * np.pi / 1.2)
+        if BUSY:
+            g = g + 0.18 * np.sign(np.sin(X * 2 * np.pi / 0.7)) * np.sign(np.sin(Y * 2 * np.pi / 0.9))
         return np.stack([g * (0.7 + 0.3 * np.clip(X / 20 + 0.5, 0, 1)), g * 0.9, g * (1.0 - 0.3 * np.clip(Y / 10 + 0.5, 0, 1))], -1)
     if kind == "box":
         t = 0.5 + 0.5 * np.sin(X * 2 * np.pi / 0.2) * np.sin(Y * 2 * np.pi / 0.2)
         return np.stack([0.85 * np.ones_like(X), 0.35 + 0.3 * t, 0.1 + 0.1 * t], -1)
+    if kind == "panel":
+        t = (np.sin(X * 2 * np.pi / 0.6) > 0).astype(np.float32)
+        return np.stack([0.9 * np.ones_like(X), 0.15 + 0.75 * t, 0.1 + 0.8 * t], -1)
     if kind == "pole":
         return np.stack([0.15 + 0.1 * np.sin(Y * 8) ** 2, 0.2 * np.ones_like(X), 0.75 * np.ones_like(X)], -1)
     return np.stack([0.1 * np.ones_like(X), 0.55 + 0.2 * np.sin(Y * 6), 0.15 * np.ones_like(X)], -1)  # twig
 
 
-def trace(ox, tx, ty):
-    """rays from (ox, 0, 0) with tangents tx (right), ty (up): their colour and depth z"""
+def trace(ox, tx, ty, k=0, vel=None):
+    """rays from (ox, 0, 0) with tangents tx (right), ty (up) at frame k: their colour and depth z. vel (an array as
+    z): filled with the metres the surface hit moved along x since frame k - 1"""
     z = np.full(tx.shape, WALL, np.float32)
     rgb = colour("wall", ox + WALL * tx, WALL * ty)
     for oz, x0, x1, y0, y1, kind in sorted(OBJECTS, key=lambda o: -o[0]):  # far to near: the nearest wins
-        X, Y = ox + oz * tx, oz * ty
+        dx = shift(kind, k)
+        X, Y = ox + oz * tx - dx, oz * ty  # in the object's own frame
         hit = (X >= x0) & (X < x1) & (Y >= y0) & (Y < y1)
         rgb[hit] = colour(kind, X[hit], Y[hit])
         z[hit] = oz
+        if vel is not None:
+            vel[hit] = dx - shift(kind, k - 1) if k > 0 else 0.0
     return rgb, z
 
 
@@ -112,7 +133,15 @@ def eye_geom(scale):
 
 
 def cmd_make(a):
+    global BUSY
     d = replay.run_dir(a.name)
+    BUSY = a.busy
+    if a.mover:
+        OBJECTS.append((WALL - 0.5, -5.5, -1.5, -3.0, 3.0, "panel"))
+        SHIFT["panel"] = lambda k: a.mover * k
+    if a.pole_walk:
+        v, stop = a.pole_walk.split(",")
+        SHIFT["pole"] = lambda k: float(v) * min(k, int(stop))
     rw, rh = map(int, a.render.split("x"))
     ew, eh, gw = eye_geom(a.eye_scale)
     sx, sy = W4 / rw, H4 / rh
@@ -122,6 +151,7 @@ def cmd_make(a):
     rx, ry = np.meshgrid((np.arange(rw) + 0.5) * sx, (np.arange(rh) + 0.5) * sy)
     os.makedirs(d, exist_ok=True)
     open(os.path.join(d, "step.txt"), "w").write(f"{a.step}\n")
+    open(os.path.join(d, "scene.txt"), "w").write(f"{int(a.busy)} {a.mover} {a.pole_walk or '-'}\n")
     cams = [a.step * a.sway / (2 * np.pi) * np.sin(2 * np.pi * k / a.sway) if a.sway else a.step * k
             for k in range(a.frames)]
     # the camera each block's pair is seen from: B's, or with --gen the generated pair's, T of the way from k - 1
@@ -133,20 +163,23 @@ def cmd_make(a):
         cx = cams[k]
         bd = os.path.join(d, "in", str(k))
         os.makedirs(bd, exist_ok=True)
-        rgb, _ = trace(cx, tx4, ty4)
+        rgb, _ = trace(cx, tx4, ty4, k)
         q = (np.clip(rgb, 0, 1) * 255 + 0.5).astype(np.uint32)
         (q[..., 0] | (q[..., 1] << 8) | (q[..., 2] << 16) | np.uint32(255 << 24)).astype(np.uint32).tofile(
             os.path.join(bd, "frame.words"))
         Image.fromarray(q.astype(np.uint8)).save(os.path.join(d, f"frame-{k}.png"))
         # the snapshot (render size): depth near / z, motion to the previous frame (the camera was dx to the left:
         # a point at depth z sat dx / z further right in tangent), in render px
-        _, zr = trace(cx, txr, tyr)
-        mvx = ((cx - cams[k - 1]) / zr) / TW * (0.5 * W4) / sx if k > 0 else np.zeros_like(zr)
+        vel = np.zeros(txr.shape, np.float32)
+        _, zr = trace(cx, txr, tyr, k, vel)
+        mvx = ((cx - cams[k - 1] - vel) / zr) / TW * (0.5 * W4) / sx if k > 0 else np.zeros_like(zr)
         snap = np.empty((rh, rw, 2), np.uint32)
         snap[..., 0] = pack_half2(mvx.astype(np.float32), np.zeros_like(zr))
         snap[..., 1] = (NEAR / zr).astype(np.float32).view(np.uint32)
         snap.tofile(os.path.join(bd, "snap.bin"))
         gen = a.gen and k > 0
+        if gen and SHIFT:
+            sys.exit("--gen with --mover / --pole-walk: not made (the generated pair's objects are not moved)")
         if gen:  # the generated pair's frame, and its level 0: motion to A (the whole frame's, as dep.xy), depth, valid
             ct = pair_cams[k]
             rgb, _ = trace(ct, tx4, ty4)
@@ -162,7 +195,7 @@ def cmd_make(a):
         truth, inside = [], []
         for e in range(2):
             ex, ey = eye_rays(e, ew, eh)
-            img, _ = trace(cx + (-0.5 if e == 0 else 0.5) * IPD, ex, ey)
+            img, _ = trace(cx + (-0.5 if e == 0 else 0.5) * IPD, ex, ey, k)
             ok = (np.abs(ex) < TW) & (np.abs(ey) < th)
             img[~ok] = 0
             truth.append((np.clip(img, 0, 1) * 255 + 0.5).astype(np.uint8))
@@ -190,6 +223,22 @@ def cmd_make(a):
     print(f"made {d}: render {rw}x{rh}, eyes {ew}x{eh}; replay it: replay.py run {a.name} --block all --tag base")
 
 
+def load_scene(d):
+    """the set's scene (scene.txt, cmd_make) for the true holes of a set made with --mover / --pole-walk"""
+    global BUSY
+    path = os.path.join(d, "scene.txt")
+    if SHIFT or not os.path.exists(path):
+        return
+    busy, mover, walk = open(path).read().split()
+    BUSY = busy == "1"
+    if float(mover):
+        OBJECTS.append((WALL - 0.5, -5.5, -1.5, -3.0, 3.0, "panel"))
+        SHIFT["panel"] = lambda k: float(mover) * k
+    if walk != "-":
+        v, stop = walk.split(",")
+        SHIFT["pole"] = lambda k: float(v) * min(k, int(stop))
+
+
 def luma(img):
     return img.astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32)
 
@@ -202,6 +251,7 @@ def disoccluded(d, k):
         return np.load(path)
     b = replay.read_push(os.path.join(d, "in", str(k)))
     ew, eh, _, _ = replay.geometry(b["vr"])
+    load_scene(d)
     cams = os.path.join(d, "cams.txt")
     cx = (float(open(cams).read().split()[k]) if os.path.exists(cams)
           else float(open(os.path.join(d, "step.txt")).read()) * k)
@@ -209,9 +259,9 @@ def disoccluded(d, k):
     for e in range(2):
         ex, ey = eye_rays(e, ew, eh)
         ox = cx + (-0.5 if e == 0 else 0.5) * IPD
-        _, z = trace(ox, ex, ey)
+        _, z = trace(ox, ex, ey, k)
         X, Y = ox + z * ex, z * ey
-        _, zc = trace(cx, (X - cx) / z, Y / z)  # what the centre camera sees along the ray to that point
+        _, zc = trace(cx, (X - cx) / z, Y / z, k)  # what the centre camera sees along the ray to that point
         out.append(zc < z - 1e-3)
     m = np.concatenate(out, 1)
     np.save(path, m)
@@ -317,6 +367,9 @@ p.add_argument("--step", type=float, default=0.05, help="metres the camera moves
 p.add_argument("--frames", type=int, default=3, help="frames (blocks)")
 p.add_argument("--sway", type=float, default=0, help="sway with this period (frames) instead of walking")
 p.add_argument("--gen", type=float, default=0, help="blocks after the first: a generated pair at this t (0 < t < 1)")
+p.add_argument("--busy", action="store_true", help="a hard checker on the wall")
+p.add_argument("--mover", type=float, default=0, help="a striped panel sliding along the wall, metres a frame")
+p.add_argument("--pole-walk", help="V,STOP: the pole moves V metres a frame until frame STOP")
 p.set_defaults(fn=cmd_make)
 p = sp.add_parser("score")
 p.add_argument("name")

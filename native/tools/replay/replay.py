@@ -470,6 +470,7 @@ def replay_block(bd, b, out, spv, prep=False, probe=True, threads=None, hist_pre
     hist = (hist_prev if hist_prev == "-" else rel(hist_prev)) if hist_prev else None
     write_push(push, b, prep, hist, extra)
     env = {"LP_NUM_THREADS": str(threads)} if threads else {}
+    env.update({k: v for k, v in os.environ.items() if k.startswith("REPLAY_") and k != "REPLAY_NATIVE"})  # the host's
     r = docker(f"{BUILD}/replay_vrstereo", rel(bd), rel(push), spv, rel(out), *(["probe"] if probe else []), env=env)
     if r.returncode:
         sys.exit(f"replay_vrstereo failed:\n{r.stdout}{r.stderr}")
