@@ -12,7 +12,8 @@ one build for outside testers; the menu's version reads `V0.2.4 T1`. Take the te
   sharpening (`-sharp-rcas`), Thin-object fix (`-fill-thin`), Fill from next frame (`-fill-next`), Old history pass
   (`-fill-history-old`), Old AA pass (`-fill-aa-old`). Page 2: HUD: side strips only (`-hud-rows`), HUD: fill
   minimap's place (`-hud-fill`), HUD lock in turns (`-hud-lock`, the folder = 1), No turn while paused
-  (`-pause-noturn`), and for the next launch Arena merge (`ps5-fg-arena-merge`), Arena abort (`ps5-fg-arena-abort`),
+  (`-pause-noturn`), Real frames only (`ps5-fg-vr-real-only`, a diagnostic: only the real pairs shown, juddery -
+  is the ghost edge beside thin bars in the generated pairs?), and for the next launch Arena merge (`ps5-fg-arena-merge`), Arena abort (`ps5-fg-arena-abort`),
   Eye pass late (`ps5-fg-vr-eye-late`). On no page on purpose: `ps5-fg-arena-abort-test` (it aborts a compile) and
   `ps5-fg-vr-tv-nocopy` (it stalls the headset).
 - **Defaults changed** from the console session of 2026-12-10: the fovea box and foveation under overlays are on

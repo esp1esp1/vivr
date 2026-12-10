@@ -190,6 +190,7 @@ enum
     IT_TARMERGE,  /* lsfg_test.cpp ARENA_MERGE_FLAG (read at module start) */
     IT_TARABORT,  /* lsfg_test.cpp ARENA_ABORT_FLAG (the same; its -test switch is on no page: it aborts on purpose) */
     IT_TEYELATE,  /* vr.inc VR_EYE_LATE_FLAG (the same) */
+    IT_TREALONLY, /* /data/vivr/ps5-fg-vr-real-only (loop_label_inline.inc: the headset shows only the real pairs) */
 #endif
     IT_COUNT
 };
@@ -501,6 +502,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "Untested; memory. A compile out of memory fails; the\ngame keeps running. Applies at the next launch.", false, true},
     {"☰", "Eye pass late", 2, {"OFF", "ON"},
      "Untested; memory. A TV launch builds the eye pass\nonly when VR starts. Applies at the next launch.", false, true},
+    {"◷", "Real frames only", 2, {"OFF", "ON"},
+     "Diagnostic: shows only real frames (juddery). Does\nthe ghost edge beside thin objects go?"},
 #endif
 };
 /* the help of the rows whose values differ most: one a value */
@@ -757,7 +760,8 @@ static void md_build_pages(const md_state &s)
 #if MD_TEST_PAGE
     static const int TEST1[] = {IT_TFBOX,     IT_TOVFOV,   IT_TRCAS,  IT_TTHIN,
                                 IT_TFILLNEXT, IT_THISTOLD, IT_TAAOLD, IT_TESTPG2};
-    static const int TEST2[] = {IT_THUDROWS, IT_THUDFILL, IT_THUDLOCK, IT_TNOTURN, IT_TARMERGE, IT_TARABORT, IT_TEYELATE};
+    static const int TEST2[] = {IT_THUDROWS, IT_THUDFILL, IT_THUDLOCK, IT_TNOTURN,
+                                IT_TREALONLY, IT_TARMERGE, IT_TARABORT, IT_TEYELATE};
     md_page_set(MD_TEST_PAGE1, TEST1, (int)(sizeof(TEST1) / sizeof(TEST1[0])), s);
     md_page_set(MD_TEST_PAGE2, TEST2, (int)(sizeof(TEST2) / sizeof(TEST2[0])), s);
 #endif

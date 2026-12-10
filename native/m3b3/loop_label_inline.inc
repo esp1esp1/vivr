@@ -912,7 +912,20 @@ static void poll_live_switches(void)
         }
     }
     {
-        const bool hide = sw_on(VIVR_DIR "ps5-fg-hidegens");
+#if G6_VR
+        /* a diagnostic (2026-12-10, off by default, live): in the headset only the real pairs are shown - is a fault
+         * in the generated pairs? The same path as the A/B below (a block's real pair is all that is drawn and
+         * queued; the VR thread holds it over the block's refreshes, Hmd2 reprojecting it as any held pair) */
+        static bool s_real_only = false;
+        const bool real_only = sw_on(VIVR_DIR "ps5-fg-vr-real-only") && vr_active();
+        if (real_only != s_real_only)
+            flog(VR_LOG, "real only: %s\n",
+                 real_only ? "on - the generated pairs are not shown (a diagnostic, expect judder)" : "off");
+        s_real_only = real_only;
+#else
+        const bool real_only = false;
+#endif
+        const bool hide = sw_on(VIVR_DIR "ps5-fg-hidegens") || real_only;
         if (hide != g_hide_gens)
         {
             g_hide_gens = hide;
