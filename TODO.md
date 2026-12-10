@@ -25,8 +25,9 @@ one build for outside testers; the menu's version reads `V0.2.4 T1`. Take the te
   small pipelines now built in a compile scope (`copyin.inc`, `mvview.inc`, `mvcalib.inc`); the merged eye pass as a
   whole (42788 words; PC model: 1 extra arena, peak 6915 KiB). First launch: read the worker log's `heap: arena after
   the eye pass's pipeline` line, VR and flat.
-- Seen on the way, not changed: off the headset `md_build_pages` puts nine rows into `vrs[MD_MAX_ITEMS]` (eight):
-  the ninth (Heat haze) is written past the array and never shown on VR settings.
+- Fixed on the way: off the headset `md_build_pages` put nine rows into `vrs[MD_MAX_ITEMS]` (eight), the ninth past
+  the array. The array is one longer now; Heat haze, the ninth, is still on no page off the headset (as it was: the
+  page shows eight rows). In the headset it shows.
 
 ## Thin objects in the gap band (2026-12-09)
 

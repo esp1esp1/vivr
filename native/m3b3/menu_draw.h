@@ -649,7 +649,9 @@ static void md_build_pages(const md_state &s)
     const int vr_res = s.pro && s.v[IT_VRPUPS] == 1 ? IT_VRPPSSR : IT_VRPRES;
     int patches[MD_MAX_ITEMS] = {IT_OVERLAY, IT_BLUR, IT_SKIPINTRO}, np = 3;
     int gfx[MD_MAX_ITEMS], ng = 0;
-    int vrs[MD_MAX_ITEMS], nvrs = 0;
+    /* one more than a page shows: off the headset nine rows are listed (VR graphics is the ninth) and md_page_set
+     * takes the first MD_MAX_ITEMS - the last, Heat haze, is on no page there (as before; its switch still works) */
+    int vrs[MD_MAX_ITEMS + 1], nvrs = 0;
     vrs[nvrs++] = IT_VRPSTATUS;
     /* Graphics: the TV's (a flat launch's) rows; the headset's are on VR graphics (11), where Graphics goes in VR */
     gfx[ng++] = IT_RES;
