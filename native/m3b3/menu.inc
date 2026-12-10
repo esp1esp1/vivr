@@ -873,7 +873,16 @@ static const struct
               {IT_VRUIDEPTH, VR_UI_DEPTH_OFF_FLAG}, {IT_VRGAPAA, VR_FILL_AA_FLAG}, {IT_VRGAPROWS, VR_FILL_ROWS_FLAG},
               {IT_VRHIST, VR_FILL_HISTORY_FLAG}, {IT_VRPROJHUD, VR_PROJ_HUD_FLAG},
               {IT_VRFOVTYPE, VR_FOVEATE_FIXED_FLAG}, {IT_WHPUSH, WHEEL_PUSH_OFF_FLAG},
-              {IT_WHWIN, WHEEL_WINDOWS_FLAG}};
+              {IT_WHWIN, WHEEL_WINDOWS_FLAG},
+#if MD_TEST_PAGE /* TEMPORARY: the TEST SWITCHES pages' rows (menu_draw.h) */
+              {IT_TFBOX, VR_FOVEA_BOX_OFF_FLAG}, {IT_TOVFOV, VR_OVERLAY_FOVEA_OFF_FLAG},
+              {IT_TRCAS, VR_SHARP_RCAS_FLAG}, {IT_TTHIN, VR_FILL_THIN_FLAG}, {IT_TFILLNEXT, VR_FILL_NEXT_FLAG},
+              {IT_THISTOLD, VR_FILL_HISTORY_OLD_FLAG}, {IT_TAAOLD, VR_FILL_AA_OLD_FLAG},
+              {IT_THUDROWS, VR_HUD_ROWS_FLAG}, {IT_THUDFILL, VR_HUD_FILL_FLAG}, {IT_THUDLOCK, VR_HUD_LOCK_FLAG},
+              {IT_TNOTURN, VR_PAUSE_NOTURN_FLAG}, {IT_TARMERGE, ARENA_MERGE_FLAG}, {IT_TARABORT, ARENA_ABORT_FLAG},
+              {IT_TEYELATE, VR_EYE_LATE_FLAG},
+#endif
+};
 /* HUD in view: OFF = VR_HUD_OFF_FLAG; NEAR / MID / EDGE = VR_HUD_PULL_FLAG absent (0.55) / "0.7" / "0.85" */
 static const char *const MVR_HUD[4] = {nullptr, nullptr, "0.7", "0.85"};
 /* Aim follows head: VR_HEAD_AIM_FLAG "0" = OFF, "2" (or empty) = AIM, "6" = GUN (vr.inc vr_look_hook), absent (or "7")
@@ -2358,6 +2367,12 @@ static void menu_input(uint32_t b, uint64_t now)
             go_to(5, md_row_of(5, IT_VRMORE));
         else if (page == MD_GAPS_PAGE)
             go_to(5, md_row_of(5, IT_VRGAPSPG));
+#if MD_TEST_PAGE /* TEMPORARY: from VR picture in the headset, from game patches without it */
+        else if (page == MD_TEST_PAGE1)
+            md_row_of(0, IT_VRPIC) >= 0 ? go_to(4, md_row_of(4, IT_TESTPG)) : go_to(2, md_row_of(2, IT_TESTPG));
+        else if (page == MD_TEST_PAGE2)
+            go_to(MD_TEST_PAGE1, md_row_of(MD_TEST_PAGE1, IT_TESTPG2));
+#endif
         else if (page == MD_PROJ_PAGE)
             go_to(4, md_row_of(4, IT_VRPROJPG));
         else if (page == 8)
@@ -2422,6 +2437,12 @@ static void menu_input(uint32_t b, uint64_t now)
             go_to(9, 0);
         else if (id == IT_VRGAPSPG && go)
             go_to(MD_GAPS_PAGE, 0);
+#if MD_TEST_PAGE
+        else if (id == IT_TESTPG && go)
+            go_to(MD_TEST_PAGE1, 0);
+        else if (id == IT_TESTPG2 && go)
+            go_to(MD_TEST_PAGE2, 0);
+#endif
         else if (id == IT_VRPROJPG && go)
             go_to(MD_PROJ_PAGE, 0);
         else if (id == IT_VRPATCHES && go)

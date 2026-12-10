@@ -1,5 +1,32 @@
 # TODO
 
+## Testers build T1 (2026-12-10, branch `testers`): temporary
+
+The lanes eyepass (gap speed-ups, thin fix, RCAS, overlay foveation, fill-next, the fovea box), hud-fix and arena2 in
+one build for outside testers; the menu's version reads `V0.2.4 T1`. Take the temporary parts out before a release.
+
+- **The TEST SWITCHES pages** (`menu_draw.h` `MD_TEST_PAGE`, 1 in this build; 0 takes out the rows `IT_TEST*` /
+  `IT_T*`, the two pages, their links and `menu.inc`'s `MVR_ON` entries). In the headset: VR picture > Test switches;
+  off it: Game patches > Test switches. Each row is a `/data/vivr` switch (a folder) with a verdict in its help
+  line. Page 1: Fovea box (ON, `ps5-fg-vr-fovea-box-off`), Foveation in menus (ON, `-overlay-fovea-off`), RCAS
+  sharpening (`-sharp-rcas`), Thin-object fix (`-fill-thin`), Fill from next frame (`-fill-next`), Old history pass
+  (`-fill-history-old`), Old AA pass (`-fill-aa-old`). Page 2: HUD: side strips only (`-hud-rows`), HUD: fill
+  minimap's place (`-hud-fill`), HUD lock in turns (`-hud-lock`, the folder = 1), No turn while paused
+  (`-pause-noturn`), and for the next launch Arena merge (`ps5-fg-arena-merge`), Arena abort (`ps5-fg-arena-abort`),
+  Eye pass late (`ps5-fg-vr-eye-late`). On no page on purpose: `ps5-fg-arena-abort-test` (it aborts a compile) and
+  `ps5-fg-vr-tv-nocopy` (it stalls the headset).
+- **Defaults changed** from the console session of 2026-12-10: the fovea box and foveation under overlays are on
+  (their `-off` switches above; the old on-switches are no longer read). When the testers agree, the `-off` switches
+  can go too.
+- **Removed**: the gap-opt round-2 trials (`ps5-fg-vr-gapopt-marks2`, `-histlog`, `-histunroll`: 0.00-0.04 ms a block
+  on the console). `extras()` bits 4-6 are free again; bits 22-23 are kept for the outer fill's work (branch `outer2`).
+- **Not run on a console in this build**: the hud switches, the arena switches, the eye pass late, fill-next; the three
+  small pipelines now built in a compile scope (`copyin.inc`, `mvview.inc`, `mvcalib.inc`); the merged eye pass as a
+  whole (42788 words; PC model: 1 extra arena, peak 6915 KiB). First launch: read the worker log's `heap: arena after
+  the eye pass's pipeline` line, VR and flat.
+- Seen on the way, not changed: off the headset `md_build_pages` puts nine rows into `vrs[MD_MAX_ITEMS]` (eight):
+  the ninth (Heat haze) is written past the array and never shown on VR settings.
+
 ## Thin objects in the gap band (2026-12-09)
 
 `ps5-fg-vr-fill-thin` (off, live): with Gap band 6 / Gap edges 8 a pale copy beside thin bright bars (railings,
@@ -112,8 +139,8 @@ pipelines then the eye pass; `native/m3b3/tests/run_heap_tests.sh`). One console
   pipeline: ...`, and VR starts as after any plug-in (the VR patches still only go in at launch). Its failure path
   (`stereo: the eye pass could not be built - VR stays OFF for this session`, a notification, no Hmd2 call) can be
   forced with `ps5-fg-arena-abort-test` beside it.
-- Found on the way, not changed: three pipelines are built outside any compile scope, so their compiler blocks still
-  come from the game's heap (the frame copy-in `copyin.inc`, the motion-vector view `mvview.inc` and its calibration
+- Found on the way (in a compile scope since the testers build, 2026-12-10): three pipelines were built outside any
+  compile scope, so their compiler blocks still came from the game's heap (the frame copy-in `copyin.inc`, the motion-vector view `mvview.inc` and its calibration
   `mvcalib.inc`; small shaders). `ps5-fg-arena-abort` puts every build in a scope; without it they are as before.
   And a flat launch still allocates the eye buffers (573 MiB at scale 1.40 in `session-1209/gapopt-flat-vr.txt`).
 
@@ -162,7 +189,8 @@ Built on `stack`, not yet run on the console. One commit an item; every new swit
   brightest overshoot past the unsharpened picture 21-27 levels against CAS's 55-89, the mean 35-50 % less, so also
   a little softer). VR log `stereo: sharpening by RCAS (FSR 1's)` / `by CAS (the default)`. The eye pass grew ~850 SPIR-V words: check the worker's `heap: arena
   after the eye pass's pipeline` line stays well inside its 32 MiB.
-- B4 `ps5-fg-vr-overlay-fovea` (off): open the menu in the headset, the switch on against off: the menu's text, a
+- B4, on by default since the testers build (`ps5-fg-vr-overlay-fovea-off` turns it off; console 2026-12-10: 1.96-2.07
+  ms a block with the gaze ring up, tester: looks good): open the menu in the headset, on against off: the menu's text, a
   `ps5-fg-vr-say` banner and the gaze ring stay crisp, and the picture round them turns foveated (bilinear past ~14
   degrees from where you look) instead of full. The VR log's `block:` warp ms with the menu open should drop ~2 ms.
   VR log `fovea: kept while the menu, a banner or the gaze ring shows ...`.
@@ -170,7 +198,8 @@ Built on `stack`, not yet run on the console. One commit an item; every new swit
   the switch on against off: the trailing side's gap in the in-between frames should show the true background more
   often, with no new 30 Hz pulse at the gap. VR log `history: generated pairs may take frame B's own background ...`;
   the `history: ... covered X %` share should rise. Replay scores: `docs/vr-gapfill.md` "Fill from the next frame".
-- C1 `ps5-fg-vr-fovea-box` (off; needs foveation on, the default 10): stand still, menu shut, the switch on against off
+- C1, on by default since the testers build (`ps5-fg-vr-fovea-box-off` turns it off; console 2026-12-10: 1.09-1.13 ms a
+  block, tester: looks good; needs foveation on, the default 10): stand still, menu shut, on against off
   as in `docs/vr-tests.md`: the VR log's `block:` warp ms should drop (estimate 0.4-1.0 ms a block), the picture the
   same. Look round fast with the eyes: no blocky patch where you land (a block past the box is drawn a pixel for four
   for one pair). VR log `fovea box: on ...`, every 10 s `fovea box: N of M pairs boxed, the boxes X % ...`.

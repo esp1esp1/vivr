@@ -33,6 +33,12 @@
 #define MD_TILES (MD_TW * MD_TH)
 #define MD_TILE_TEXELS 16384u
 #define MD_BUF_TPR 30u /* tiles in a display-buffer row (3840 / 128) */
+/* TEMPORARY, the testers build (2026-12-10): the two TEST SWITCHES pages - a row for each switch on trial, with what
+ * it does and what to look for (their rows IT_TEST* below, md_build_pages, menu.inc MVR_ON). 0 takes the rows, the
+ * pages and the two links to them (VR picture in the headset, Game patches off it) out: the menu as before */
+#ifndef MD_TEST_PAGE
+#define MD_TEST_PAGE 1
+#endif
 #ifndef MD_VERSION
 /* the mod's release (its vr-vX.Y.Z tag), under the title: bump it with each release. "T1" = the testers build 1
  * (2026-12-10), not a release: take it off again for one */
@@ -167,6 +173,24 @@ enum
     IT_WHWIN,     /* windows on L3 OFF / ON, unstable: /data/vivr/ps5-fg-wheel-windows (wheel.inc g_win_on) */
     IT_GFXTAB,    /* graphics: the game's own Graphics settings page as a tab of its Settings menu
                    * (/data/vivr/ps5-fg-patch-gfxtab: native/one/gfxtab.inc, next launch; upstream V0.10 TEST 5V) */
+#if MD_TEST_PAGE
+    IT_TESTPG,    /* -> the first TEST SWITCHES page (MD_TEST_PAGE1); the rows below are /data/vivr switches, on = there */
+    IT_TFBOX,     /* fovea box ON / OFF: vr.inc VR_FOVEA_BOX_OFF_FLAG */
+    IT_TOVFOV,    /* foveation under the menu, a banner, the gaze ring ON / OFF: vr.inc VR_OVERLAY_FOVEA_OFF_FLAG */
+    IT_TRCAS,     /* vr.inc VR_SHARP_RCAS_FLAG */
+    IT_TTHIN,     /* vr.inc VR_FILL_THIN_FLAG */
+    IT_TFILLNEXT, /* vrhist.inc VR_FILL_NEXT_FLAG */
+    IT_THISTOLD,  /* vrhist.inc VR_FILL_HISTORY_OLD_FLAG */
+    IT_TAAOLD,    /* vrgapaa.inc VR_FILL_AA_OLD_FLAG */
+    IT_TESTPG2,   /* -> the second page (MD_TEST_PAGE2) */
+    IT_THUDROWS,  /* vr.inc VR_HUD_ROWS_FLAG */
+    IT_THUDFILL,  /* vr.inc VR_HUD_FILL_FLAG */
+    IT_THUDLOCK,  /* vr.inc VR_HUD_LOCK_FLAG (the folder = 1: the generator and the eye pass) */
+    IT_TNOTURN,   /* vr.inc VR_PAUSE_NOTURN_FLAG */
+    IT_TARMERGE,  /* lsfg_test.cpp ARENA_MERGE_FLAG (read at module start) */
+    IT_TARABORT,  /* lsfg_test.cpp ARENA_ABORT_FLAG (the same; its -test switch is on no page: it aborts on purpose) */
+    IT_TEYELATE,  /* vr.inc VR_EYE_LATE_FLAG (the same) */
+#endif
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -217,7 +241,9 @@ enum
     OVL_GAME,  /* bit 1: the game's own FPS counter (next launch) */
     OVL_BOTH
 };
-#define MD_PAGES 18 /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes, 7 graphics, 8 spawn vehicle, 9 VR head & ride, 10 VR settings, 11 VR graphics, 12 Pro settings, 13 the disclaimer, 14 VR aim, 15 peripherals, 16 VR gaps, 17 VR projection */
+#define MD_PAGES (18 + 2 * MD_TEST_PAGE) /* 0 main, 1 tuning, 2 game patches, 3 your XML patches, 4 VR picture, 5 VR 3D & head, 6 VR eyes, 7 graphics, 8 spawn vehicle, 9 VR head & ride, 10 VR settings, 11 VR graphics, 12 Pro settings, 13 the disclaimer, 14 VR aim, 15 peripherals, 16 VR gaps, 17 VR projection */
+#define MD_TEST_PAGE1 18 /* TEMPORARY (MD_TEST_PAGE): the eye pass's switches */
+#define MD_TEST_PAGE2 19 /* and the HUD's and the memory's */
 #define MD_GAPS_PAGE 16
 #define MD_PROJ_PAGE 17
 #define MD_PERIPH_PAGE 15
@@ -448,6 +474,34 @@ static const md_item MD_IT[IT_COUNT] = {
     {"☰", "Graphics menu", 2, {"OFF", "ON"},
      "The game’s hidden Graphics page as a first tab, MVFG,\nin its Settings menu. Experimental. Applies next launch.",
      false, true},
+#if MD_TEST_PAGE /* TEMPORARY: the testers build's rows, in IT_TEST*'s order; the verdicts are 2026-12-10's */
+    {"⚙", "Test switches", 0, {}, "This test build's switches, with what each does and\nwhat to look for. Not part of a release."},
+    {"◉", "Fovea box", 2, {"ON", "OFF"},
+     "Saves about 1.1 ms. No visible change expected:\nreport coarse patches after fast eye movements."},
+    {"◉", "Foveation in menus", 2, {"ON", "OFF"},
+     "Saves about 2 ms while a menu or message shows.\nReport soft menu text."},
+    {"◈", "RCAS sharpening", 2, {"OFF", "ON"},
+     "Same speed. Gentler than the default, fewer bright\nhalos; subtle."},
+    {"▦", "Thin-object fix", 2, {"OFF", "ON"},
+     "Keeps thin bars from the gap band. No visible gain\nseen so far."},
+    {"▦", "Fill from next frame", 2, {"OFF", "ON"},
+     "Untested. May fill gaps better while moving (with\nGaps > History on)."},
+    {"◷", "Old history pass", 2, {"OFF", "ON"}, "Slower, same picture; only to compare."},
+    {"◷", "Old AA pass", 2, {"OFF", "ON"}, "Slower, same picture; only to compare."},
+    {"⚙", "More test switches", 0, {}, "The HUD's switches and the memory switches (next\nlaunch)."},
+    {"▣", "HUD: side strips only", 2, {"OFF", "ON"},
+     "Untested. Should stop world markers at the left and\nright edge being blacked out and redrawn."},
+    {"▣", "HUD: fill minimap's place", 2, {"OFF", "ON"}, "Untested. Removes the black square bottom left."},
+    {"▣", "HUD lock in turns", 2, {"OFF", "ON"}, "Untested. Fewer HUD ghosts in stick turns."},
+    {"▣", "No turn while paused", 2, {"OFF", "ON"},
+     "Untested. Should stop menu text flicker with stick\nturns on FRAMEGEN."},
+    {"☰", "Arena merge", 2, {"OFF", "ON"},
+     "Untested; memory. Shader compiles pack their arena\ntighter. Applies at the next launch.", false, true},
+    {"☰", "Arena abort", 2, {"OFF", "ON"},
+     "Untested; memory. A compile out of memory fails; the\ngame keeps running. Applies at the next launch.", false, true},
+    {"☰", "Eye pass late", 2, {"OFF", "ON"},
+     "Untested; memory. A TV launch builds the eye pass\nonly when VR starts. Applies at the next launch.", false, true},
+#endif
 };
 /* the help of the rows whose values differ most: one a value */
 static const char *const MD_MODE_HELP[6] = {
@@ -619,6 +673,10 @@ static void md_build_pages(const md_state &s)
         if (G6_VR)
             patches[np++] = IT_VRPATCHES;
         patches[np++] = IT_PERIPH; /* off the headset: on game patches (the main page is full) */
+#if MD_TEST_PAGE
+        if (G6_VR)
+            patches[np++] = IT_TESTPG; /* TEMPORARY: the eighth row; the memory switches are read at any launch */
+#endif
         vrs[nvrs++] = IT_VRGFX; /* off the headset: to set them before a VR launch (or after one failed) */
     }
     vrs[nvrs++] = IT_VRPFP;
@@ -659,6 +717,9 @@ static void md_build_pages(const md_state &s)
     pic[npic++] = IT_VRHUD;
     pic[npic++] = IT_VRUIDEPTH;
     pic[npic++] = IT_VRPROJPG; /* its rows on MD_PROJ_PAGE */
+#if MD_TEST_PAGE
+    pic[npic++] = IT_TESTPG; /* TEMPORARY: the eighth row at most (HDR white is the seventh) */
+#endif
     /* eight rows at most (MD_MAX_ITEMS): the rest of the head's on page 9, the gap rows on MD_GAPS_PAGE */
     static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPSPG, IT_VRSIZE, IT_VRWIDE, IT_VRTURN, IT_VRHEAD, IT_VRMORE};
     /* Head dead zone stays OFF, on no page (its /data switch still works); Bike eye height is on VR settings */
@@ -693,6 +754,13 @@ static void md_build_pages(const md_state &s)
     md_page_set(12, PROSET, (int)(sizeof(PROSET) / sizeof(PROSET[0])), s);
     static const int DISC[] = {IT_DISC1, IT_DISC2, IT_DISC3, IT_DISCOK};
     md_page_set(MD_DISC_PAGE, DISC, (int)(sizeof(DISC) / sizeof(DISC[0])), s);
+#if MD_TEST_PAGE
+    static const int TEST1[] = {IT_TFBOX,     IT_TOVFOV,   IT_TRCAS,  IT_TTHIN,
+                                IT_TFILLNEXT, IT_THISTOLD, IT_TAAOLD, IT_TESTPG2};
+    static const int TEST2[] = {IT_THUDROWS, IT_THUDFILL, IT_THUDLOCK, IT_TNOTURN, IT_TARMERGE, IT_TARABORT, IT_TEYELATE};
+    md_page_set(MD_TEST_PAGE1, TEST1, (int)(sizeof(TEST1) / sizeof(TEST1[0])), s);
+    md_page_set(MD_TEST_PAGE2, TEST2, (int)(sizeof(TEST2) / sizeof(TEST2[0])), s);
+#endif
 
     /* the values at the launch: the first build's (menu_install, right after the switches are read as the module
      * loads). A restart is pending while a marked row differs from its launch value; set back, it is not. */
@@ -1052,6 +1120,11 @@ static void md_render(uint16_t *cv, const md_view &v)
     const float L = MD_L;
     md_text(cv, MF_TITLE, L, MD_INSET + 34, "VIVR", MD_WHITE, 3.f, MD_TITLE_GRAD);
     md_text(cv, MF_SUB, L + 2, MD_INSET + 136,
+#if MD_TEST_PAGE
+            v.page == MD_TEST_PAGE1 ? "TEST SWITCHES"
+            : v.page == MD_TEST_PAGE2 ? "TEST SWITCHES 2"
+            :
+#endif
             v.page == MD_GAPS_PAGE ? "VR GAPS"
             : v.page == MD_PROJ_PAGE ? "VR PROJECTION"
             : v.page == MD_AIM_PAGE ? "VR AIM"
