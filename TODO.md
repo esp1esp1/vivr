@@ -21,6 +21,8 @@ one build for outside testers; the menu's version reads `V0.2.4 T1`. Take the te
   can go too.
 - **Removed**: the gap-opt round-2 trials (`ps5-fg-vr-gapopt-marks2`, `-histlog`, `-histunroll`: 0.00-0.04 ms a block
   on the console). `extras()` bits 4-6 are free again; bits 22-23 are kept for the outer fill's work (branch `outer2`).
+- **64 MiB VMA blocks (batch B1) on a PS5 Pro only**: a base PS5's VR launch keeps v0.2.4's block size (worker log
+  `vma: block size ...` says which and why; "Batch B" below).
 - **Not run on a console in this build**: the hud switches, the arena switches, the eye pass late, fill-next; the three
   small pipelines now built in a compile scope (`copyin.inc`, `mvview.inc`, `mvcalib.inc`); the merged eye pass as a
   whole (42788 words; PC model: 1 extra arena, peak 6915 KiB). First launch: read the worker log's `heap: arena after
@@ -150,8 +152,10 @@ pipelines then the eye pass; `native/m3b3/tests/run_heap_tests.sh`). One console
 
 Built on `stack`, not yet run on the console. One commit an item; every new switch is off by default. What to check:
 
-- B1 VMA blocks of 64 MiB at a VR launch: worker log `vma: block size 64 MiB (a VR launch)` (flat: `VMA's
-  default`). The VR log's `after setup` free memory should stay near `before eye buffer` (608 MiB on the 2026-12-09
+- B1 VMA blocks of 64 MiB at a VR launch, on a PS5 Pro only since the testers build (2026-12-10; a base PS5 and a
+  console not known keep VMA's default as v0.2.4: with no driver pool a 64 MiB block opened after the Hmd2 reserve
+  check could leave Hmd2 short, base-mem's R1; no switch): worker log `vma: block size 64 MiB (a VR launch on a PS5
+  Pro)` (flat: `VMA's default ...`; a VR launch elsewhere: `... a VR launch, but not on a PS5 Pro ...`). The VR log's `after setup` free memory should stay near `before eye buffer` (608 MiB on the 2026-12-09
   layout, not 352), and the worker's `menu: ... mapped 2...` should be inside the pool, not `4000720000`.
 - B2 free memory after Hmd2 starts: VR log `stereo: direct memory ... (after the headset library started)`, right
   after the `reprojection:` line; about 129 MiB less than `after setup` on a Pro.

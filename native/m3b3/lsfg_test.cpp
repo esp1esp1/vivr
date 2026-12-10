@@ -1938,7 +1938,12 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
      * 3.4.0-development, VmaBlockVector::AllocateFromBlockVector: 1/8, 1/4, 1/2 of 256 MiB while smaller than the
      * largest block so far and at least twice the request; over half a block = its own allocation). The driver's pool
      * never takes a block back, and the fourth block's 256 MiB did not fit the pool's last 247 MiB, so it came from the
-     * kernel with up to 227 MiB of it idle (mem-review 2026-12-09, five VR launches' addresses). Flat is unchanged */
+     * kernel with up to 227 MiB of it idle (mem-review 2026-12-09, five VR launches' addresses). Flat is unchanged.
+     * Only on a PS5 Pro (the direct memory's size, as menu.inc menu_install and native/one/patches.inc tell it): a base
+     * PS5 has no driver pool, every block is the kernel's, and the VR thread keeps VR_HMD2_RESERVE before allocations
+     * that can still open a block (the disparity map, the menu) - a 64 MiB one there can leave Hmd2 less than the
+     * 96 MiB it asks for at once (base-mem's review 2026-12-10, R1; no base PS5 has run 64 MiB blocks). A base PS5 and
+     * a console not known keep VMA's default, as v0.2.4 */
     VmaAllocatorCreateInfo vci = {};
     vci.vulkanApiVersion = VK_API_VERSION_1_1;
     vci.flags = VMA_ALLOCATOR_CREATE_EXTERNALLY_SYNCHRONIZED_BIT;
@@ -1951,10 +1956,15 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         g_vr_launch = stat(VR_OFF_FLAG, &vr_st) != 0 && vr_hmd_present();
     }
 #endif
-    if (g_vr_launch)
+    const int64_t vma_dms = sceKernelGetDirectMemorySize();
+    const bool vma_pro = vma_dms >= (INT64_C(13056) << 20);
+    if (g_vr_launch && vma_pro)
         vci.preferredLargeHeapBlockSize = 64ull << 20;
     flog(VIVR_DIR "ps5-worker.txt", "vma: block size %s\n",
-         g_vr_launch ? "64 MiB (a VR launch)" : "VMA's default (256 MiB, the first ones smaller)");
+         g_vr_launch && vma_pro ? "64 MiB (a VR launch on a PS5 Pro)"
+         : g_vr_launch          ? "VMA's default (256 MiB, the first ones smaller): a VR launch, but not on a PS5 Pro - 64 "
+                                  "MiB blocks are the Pro's only"
+                                : "VMA's default (256 MiB, the first ones smaller)");
     VmaAllocator allocator = VK_NULL_HANDLE;
     if (vmaCreateAllocator(&vci, &allocator) != VK_SUCCESS)
         return 8;
