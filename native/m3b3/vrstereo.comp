@@ -103,8 +103,9 @@ float proj_k() { return pc.out_r == pc.out_l || pc.out_l <= 0.0 ? 1.0 : pc.out_r
 // THE PROJECTION'S EXTRAS (vr.inc vr_record_begin: VR_PROJ_HUD_FLAG, VR_OUTER_FLAG, the test switches). Their bits
 // ride in pc.in_r, the right eye's nose tangent, which is the left's (pc.in_l): XOR'd into its low 23 bits, so 0 = in_r
 // == in_l, as every frame and capture before them; the geometry reads in_l. Bits 0-1 and 3: the outer fill's level
-// (outer_level); bit 2: the HUD at its own 16:9 shape (only while the UI layer is mapped and the game runs); bits 4-6:
-// free (three gap-opt trials until 2026-12-10: no gain on the console); bit 7: foveation kept while an overlay
+// (outer_level); bit 2: the HUD at its own 16:9 shape (only while the UI layer is mapped and the game runs); bit 4:
+// sky texels beside something take its depth (splat THIN SKY, ps5-fg-vr-thin-sky); bits 5-6: free (bits 4-6 were
+// three gap-opt trials until 2026-12-10: no gain on the console); bit 7: foveation kept while an overlay
 // shows (block_full; off with ps5-fg-vr-overlay-fovea-off); bit 8: a generated pair's history fill may take age 0
 // (ps5-fg-vr-fill-next); bits 9-14 and 15-20: the fovea box's half width and height in 32 eye px (fbox_half);
 // bit 21: thin objects kept from the gap band and the gap edges (band_obj, ps5-fg-vr-fill-thin); bit 22: the outer
@@ -655,6 +656,17 @@ void splat()
     if (r.x >= int(pc.rw) || r.y >= int(pc.rh))
         return;
     float d = texel_disparity(r);
+    // THIN SKY (extras() bit 4, vr.inc VR_THIN_SKY_FLAG; off by default). A wire against the sky is ~1.5 render texels
+    // of colour with soft edges under ~3 texels of depth whose rim steps a texel at a time: where the colour's fringe
+    // pokes out of the depth it is sky to the warp and stays put while the wire moves - the wire torn into pieces,
+    // other ones in each eye and each frame (replay 2026-12-11, vr-jaggy-1209: 9-34 pieces a 240x150 eye px crop,
+    // 2 with stereo off; tester: "telephone wires choppy"). With the bit a texel with no depth takes the nearest of
+    // its 8 neighbours': the wire and its fringe move as one, and the rim of sky that moves with it shows nothing on
+    // plain sky. One call in a loop (each call site is a copy in the compiled shader)
+    if (d <= 0.0 && (extras() & 16u) != 0u)
+        [[dont_unroll]] for (int i = 0; i < 9; i++)
+            d = max(d, texel_disparity(clamp(r + ivec2(i % 3 - 1, i / 3 - 1), ivec2(0),
+                                             ivec2(int(pc.rw) - 1, int(pc.rh) - 1))));
     if ((pc.phase & 64u) != 0u)
         d = ui_disparity(r, d);
     imageStore(dmap, r, vec4(d));

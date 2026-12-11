@@ -347,6 +347,11 @@ static volatile bool g_vr_outer_soft = false;
  * near object, and with a band on the object side's edge blend is a quarter. Off by default, live */
 #define VR_FILL_THIN_FLAG VIVR_DIR "ps5-fg-vr-fill-thin"
 static volatile bool g_vr_fill_thin = false;
+/* exists: a sky texel (no depth) beside something takes its depth in the eye pass's first phase (vrstereo.comp splat
+ * THIN SKY, extras() bit 4): wires against the sky came out torn, other pieces in each eye and frame (replay
+ * 2026-12-11, vr-jaggy-1209; tester: "telephone wires choppy"). Off by default, live */
+#define VR_THIN_SKY_FLAG VIVR_DIR "ps5-fg-vr-thin-sky"
+static volatile bool g_vr_thin_sky = false;
 /* foveation kept while the menu, a banner or the gaze ring shows (batch B4, perf-review 2026-12-09 item 2: every 2x2
  * block drawn a pixel at a time while one shows cost ~2.3 ms a block, warp 6.45 against 4.2 ms with the menu open):
  * only the blocks on their rectangles stay full (vrstereo.comp block_full, extras() bit 7). On by default since the
@@ -363,6 +368,10 @@ static volatile bool g_vr_overlay_fovea = false;
 #define VR_FOVEA_BOX_OFF_FLAG VIVR_DIR "ps5-fg-vr-fovea-box-off"
 static volatile bool g_vr_fovea_box = false;
 static uint64_t g_vr_fbox_pairs = 0, g_vr_fbox_boxed = 0, g_vr_fbox_px = 0; /* pairs, of them boxed, their box px */
+/* the gaze lag line's (vr_gaze_poll): blocks whose fovea was more than 2 degrees from the block before's, and the
+ * largest such move in thousandths of a degree; counted where a pair is recorded (vr_fovea_box), read and cleared by
+ * the VR thread once a second */
+static volatile uint32_t g_vr_fovea_moves = 0, g_vr_fovea_move_max = 0;
 /* THE CAMERA'S TURN out of the generator's motion (vr_block_head): the whole turn of the drawn camera between a block's
  * real frames (the stick's, the head's, comfort's) is taken out of the motion like the head's alone was, and each
  * generated frame's window turned back by its share (vr_record_pair), its render pose the head's between A and B.
@@ -3898,12 +3907,12 @@ static bool vr_record_begin(uint64_t seq)
     pc.fov[3] = g_vr_fov[1]; /* and its nose on the left */
     { /* and the projection's extras XOR'd into its low 23 bits (vrstereo.comp extras(): the shader reads the nose from
        * fov[1]): bits 0-1 and 3 the outer fill's level, bit 2 the HUD at its own shape (only while the UI layer is
-       * mapped), bits 4-6 free (the gap-opt trials dropped 2026-12-10), bit 7
+       * mapped), bit 4 sky texels beside something take its depth (VR_THIN_SKY_FLAG), bits 5-6 free, bit 7
        * foveation kept under an overlay (VR_OVERLAY_FOVEA_OFF_FLAG), bit 8 the history fill's age 0 (VR_FILL_NEXT_FLAG);
        * bits 9-20 are the fovea box's, set for each pair (vr_fovea_box);
        * bit 21: thin objects kept from the band and edges (VR_FILL_THIN_FLAG); bit 22: the outer fill's soft look
        * (VR_OUTER_SOFT_FLAG) */
-        const uint32_t x = (uint32_t)(g_vr_outer & 3) | (g_vr_outer & 4 ? 8u : 0u) |
+        const uint32_t x = (uint32_t)(g_vr_outer & 3) | (g_vr_outer & 4 ? 8u : 0u) | (g_vr_thin_sky ? 16u : 0u) |
                            (g_vr_overlay_fovea ? 128u : 0u) |
                            (g_vr_fill_next ? 256u : 0u) |
                            (g_vr_fill_thin ? 0x200000u : 0u) | (g_vr_outer_soft ? 0x400000u : 0u) |
@@ -4026,6 +4035,28 @@ static uint32_t vr_fovea_box(vr_stereo_push &pc)
     static uint32_t s_key[4] = {}, s_bits = 0;
     const uint32_t word = g_vr_say ? __atomic_load_n(&g_vr_say[7], __ATOMIC_ACQUIRE) : 0u;
     uint32_t bits = 0;
+    { /* how far the fovea moved since the block before (the gaze lag line): the word at each block's first pair */
+        static uint32_t s_blk = ~0u, s_blk_word = 0;
+        if ((pc.seq & 0x3fffffffu) != s_blk)
+        {
+            if ((word >> 24) && (s_blk_word >> 24) && word != s_blk_word)
+            {
+                const float ax = ((float)(word & 0xfffu) - 2048.0f) / 512.0f;
+                const float ay = ((float)((word >> 12) & 0xfffu) - 2048.0f) / 512.0f;
+                const float bx = ((float)(s_blk_word & 0xfffu) - 2048.0f) / 512.0f;
+                const float by = ((float)((s_blk_word >> 12) & 0xfffu) - 2048.0f) / 512.0f;
+                const float c = (ax * bx + ay * by + 1.0f) / sqrtf((ax * ax + ay * ay + 1.0f) * (bx * bx + by * by + 1.0f));
+                const float deg = acosf(fminf(1.0f, fmaxf(-1.0f, c))) * 57.29578f;
+                if (deg > 2.0f)
+                {
+                    __atomic_fetch_add(&g_vr_fovea_moves, 1u, __ATOMIC_RELAXED);
+                    if ((uint32_t)(deg * 1000.0f) > g_vr_fovea_move_max)
+                        g_vr_fovea_move_max = (uint32_t)(deg * 1000.0f);
+                }
+            }
+            s_blk = pc.seq & 0x3fffffffu, s_blk_word = word;
+        }
+    }
     if (g_vr_fovea_box && !(pc.flags & 64u) && (word >> 24))
     {
         const uint32_t key[4] = {word, pc.flags >> 16 & 0xffu, g_vr_eye_w, g_vr_eye_h};
@@ -5762,6 +5793,63 @@ static void vr_gaze_poll(void)
                  (unsigned)src, s_restarts);
     }
     set_fovea(fov_deg ? (fov_deg > 255u ? 255u : fov_deg) << 24 | (s_fovea ? s_fovea : 2048u | 2048u << 12) : 0u);
+    { /* THE GAZE LAG LINE, once a second while the stream runs (the fovea box and anything else drawn where the eyes
+       * look must keep up with them): from the result polled above, no further Hmd2 call.
+       * - age: this thread's clock (sceKernelGetProcessTime, us) less the sample's time at the poll. The sample's time
+       *   is in us (a `gaze:` probe line a second apart read 1001003 more, console 2026-12-10); that it is the same
+       *   clock is NOT verified: a value far from 0-50 ms means another clock, and then only its spread says anything.
+       *   What follows the poll is ours: the next block's latch (0-33 ms), the queue (0-33 ms), the display
+       * - distinct samples: how often the time changed between polls (the tracker's rate, at most the polls')
+       * - blinks: runs of polls without tracked eyes after a tracked one; the longest that ended or still runs
+       * - box moved: vr_fovea_box's count of blocks whose fovea was over 2 degrees from the block before's */
+        static uint64_t s_lag_next = 0, s_lag_time = 0, s_blink_at = 0, s_blink_max = 0;
+        static uint32_t s_lag_polls = 0, s_lag_ok = 0, s_lag_distinct = 0, s_lag_blinks = 0, s_lag_n = 0;
+        static int64_t s_lag_age[128];
+        static bool s_lag_was_ok = false;
+        const uint64_t now = sceKernelGetProcessTime();
+        s_lag_polls++;
+        if (rc == 0 && r.time != s_lag_time)
+            s_lag_distinct++, s_lag_time = r.time;
+        if (ok)
+        {
+            s_lag_ok++;
+            if (s_lag_n < 128u)
+                s_lag_age[s_lag_n++] = (int64_t)now - (int64_t)r.time;
+            if (s_blink_at)
+            {
+                s_blink_max = now - s_blink_at > s_blink_max ? now - s_blink_at : s_blink_max;
+                s_blink_at = 0;
+            }
+        }
+        else if (s_lag_was_ok)
+            s_lag_blinks++, s_blink_at = now;
+        s_lag_was_ok = ok;
+        if (now >= s_lag_next)
+        {
+            if (s_blink_at && now - s_blink_at > s_blink_max)
+                s_blink_max = now - s_blink_at;
+            for (uint32_t i = 1; i < s_lag_n; i++) /* at most 128, once a second */
+            {
+                const int64_t v = s_lag_age[i];
+                uint32_t j = i;
+                for (; j > 0 && s_lag_age[j - 1] > v; j--)
+                    s_lag_age[j] = s_lag_age[j - 1];
+                s_lag_age[j] = v;
+            }
+            const uint32_t moves = __atomic_exchange_n(&g_vr_fovea_moves, 0u, __ATOMIC_RELAXED);
+            const uint32_t move_max = __atomic_exchange_n(&g_vr_fovea_move_max, 0u, __ATOMIC_RELAXED);
+            if (s_lag_next)
+                flog(VR_LOG, "gaze: age %.1f / %.1f / %.1f ms (min / median / max of now - the sample's time at the "
+                     "poll; %u samples), %u distinct samples a second, eyes tracked in %u of %u polls, blinks %u "
+                     "(longest %u ms), box moved > 2 deg between blocks %u times (largest %.1f deg)\n",
+                     s_lag_n ? (double)s_lag_age[0] * 0.001 : 0.0, s_lag_n ? (double)s_lag_age[s_lag_n / 2u] * 0.001 : 0.0,
+                     s_lag_n ? (double)s_lag_age[s_lag_n - 1u] * 0.001 : 0.0, s_lag_n, s_lag_distinct, s_lag_ok,
+                     s_lag_polls, s_lag_blinks, (unsigned)(s_blink_max / 1000u), moves, (double)move_max * 0.001);
+            s_lag_next = now + 1000000u;
+            s_lag_polls = s_lag_ok = s_lag_distinct = s_lag_blinks = s_lag_n = 0;
+            s_blink_max = 0;
+        }
+    }
     if (!g_vr_gaze_on) /* the gaze: line comes with the probe (VR_GAZE_FLAG), not with foveation */
         return;
     const uint64_t now = sceKernelGetProcessTime();
@@ -6705,6 +6793,10 @@ static bool vr_poll_flag(void)
                  th ? "on - the gap band takes at most 2 px of a near object, its edge blend a quarter (with a band)"
                     : "off - the gap band and edges as before");
         g_vr_fill_thin = th;
+        const bool ts = sw_on(VR_THIN_SKY_FLAG);
+        if (ts != g_vr_thin_sky)
+            flog(VR_LOG, "thin sky: %s\n", ts ? "on - sky texels beside something take its depth (wires)" : "off");
+        g_vr_thin_sky = ts;
         const bool fb = !sw_on(VR_FOVEA_BOX_OFF_FLAG);
         if (fb != g_vr_fovea_box)
             flog(VR_LOG, "fovea box: %s\n",
