@@ -368,6 +368,16 @@ def docker(*cmd, env=None):
         return subprocess.run(list(cmd), cwd=REPO, env={**os.environ, "REPLAY_ROOT": REPO, **(env or {})},
                               capture_output=True, text=True)
     e = [x for k, v in (env or {}).items() for x in ("-e", f"{k}={v}")]
+    if os.environ.get("REPLAY_GPU") == "1":
+        # this PC's NVIDIA GPU instead of lavapipe (docker --gpus all with NVIDIA's container toolkit; 2026-12-11).
+        # Faster; lavapipe stays the reference: a GPU run's pictures are not promised bit for bit the same
+        # NVIDIA's own manifest names libGLX_nvidia, which gives no Vulkan without X: its EGL library does
+        icd = os.path.join(REPO, BUILD, "nvidia_egl_icd.json")
+        os.makedirs(os.path.dirname(icd), exist_ok=True)
+        with open(icd, "w") as f:
+            f.write('{"file_format_version":"1.0.1","ICD":{"library_path":"libEGL_nvidia.so.0","api_version":"1.3.0"}}\n')
+        e = ["--gpus", "all", "-e", "NVIDIA_DRIVER_CAPABILITIES=all",
+             "-e", f"VK_ICD_FILENAMES=/work/{os.path.relpath(icd, REPO)}", *e]
     return subprocess.run(["docker", "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}", "-v", f"{REPO}:/work",
                            "-w", "/work", *e, IMAGE, *cmd], capture_output=True, text=True)
 
