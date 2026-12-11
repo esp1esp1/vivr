@@ -265,6 +265,28 @@ The HUD trials (`ps5-fg-vr-hud-rows`, `-hud-fill`, `-hud-lock`; TODO.md "HUD fix
 `--ui layer.png:frame-ui.png`, the second the UI the generated frame holds (the fixed HUD at t of its opacity plus
 A's copy a turn aside, or with the generator's fix the layer itself). The generator's resolve is not replayed.
 
+## Compare two variants (A / B videos)
+
+`compare.py <set> --a <variant> --b <variant> [--name N] [--eye L|R] [--crop x,y,w,h] [--zoom N] [--seconds 10]`
+replays every block of a set with two of `score.py`'s variants (without the name: `tree`, `tree:8`,
+`tree:0:0:104`, another branch's `vrstereo.comp`...) and writes, in `<set>/out/cmp-<name>/`:
+
+- `A.mp4`, `B.mp4`: one eye, lossless H.265, the blocks played forward and back so the loop has no jump;
+- `sbs.mp4` (A | B at half size) and `diff.mp4` (|A - B| x 8) for any player;
+- `change.png`: per variant, how much each pixel changes from block to block (camera motion not taken out: read it
+  as A against B);
+- `<name>.compare.json`: the project file of the slider viewer in [apex-compute/ANR](https://github.com/apex-compute/ANR)
+  (`renderer --compare --project FILE`). That viewer is an external, optional tool with no licence: build it yourself,
+  never copy its code or ship its binaries here. It needs a real GPU; with Intel's driver (Mesa, 2026-12-11) its
+  pictures came out colour-negative, with NVIDIA's they are right
+  (`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/nvidia_icd.json`);
+- `provenance.json`: both variants, the shaders' and every input file's sha256.
+
+Needs `ffmpeg` on the PC. A full-eye compare of a 3-block capture takes about a minute and 250 MB; `--crop` with
+`--zoom` keeps it small. `REPLAY_GPU=1` runs the replays on the PC's NVIDIA GPU (docker `--gpus all`, NVIDIA's
+container toolkit): faster, but not bit for bit lavapipe's pictures, so never compare a GPU replay with a lavapipe
+one, and keep lavapipe for identity checks.
+
 ## Synthetic set
 
 ```bash
