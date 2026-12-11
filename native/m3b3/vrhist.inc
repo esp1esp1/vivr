@@ -31,6 +31,12 @@
  * default (replay prototype 2026-12-10, not yet judged in the headset) */
 #define VR_FILL_SPRITE_FLAG VIVR_DIR "ps5-fg-vr-fill-sprite"
 static volatile bool g_vr_fill_sprite = false;
+/* exists (with the history fill on): the calm hold - a gap shows the history whole, not faded toward the fill made
+ * again each frame as it ages, and keeps it 4 s where it kept it 1 s (vrhist.comp THE CALM HOLD, pc.flags bit 7; the
+ * pass tells the eye pass in its state word 8), live; off by default (replay 2026-12-11: the "raindrops in a puddle"
+ * were the fill's change from frame to frame showing through the history; not yet judged in the headset) */
+#define VR_FILL_CALM_FLAG VIVR_DIR "ps5-fg-vr-fill-calm"
+static volatile bool g_vr_fill_calm = false;
 static volatile bool g_vr_fill_next = false;
 struct vrhist_push /* vrhist.comp's push constants */
 {
@@ -291,7 +297,7 @@ static void vrhist_record(VkCommandBuffer cmd, uint64_t seq)
     hp.cap = bp.cap;
     hp.e2s = (float)FG_OW / (float)g_vr_eye_w;
     hp.flags = (bp.flags & 1u) | ((bp.stab & 1u) << 1) | (!g_vrhist_was_on || g_vr_paused ? 4u : 0u) |
-               (g_vr_fill_sprite ? 8u | ((g_vr_band & 7u) << 4) : 0u);
+               (g_vr_fill_sprite ? 8u | ((g_vr_band & 7u) << 4) : 0u) | (g_vr_fill_calm ? 128u : 0u);
     if (g_vrhist_old_want && !g_vrhist_old_failed && !g_vrhist_old_pipe)
     { /* the old pass's first use */
         const uint64_t t0 = tsc();
@@ -353,6 +359,15 @@ static void vrhist_poll(void)
         flog(VR_LOG, "history: the stored gap guess %s\n",
              sprite ? "on (gaps without real history show a guess kept on the background; with the history fill on)"
                     : "off");
+    }
+    const bool calm = sw_on(VR_FILL_CALM_FLAG);
+    if (calm != g_vr_fill_calm)
+    {
+        g_vr_fill_calm = calm;
+        flog(VR_LOG, "history: the calm hold %s\n",
+             calm ? "on (gaps show the history whole for up to 4 s, not faded toward the fill as it ages; with the "
+                    "history fill on)"
+                  : "off");
     }
     if (want != g_vrhist_want)
     {

@@ -151,8 +151,9 @@ layout(set = 0, binding = 6, r32f) uniform image2D dmap; // phase 0: each depth 
 // (vrhist.comp's header: [5] [6] the sampled gap pixels and those it covered). Without the switch: another image and
 // buffer, never read
 layout(set = 0, binding = 11, rg32ui) uniform readonly uimage2D hist;
-layout(std430, set = 0, binding = 12) buffer HistState { uint w[8]; } hst;
+layout(std430, set = 0, binding = 12) buffer HistState { uint w[9]; } hst;
 const float HIST_AGE = 30.0; // vrhist.comp's
+const float HIST_CALM_AGE = 120.0, HIST_CALM_TAIL = 4.0; // vrhist.comp THE CALM HOLD
 // the banner: h[0] 1 = shown; h[1] its centre's tangent x in the left eye (the right eye's is minus that: the
 // disparity of ~1 m); h[2] the centre's tangent y (up); h[3], h[4] the half extents in tangents; h[5], h[6] the
 // bitmap's size; from h[8] its texels, two a word: premultiplied grey (bits 0-7) and alpha (bits 8-15)
@@ -1464,7 +1465,10 @@ void main()
     // (the kept bilinear weight x (1 - age / HIST_AGE)). A generated frame looks at B's time: the point moved by the
     // background's motion (dep.xy at the mirror's sample, as depth_at moves the steadied depth); with extras() bit 8
     // (VR_FILL_NEXT_FLAG) it may take age 0 too, B's own background, which a generated frame's gap may show plainly
-    // (batch B8). Every 8th pixel each way of phase 1 counts into hst.w[5] / [6] for the log. 4 texel loads
+    // (batch B8). Every 8th pixel each way of phase 1 counts into hst.w[5] / [6] for the log. 4 texel loads.
+    // THE CALM HOLD (hst.w[8], vrhist.comp: /data/vivr/ps5-fg-vr-fill-calm): the confidence is the kept bilinear weight
+    // alone - the fill made again each frame does not show through the history - up to HIST_CALM_AGE frames, falling
+    // to 0 over the last HIST_CALM_TAIL of them
     if (hole != 0.0 && (pc.phase & 4u) != 0u)
     {
         vec2 qh = q0 + (mm - hole * hole_d - ex) * dv;
@@ -1477,6 +1481,8 @@ void main()
         const vec2 f = g - vec2(i0);
         const float tol = 0.5 * (hole_cut - shown) + 1.0;
         const float age_min = (extras() & 256u) != 0u && pc.tg < 1.0 ? 0.0 : 1.0; // VR_FILL_NEXT_FLAG
+        const bool calm = hst.w[8] != 0u;
+        const float age_max = calm ? HIST_CALM_AGE : HIST_AGE;
         vec3 hsum = vec3(0.0);
         float hn = 0.0, conf = 0.0;
         vec4 gs = vec4(0.0); // the stored guess: colour x weight, weight
@@ -1487,14 +1493,14 @@ void main()
             const float hd = hz > 0.0 ? min(pc.k * hz / pc.near_z, pc.cap) : 0.0;
             const float wb = ((j & 1) != 0 ? f.x : 1.0 - f.x) * ((j >> 1) != 0 ? f.y : 1.0 - f.y);
             const bool at = hd <= hole_cut && abs(hd - shown) <= tol;
-            const float w = wb * (age >= age_min && age < HIST_AGE && at ? 1.0 : 0.0);
+            const float w = wb * (age >= age_min && age < age_max && at ? 1.0 : 0.0);
             const vec3 hc = vec3(uvec3(v.x, v.x >> 10u, v.x >> 20u) & 1023u) / 1023.0;
             hsum += hc * w;
             // a stored guess (vrhist.comp THE STORED GUESS: age 254, none unless its switch is on), by the same depth test
             if (age == 254.0 && at)
                 gs += vec4(hc, 1.0) * wb;
             hn += w;
-            conf += w * (1.0 - age / HIST_AGE);
+            conf += w * (calm ? clamp((age_max - age) / HIST_CALM_TAIL, 0.0, 1.0) : 1.0 - age / HIST_AGE);
         }
         // THE STORED GUESS over the fill above (the guess made once and kept, the same in both eyes), under real history
         if (gs.a > 0.0)

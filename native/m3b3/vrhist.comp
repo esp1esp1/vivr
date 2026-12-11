@@ -27,7 +27,7 @@
 // It starts again (nothing kept) when the motion from the last frame is not there: B's snapshot tag not exactly seq
 // (a camera cut: | CUT, a menu: | STALE, or not snapshotted - mvfg_classic.comp PASS 0), the other half not written by
 // block seq - 1 (a block skipped or not run), another render size, or pc.flags bit 2 (vrhist.inc: just switched on,
-// paused). st.w: [0] [1] the seq that wrote half 0 / 1, [2] [3] its render size (rw | rh << 16), [4] resets; [5] [6]
+// paused). st.w: [8] THE CALM HOLD on in this block (for vrstereo.comp); [0] [1] the seq that wrote half 0 / 1, [2] [3] its render size (rw | rh << 16), [4] resets; [5] [6]
 // vrstereo.comp's sampled gap pixels and those the history covered (the periodic log), [7] those a stored guess covered.
 //
 // THE STORED GUESS (pc.flags bit 3, /data/vivr/ps5-fg-vr-fill-sprite; tester's note "make the gap guess once and keep
@@ -40,6 +40,14 @@
 // point: both eyes show the same, and it stays on the background while the step moves over it. Real background
 // always writes over a guess; a camera cut starts guesses again with the history. vrstereo.comp (hist_tap) shows a
 // guess over its own fill and under real history.
+//
+// THE CALM HOLD (pc.flags bit 7, /data/vivr/ps5-fg-vr-fill-calm; replay 2026-12-11, a fence in a slow head sway): the
+// eye pass blended the history in by 1 - age / HIST_AGE, so from the first frame a texel was covered the fill made
+// again every frame showed through it, more each frame, and all of it after a second - the fill's change from frame to
+// frame over the kept picture was the "raindrops in a puddle" (the change of a gap pixel's error a real frame: 2.8
+// luma levels at confidence over a half, 4.5 under it, 0.3 with the confidence left at the kept weight). With the
+// switch the history holds a covered texel HIST_CALM_AGE frames and st.w[8] tells vrstereo.comp to show it whole
+// until the last HIST_CALM_TAIL frames of them.
 #extension GL_EXT_samplerless_texture_functions : require
 #extension GL_EXT_control_flow_attributes : require
 #ifndef VRHIST_PERTEXEL
@@ -71,6 +79,7 @@ const float HIST_AGE = 30.0; // frames (1 s at 30): every frame resamples the hi
 const uint STABLE = 3u;      // frames in a row as the far surface before a texel's colour may be kept (above)
 const uint ZMASK = ~4095u;   // word y's depth bits
 const uint GUESS = 254u;     // word y's age of a stored guess (THE STORED GUESS)
+const float HIST_CALM_AGE = 120.0; // THE CALM HOLD's age limit, frames (4 s at 30); vrstereo.comp's
 #ifndef SPRITE_KEEP
 #define SPRITE_KEEP 0.875 // the share of the kept guess a frame: 1 / (1 - keep) = 8 frames (0.27 s) to follow a change
 #endif
@@ -86,13 +95,13 @@ layout(push_constant) uniform PC
     float cap;     // largest disparity, eye px
     float e2s;     // 4K px per eye px (3840 / eye_w)
     uint flags;    // bit 0: the frame holds packed 2:10:10:10 words (HDR); bit 1: the eye pass's depth is the steadied
-                   // one (vrstereo.comp pc.stab bit 0); bit 2: start again; bit 3: THE STORED GUESS; bits 4-6: the gap band's width, eye px (vrstereo.comp eye_geom bits 29-31)
+                   // one (vrstereo.comp pc.stab bit 0); bit 2: start again; bit 3: THE STORED GUESS; bits 4-6: the gap band's width, eye px (vrstereo.comp eye_geom bits 29-31); bit 7: THE CALM HOLD
 } pc;
 
 layout(set = 0, binding = 0) uniform sampler2D src;
 layout(std430, set = 0, binding = 1) readonly buffer Snap { uvec2 px[]; } snap; // mvfg_classic.comp PASS 0's ring
 layout(std430, set = 0, binding = 2) readonly buffer Tags { uint tag[4]; } tags;
-layout(std430, set = 0, binding = 3) buffer State { uint w[8]; } st;
+layout(std430, set = 0, binding = 3) buffer State { uint w[9]; } st;
 layout(set = 0, binding = 4, rg32ui) uniform uimage2D hist;
 layout(set = 0, binding = 5, rgba16f) uniform readonly image2D dep; // the eye pass's binding 1 (.z depth, .w valid)
 layout(set = 0, binding = 6, r32f) uniform readonly image2D stabz;  // its binding 5
@@ -203,6 +212,7 @@ void main()
     { // the other half's words are read above, by every thread: these are this half's
         st.w[p] = pc.seq;
         st.w[2u + p] = size;
+        st.w[8] = (pc.flags >> 7u) & 1u;
         if (reset)
             st.w[4]++;
     }
@@ -224,6 +234,7 @@ void main()
     if (r.x >= int(pc.rw) || r.y >= int(pc.rh))
         return;
     const ivec2 o = ivec2(0, int(p * pc.half_h));
+    const float age_max = (pc.flags & 128u) != 0u ? HIST_CALM_AGE : HIST_AGE; // THE CALM HOLD
     const float pd = DISP_NEAR(r);
     // the farthest surface along the row whose gap can reach this texel: a step of disparity D opens a gap of up to
     // D / 2 eye px beside the edge (each eye's share), so a farther texel counts if the edge can lie within D / 2
@@ -261,7 +272,7 @@ void main()
             pv = imageLoad(hist, t + oq).xy;
             if ((pv.y & 255u) == GUESS && abs(disp(uintBitsToFloat(pv.y & ZMASK)) - pd) <= 1.0)
                 old = vec4(unpack10(pv.x), 1.0);
-            if ((pv.y & 255u) >= uint(HIST_AGE) - 1u || abs(disp(uintBitsToFloat(pv.y & ZMASK)) - pd) > 1.0)
+            if ((pv.y & 255u) >= uint(age_max) - 1u || abs(disp(uintBitsToFloat(pv.y & ZMASK)) - pd) > 1.0)
                 pv = nothing();
         }
         const uint pa = pv.y & 255u;
@@ -314,7 +325,7 @@ void main()
             const float w = ((j & 1) != 0 ? f.x : 1.0 - f.x) * ((j >> 1) != 0 ? f.y : 1.0 - f.y);
             if ((v.y & 255u) == GUESS && abs(disp(pz) - far_p) <= 1.0)
                 old += vec4(unpack10(v.x), 1.0) * w;
-            if (a < HIST_AGE && disp(pz) < pd - 1.0 && w > 0.0 && (a > 0.0 || ((v.y >> 8u) & 15u) >= STABLE))
+            if (a < age_max && disp(pz) < pd - 1.0 && w > 0.0 && (a > 0.0 || ((v.y >> 8u) & 15u) >= STABLE))
             {
                 col += vec3(uvec3(v.x, v.x >> 10u, v.x >> 20u) & 1023u) * w;
                 z += pz * w;
@@ -323,7 +334,7 @@ void main()
             }
         }
     }
-    if (n > 0.01 && age + 1.0 < HIST_AGE)
+    if (n > 0.01 && age + 1.0 < age_max)
     {
         const uvec3 u = uvec3(round(col / n));
         imageStore(hist, r + o, uvec4(u.r | (u.g << 10u) | (u.b << 20u), (floatBitsToUint(z / n) & ZMASK) | uint(age + 1.0), 0u, 0u));
