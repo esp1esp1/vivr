@@ -313,7 +313,7 @@ static void vrhist_record(VkCommandBuffer cmd, uint64_t seq)
     if (old)
         vkCmdDispatch(cmd, (bp.rw + 7u) / 8u, (bp.rh + 7u) / 8u, 1);
     else /* vrhist.comp's TILE_W x TILE_H */
-        vkCmdDispatch(cmd, (bp.rw + 63u) / 64u, (bp.rh + 3u) / 4u, 1);
+        vkCmdDispatch(cmd, (bp.rw + 63u) / 64u, bp.rh, 1);
     g_blk_dispatches++;
     VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER}; /* the pairs read it */
     mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;

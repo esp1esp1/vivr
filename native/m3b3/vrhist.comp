@@ -44,12 +44,15 @@
 #extension GL_EXT_control_flow_attributes : require
 #ifndef VRHIST_PERTEXEL
 // THE TILE (the default since 2026-12-09: 0.37 ms a block less on the console, 22:37, the same history word for word
-// on the replay): the depth's disparity read once a texel into shared memory for a 64 x 4 tile and the reach of the
+// on the replay): the depth's disparity read once a texel into shared memory for a 64 x 1 tile (a 64 x 4 one until 2026-12-11) and the reach of the
 // searches below (45 across, 2 along), not 24 depth reads (48 with the steadied depth) a texel from the image. The
 // pass before it, a texel a thread with its own reads, is -DVRHIST_PERTEXEL (gen_vrhist_spv_h.sh ->
 // g_vrhist_pertexel_spv; vrhist.inc runs it while /data/vivr/ps5-fg-vr-fill-history-old exists)
-layout(local_size_x = 64, local_size_y = 4, local_size_z = 1) in;
-const int TILE_W = 64, TILE_H = 4, REACH_X = 45, REACH_Y = 2;
+// 64 threads a group and gl_LocalInvocationID, as the shaders with shared memory proven on the console (fsr3/of_*.comp):
+// the 64 x 4 tile (256 threads, gl_LocalInvocationIndex) gave the same history on the replay but covered ~0 % of gap
+// pixels on the console, where the pass before it covered 30-60 % (2026-12-11, the tester's fence)
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+const int TILE_W = 64, TILE_H = 1, REACH_X = 45, REACH_Y = 2;
 const int SH_W = TILE_W + 2 * REACH_X, SH_H = TILE_H + 2 * REACH_Y;
 shared float s_disp[SH_W * SH_H];
 ivec2 g_sh0; // the shared tile's first texel
@@ -210,7 +213,7 @@ void main()
     const int SH_N = SH_W * SH_H, THREADS = TILE_W * TILE_H;
     [[unroll]] for (int k = 0; k < (SH_N + THREADS - 1) / THREADS; ++k)
     {
-        const int i = min(int(gl_LocalInvocationIndex) + k * THREADS, SH_N - 1); // the last thread's: written twice
+        const int i = min(int(gl_LocalInvocationID.x) + k * THREADS, SH_N - 1); // the last thread's: written twice
         const ivec2 t = clamp(g_sh0 + ivec2(i % SH_W, i / SH_W), ivec2(0), ivec2(int(pc.rw) - 1, int(pc.rh) - 1));
         const vec4 v = imageLoad(dep, t);
         const float z = imageLoad(stabz, t).x;
