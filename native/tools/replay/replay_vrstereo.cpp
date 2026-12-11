@@ -720,7 +720,7 @@ int main(int argc, char **argv)
         if (getenv("REPLAY_SPRITE"))
             hpc[10] |= 8u | ((vr[31] >> 29) << 4); /* the stored guess (ps5-fg-vr-fill-sprite), the gap band */
         if (getenv("REPLAY_CALM"))
-            hpc[10] |= 128u; /* the calm hold (ps5-fg-vr-fill-calm) */
+            hpc[10] |= 128u | 8u | ((vr[31] >> 29) << 4); /* the calm hold (ps5-fg-vr-fill-calm): the stored guess with it */
         VkDescriptorSet hs = make_set(hpass, {{&src}, {nullptr, &snapb}, {nullptr, &tags}, {nullptr, &hstate}, {&hist},
                                               {&dep}, {&stabz}});
         if (warm)

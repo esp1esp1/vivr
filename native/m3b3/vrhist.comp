@@ -41,13 +41,25 @@
 // always writes over a guess; a camera cut starts guesses again with the history. vrstereo.comp (hist_tap) shows a
 // guess over its own fill and under real history.
 //
-// THE CALM HOLD (pc.flags bit 7, /data/vivr/ps5-fg-vr-fill-calm; replay 2026-12-11, a fence in a slow head sway): the
-// eye pass blended the history in by 1 - age / HIST_AGE, so from the first frame a texel was covered the fill made
-// again every frame showed through it, more each frame, and all of it after a second - the fill's change from frame to
-// frame over the kept picture was the "raindrops in a puddle" (the change of a gap pixel's error a real frame: 2.8
-// luma levels at confidence over a half, 4.5 under it, 0.3 with the confidence left at the kept weight). With the
-// switch the history holds a covered texel HIST_CALM_AGE frames and st.w[8] tells vrstereo.comp to show it whole
-// until the last HIST_CALM_TAIL frames of them.
+// THE CALM HOLD (pc.flags bit 7, /data/vivr/ps5-fg-vr-fill-calm; replay 2026-12-11, a fence in a slow head sway): one
+// held layer of background in place of a history that fades. The eye pass blended the history in by 1 - age / HIST_AGE,
+// so from the first frame a texel was covered the fill made again every frame showed through it, more each frame, and
+// all of it after a second - the fill's change from frame to frame over the kept picture was the "raindrops in a
+// puddle" (the change of a gap pixel's error a real frame: 2.8 luma levels at confidence over a half, 4.5 under it,
+// 0.3 with the confidence left at the kept weight). With the switch:
+//  - a covered texel's background is held until the texel shows something as far or farther again: no age limit (the
+//    age stops at 250), no STABLE frames first (a walk past a fence at 2 cm a frame: 75 -> 88 % of gap pixels from
+//    real background; standing still on a looped capture the same 1-2 % either way);
+//  - THE STORED GUESS is on with it, made once and held (not pulled toward a fresh one every frame): it is made again
+//    only as far as the visible background beside the gap changed since the last frame - this frame at the point a
+//    real texel 3 texels past the step's far side showed, against that texel: under CALM_INFO no news, from
+//    CALM_INFO1 on a new guess (tester 2026-12-10: "the fill should update at the rate of new information"; the
+//    guess's own change is no measure, it is the flicker);
+//  - st.w[8] tells vrstereo.comp to show the layer whole (the kept bilinear weight, no fade) and to take this
+//    frame's own background texels (age 0) with it in every pair.
+// The reach rule stays (covered = a gap of the nearer surface can reach it): with every texel in front of something
+// farther counted as covered, a bush in front of a hedge no longer stored itself and the layer had nothing for the
+// gap of a bar in front of the bush (replay: the walk's error 7.0 -> 13.0).
 #extension GL_EXT_samplerless_texture_functions : require
 #extension GL_EXT_control_flow_attributes : require
 #ifndef VRHIST_PERTEXEL
@@ -79,7 +91,8 @@ const float HIST_AGE = 30.0; // frames (1 s at 30): every frame resamples the hi
 const uint STABLE = 3u;      // frames in a row as the far surface before a texel's colour may be kept (above)
 const uint ZMASK = ~4095u;   // word y's depth bits
 const uint GUESS = 254u;     // word y's age of a stored guess (THE STORED GUESS)
-const float HIST_CALM_AGE = 120.0; // THE CALM HOLD's age limit, frames (4 s at 30); vrstereo.comp's
+const uint AGE_HELD = 250u;  // THE CALM HOLD: a held texel's age stops here (GUESS and nothing lie above)
+const float CALM_INFO = 0.03, CALM_INFO1 = 0.12; // THE CALM HOLD: the visible background's change (0 .. 1) that makes a guess again
 #ifndef SPRITE_KEEP
 #define SPRITE_KEEP 0.875 // the share of the kept guess a frame: 1 / (1 - keep) = 8 frames (0.27 s) to follow a change
 #endif
@@ -234,7 +247,9 @@ void main()
     if (r.x >= int(pc.rw) || r.y >= int(pc.rh))
         return;
     const ivec2 o = ivec2(0, int(p * pc.half_h));
-    const float age_max = (pc.flags & 128u) != 0u ? HIST_CALM_AGE : HIST_AGE; // THE CALM HOLD
+    const bool calm = (pc.flags & 128u) != 0u; // THE CALM HOLD
+    const float age_max = calm ? float(AGE_HELD) + 1.0 : HIST_AGE;
+    const uint stable_min = calm ? 0u : STABLE;
     const float pd = DISP_NEAR(r);
     // the farthest surface along the row whose gap can reach this texel: a step of disparity D opens a gap of up to
     // D / 2 eye px beside the edge (each eye's share), so a farther texel counts if the edge can lie within D / 2
@@ -272,7 +287,7 @@ void main()
             pv = imageLoad(hist, t + oq).xy;
             if ((pv.y & 255u) == GUESS && abs(disp(uintBitsToFloat(pv.y & ZMASK)) - pd) <= 1.0)
                 old = vec4(unpack10(pv.x), 1.0);
-            if ((pv.y & 255u) >= uint(age_max) - 1u || abs(disp(uintBitsToFloat(pv.y & ZMASK)) - pd) > 1.0)
+            if ((pv.y & 255u) >= (calm ? AGE_HELD + 1u : uint(HIST_AGE) - 1u) || abs(disp(uintBitsToFloat(pv.y & ZMASK)) - pd) > 1.0)
                 pv = nothing();
         }
         const uint pa = pv.y & 255u;
@@ -280,7 +295,7 @@ void main()
         { // beside a nearer one: not this frame's colour, but what was kept here before, one frame older, once
           // stable - texels near a step that moves toward them were written over with nothing just before it
           // covered them (synth-b with the 2-texel edge: most of the history's gain gone)
-            const bool keep = pa != 255u && (pa > 0u || ((pv.y >> 8u) & 15u) >= STABLE);
+            const bool keep = pa != 255u && (pa > 0u || ((pv.y >> 8u) & 15u) >= stable_min);
             if (!keep && (pc.flags & 8u) != 0u)
             { // a guess: the far surface carries on away from the nearer texels along the row (not between two)
                 const float nl = max(DISP_NEAR(r - ivec2(1, 0)), DISP_NEAR(r - ivec2(2, 0)));
@@ -289,11 +304,11 @@ void main()
                 {
                     const float u = nl > pd + 1.0 ? 1.0 : -1.0;
                     const int xe = r.x - int(u) * (DISP_NEAR(r - ivec2(int(u), 0)) > pd + 1.0 ? 0 : 1);
-                    store_guess(r + o, old, guess_at(r, u, xe, 0.5 * (pd + max(nl, nr))), depth_at(r), SPRITE_KEEP);
+                    store_guess(r + o, old, guess_at(r, u, xe, 0.5 * (pd + max(nl, nr))), depth_at(r), calm ? 1.0 : SPRITE_KEEP);
                     return;
                 }
             }
-            imageStore(hist, r + o, keep ? uvec4(pv.x, (pv.y & ZMASK) | (pa + 1u), 0u, 0u) : uvec4(nothing(), 0u, 0u));
+            imageStore(hist, r + o, keep ? uvec4(pv.x, (pv.y & ZMASK) | min(pa + 1u, AGE_HELD), 0u, 0u) : uvec4(nothing(), 0u, 0u));
             return;
         }
         const vec3 c = clamp(frame_at((vec2(r) + 0.5) * vec2(pc.sx, pc.sy)), 0.0, 1.0);
@@ -325,7 +340,7 @@ void main()
             const float w = ((j & 1) != 0 ? f.x : 1.0 - f.x) * ((j >> 1) != 0 ? f.y : 1.0 - f.y);
             if ((v.y & 255u) == GUESS && abs(disp(pz) - far_p) <= 1.0)
                 old += vec4(unpack10(v.x), 1.0) * w;
-            if (a < age_max && disp(pz) < pd - 1.0 && w > 0.0 && (a > 0.0 || ((v.y >> 8u) & 15u) >= STABLE))
+            if (a < age_max && disp(pz) < pd - 1.0 && w > 0.0 && (a > 0.0 || ((v.y >> 8u) & 15u) >= stable_min))
             {
                 col += vec3(uvec3(v.x, v.x >> 10u, v.x >> 20u) & 1023u) * w;
                 z += pz * w;
@@ -334,10 +349,10 @@ void main()
             }
         }
     }
-    if (n > 0.01 && age + 1.0 < age_max)
+    if (n > 0.01 && (calm || age + 1.0 < HIST_AGE))
     {
         const uvec3 u = uvec3(round(col / n));
-        imageStore(hist, r + o, uvec4(u.r | (u.g << 10u) | (u.b << 20u), (floatBitsToUint(z / n) & ZMASK) | uint(age + 1.0), 0u, 0u));
+        imageStore(hist, r + o, uvec4(u.r | (u.g << 10u) | (u.b << 20u), (floatBitsToUint(z / n) & ZMASK) | uint(min(age + 1.0, float(AGE_HELD))), 0u, 0u));
     }
     else if ((pc.flags & 8u) != 0u)
     { // a guess: the step's far side starts at the first far texel from here toward far_r
@@ -356,13 +371,10 @@ void main()
         const vec2 rel = unpackHalf2x16(snap.px[sbase + uint(r.y) * MAX_RW + uint(r.x)].x) -
                          unpackHalf2x16(snap.px[sbase + uint(far_r.y) * MAX_RW + uint(clamp(far_r.x, 0, int(pc.rw) - 1))].x);
         const float keep = dot(rel, rel) < SPRITE_STATIC * SPRITE_STATIC ? 1.0 : SPRITE_KEEP;
-#elif defined(SPRITE_INFO)
-        // a trial (tester 2026-12-10: "the fill should update at the rate of new information"): how much the visible
-        // background beside the hole changed since the last frame - this frame at the point a real history texel 3
-        // texels past the step's far side showed, against that texel - holds the guess (below SPRITE_INFO: no news),
-        // replaces it at once (from SPRITE_INFO1 on), or pulls it the faster the larger the change. The guess's own
-        // change is no measure: it is the flicker
-        float keep = SPRITE_KEEP;
+#else
+        // THE CALM HOLD: the guess held, made again as far as the visible background beside the gap changed (the header)
+        float keep = calm ? 1.0 : SPRITE_KEEP;
+        if (calm)
         {
             const ivec2 fq = clamp(ivec2(r.x + u * (hi + 3), r.y), ivec2(0), ivec2(int(pc.rw) - 1, int(pc.rh) - 1));
             const vec2 mv = unpackHalf2x16(snap.px[sbase + uint(fq.y) * MAX_RW + uint(fq.x)].x);
@@ -373,12 +385,10 @@ void main()
                 if ((v.y & 255u) < uint(HIST_AGE) && abs(disp(uintBitsToFloat(v.y & ZMASK)) - far_p) <= 1.0)
                 {
                     const vec3 dc = abs(frame_at((vec2(t) + 0.5 - mv) * vec2(pc.sx, pc.sy)) - unpack10(v.x));
-                    keep = 1.0 - smoothstep(SPRITE_INFO, SPRITE_INFO1, max(dc.r, max(dc.g, dc.b)));
+                    keep = 1.0 - smoothstep(CALM_INFO, CALM_INFO1, max(dc.r, max(dc.g, dc.b)));
                 }
             }
         }
-#else
-        const float keep = SPRITE_KEEP;
 #endif
         store_guess(r + o, old, guess_at(r, float(u), r.x + u * hi, 0.5 * (pd + far_p)), depth_at(far_r), keep);
     }
