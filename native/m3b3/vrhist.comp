@@ -64,11 +64,11 @@
 //        of 5 points half a texel apart (a sharp edge lands a little off from frame to frame: no news). 0.03 / 0.12
 //        and one point made news of a still brick wall's mortar lines (replay 2026-12-12: the hold's error 5.0 -> 8.1);
 //      - none usable (just uncovered, a far strip under 4 texels): seen background stays, a guess is pulled toward
-//        a new one by 1 - SPRITE_KEEP a frame;
+//        a new one every 8th frame (calm_turn);
 //  - a way out where no news can be read (none usable): seen background held longer than CALM_AGE frames is pulled
 //    toward this frame's guess by CALM_PULL a frame (so 2 s whole, then about 1 s into the guess - not into the fill
 //    made again each frame, which was the ripple). Where the news can be read there is no age limit: with one, a
-//    4 s hold's error went 6.4 -> 13.5 after the 2 s (replay 2026-12-12). A guess by CALM_GPULL a frame always;
+//    4 s hold's error went 6.4 -> 13.5 after the 2 s (replay 2026-12-12). A guess whose news is read and none stays as it is;
 //  - a held texel of a nearer layer than the far surface beside its cover (a car that drove by behind the bars, the
 //    wall behind it now seen on both sides) is news once none of the row's 16 texels the search reads is of its
 //    layer: the eye pass's own depth test takes anything up to half-way to the near object, and showed the car's
