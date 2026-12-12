@@ -257,6 +257,11 @@ void store_guess(ivec2 at, vec4 old, vec4 fresh, float z, float keep)
                              ? uvec4(pack10(c), (floatBitsToUint(max(z, 0.0)) & ZMASK) | GUESS, 0u, 0u)
                              : uvec4(nothing(), 0u, 0u));
 }
+// THE CALM HOLD: a kept guess with no news to read is pulled toward a new one by 8 CALM_GPULL every 8th frame, each
+// 64 x 4 texels in their own frame (a guess is 9 frame reads and 18 depth reads: made every frame for every texel
+// beside a depth step, the guesses were the switch's cost - history pass 18 -> 27 ms on the replay's GPU, 19 without
+// them; a turn a texel left a guess in nearly every group of threads, 24.5 ms)
+bool calm_turn(ivec2 r) { return ((uint(r.x >> 6) + uint(r.y >> 2) + pc.seq) & 7u) == 0u; }
 vec3 unpack10(uint x) { return vec3(uvec3(x, x >> 10u, x >> 20u) & 1023u) / 1023.0; }
 // THE NEWS (the header) for a covered texel in row y whose step's first far texel is column xe, the far surface
 // toward u at disparity far_p, from the last frame's half (its rows from oq, the snapshot ring's block from sbase).
@@ -285,7 +290,8 @@ float calm_news(int y, int xe, int u, float far_p, ivec2 oq, uint sbase, out vec
         const vec3 was = unpack10(v.x);
         const vec2 at = (vec2(t) + 0.5 - mv) * vec2(pc.sx, pc.sy);
         vec3 now = frame_at(at), d = abs(now - was);
-        [[dont_unroll]] for (int k = 0; k < 4; ++k)
+        // (only where the point itself differs by half of what counts as news: 4 reads less a texel that is at rest)
+        [[dont_unroll]] for (int k = 0; k < 4 && max(d.r, max(d.g, d.b)) >= 0.5 * CALM_INFO; ++k)
         {
             const vec3 c = frame_at(at + 0.5 * vec2(pc.sx, pc.sy) * vec2((k & 2) == 0 ? float(2 * (k & 1) - 1) : 0.0,
                                                                         (k & 2) != 0 ? float(2 * (k & 1) - 1) : 0.0));
@@ -414,7 +420,11 @@ void main()
                 {
                     const float u = nl > pd + 1.0 ? 1.0 : -1.0;
                     const int xe = r.x - int(u) * (DISP_NEAR(r - ivec2(int(u), 0)) > pd + 1.0 ? 0 : 1);
-                    store_guess(r + o, old, guess_at(r, u, xe, 0.5 * (pd + max(nl, nr))), depth_at(r), calm ? 1.0 - CALM_GPULL : SPRITE_KEEP);
+                    // THE CALM HOLD: a kept guess is made again every 8th frame only (calm_turn)
+                    vec4 fresh = vec4(0.0);
+                    if (!calm || old.a <= 0.25 || calm_turn(r))
+                        fresh = guess_at(r, u, xe, 0.5 * (pd + max(nl, nr)));
+                    store_guess(r + o, old, fresh, depth_at(r), calm ? 1.0 - 8.0 * CALM_GPULL : SPRITE_KEEP);
                     return;
                 }
             }
@@ -498,7 +508,9 @@ void main()
                 left = left && abs(pts[i] - dh) > 0.5 * (dh - far_p);
         }
     }
-    const float news = !calm || reset ? -1.0 : left ? 1.0 : calm_news(r.y, r.x + u * hi, u, far_p, oq, sbase, gain);
+    // (nothing held here, real or guess: no news to read for it)
+    const float news = !calm || reset || (n <= 0.01 && old.a <= 0.25) ? -1.0
+                       : left ? 1.0 : calm_news(r.y, r.x + u * hi, u, far_p, oq, sbase, gain);
     if (n > 0.01 && (calm || age + 1.0 < HIST_AGE))
     {
         vec3 c10 = col / n;
@@ -530,11 +542,19 @@ void main()
         const float keep = dot(rel, rel) < SPRITE_STATIC * SPRITE_STATIC ? 1.0 : SPRITE_KEEP;
 #else
         // THE CALM HOLD: the guess takes the light's change and is made again by the news (the header)
-        const float keep = !calm || news < 0.0 ? SPRITE_KEEP : (1.0 - news) * (1.0 - CALM_GPULL);
+        const float keep = !calm ? SPRITE_KEEP : news < 0.0 ? 1.0 - 8.0 * CALM_GPULL : (1.0 - news) * (1.0 - CALM_GPULL);
         if (calm && old.a > 0.0)
             old.rgb = min(old.rgb * gain, vec3(old.a));
 #endif
-        store_guess(r + o, old, guess_at(r, float(u), r.x + u * hi, 0.5 * (pd + far_p)), depth_at(far_r), keep);
+        // THE CALM HOLD: the news read and none - the kept guess stays as it is (no guess made: 9 frame reads and 18
+        // depth reads less a texel; pulling it by CALM_GPULL a frame changed nothing measurable, replay 2026-12-12);
+        // no news to read - made again every 8th frame only (calm_turn)
+        vec4 fresh = vec4(0.0);
+#ifndef SPRITE_STATIC
+        if (!(calm && old.a > 0.25 && (news == 0.0 || (news < 0.0 && !calm_turn(r)))))
+#endif
+            fresh = guess_at(r, float(u), r.x + u * hi, 0.5 * (pd + far_p));
+        store_guess(r + o, old, fresh, depth_at(far_r), keep);
     }
     else
         imageStore(hist, r + o, uvec4(nothing(), 0u, 0u));
