@@ -26,7 +26,7 @@
 // With phase1 bit 2 (the history fill, vr.inc vrhist.inc, docs/vr-gapfill.md): vrhist.comp (vrhist.spv) first, as
 // vrhist_record runs it, from B's snapshot (snap.bin) in ring slot seq % 3, the frame and the last block's history
 // ("hist <prev prefix>" in push.txt: <prev>.hist + <prev>.hstate; none or "-": from nothing, a reset), into <out>.hist
-// (rw x 2 rh, 8 bytes a texel) and <out>.hstate (the 8 state words after the pair); phase1 bit 3 = seq & 1 (its half).
+// (rw x 2 rh, 8 bytes a texel) and <out>.hstate (the 16 state words after the pair); phase1 bit 3 = seq & 1 (its half).
 // B's snapshot tag (tags[seq % 3]) is set to seq: the captures hold no camera cuts' tags.
 // A generated pair (synth.py make --gen): with gen.words and gendil.bin in in-dir, the pair reads them as its frame
 // (binding 0) and depth (binding 1: level 0 at time t, rw x rh half4: motion to A in render px, reversed-Z depth,

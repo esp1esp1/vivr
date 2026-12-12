@@ -151,7 +151,7 @@ layout(set = 0, binding = 6, r32f) uniform image2D dmap; // phase 0: each depth 
 // (vrhist.comp's header: [5] [6] the sampled gap pixels and those it covered). Without the switch: another image and
 // buffer, never read
 layout(set = 0, binding = 11, rg32ui) uniform readonly uimage2D hist;
-layout(std430, set = 0, binding = 12) buffer HistState { uint w[9]; } hst;
+layout(std430, set = 0, binding = 12) buffer HistState { uint w[16]; } hst;
 const float HIST_AGE = 30.0; // vrhist.comp's
 const float HIST_HELD = 250.0; // vrhist.comp AGE_HELD (THE CALM HOLD)
 // the banner: h[0] 1 = shown; h[1] its centre's tangent x in the left eye (the right eye's is minus that: the
@@ -1084,6 +1084,16 @@ void main()
         return;
     }
     const uvec2 g = gl_GlobalInvocationID.xy;
+    // THE CALM HOLD's cut count (vrhist.comp: two sets of three words, [9] and [12] on, a block's history pass counts
+    // into the set of its number's low bit; [15] that number): one thread of each pair clears the set the next
+    // block's pass counts into. No other thread reads or writes it while the pairs run
+    if (phase == 1u && g == uvec2(0u) && hst.w[8] != 0u)
+    {
+        const uint c = 9u + 3u * ((hst.w[15] + 1u) & 1u);
+        hst.w[c] = 0u;
+        hst.w[c + 1u] = 0u;
+        hst.w[c + 2u] = 0u;
+    }
     if (phase == 2u)
     { // the marks start from nothing (vr.inc: before the tags wrap, and at the start)
         if (g.x < 2u * ew() && g.y < eh())
@@ -1468,7 +1478,9 @@ void main()
     // (batch B8). Every 8th pixel each way of phase 1 counts into hst.w[5] / [6] for the log. 4 texel loads.
     // THE CALM HOLD (hst.w[8], vrhist.comp: /data/vivr/ps5-fg-vr-fill-calm): the history is one held layer - the
     // confidence is the kept bilinear weight alone, at any age (the fill made again each frame does not show through
-    // it), and this frame's own background texels (age 0) count in every pair
+    // it). A car that had passed behind the bars stood in the gaps before the wall by this depth test (review
+    // 2026-12-11): vrhist.comp lets such a layer go (THE CALM HOLD's layer gone), the test stays as it was. Age 0
+    // stays VR_FILL_NEXT_FLAG's (generated pairs only), not this switch's
     if (hole != 0.0 && (pc.phase & 4u) != 0u)
     {
         vec2 qh = q0 + (mm - hole * hole_d - ex) * dv;
@@ -1479,9 +1491,9 @@ void main()
         const ivec2 i0 = ivec2(floor(g)), last = ivec2(int(pc.rw) - 1, int(pc.rh) - 1);
         const ivec2 half_o = ivec2(0, (pc.phase & 8u) != 0u ? imageSize(hist).y / 2 : 0);
         const vec2 f = g - vec2(i0);
-        const float tol = 0.5 * (hole_cut - shown) + 1.0;
         const bool calm = hst.w[8] != 0u;
-        const float age_min = calm || ((extras() & 256u) != 0u && pc.tg < 1.0) ? 0.0 : 1.0; // VR_FILL_NEXT_FLAG
+        const float tol = 0.5 * (hole_cut - shown) + 1.0;
+        const float age_min = (extras() & 256u) != 0u && pc.tg < 1.0 ? 0.0 : 1.0; // VR_FILL_NEXT_FLAG
         const float age_max = calm ? HIST_HELD + 1.0 : HIST_AGE;
         vec3 hsum = vec3(0.0);
         float hn = 0.0, conf = 0.0;

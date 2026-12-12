@@ -34,9 +34,12 @@ static volatile bool g_vr_fill_sprite = false;
 /* exists (with the history fill on): the calm hold - one held layer of background for the gaps (vrhist.comp THE CALM
  * HOLD, pc.flags bit 7; the pass tells the eye pass in its state word 8): the background a gap covers is held until
  * the place shows something as far again (no 1 s age limit, no fade toward the fill made again each frame), shown
- * whole, and the stored guess is on with it, made once and held until the visible background beside it changes. Live;
- * off by default (replay 2026-12-11: the "raindrops in a puddle" were the fill's change from frame to frame showing
- * through the history; not yet judged in the headset) */
+ * whole, and the stored guess is on with it. What is held follows the visible background beside the gap (vrhist.comp
+ * THE NEWS: the light's change put on it, made again where something moved there or a nearer layer, a car, has left)
+ * and, where no news can be read, turns into the guess after 2 s; a cut the game did not flag (half the visible
+ * texels changed, both ways) starts it again, counted in state words 9 - 15 (the 64 bytes are all used). Age 0 in
+ * generated pairs stays VR_FILL_NEXT_FLAG's. Live; off by default (replay 2026-12-11: the "raindrops in a puddle"
+ * were the fill's change from frame to frame showing through the history; not yet judged in the headset) */
 #define VR_FILL_CALM_FLAG VIVR_DIR "ps5-fg-vr-fill-calm"
 static volatile bool g_vr_fill_calm = false;
 static volatile bool g_vr_fill_next = false;
