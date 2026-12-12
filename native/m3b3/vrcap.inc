@@ -33,6 +33,7 @@
  * all) are allocated at the arm, only with the switch; when they cannot be had the capture goes on without the
  * generated pairs' eye textures. The block's three copy dispatches run in one block (about 3 x the plain capture's
  * last block). A block without a generated pair is not taken (the 30 s limit ends the wait). */
+#include <errno.h>
 #include "vrcap_spv.h"
 #define VRCAP_FLAG VIVR_DIR "ps5-fg-vr-capture"
 #define VRCAP_GEN_FLAG VIVR_DIR "ps5-fg-vrcap-gen" /* generated pairs too: one block, its pairs (the header) */
@@ -104,8 +105,29 @@ static void vrcap_init(VkDevice device, VmaAllocator allocator) /* vr_stereo_ini
     g_vrcap_vma = allocator;
 }
 
+/* the direct memory's largest free run (2 MiB aligned) in MiB, -1 when it cannot be asked. The argument order is
+ * m2r/dmsprobe.c's (size, then where), as the loader's "largest free run" line reads it */
+extern "C" int64_t sceKernelGetDirectMemorySize(void);
+extern "C" int sceKernelAvailableDirectMemorySize(int64_t start, int64_t end, uint64_t alignment, uint64_t *size,
+                                                  int64_t *phys) __attribute__((weak));
+static long long vrcap_dmem_free_mib(void)
+{
+    uint64_t size = 0;
+    int64_t phys = -1;
+    if (!sceKernelAvailableDirectMemorySize ||
+        sceKernelAvailableDirectMemorySize(0, sceKernelGetDirectMemorySize(), 0x200000, &size, &phys) != 0)
+        return -1;
+    return (long long)(size >> 20);
+}
+
 static void vrcap_free(void)
 {
+    /* saves slowing down capture after capture (console 2026-12-12): the addresses and the direct memory left show
+     * whether the buffers really go, and whether the pool shrinks or fragments from one capture to the next */
+    const bool held = g_vrcap[0].buf || g_vrcap_eye;
+    const void *const was[6] = {g_vrcap[0].map, g_vrcap[1].map, g_vrcap[2].map, g_vrcap_eye_map, g_vrcap_geye_map[0],
+                                g_vrcap_geye_map[1]};
+    static_assert(VRCAP_N == 3u && VRCAP_GENS == 2u, "the free line names 3 buffers and 2 generated eye buffers");
     for (uint32_t i = 0; i < VRCAP_N; i++)
     {
         if (g_vrcap[i].buf)
@@ -127,6 +149,10 @@ static void vrcap_free(void)
     }
     if (g_vrcap_pool)
         vkResetDescriptorPool(g_vrcap_dev, g_vrcap_pool, 0);
+    if (held)
+        flog(VR_LOG, "vrcap: freed buffers %p %p %p, eye buffer %p, generated eye buffers %p %p; the direct memory's "
+                     "largest free run now %lld MiB\n", was[0], was[1], was[2], was[3], was[4], was[5],
+             vrcap_dmem_free_mib());
 }
 
 /* the pipeline (once) and the descriptor pool; the compiler's blocks from our arena, as vr_stereo_init's */
@@ -582,6 +608,63 @@ static bool vrcap_saving(void)
     return __atomic_load_n(&g_vrcap_state, __ATOMIC_ACQUIRE) == VRCAP_SAVING;
 }
 
+/* one file of the set (the writer thread), with its line in the VR log. Console 2026-12-12: the saves took 1.4-1.6 s
+ * for the first four captures of a launch, then 5-90 s, the headset's flips dropping meanwhile, and stayed slow
+ * after 5 minutes without a capture; a relaunch made them fast again. The line splits a save into the CPU cache
+ * flush, the open (O_TRUNC frees the last capture's blocks), the writes (4 MiB each: the first and the slowest) and
+ * the fsync. fsync: the set is on the SSD before "vrcap: saved", so no capture leaves write-back behind for the
+ * next one's truncate and writes, or for the game's own I/O while the PC fetches */
+static void vrcap_write_file(const char *path, const void *data, size_t bytes, bool gpu_written)
+{
+    static uint64_t s_total = 0; /* bytes this launch's captures wrote */
+    const uint64_t t0 = tsc();
+    if (gpu_written)
+        ps5vk_flush_cpu_cache(data, bytes); /* the GPU wrote it; its lines were clean */
+    const uint64_t t1 = tsc();
+    const int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0777);
+    const int open_err = fd < 0 ? errno : 0;
+    const uint64_t t2 = tsc();
+    size_t done = 0;
+    uint64_t first_ns = 0, worst_ns = 0;
+    int write_err = 0, sync_rc = 0;
+    while (fd >= 0 && done < bytes)
+    {
+        const size_t chunk = bytes - done < (4u << 20) ? bytes - done : (4u << 20);
+        const uint64_t c0 = tsc();
+        const ssize_t w = write(fd, (const uint8_t *)data + done, chunk);
+        const uint64_t ns = TSC_NS(c0, tsc());
+        if (w <= 0)
+        {
+            write_err = w < 0 ? errno : -1;
+            break;
+        }
+        first_ns = done ? first_ns : ns;
+        worst_ns = ns > worst_ns ? ns : worst_ns;
+        done += (size_t)w;
+    }
+    const uint64_t t3 = tsc();
+    if (fd >= 0)
+    {
+        sync_rc = fsync(fd) == 0 ? 0 : errno;
+        close(fd);
+    }
+    const uint64_t t4 = tsc();
+    s_total += done;
+    const char *name = strrchr(path, '/');
+    const uint64_t write_ms = TSC_NS(t2, t3) / 1000000ull;
+    flog(VR_LOG, "vrcap: wrote %s: %zu of %zu bytes%s - flush %llu ms, open %llu ms%s, write %llu ms (%.0f MB/s; 4 MiB "
+                 "writes: the first %llu ms, the slowest %llu ms)%s, fsync %llu ms%s | %llu MB written by this "
+                 "launch's captures\n",
+         name ? name + 1 : path, done, bytes, done == bytes ? "" : " - SHORT", (unsigned long long)(TSC_NS(t0, t1) / 1000000ull),
+         (unsigned long long)(TSC_NS(t1, t2) / 1000000ull), fd < 0 ? " (open failed)" : "", (unsigned long long)write_ms,
+         write_ms ? (double)done / 1e3 / (double)write_ms : 0.0, (unsigned long long)(first_ns / 1000000ull),
+         (unsigned long long)(worst_ns / 1000000ull), write_err ? " (a write failed)" : "",
+         (unsigned long long)(TSC_NS(t3, t4) / 1000000ull), sync_rc ? " (fsync failed)" : "",
+         (unsigned long long)(s_total / 1000000ull));
+    if (open_err || write_err || sync_rc)
+        flog(VR_LOG, "vrcap: %s: errno open %d, write %d, fsync %d\n", path, open_err, write_err, sync_rc);
+}
+
 /* the writer thread (mvview.inc mv_writer): the set to /data, then off (the worker's next poll frees the buffers) */
 static void vrcap_save(void)
 {
@@ -604,13 +687,11 @@ static void vrcap_save(void)
         {
             char epath[96];
             snprintf(epath, sizeof(epath), VIVR_DIR "ps5-vrcap-eye-%u.bin", i);
-            ps5vk_flush_cpu_cache(g_vrcap_geye_map[i], g_vr_eye_bytes);
-            cal_write_file(epath, g_vrcap_geye_map[i], g_vr_eye_bytes);
+            vrcap_write_file(epath, g_vrcap_geye_map[i], g_vr_eye_bytes, true);
         }
-        ps5vk_flush_cpu_cache(s.map, g_vrcap_bytes); /* the GPU wrote it; its lines were clean */
         char path[96];
         snprintf(path, sizeof(path), VIVR_DIR "ps5-vrcap-%u.bin", i);
-        cal_write_file(path, s.map, g_vrcap_bytes);
+        vrcap_write_file(path, s.map, g_vrcap_bytes, true); /* flushed first: the header words below are read after */
         n += snprintf(text + n, sizeof(text) - (size_t)n,
                       "%u seq %llu ring %u rw %u rh %u classic %d tex %ux%u fovea %08x hud %08x eye %d gen %d | phase0 %08x "
                       "phase1 %08x | vr",
@@ -630,9 +711,8 @@ static void vrcap_save(void)
             n += snprintf(text + n, sizeof(text) - (size_t)n, " %08x", p[k]);
         n += snprintf(text + n, sizeof(text) - (size_t)n, "\n");
     }
-    ps5vk_flush_cpu_cache(g_vrcap_eye_map, g_vr_eye_bytes);
-    cal_write_file(VIVR_DIR "ps5-vrcap-eye.bin", g_vrcap_eye_map, g_vr_eye_bytes);
-    cal_write_file(VIVR_DIR "ps5-vrcap-index.txt", text, (size_t)n);
+    vrcap_write_file(VIVR_DIR "ps5-vrcap-eye.bin", g_vrcap_eye_map, g_vr_eye_bytes, true);
+    vrcap_write_file(VIVR_DIR "ps5-vrcap-index.txt", text, (size_t)n, false);
     if (g_vrcap_gen)
         flog(VR_LOG, "vrcap: saved block %llu's pairs (generated%s%s, then the real one; render %ux%u) in %llu ms\n",
              (unsigned long long)g_vrcap[VRCAP_N - 1u].seq, have & 1u ? " 0" : "", have & 2u ? " 1" : "", g_vrcap_rw,
