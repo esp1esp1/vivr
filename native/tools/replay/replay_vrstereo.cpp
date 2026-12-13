@@ -719,8 +719,8 @@ int main(int argc, char **argv)
         hpc[10] = (vr[9] & 1u) | ((vr[29] & 1u) << 1) | (reset ? 4u : 0u); /* HDR, steadied depth, start again */
         if (getenv("REPLAY_SPRITE"))
             hpc[10] |= 8u | ((vr[31] >> 29) << 4); /* the stored guess (ps5-fg-vr-fill-sprite), the gap band */
-        if (getenv("REPLAY_CALM"))
-            hpc[10] |= 128u | 8u | ((vr[31] >> 29) << 4); /* the calm hold (ps5-fg-vr-fill-calm): the stored guess with it */
+        if (const char *calm = getenv("REPLAY_CALM")) /* the calm hold (ps5-fg-vr-fill-calm): the stored guess with it; */
+            hpc[10] |= 128u | 8u | ((vr[31] >> 29) << 4) | (!strcmp(calm, "2") ? 256u : 0u); /* "2": the light by agreement */
         VkDescriptorSet hs = make_set(hpass, {{&src}, {nullptr, &snapb}, {nullptr, &tags}, {nullptr, &hstate}, {&hist},
                                               {&dep}, {&stabz}});
         if (warm)
