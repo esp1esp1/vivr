@@ -22,7 +22,9 @@
 // With a probe module (replay.py: vrstereo.comp with a binding 13 that marks the eye pixels taking the hole branch),
 // the same dispatches run again on fresh marks, its eye texture compared word for word with the console module's.
 // With "prep 1" in push.txt, dep and stabz are first made by mvfg_classic.comp PASS 1 (prep) from B's snapshot, with
-// that pass's push constants (its history images start at 0).
+// that pass's push constants (its history images start at 0, or with "stabhist <file>" the one PASS 1 reads - the
+// last block's, by prep's stab bit 2 - from the file: rw x rh rg32f, replay.py's start.stabhist from the console or
+// an earlier replay's <out>.stabhist), and <out>.stabhist is the history it wrote.
 // With phase1 bit 2 (the history fill, vr.inc vrhist.inc, docs/vr-gapfill.md): vrhist.comp (vrhist.spv) first, as
 // vrhist_record runs it, from B's snapshot (snap.bin) in ring slot seq % 3, the frame and the last block's history
 // ("hist <prev prefix>" in push.txt: <prev>.hist + <prev>.hstate; none or "-": from nothing, a reset), into <out>.hist
@@ -49,7 +51,8 @@
 //            Gap AA / Gap rows vrgapaa.spv
 //   writes:  <out>.eye (the eye texture), with probe <out>.holes (2 eye_w x eye_h words, both eyes side by side: 0, or
 //            for a pixel that took the hole branch 0x80000000 | y << 16 | x, where it looks into the frame, 4K px),
-//            with prep <out>.dil, <out>.stabz (what PASS 1 made, rw x rh), with the history <out>.hist, <out>.hstate,
+//            with prep <out>.dil, <out>.stabz, <out>.stabhist (what PASS 1 made, rw x rh), with the history <out>.hist,
+//            <out>.hstate,
 //            <out>.outer (the outer fill's colours after the pair: vrstereo.comp outer_base, 4 words a colour)
 #include <vulkan/vulkan.h>
 #include <cstdio>
@@ -449,6 +452,21 @@ int main(int argc, char **argv)
         if (at != std::string::npos)
             hist_prev = prevp;
     }
+    /* with prep: the depth steadying's history PASS 1 reads, "stabhist <file>" (rw x rh rg32f; none: zeros) */
+    std::string stabhist;
+    {
+        const size_t at = ("\n" + text).find("\nstabhist ");
+        char f[1024] = {};
+        if (at != std::string::npos)
+        {
+            if (sscanf(text.c_str() + at, "stabhist %1023s", f) != 1)
+            {
+                fprintf(stderr, "push.txt: stabhist <file>\n");
+                return 1;
+            }
+            stabhist = f;
+        }
+    }
     /* the outer fill's colours from an earlier pair: "outer <file>" (vrstereo.comp outer_update) */
     std::vector<char> outer_prev;
     {
@@ -577,6 +595,9 @@ int main(int argc, char **argv)
         Img h0 = make_img(VK_FORMAT_R32G32_SFLOAT, RW, RH, 8), h1 = make_img(VK_FORMAT_R32G32_SFLOAT, RW, RH, 8);
         for (Img *im : {&l0a, &l0b, &h0, &h1})
             to_general(*im);
+        const bool cur1 = (prep[15] & 4u) != 0u; /* fg_push_c.stab FG_STAB_CUR1: reads hist0, writes hist1 */
+        if (!stabhist.empty())
+            upload(cur1 ? h0 : h1, read_file(stabhist, (size_t)rw * rh * 8).data(), rw, rh);
         const std::vector<char> sn = read_file(in + "/snap.bin", (size_t)rw * rh * 8);
         const uint32_t slot = prep[0] % 3u; /* fg_push_c.seq: slot_of(pc.seq) */
         for (uint32_t y = 0; y < rh; y++)
@@ -588,6 +609,10 @@ int main(int argc, char **argv)
         const std::vector<char> d = download(dep, rw, rh), z = download(stabz, rw, rh);
         write_file(outp + ".dil", d.data(), d.size());
         write_file(outp + ".stabz", z.data(), z.size());
+        const std::vector<char> sh = download(cur1 ? h1 : h0, rw, rh);
+        write_file(outp + ".stabhist", sh.data(), sh.size());
+        if (!stabhist.empty())
+            fprintf(stderr, "prep: the depth steadying's history from %s\n", stabhist.c_str());
     }
     else
     {
