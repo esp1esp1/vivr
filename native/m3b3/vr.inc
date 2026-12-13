@@ -79,24 +79,28 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_STEADY_DEFAULT 0.05f /* console 2026-12-05: 0.25 -> 0.1 -> 0.05 each calmed thin lines, motion fine */
 #define VR_HOLD_FLAG VIVR_DIR "ps5-fg-vr-hold" /* frames a thin line's stereo depth is held when the raster misses it, live */
 #define VR_HOLD_DEFAULT 3u
-#define VR_FILL_MIRROR_FLAG VIVR_DIR "ps5-fg-vr-fill-mirror" /* exists: holes beside near objects mirror the background (else blur it: the default since v0.2.0, owner 2026-12-06), live */
+#define VR_FILL_MIRROR_FLAG VIVR_DIR "ps5-fg-vr-fill-mirror" /* exists: holes beside near objects mirror the background, live */
+/* exists: holes beside near objects blur the background (v0.2.0 - T1's default, owner 2026-12-06), live. Neither it nor
+ * VR_FILL_MIRROR_FLAG nor a trial fill below: MIX 50 (VR_FILL_MIX50_FLAG's fill; the default since the T2 test build,
+ * tester 2026-12-13: the set tested since 2026-12-12) */
+#define VR_FILL_BLUR_FLAG VIVR_DIR "ps5-fg-vr-fill-blur"
 /* the gap fills on trial (vrstereo.comp FILL_*, pc.phase bits 8-10 in phases 1 and 3; docs/vr-gapfill.md), live. The
- * first present in this order wins; none = VR_FILL_MIRROR_FLAG decides (blur or mirror) */
+ * first present in this order wins; none = VR_FILL_MIRROR_FLAG (mirror), then VR_FILL_BLUR_FLAG (blur), else MIX 50 */
 #define VR_FILL_CONEXL_FLAG VIVR_DIR "ps5-fg-vr-fill-conexl"
 #define VR_FILL_CONEWIDE_FLAG VIVR_DIR "ps5-fg-vr-fill-conewide"
 #define VR_FILL_GRADE_FLAG VIVR_DIR "ps5-fg-vr-fill-grade"
 #define VR_FILL_MIX50_FLAG VIVR_DIR "ps5-fg-vr-fill-mix50"
 #define VR_FILL_CONEROT_FLAG VIVR_DIR "ps5-fg-vr-fill-conerot"
 /* the gap edges blended into the real picture beside them (vrstereo.comp, pc.phase bits 11-14: the width in eye px;
- * bit 15 is HDR's), live: absent or 0 = HARD (no blend), empty = SOFT, a number = that width (1 .. 15 eye px; the
- * menu's SOFTER writes VR_FILL_EDGES_SOFTER), anything else (over 15, negative, not a number) = SOFT. vr_edges_width
- * reads it for both the eye pass and the menu, so the two agree */
+ * bit 15 is HDR's), live: absent = SOFTER (VR_FILL_EDGES_SOFTER, the default since the T2 test build; HARD before),
+ * 0 = HARD (no blend), empty = SOFT, a number = that width (1 .. 15 eye px), anything else (over 15, negative, not a
+ * number) = SOFT. vr_edges_width reads it for both the eye pass and the menu, so the two agree */
 #define VR_FILL_EDGES_FLAG VIVR_DIR "ps5-fg-vr-fill-edges"
 #define VR_FILL_EDGES_SOFT 4u
 #define VR_FILL_EDGES_SOFTER 8u
 /* the gap band (vrstereo.comp main step 4, pc.eye_geom bits 29-31: the eye px beside a depth step whose gap opens in
- * that eye are filled with the gap, so no line of the edge's mixed colour is left at its ends), live: absent = off,
- * empty = VR_FILL_BAND_DEFAULT, a number 1 .. 7 = that width (0 or less = off, over 7 = 7; the menu offers 1, 2, 3, 4
+ * that eye are filled with the gap, so no line of the edge's mixed colour is left at its ends), live: absent or empty
+ * = VR_FILL_BAND_DEFAULT (absent: off before the T2 test build), a number 1 .. 7 = that width (0 or less = off, over 7 = 7; the menu offers 1, 2, 3, 4
  * and 6). docs/vr-gapfill.md "Gap band" */
 #define VR_FILL_BAND_FLAG VIVR_DIR "ps5-fg-vr-fill-band"
 #define VR_FILL_BAND_DEFAULT 2u
@@ -104,7 +108,7 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 static uint32_t vr_edges_width(int n, const char *t)
 {
     if (n < 0)
-        return 0u;
+        return VR_FILL_EDGES_SOFTER;
     char *end = nullptr;
     const long v = n > 0 ? strtol(t, &end, 10) : 0;
     if (n == 0 || end == t) /* empty, or no number */
@@ -115,7 +119,7 @@ static uint32_t vr_edges_width(int n, const char *t)
 static uint32_t vr_band_width(int n, const char *t)
 {
     if (n < 0)
-        return 0u;
+        return VR_FILL_BAND_DEFAULT;
     char *end = nullptr;
     const long v = n > 0 ? strtol(t, &end, 10) : 0;
     return n == 0 || end == t ? VR_FILL_BAND_DEFAULT : v < 1 ? 0u : v > 7 ? 7u : (uint32_t)v;
@@ -6555,6 +6559,11 @@ static bool vr_poll_flag(void)
                 name = f.name;
                 break;
             }
+        if (fill == 0u && !mirror && !sw_on(VR_FILL_BLUR_FLAG))
+        {
+            fill = 4u; /* MIX 50, the default (VR_FILL_BLUR_FLAG) */
+            name = "mix50 (the default)";
+        }
         char et[SW_TEXT_MAX];
         const uint32_t edges = vr_edges_width(vr_read_text(VR_FILL_EDGES_FLAG, et, sizeof(et)), et);
         const uint32_t band = vr_band_width(vr_read_text(VR_FILL_BAND_FLAG, et, sizeof(et)), et);
