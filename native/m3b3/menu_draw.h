@@ -42,7 +42,7 @@
 #ifndef MD_VERSION
 /* the mod's release (its vr-vX.Y.Z tag), under the title: bump it with each release. "T1" = the testers build 1
  * (2026-12-10), not a release: take it off again for one */
-#define MD_VERSION "V0.2.4 T1"
+#define MD_VERSION "V0.2.4 T2"
 #endif
 #ifndef G6_FSR3
 #define G6_FSR3 1 /* PC menu_preview.cpp builds without g6_build_config.h */
@@ -97,7 +97,9 @@ enum
     IT_VRGAPBAND, /* the gap band: vr.inc VR_FILL_BAND_FLAG */
     IT_VRGAPAA,   /* Gap AA: vrgapaa.inc VR_FILL_AA_FLAG */
     IT_VRGAPROWS, /* Gap rows: vrgapaa.inc VR_FILL_ROWS_FLAG */
-    IT_VRHIST,    /* the history gap fill: vrhist.inc VR_FILL_HISTORY_FLAG */
+    IT_VRHIST,    /* the history gap fill: vrhist.inc vrhist_history_on (menu.inc MVR_DFLT) */
+    IT_VRCALM,    /* the calm hold: vrhist.inc vrhist_calm_mode (menu.inc mvr_calm_write) */
+    IT_VRHOLD,    /* the depth hold, frames: vr.inc VR_HOLD_FLAG (menu.inc MVR_NUM) */
     IT_VRSIZE,
     IT_VRWIDE, /* the least field of view outside first person: VR_MIN_FOV_FLAG (vr.inc vr_cam_hook) */
     IT_VRPROJPG, /* -> the projection page (MD_PROJ_PAGE) */
@@ -180,9 +182,7 @@ enum
     IT_TOVFOV,    /* foveation under the menu, a banner, the gaze ring ON / OFF: vr.inc VR_OVERLAY_FOVEA_OFF_FLAG */
     IT_TRCAS,     /* vr.inc VR_SHARP_RCAS_FLAG */
     IT_TTHIN,     /* vr.inc VR_FILL_THIN_FLAG */
-    IT_TFILLNEXT, /* vrhist.inc VR_FILL_NEXT_FLAG */
-    IT_THISTOLD,  /* vrhist.inc VR_FILL_HISTORY_OLD_FLAG */
-    IT_TAAOLD,    /* vrgapaa.inc VR_FILL_AA_OLD_FLAG */
+    IT_TFILLNEXT, /* vrhist.inc vrhist_next_on (menu.inc MVR_DFLT) */
     IT_TESTPG2,   /* -> the second page (MD_TEST_PAGE2) */
     IT_THUDROWS,  /* vr.inc VR_HUD_ROWS_FLAG */
     IT_THUDFILL,  /* vr.inc VR_HUD_FILL_FLAG */
@@ -330,7 +330,7 @@ static const md_item MD_IT[IT_COUNT] = {
      "How near things may come out of the screen (eye\npixels): lower is calmer. Applies at once."},
     {"≈", "Gaps", 0, {}, "What fills the gaps beside near things, its edges,\nband, history and smoothing."},
     {"≈", "Fill", 7, {"BLUR", "MIRR", "CONW", "CONX", "CONR", "GRAD", "MIX"}, /* short: the value box (tester) */
-     "BLUR, MIRRor, or it softened: CONW cone wide, CONX\ncone XL, CONR cone rotated, GRADed, MIX 50. At once."},
+     "MIX 50 (the default), BLUR, MIRRor, or trials: CONW\ncone wide, CONX cone XL, CONR rotated, GRADed. At once."},
     {"≈", "Gap edges", 3, {"HARD", "SOFT", "SOFTER", "OTHER"},
      "The gaps' ends blended into the picture beside them,\nso they show less as boxes. Applies at once."},
     {"≈", "Gap band", 6, {"OFF", "1 PX", "2 PX", "3 PX", "4 PX", "6 PX", "OTHER"},
@@ -340,7 +340,11 @@ static const md_item MD_IT[IT_COUNT] = {
     {"≈", "Gap rows", 2, {"OFF", "ON"},
      "A gap's boundary along a slanted edge kept slanted,\nnot in big steps. Applies at once."},
     {"≈", "History", 2, {"OFF", "ON"},
-     "Gaps show the background seen there in earlier\nframes, where it was. More GPU time. At once."},
+     "Gaps show the background seen there in earlier\nframes, where it was. ON on a PS5 Pro. At once."},
+    {"≈", "Calm hold", 3, {"OFF", "CALM3", "DRIFT FIX"},
+     "With History: what a gap showed is held, not redone\neach frame. DRIFT FIX is the default. At once."},
+    {"≈", "Depth hold", 7, {"OFF", "1 FR", "2 FR", "3 FR", "4 FR", "6 FR", "8 FR", "OTHER"},
+     "Frames a thin wire keeps its depth when the game's\ndepth misses it (not a strength). 3 FR default."},
     {"▣", "Screen size", 3, {"90%", "100%", "110%", "OTHER"},
      "The screen against the game's field of view: 100% is\ntrue size. Applies at once."},
     {"▣", "Wide 3rd person", 4, {"OFF", "60°", "70°", "80°", "OTHER"},
@@ -490,9 +494,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"▦", "Thin-object fix", 2, {"OFF", "ON"},
      "Keeps thin bars from the gap band. No visible gain\nseen so far."},
     {"▦", "Fill from next frame", 2, {"OFF", "ON"},
-     "Untested. May fill gaps better while moving (with\nGaps > History on)."},
-    {"◷", "Old history pass", 2, {"OFF", "ON"}, "Slower, same picture; only to compare."},
-    {"◷", "Old AA pass", 2, {"OFF", "ON"}, "Slower, same picture; only to compare."},
+     "ON by default. Fills gaps from the coming real\nframe while moving (with Gaps > History on)."},
     {"⚙", "More test switches", 0, {}, "The HUD's switches and the memory switches (next\nlaunch)."},
     {"▣", "HUD: side strips only", 2, {"OFF", "ON"},
      "Untested. Should stop world markers at the left and\nright edge being blacked out and redrawn."},
@@ -735,7 +737,8 @@ static void md_build_pages(const md_state &s)
     static const int VR3D[] = {IT_VRIPD, IT_VRCAP, IT_VRGAPSPG, IT_VRSIZE, IT_VRWIDE, IT_VRTURN, IT_VRHEAD, IT_VRMORE};
     /* Head dead zone stays OFF, on no page (its /data switch still works); Bike eye height is on VR settings */
     static const int RIDE[] = {IT_VRRAW, IT_VRFP, IT_VRMOVE, IT_VRTILT};
-    static const int GAPS[] = {IT_VRGAPS, IT_VRGAPEDGE, IT_VRGAPBAND, IT_VRHIST, IT_VRGAPAA, IT_VRGAPROWS};
+    static const int GAPS[] = {IT_VRGAPS, IT_VRGAPEDGE, IT_VRGAPBAND, IT_VRHIST,
+                               IT_VRCALM, IT_VRHOLD,    IT_VRGAPAA,   IT_VRGAPROWS};
     static const int PERIPH[] = {IT_WHRUMBLE, IT_WHSPRING, IT_WHDEAD, IT_WHPUSH, IT_WHWIN};
     /* STATIONARY foveation: no eye tracking, so no gaze rows */
     int eyes[4], neyes = 0;
@@ -766,8 +769,8 @@ static void md_build_pages(const md_state &s)
     static const int DISC[] = {IT_DISC1, IT_DISC2, IT_DISC3, IT_DISCOK};
     md_page_set(MD_DISC_PAGE, DISC, (int)(sizeof(DISC) / sizeof(DISC[0])), s);
 #if MD_TEST_PAGE
-    static const int TEST1[] = {IT_TFBOX,     IT_TOVFOV,   IT_TRCAS,  IT_TTHIN,
-                                IT_TTHINSKY,  IT_TFILLNEXT, IT_THISTOLD, IT_TESTPG2}; /* Old AA pass: its switch only (8 rows) */
+    static const int TEST1[] = {IT_TFBOX,    IT_TOVFOV,    IT_TRCAS,
+                                IT_TTHIN,    IT_TTHINSKY,  IT_TFILLNEXT, IT_TESTPG2}; /* the old passes: switches only */
     static const int TEST2[] = {IT_THUDROWS, IT_THUDFILL, IT_THUDLOCK, IT_TNOTURN,
                                 IT_TREALONLY, IT_TARMERGE, IT_TARABORT, IT_TEYELATE};
     md_page_set(MD_TEST_PAGE1, TEST1, (int)(sizeof(TEST1) / sizeof(TEST1[0])), s);
