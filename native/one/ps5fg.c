@@ -785,25 +785,55 @@ static void install_cam_hook(pid_t pid, uintptr_t base) {
 
 /* The PSVR2 gate (VR-DESIGN.md §6 step 1, "Gate B"): SceSysAvControl.elf (image at VA 0x400000) decides which
  * process may take the headset. EnableVrMode asks it for layout 0 and, for a title whose TV output is not the
- * default format (this game: 4K HDR 120 Hz), the state test at 0x4173fa falls through into "hdmi output is not
+ * default format (this game: 4K HDR 120 Hz), the state test (13.60: 0x4173fa) falls through into "hdmi output is not
  * default format" (0x802a000b, which VideoOut reports as 0x80290019). The route that returns 0 is the "set 2port
- * request" branch, so the test becomes a jump to it. The other two sites are Ghost-VR's for this service on 13.60
+ * request" branch, so the test becomes a jump to it. The other two sites are Ghost-VR's for this service
  * (ps4/payload/main.c): the PS VR1 flag gate and checkVideoModeForChangeOutput. The module inside the game has no
  * kernel runtime, so it asks here with AV_REQ ("1" = ours, "0" = done with it) and reads AV_ACK ("1" / "0" =
  * answered, "x" = refused). The service is found by name each time; nothing on disk changes, and a reboot gives it
  * its own bytes back. Once ours, they stay until then: each write goes into the service's running code (a thread
  * there can run an instruction half written), and the write-back at the game's close landed while the service
  * switched the headset and TV output back (onAppKill) - the console went down 10-25 s after exits (2026-12-10 15:19,
- * 2026-12-11 22:46), and the room setup was lost each time. */
-static const struct {
-    uint64_t va;
+ * 2026-12-11 22:46), and the room setup was lost each time.
+ *
+ * One row per firmware range, picked by bytes, not by the version number: the row whose first two sites both hold
+ * the service's own bytes (or ours, from an earlier session) is this console's; none = nothing is written (FAILED,
+ * as before). The third site, the TV format test, goes in only where it holds its bytes too, else it is left out and
+ * logged (VR is then refused while the TV runs a format that is not the default). Sources:
+ *  - the first two sites of every row: Ghost-VR (theghostonline, GPL-3.0-or-later),
+ *    https://theghostonline.dev/theghostonline/Ghost-VR commit 7a4912d, core/fw/firmware.h (struct av_site, .av);
+ *    addresses and bytes only. Only 13.60 has run with VIVR; every other row is from Ghost-VR, not tested by us.
+ *  - the third site: 13.60 read on our console (2026-12-01); 12.70 read from a decrypted 12.70 SceSysAvControl.elf
+ *    (2026-12-13, sha256 faaefcd8...: 0x40 before 13.60's, the same 14 bytes, its jne and our jmp land on the 2port
+ *    call at 0x4175d1); 11.x guessed at the first site + 0x5f as on 12.70 and 13.60 (the bytes decide). Older rows
+ *    have none known. */
+struct av_site {
+    uint64_t va; /* 0: none known for this row */
     uint8_t len, orig[14], patch[14];
-} g_av_sites[] = {
-    {0x41739b, 6, {0x0f, 0x84, 0xfd, 0x00, 0x00, 0x00}, {0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00}},
-    {0x431ed8, 7, {0x4c, 0x89, 0xe7, 0x4c, 0x89, 0xfe, 0xe8}, {0x31, 0xc0, 0xe9, 0x85, 0x00, 0x00, 0x00}},
-    {0x4173fa, 14, {0x0f, 0xb6, 0x45, 0xc4, 0x24, 0xfd, 0x3c, 0x01, 0x0f, 0x85, 0x09, 0x02, 0x00, 0x00},
-                        {0xe9, 0x12, 0x02, 0x00, 0x00, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90}},
 };
+#define AV_FLAGS6(va) {va, 6, {0x0f, 0x84, 0xfd, 0x00, 0x00, 0x00}, {0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00}}
+#define AV_MODE7(va) {va, 7, {0x4c, 0x89, 0xe7, 0x4c, 0x89, 0xfe, 0xe8}, {0x31, 0xc0, 0xe9, 0x85, 0x00, 0x00, 0x00}}
+#define AV_JE2(va, d) {va, 2, {0x74, d}, {0xeb, d}}
+#define AV_TVFMT(va)                                                                                                   \
+    {va, 14, {0x0f, 0xb6, 0x45, 0xc4, 0x24, 0xfd, 0x3c, 0x01, 0x0f, 0x85, 0x09, 0x02, 0x00, 0x00},                     \
+        {0xe9, 0x12, 0x02, 0x00, 0x00, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90}}
+static const struct {
+    const char *name;
+    struct av_site s[3]; /* the PS VR1 flag gate, checkVideoModeForChangeOutput, the TV format test */
+} g_av_rows[] = {
+    {"13.00-13.60", {AV_FLAGS6(0x41739b), AV_MODE7(0x431ed8), AV_TVFMT(0x4173fa)}}, /* 13.60 tested by us */
+    {"12.00-12.70", {AV_FLAGS6(0x41735b), AV_MODE7(0x431eb8), AV_TVFMT(0x4173ba)}},
+    {"11.00-11.60", {AV_FLAGS6(0x41733b), AV_MODE7(0x431f68), AV_TVFMT(0x41739a)}},
+    {"10.01-10.60", {AV_JE2(0x417532, 0x2e), AV_MODE7(0x431b98), {0}}},
+    {"9.00-9.60", {AV_JE2(0x4167dd, 0x2e), {0x430964, 5, {0x4c, 0x89, 0xef, 0x4c, 0x89}, {0x45, 0x31, 0xff, 0xeb, 0x16}}, {0}}},
+    {"8.40", {AV_JE2(0x4156cd, 0x2e), {0x42c6e4, 5, {0x4c, 0x89, 0xef, 0x4c, 0x89}, {0x45, 0x31, 0xff, 0xeb, 0x16}}, {0}}},
+    {"7.20-7.61", {AV_JE2(0x415129, 0x26), {0x42c0c4, 5, {0x48, 0x89, 0xdf, 0x4c, 0x89}, {0x45, 0x31, 0xe4, 0xeb, 0x19}}, {0}}},
+    {"5.50", {AV_JE2(0x40d959, 0x54), {0x429744, 5, {0x48, 0x89, 0xdf, 0x4c, 0x89}, {0x45, 0x31, 0xe4, 0xeb, 0x1b}}, {0}}},
+};
+#undef AV_FLAGS6
+#undef AV_MODE7
+#undef AV_JE2
+#undef AV_TVFMT
 static uint64_t g_av_dmap, g_av_cr3;
 static int g_av_state = -1; /* what the service holds: 1 ours, -1 not written by us (or a write failed) */
 
@@ -853,9 +883,18 @@ static int av_rw(uint64_t va, uint8_t *buf, uint64_t len, int write) {
     return -1;
 }
 
-/* 0 when every site holds our bytes (patch) or the service's own. Every site must hold one of the two before
- * any is written. */
-static int av_set(int patch) {
+/* a site holds the service's own bytes or ours: 1; neither (or not readable): 0 */
+static int av_site_known(const struct av_site *s) {
+    uint8_t cur[14];
+    return s->va && av_rw(s->va, cur, s->len, 0) == 0 &&
+           (memcmp(cur, s->orig, s->len) == 0 || memcmp(cur, s->patch, s->len) == 0);
+}
+
+/* our bytes into the service: 0 when they are in. The row is the first whose first two sites hold one of the two
+ * (look before leaping); *row / *tvfmt say which and whether the TV format test went in. */
+static int av_set(const char **row, int *tvfmt) {
+    *row = NULL;
+    *tvfmt = 0;
     const pid_t pid = av_pid();
     const intptr_t proc = pid > 0 ? kernel_get_proc(pid) : 0;
     uint64_t vmspace = 0, pml4u = 0, cr3 = 0;
@@ -865,21 +904,22 @@ static int av_set(int patch) {
         return -1;
     g_av_dmap = pml4u - cr3;
     g_av_cr3 = cr3;
-    for (size_t i = 0; i < 3; i++) { /* look before leaping */
-        uint8_t cur[14];
-        const uint8_t *mine = g_av_sites[i].patch, *own = g_av_sites[i].orig;
-        if (av_rw(g_av_sites[i].va, cur, g_av_sites[i].len, 0) != 0 ||
-            (memcmp(cur, own, g_av_sites[i].len) != 0 && memcmp(cur, mine, g_av_sites[i].len) != 0))
-            return -1;
-    }
-    for (size_t i = 0; i < 3; i++) {
+    size_t r = 0;
+    while (r < sizeof(g_av_rows) / sizeof(g_av_rows[0]) &&
+           !(av_site_known(&g_av_rows[r].s[0]) && av_site_known(&g_av_rows[r].s[1])))
+        r++;
+    if (r == sizeof(g_av_rows) / sizeof(g_av_rows[0]))
+        return -1;
+    *row = g_av_rows[r].name;
+    *tvfmt = av_site_known(&g_av_rows[r].s[2]);
+    for (size_t i = 0; i < (*tvfmt ? 3u : 2u); i++) {
+        const struct av_site *s = &g_av_rows[r].s[i];
         uint8_t bytes[14], cur[14];
-        const uint8_t *want = patch ? g_av_sites[i].patch : g_av_sites[i].orig;
-        if (av_rw(g_av_sites[i].va, cur, g_av_sites[i].len, 0) == 0 && memcmp(cur, want, g_av_sites[i].len) == 0)
+        if (av_rw(s->va, cur, s->len, 0) == 0 && memcmp(cur, s->patch, s->len) == 0)
             continue; /* already so: no write into running code */
-        memcpy(bytes, want, g_av_sites[i].len);
-        if (av_rw(g_av_sites[i].va, bytes, g_av_sites[i].len, 1) != 0 || av_rw(g_av_sites[i].va, cur, g_av_sites[i].len, 0) != 0 ||
-            memcmp(cur, want, g_av_sites[i].len) != 0)
+        memcpy(bytes, s->patch, s->len);
+        if (av_rw(s->va, bytes, s->len, 1) != 0 || av_rw(s->va, cur, s->len, 0) != 0 ||
+            memcmp(cur, s->patch, s->len) != 0)
             return -1;
     }
     return 0;
@@ -921,10 +961,26 @@ static void av_gate_service(int game_running) {
         out("ps5-fg: PSVR2 gate: VR off - the service keeps our bytes until a reboot (no write into its running code)\n");
         return;
     }
-    const int rc = g_av_state == 1 ? 0 : av_set(1);
+    if (g_av_state == 1) {
+        av_ack('1');
+        out("ps5-fg: PSVR2 gate (SceSysAvControl) patched -> ok (already ours)\n");
+        return;
+    }
+    const char *row = NULL;
+    int tvfmt = 0;
+    const int rc = av_set(&row, &tvfmt);
     g_av_state = rc == 0 ? 1 : -1;
     av_ack(rc == 0 ? '1' : 'x');
-    out("ps5-fg: PSVR2 gate (SceSysAvControl) patched -> %s\n", rc == 0 ? "ok" : "FAILED");
+    const uint32_t fw = kernel_get_fw_version();
+    if (rc == 0)
+        out("ps5-fg: PSVR2 gate (SceSysAvControl) patched -> ok (%s sites, firmware %x.%02x%s)\n", row,
+            (unsigned)(fw >> 24), (unsigned)((fw >> 16) & 0xff),
+            tvfmt ? "" : "; the TV format test is not known here: VR is refused while the TV output is not the "
+                         "default format, e.g. 4K HDR 120 Hz");
+    else
+        out("ps5-fg: PSVR2 gate (SceSysAvControl) patched -> FAILED (firmware %x.%02x: %s; nothing written)\n",
+            (unsigned)(fw >> 24), (unsigned)((fw >> 16) & 0xff),
+            row ? "a write did not hold" : "no row's bytes match this service");
 }
 
 /* THE PS VR2 ROOM SETUP (owner 2026-12-11: each console crash on a game's exit meant the room setup again): the
