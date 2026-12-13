@@ -351,6 +351,10 @@ static volatile bool g_vr_outer_soft = false;
  * near object, and with a band on the object side's edge blend is a quarter. Off by default, live */
 #define VR_FILL_THIN_FLAG VIVR_DIR "ps5-fg-vr-fill-thin"
 static volatile bool g_vr_fill_thin = false;
+/* exists: no gap band at a gap narrower than 3 eye px (vrstereo.comp SLIVERS, extras() bit 5; design lead
+ * 2026-12-13: at wires and a chain link mesh the band painted the worst-toned gap pixels). Off by default, live */
+#define VR_FILL_BAND_SLIVER_FLAG VIVR_DIR "ps5-fg-vr-fill-band-sliver"
+static volatile bool g_vr_fill_band_sliver = false;
 /* exists: a sky texel (no depth) beside something takes its depth in the eye pass's first phase (vrstereo.comp splat
  * THIN SKY, extras() bit 4): wires against the sky came out torn, other pieces in each eye and frame (replay
  * 2026-12-11, vr-jaggy-1209; tester: "telephone wires choppy"). Off by default, live */
@@ -3911,12 +3915,14 @@ static bool vr_record_begin(uint64_t seq)
     pc.fov[3] = g_vr_fov[1]; /* and its nose on the left */
     { /* and the projection's extras XOR'd into its low 23 bits (vrstereo.comp extras(): the shader reads the nose from
        * fov[1]): bits 0-1 and 3 the outer fill's level, bit 2 the HUD at its own shape (only while the UI layer is
-       * mapped), bit 4 sky texels beside something take its depth (VR_THIN_SKY_FLAG), bits 5-6 free, bit 7
+       * mapped), bit 4 sky texels beside something take its depth (VR_THIN_SKY_FLAG), bit 5 no band at a gap under
+       * 3 eye px (VR_FILL_BAND_SLIVER_FLAG), bit 6 free, bit 7
        * foveation kept under an overlay (VR_OVERLAY_FOVEA_OFF_FLAG), bit 8 the history fill's age 0 (VR_FILL_NEXT_FLAG);
        * bits 9-20 are the fovea box's, set for each pair (vr_fovea_box);
        * bit 21: thin objects kept from the band and edges (VR_FILL_THIN_FLAG); bit 22: the outer fill's soft look
        * (VR_OUTER_SOFT_FLAG) */
         const uint32_t x = (uint32_t)(g_vr_outer & 3) | (g_vr_outer & 4 ? 8u : 0u) | (g_vr_thin_sky ? 16u : 0u) |
+                           (g_vr_fill_band_sliver ? 32u : 0u) |
                            (g_vr_overlay_fovea ? 128u : 0u) |
                            (g_vr_fill_next ? 256u : 0u) |
                            (g_vr_fill_thin ? 0x200000u : 0u) | (g_vr_outer_soft ? 0x400000u : 0u) |
@@ -6802,6 +6808,12 @@ static bool vr_poll_flag(void)
                  th ? "on - the gap band takes at most 2 px of a near object, its edge blend a quarter (with a band)"
                     : "off - the gap band and edges as before");
         g_vr_fill_thin = th;
+        const bool sv = sw_on(VR_FILL_BAND_SLIVER_FLAG);
+        if (sv != g_vr_fill_band_sliver)
+            flog(VR_LOG, "band sliver: %s\n",
+                 sv ? "on - no gap band at a gap narrower than 3 eye px (wires, a mesh); wider gaps keep it"
+                    : "off - the gap band at every gap as before");
+        g_vr_fill_band_sliver = sv;
         const bool ts = sw_on(VR_THIN_SKY_FLAG);
         if (ts != g_vr_thin_sky)
             flog(VR_LOG, "thin sky: %s\n", ts ? "on - sky texels beside something take its depth (wires)" : "off");
