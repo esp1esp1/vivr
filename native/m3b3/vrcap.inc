@@ -32,7 +32,23 @@
  * eye texture is copied, so two more eye buffers (2 x g_vr_eye_bytes: 2 x 86 MB at eye scale 1.40, ~458 MB armed in
  * all) are allocated at the arm, only with the switch; when they cannot be had the capture goes on without the
  * generated pairs' eye textures. The block's three copy dispatches run in one block (about 3 x the plain capture's
- * last block). A block without a generated pair is not taken (the 30 s limit ends the wait). */
+ * last block). A block without a generated pair is not taken (the 30 s limit ends the wait).
+ *
+ * The start history (2026-12-13; the switch file's word "hist", on with "all"): a replay starts from nothing, so it
+ * could not show what the headset showed where the history fill's calm hold had built up over many frames. Before the
+ * history fill's pass of the block that starts the capture (loop_label_inline.inc calls vrcap_hist just before
+ * vrhist_record), one more dispatch of vrcap.comp copies what that block's passes read from the blocks before it: the
+ * history fill's history (both halves' live rows, rw x 2rh RG32UI) and its 16 state words, the depth steadying's
+ * history that PASS 1 just read (g_fg_stab[cur ^ 1], rw x rh RG32F: PASS 1 writes the other one), and land's outer
+ * fill colours (the last pair's) - into one more host-visible buffer, saved as ps5-vrcap-hist.bin (the index's first
+ * line says "hist <parts>"). At PSSR 45 % on a Pro (1728x972) 40.3 MB: a plain capture 326.6 MB instead of 286.2. The
+ * history fill's part only while its pass runs and does not start again this block (else the replay's start from
+ * nothing is the console's); the steadying's only while the eye pairs read it. A block that may start the capture is
+ * copied (vrcap_record's slot choice), at most VRCAP_HIST_COPIES times an arm; vrcap_check keeps the copy only when
+ * its seq is the first captured block's, and the set is saved without it otherwise. Ordering: every dispatch ends with
+ * a CS partial flush in the driver (ps5vk_compute.c ps5vk_dispatch), so the copy has read everything before the
+ * history pass, or the next block's PASS 1, writes it. */
+#include <errno.h>
 #include "vrcap_spv.h"
 #define VRCAP_FLAG VIVR_DIR "ps5-fg-vr-capture"
 #define VRCAP_GEN_FLAG VIVR_DIR "ps5-fg-vrcap-gen" /* generated pairs too: one block, its pairs (the header) */
@@ -40,6 +56,8 @@
 #define VRCAP_GENS 2u /* generated pairs taken with VRCAP_GEN_FLAG: slots 0 and 1, the real pair's is VRCAP_N - 1 */
 #define VRCAP_TRIES 8u
 #define VRCAP_HDR 64u   /* header words before the frame (vrcap.comp) */
+#define VRCAP_OUTER 256u /* the start history's outer fill words (vr.inc VR_OUTER_WORDS) */
+#define VRCAP_HIST_COPIES 8u /* start history copies an arm at most (blocks that may start the capture) */
 #define VRCAP_GRID 4096u /* vrcap.comp's grid width in threads */
 enum
 {
@@ -66,7 +84,15 @@ enum /* vrcap.comp pc.parts */
     VRCAP_DEPTH = 2,
     VRCAP_SNAP = 4,
     VRCAP_EYE = 8,
-    VRCAP_ALL = 15
+    VRCAP_COPY = 15, /* what a pair's dispatch copies */
+    VRCAP_HIST = 16, /* the switch file's "hist": the start history (its own dispatch, vrcap_hist) */
+    VRCAP_ALL = 31
+};
+enum /* vrcap.comp pc.parts in the start history's dispatch (its header word 3, the index's "hist") */
+{
+    VRCAP_HIST_MODE = 16,
+    VRCAP_HIST_FILL = 32, /* the history fill's history and state words */
+    VRCAP_HIST_STAB = 64  /* the depth steadying's history */
 };
 struct vrcap_slot
 {
@@ -96,6 +122,19 @@ static VkBuffer g_vrcap_geye[VRCAP_GENS] = {}; /* the generated pairs' eye textu
 static VmaAllocation g_vrcap_geye_alloc[VRCAP_GENS] = {};
 static uint32_t *g_vrcap_geye_map[VRCAP_GENS] = {};
 static uint64_t g_vrcap_last = ~0ull; /* the last block whose chain uses the buffers (~0: none since the arm) */
+/* the start history (the header): its buffer, the two sets (by the steadying image PASS 1 read, g_fg_stab[k]), what
+ * the first vrcap_hist call of the arm bound, and the last copy (only the last one stays in the buffer) */
+static VkBuffer g_vrcap_hbuf = VK_NULL_HANDLE;
+static VmaAllocation g_vrcap_halloc = VK_NULL_HANDLE;
+static uint32_t *g_vrcap_hmap = nullptr;
+static size_t g_vrcap_hbytes = 0;
+static VkDescriptorSet g_vrcap_hset[2] = {};
+static bool g_vrcap_hset_ok = false;
+static VkImageView g_vrcap_hview = VK_NULL_HANDLE; /* the history fill's image the sets hold (null: the stand-in) */
+static VkImageView g_vrcap_stand = VK_NULL_HANDLE; /* binding 9 where there is no history fill image: 8x8, never read */
+static uint32_t g_vrcap_hcopies = 0, g_vrcap_hparts = 0, g_vrcap_hflags = 0;
+static uint64_t g_vrcap_hseq = ~0ull;
+static bool g_vrcap_hist_ok = false; /* vrcap_check: the buffer holds the first captured block's start */
 static bool marker_reached(uint64_t seq); /* loop_label_inline.inc: block seq's chain has run on the GPU */
 
 static void vrcap_init(VkDevice device, VmaAllocator allocator) /* vr_stereo_init: what the arm will need */
@@ -104,8 +143,29 @@ static void vrcap_init(VkDevice device, VmaAllocator allocator) /* vr_stereo_ini
     g_vrcap_vma = allocator;
 }
 
+/* the direct memory's largest free run (2 MiB aligned) in MiB, -1 when it cannot be asked. The argument order is
+ * m2r/dmsprobe.c's (size, then where), as the loader's "largest free run" line reads it */
+extern "C" int64_t sceKernelGetDirectMemorySize(void);
+extern "C" int sceKernelAvailableDirectMemorySize(int64_t start, int64_t end, uint64_t alignment, uint64_t *size,
+                                                  int64_t *phys) __attribute__((weak));
+static long long vrcap_dmem_free_mib(void)
+{
+    uint64_t size = 0;
+    int64_t phys = -1;
+    if (!sceKernelAvailableDirectMemorySize ||
+        sceKernelAvailableDirectMemorySize(0, sceKernelGetDirectMemorySize(), 0x200000, &size, &phys) != 0)
+        return -1;
+    return (long long)(size >> 20);
+}
+
 static void vrcap_free(void)
 {
+    /* saves slowing down capture after capture (console 2026-12-12): the addresses and the direct memory left show
+     * whether the buffers really go, and whether the pool shrinks or fragments from one capture to the next */
+    const bool held = g_vrcap[0].buf || g_vrcap_eye;
+    const void *const was[7] = {g_vrcap[0].map, g_vrcap[1].map, g_vrcap[2].map, g_vrcap_eye_map, g_vrcap_geye_map[0],
+                                g_vrcap_geye_map[1], g_vrcap_hmap};
+    static_assert(VRCAP_N == 3u && VRCAP_GENS == 2u, "the free line names 3 buffers and 2 generated eye buffers");
     for (uint32_t i = 0; i < VRCAP_N; i++)
     {
         if (g_vrcap[i].buf)
@@ -125,8 +185,19 @@ static void vrcap_free(void)
         g_vrcap_geye_alloc[g] = VK_NULL_HANDLE;
         g_vrcap_geye_map[g] = nullptr;
     }
+    if (g_vrcap_hbuf)
+        vmaDestroyBuffer(g_vrcap_vma, g_vrcap_hbuf, g_vrcap_halloc);
+    g_vrcap_hbuf = VK_NULL_HANDLE;
+    g_vrcap_halloc = VK_NULL_HANDLE;
+    g_vrcap_hmap = nullptr;
+    g_vrcap_hset[0] = g_vrcap_hset[1] = VK_NULL_HANDLE;
+    g_vrcap_hset_ok = false;
     if (g_vrcap_pool)
         vkResetDescriptorPool(g_vrcap_dev, g_vrcap_pool, 0);
+    if (held)
+        flog(VR_LOG, "vrcap: freed buffers %p %p %p, eye buffer %p, generated eye buffers %p %p, start history %p; the "
+                     "direct memory's largest free run now %lld MiB\n", was[0], was[1], was[2], was[3], was[4], was[5],
+             was[6], vrcap_dmem_free_mib());
 }
 
 /* the pipeline (once) and the descriptor pool; the compiler's blocks from our arena, as vr_stereo_init's */
@@ -134,12 +205,16 @@ static bool vrcap_pipeline(void)
 {
     if (g_vrcap_pipe)
         return true;
+    /* binding 9's stand-in (the format vrcap.comp declares), kept for the session once made: 64 texels */
+    if (!g_vrcap_stand && !(g_vrcap_stand = fg_image(g_vrcap_dev, g_vrcap_vma, 8, 8, VK_FORMAT_R32G32_UINT)))
+        return false;
     const VkDescriptorType CS = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, ST = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                            SB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    const VkDescriptorType types[9] = {CS, ST, ST, SB, SB, SB, SB, SB, SB};
-    VkDescriptorSetLayoutBinding b[9] = {};
+    /* 9 - 11: the start history's sources (vrcap.comp): every set binds them, the pairs' sets the stand-ins */
+    const VkDescriptorType types[12] = {CS, ST, ST, SB, SB, SB, SB, SB, SB, ST, SB, ST};
+    VkDescriptorSetLayoutBinding b[12] = {};
     FG_LAYOUT_FITS(b);
-    for (uint32_t i = 0; i < 9; i++)
+    for (uint32_t i = 0; i < 12; i++)
     {
         b[i].binding = i;
         b[i].descriptorType = types[i];
@@ -147,7 +222,7 @@ static bool vrcap_pipeline(void)
         b[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     }
     VkDescriptorSetLayoutCreateInfo lci = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    lci.bindingCount = 9;
+    lci.bindingCount = 12;
     lci.pBindings = b;
     VkPushConstantRange range = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(vrcap_push)};
     VkPipelineLayoutCreateInfo pci = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -160,9 +235,10 @@ static bool vrcap_pipeline(void)
     uint32_t *sized = nullptr; /* the ring's stride (mvfg.inc fg_spv_sized), as the generator's */
     smi.pCode = fg_spv_sized(g_vrcap_spv, g_vrcap_spv_words, g_fg_cap_w, g_fg_cap_h, &sized);
     VkShaderModule module = VK_NULL_HANDLE;
-    VkDescriptorPoolSize ps[3] = {{CS, VRCAP_N * 3u}, {ST, VRCAP_N * 6u}, {SB, VRCAP_N * 18u}};
+    const uint32_t sets = VRCAP_N * 3u + 2u; /* the pairs' (3 a slot) and the start history's two */
+    VkDescriptorPoolSize ps[3] = {{CS, sets}, {ST, sets * 4u}, {SB, sets * 7u}};
     VkDescriptorPoolCreateInfo dci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    dci.maxSets = VRCAP_N * 3u;
+    dci.maxSets = sets;
     dci.poolSizeCount = 3;
     dci.pPoolSizes = ps;
     lsfg_heap_scope(1);
@@ -235,11 +311,13 @@ static void vrcap_mode(void)
                 g_vrcap_parts |= VRCAP_SNAP;
             else if (!strcmp(t, "eye"))
                 g_vrcap_parts |= VRCAP_EYE;
+            else if (!strcmp(t, "hist"))
+                g_vrcap_parts |= VRCAP_HIST;
             else if (!strcmp(t, "nodispatch"))
                 g_vrcap_nodispatch = true;
             else if (strcmp(t, "all"))
-                flog(VR_LOG, "vrcap: '%s' in the switch file is not frame, depth, snap, eye, all or nodispatch - "
-                             "left out\n", t);
+                flog(VR_LOG, "vrcap: '%s' in the switch file is not frame, depth, snap, eye, hist, all or "
+                             "nodispatch - left out\n", t);
         }
     if (!g_vrcap_parts)
         g_vrcap_parts = VRCAP_ALL;
@@ -340,6 +418,9 @@ static void vrcap_arm(void)
             w.buffer(g_vrcap[i].buf, g_vrcap_bytes);
             w.buffer(gs && g_vrcap_geye[i] ? g_vrcap_geye[i] : g_vrcap_eye, g_vr_eye_bytes);
             w.buffer(g_fg_tags, 64);
+            w.image(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, g_vrcap_stand); /* 9 - 11: the start history's, never read here */
+            w.buffer(g_fg_tags, 64);
+            w.image(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, g_fg_stab[0]);
             if (ok)
                 w.commit(g_vrcap_dev);
         }
@@ -367,6 +448,40 @@ static void vrcap_arm(void)
         vrcap_free();
         return;
     }
+    /* the start history (the header): without its buffer or sets the capture goes on without it. Its sets are written
+     * by the arm's first vrcap_hist call, which knows the history fill's image */
+    g_vrcap_hbytes = ((size_t)VRCAP_HDR + VRCAP_OUTER + (size_t)rw * rh * 6u) * 4u;
+    if ((g_vrcap_parts & VRCAP_HIST) && !g_vrcap_nodispatch && (!g_fg_stab[0] || !g_fg_stab[1]))
+        flog(VR_LOG, "vrcap: no depth steadying history images - the start history is not captured\n");
+    else if ((g_vrcap_parts & VRCAP_HIST) && !g_vrcap_nodispatch)
+    {
+        g_vrcap_hmap = vrcap_buffer(g_vrcap_hbytes, &g_vrcap_hbuf, &g_vrcap_halloc);
+        VkDescriptorSetAllocateInfo ai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        ai.descriptorPool = g_vrcap_pool;
+        ai.descriptorSetCount = 2;
+        ai.pSetLayouts = layouts;
+        if (!g_vrcap_hmap || !vrcap_probe(g_vrcap_hmap, g_vrcap_hbytes, "start history buffer") ||
+            vkAllocateDescriptorSets(g_vrcap_dev, &ai, g_vrcap_hset) != VK_SUCCESS)
+        {
+            flog(VR_LOG, "vrcap: %zu bytes for the start history: allocation FAILED - the capture goes on without it\n",
+                 g_vrcap_hbytes);
+            if (g_vrcap_hbuf)
+                vmaDestroyBuffer(g_vrcap_vma, g_vrcap_hbuf, g_vrcap_halloc);
+            g_vrcap_hbuf = VK_NULL_HANDLE;
+            g_vrcap_halloc = VK_NULL_HANDLE;
+            g_vrcap_hmap = nullptr;
+            g_vrcap_hset[0] = g_vrcap_hset[1] = VK_NULL_HANDLE; /* the pool's reset at the free takes them back */
+        }
+        else
+            ps5vk_flush_cpu_cache(g_vrcap_hmap, g_vrcap_hbytes); /* after the probe, as the others */
+    }
+    g_vrcap_hset_ok = false;
+    g_vrcap_hview = VK_NULL_HANDLE;
+    g_vrcap_hcopies = 0;
+    g_vrcap_hparts = 0;
+    g_vrcap_hflags = 0;
+    g_vrcap_hseq = ~0ull;
+    g_vrcap_hist_ok = false;
     for (uint32_t i = 0; i < VRCAP_N; i++) /* only now: the flush touches every line, so after the probe */
         ps5vk_flush_cpu_cache(g_vrcap[i].map, g_vrcap_bytes);
     ps5vk_flush_cpu_cache(g_vrcap_eye_map, g_vr_eye_bytes);
@@ -384,12 +499,13 @@ static void vrcap_arm(void)
     if (g_vrcap_gen)
         flog(VR_LOG, "vrcap: generated pairs too (%s) - one block: its generated pairs, then its real pair; %u eye "
                      "buffers of %zu bytes\n", VRCAP_GEN_FLAG, g_vrcap_geye[0] ? 1u + VRCAP_GENS : 1u, g_vr_eye_bytes);
-    flog(VR_LOG, "vrcap: armed - %u real frames in a row at render %ux%u (%u x %zu + %zu bytes, %llu ms), copying%s%s%s%s%s\n",
-         g_vrcap_gen ? 1u : VRCAP_N, rw, rh, VRCAP_N, g_vrcap_bytes, g_vr_eye_bytes, (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull),
+    flog(VR_LOG, "vrcap: armed - %u real frames in a row at render %ux%u (%u x %zu + %zu + %zu bytes, %llu ms), copying%s%s%s%s%s%s\n",
+         g_vrcap_gen ? 1u : VRCAP_N, rw, rh, VRCAP_N, g_vrcap_bytes, g_vr_eye_bytes, g_vrcap_hbuf ? g_vrcap_hbytes : (size_t)0,
+         (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull),
          g_vrcap_nodispatch ? " nothing (nodispatch)" : "", !g_vrcap_nodispatch && (g_vrcap_parts & VRCAP_FRAME) ? " frame" : "",
          !g_vrcap_nodispatch && (g_vrcap_parts & VRCAP_DEPTH) ? " depth" : "",
          !g_vrcap_nodispatch && (g_vrcap_parts & VRCAP_SNAP) ? " snap" : "",
-         !g_vrcap_nodispatch && (g_vrcap_parts & VRCAP_EYE) ? " eye" : "");
+         !g_vrcap_nodispatch && (g_vrcap_parts & VRCAP_EYE) ? " eye" : "", g_vrcap_hbuf ? " hist" : "");
 }
 
 /* vr_record_pair, a pair just recorded (the worker): the real frame's (gen < 0) into the next slot; with
@@ -465,7 +581,8 @@ static void vrcap_record(VkCommandBuffer cmd, const vr_stereo_push &pc, uint32_t
     const bool eye = gen >= 0 ? g_vrcap_geye[gen] != VK_NULL_HANDLE : last;
     cp.eye_n = eye && (g_vrcap_parts & VRCAP_EYE) ? (uint32_t)(g_vr_eye_bytes / 4u) : 0u;
     /* a generated pair has no snapshot of its own; without its eye buffer the set's binding 7 is the real pair's */
-    cp.parts = gen >= 0 ? g_vrcap_parts & ~((uint32_t)VRCAP_SNAP | (eye ? 0u : (uint32_t)VRCAP_EYE)) : g_vrcap_parts;
+    cp.parts = (gen >= 0 ? g_vrcap_parts & ~((uint32_t)VRCAP_SNAP | (eye ? 0u : (uint32_t)VRCAP_EYE)) : g_vrcap_parts) &
+               (uint32_t)VRCAP_COPY; /* bit 16 is the start history's dispatch (vrcap_hist) */
     size_t n = (g_vrcap_parts & VRCAP_FRAME) ? (size_t)FG_OW * FG_OH : (size_t)g_vrcap_rw * g_vrcap_rh;
     if (cp.eye_n > n)
         n = cp.eye_n;
@@ -483,6 +600,124 @@ static void vrcap_record(VkCommandBuffer cmd, const vr_stereo_push &pc, uint32_t
     g_vrcap_have |= 1u << c;
     if (last)
         __atomic_store_n(&g_vrcap_state, VRCAP_RECORDED, __ATOMIC_RELEASE);
+}
+
+/* the worker, every headset block (loop_label_inline.inc, before vrhist_record): armed? One atomic load */
+static inline bool vrcap_armed(void)
+{
+    return __atomic_load_n(&g_vrcap_state, __ATOMIC_ACQUIRE) == VRCAP_ARMED;
+}
+
+/* the start history (the header), armed, before the history fill's pass of block seq: copied when this block may
+ * start the capture (vrcap_record's slot choice), at most VRCAP_HIST_COPIES times an arm. fill: the history fill's
+ * image when its pass runs this block and does not start again (else null), fill_state its state words, fill_w x
+ * fill_h a half's size; fill_flags the pass's calm hold and stored guess bits (vrhist_record's hp.flags 8, 128) */
+static void vrcap_hist(VkCommandBuffer cmd, uint64_t seq, VkImageView fill, VkBuffer fill_state, uint32_t fill_w,
+                       uint32_t fill_h, uint32_t fill_flags)
+{
+    if (!g_vrcap_hbuf || __atomic_load_n(&g_vrcap_state, __ATOMIC_ACQUIRE) != VRCAP_ARMED)
+        return;
+    if (g_fg_round.seq != seq || g_fg_round.rw != g_vrcap_rw || g_fg_round.rh != g_vrcap_rh)
+        return; /* vrcap_record takes no pair of this block either */
+    /* the slot this block's (first) pair would take: a new start unless it goes on from the slot before */
+    const bool starts = g_vrcap_gen ? !g_vrcap_have || g_vrcap[g_vrcap_have & 1u ? 0u : 1u].seq != seq
+                                    : g_vrcap_n == 0 || seq != g_vrcap[g_vrcap_n - 1u].seq + 1u;
+    if (!starts || g_vrcap_hcopies >= VRCAP_HIST_COPIES)
+        return;
+    if (!g_vrcap_hset_ok)
+    { /* the arm's first call: its sets, fresh from the pool (no block holds them yet) */
+        g_vrcap_hview = fill;
+        for (uint32_t k = 0; k < 2u; k++)
+        {
+            fg_writer w;
+            w.begin(g_vrcap_hset[k]);
+            w.image(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, g_backend->FrameView(0), g_fg_sampler); /* not read */
+            w.image(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, g_fg_dil);
+            w.image(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, g_fg_stab_z);
+            w.buffer(g_fg_snap, g_fg_snap_bytes);
+            w.buffer(g_vr_land, g_vr_land_bytes); /* the outer fill's colours */
+            w.buffer(g_vr_eye_buf, (VkDeviceSize)g_vr_eye_bytes * VR_EYES);
+            w.buffer(g_vrcap_hbuf, g_vrcap_hbytes); /* 6: out */
+            w.buffer(g_vrcap_eye, g_vr_eye_bytes);
+            w.buffer(g_fg_tags, 64);
+            w.image(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, fill ? fill : g_vrcap_stand);
+            w.buffer(fill && fill_state ? fill_state : g_fg_tags, 64);
+            w.image(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, g_fg_stab[k]); /* the steadying image PASS 1 read */
+            w.commit(g_vrcap_dev);
+        }
+        g_vrcap_hset_ok = true;
+    }
+    const uint32_t rw = g_vrcap_rw, rh = g_vrcap_rh;
+    const bool with_fill = fill && fill == g_vrcap_hview && fill_state && rw <= fill_w && rh <= fill_h;
+    vrcap_push cp = {};
+    cp.seq = (uint32_t)seq;
+    cp.rw = rw;
+    cp.rh = rh;
+    cp.snap_base = fill_h; /* a half's rows */
+    const uint32_t cells = 2u * g_vr_eye_w * g_vr_eye_h; /* vrstereo.comp outer_base: the marks, 64, the gap marks */
+    cp.land_last = cells + 64u + cells / 32u;
+    cp.parts = VRCAP_HIST_MODE | (with_fill ? (uint32_t)VRCAP_HIST_FILL : 0u) | (g_fg_stab_on ? (uint32_t)VRCAP_HIST_STAB : 0u);
+    size_t n = with_fill ? 2u * (size_t)rw * rh : (g_fg_stab_on ? (size_t)rw * rh : 0u);
+    n = n > VRCAP_OUTER ? n : VRCAP_OUTER;
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vrcap_pipe);
+    /* this block's PASS 1 wrote g_fg_stab[cur] and read the other one (mvfg.inc FG_STAB_CUR1) */
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vrcap_layout, 0, 1, &g_vrcap_hset[g_fg_stab_cur ^ 1u],
+                            0, nullptr);
+    vkCmdPushConstants(cmd, g_vrcap_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(cp), &cp);
+    vkCmdDispatch(cmd, VRCAP_GRID / 8u, (uint32_t)((n + VRCAP_GRID * 8u - 1u) / (VRCAP_GRID * 8u)), 1);
+    g_blk_dispatches++;
+    /* the history pass and the next block's PASS 1 write what was read: this driver records no barrier and ends every
+     * dispatch with a CS partial flush (ps5vk_compute.c), which is what orders them; the barrier says it in Vulkan */
+    VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    mb.srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    mb.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mb, 0,
+                         nullptr, 0, nullptr);
+    g_vrcap_hcopies++;
+    g_vrcap_hseq = seq;
+    g_vrcap_hparts = cp.parts;
+    g_vrcap_hflags = fill_flags;
+    g_vrcap_last = seq; /* the buffer is in this block's chain (vrcap_release waits for it) */
+}
+
+/* the start history's words in the file (vrcap.comp): the header, the outer colours, the steadying's, the fill's */
+static size_t vrcap_hist_file_bytes(uint32_t parts)
+{
+    const size_t rn = (size_t)g_vrcap_rw * g_vrcap_rh;
+    return ((size_t)VRCAP_HDR + VRCAP_OUTER + ((parts & VRCAP_HIST_FILL) ? 6u * rn : (parts & VRCAP_HIST_STAB) ? 2u * rn : 0u)) * 4u;
+}
+
+/* vrcap_check, every block's copy ran: is the start history the first captured block's? (g_vrcap_hist_ok) */
+static void vrcap_hist_check(void)
+{
+    g_vrcap_hist_ok = false;
+    if (!g_vrcap_hbuf)
+        return;
+    const uint64_t first = g_vrcap_gen ? g_vrcap[VRCAP_N - 1u].seq : g_vrcap[0].seq;
+    if (g_vrcap_hseq != first)
+    {
+        if (g_vrcap_hcopies)
+            flog(VR_LOG, "vrcap: the start history was copied before block %llu, not before the first captured block "
+                         "%llu (%u copies of at most %u) - saved without it\n", (unsigned long long)g_vrcap_hseq,
+                 (unsigned long long)first, g_vrcap_hcopies, VRCAP_HIST_COPIES);
+        else
+            flog(VR_LOG, "vrcap: no start history copied before block %llu - saved without it\n",
+                 (unsigned long long)first);
+        return;
+    }
+    if (!vrcap_probe(g_vrcap_hmap, 64, nullptr))
+    {
+        flog(VR_LOG, "vrcap: the start history's buffer is no longer readable - saved without it\n");
+        return;
+    }
+    ps5vk_flush_cpu_cache(g_vrcap_hmap, 64);
+    if (g_vrcap_hmap[0] != (uint32_t)first || g_vrcap_hmap[3] != g_vrcap_hparts)
+    {
+        flog(VR_LOG, "vrcap: the start history's copy did not run (header seq %u parts 0x%x, block %llu parts 0x%x) - "
+                     "saved without it\n", g_vrcap_hmap[0], g_vrcap_hmap[3], (unsigned long long)first, g_vrcap_hparts);
+        return;
+    }
+    g_vrcap_hist_ok = true;
 }
 
 /* recorded: once the last block's chain has run, did every block's? (each dispatch wrote its seq) */
@@ -514,6 +749,7 @@ static void vrcap_check(void)
     }
     if (!bad)
     {
+        vrcap_hist_check();
         __atomic_store_n(&g_vrcap_state, VRCAP_SAVING, __ATOMIC_RELEASE);
         return;
     }
@@ -582,6 +818,63 @@ static bool vrcap_saving(void)
     return __atomic_load_n(&g_vrcap_state, __ATOMIC_ACQUIRE) == VRCAP_SAVING;
 }
 
+/* one file of the set (the writer thread), with its line in the VR log. Console 2026-12-12: the saves took 1.4-1.6 s
+ * for the first four captures of a launch, then 5-90 s, the headset's flips dropping meanwhile, and stayed slow
+ * after 5 minutes without a capture; a relaunch made them fast again. The line splits a save into the CPU cache
+ * flush, the open (O_TRUNC frees the last capture's blocks), the writes (4 MiB each: the first and the slowest) and
+ * the fsync. fsync: the set is on the SSD before "vrcap: saved", so no capture leaves write-back behind for the
+ * next one's truncate and writes, or for the game's own I/O while the PC fetches */
+static void vrcap_write_file(const char *path, const void *data, size_t bytes, bool gpu_written)
+{
+    static uint64_t s_total = 0; /* bytes this launch's captures wrote */
+    const uint64_t t0 = tsc();
+    if (gpu_written)
+        ps5vk_flush_cpu_cache(data, bytes); /* the GPU wrote it; its lines were clean */
+    const uint64_t t1 = tsc();
+    const int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0777);
+    const int open_err = fd < 0 ? errno : 0;
+    const uint64_t t2 = tsc();
+    size_t done = 0;
+    uint64_t first_ns = 0, worst_ns = 0;
+    int write_err = 0, sync_rc = 0;
+    while (fd >= 0 && done < bytes)
+    {
+        const size_t chunk = bytes - done < (4u << 20) ? bytes - done : (4u << 20);
+        const uint64_t c0 = tsc();
+        const ssize_t w = write(fd, (const uint8_t *)data + done, chunk);
+        const uint64_t ns = TSC_NS(c0, tsc());
+        if (w <= 0)
+        {
+            write_err = w < 0 ? errno : -1;
+            break;
+        }
+        first_ns = done ? first_ns : ns;
+        worst_ns = ns > worst_ns ? ns : worst_ns;
+        done += (size_t)w;
+    }
+    const uint64_t t3 = tsc();
+    if (fd >= 0)
+    {
+        sync_rc = fsync(fd) == 0 ? 0 : errno;
+        close(fd);
+    }
+    const uint64_t t4 = tsc();
+    s_total += done;
+    const char *name = strrchr(path, '/');
+    const uint64_t write_ms = TSC_NS(t2, t3) / 1000000ull;
+    flog(VR_LOG, "vrcap: wrote %s: %zu of %zu bytes%s - flush %llu ms, open %llu ms%s, write %llu ms (%.0f MB/s; 4 MiB "
+                 "writes: the first %llu ms, the slowest %llu ms)%s, fsync %llu ms%s | %llu MB written by this "
+                 "launch's captures\n",
+         name ? name + 1 : path, done, bytes, done == bytes ? "" : " - SHORT", (unsigned long long)(TSC_NS(t0, t1) / 1000000ull),
+         (unsigned long long)(TSC_NS(t1, t2) / 1000000ull), fd < 0 ? " (open failed)" : "", (unsigned long long)write_ms,
+         write_ms ? (double)done / 1e3 / (double)write_ms : 0.0, (unsigned long long)(first_ns / 1000000ull),
+         (unsigned long long)(worst_ns / 1000000ull), write_err ? " (a write failed)" : "",
+         (unsigned long long)(TSC_NS(t3, t4) / 1000000ull), sync_rc ? " (fsync failed)" : "",
+         (unsigned long long)(s_total / 1000000ull));
+    if (open_err || write_err || sync_rc)
+        flog(VR_LOG, "vrcap: %s: errno open %d, write %d, fsync %d\n", path, open_err, write_err, sync_rc);
+}
+
 /* the writer thread (mvview.inc mv_writer): the set to /data, then off (the worker's next poll frees the buffers) */
 static void vrcap_save(void)
 {
@@ -591,9 +884,12 @@ static void vrcap_save(void)
      * pair; its t is the push constants' tg), each with its eye texture when "eye 1" (ps5-vrcap-eye-<i>.bin; the real
      * pair's stays ps5-vrcap-eye.bin) */
     const uint32_t have = g_vrcap_gen ? g_vrcap_have : (1u << VRCAP_N) - 1u;
-    int n = snprintf(text, sizeof(text), "vrcap 1 blocks %u hdr_words %u eye_w %u eye_h %u guard %u tex_w %u gen %d\n",
-                     (uint32_t)__builtin_popcount(have), VRCAP_HDR, g_vr_eye_w, g_vr_eye_h, g_vr_guard, g_vr_tex_w,
-                     g_vrcap_gen ? 1 : 0);
+    /* "hist": the start history's parts (vrcap.comp pc.parts: 16 ps5-vrcap-hist.bin is there, 32 the history fill's,
+     * 64 the depth steadying's; 0 none), hist_flags the history pass's calm hold / stored guess bits (128, 8) */
+    const uint32_t hist = g_vrcap_hist_ok ? g_vrcap_hparts : 0u;
+    int n = snprintf(text, sizeof(text), "vrcap 1 blocks %u hdr_words %u eye_w %u eye_h %u guard %u tex_w %u gen %d hist %u "
+                     "hist_flags %u\n", (uint32_t)__builtin_popcount(have), VRCAP_HDR, g_vr_eye_w, g_vr_eye_h, g_vr_guard,
+                     g_vr_tex_w, g_vrcap_gen ? 1 : 0, hist, hist ? g_vrcap_hflags : 0u);
     for (uint32_t i = 0; i < VRCAP_N; i++)
     {
         if (!(have & (1u << i)))
@@ -604,13 +900,11 @@ static void vrcap_save(void)
         {
             char epath[96];
             snprintf(epath, sizeof(epath), VIVR_DIR "ps5-vrcap-eye-%u.bin", i);
-            ps5vk_flush_cpu_cache(g_vrcap_geye_map[i], g_vr_eye_bytes);
-            cal_write_file(epath, g_vrcap_geye_map[i], g_vr_eye_bytes);
+            vrcap_write_file(epath, g_vrcap_geye_map[i], g_vr_eye_bytes, true);
         }
-        ps5vk_flush_cpu_cache(s.map, g_vrcap_bytes); /* the GPU wrote it; its lines were clean */
         char path[96];
         snprintf(path, sizeof(path), VIVR_DIR "ps5-vrcap-%u.bin", i);
-        cal_write_file(path, s.map, g_vrcap_bytes);
+        vrcap_write_file(path, s.map, g_vrcap_bytes, true); /* flushed first: the header words below are read after */
         n += snprintf(text + n, sizeof(text) - (size_t)n,
                       "%u seq %llu ring %u rw %u rh %u classic %d tex %ux%u fovea %08x hud %08x eye %d gen %d | phase0 %08x "
                       "phase1 %08x | vr",
@@ -630,9 +924,16 @@ static void vrcap_save(void)
             n += snprintf(text + n, sizeof(text) - (size_t)n, " %08x", p[k]);
         n += snprintf(text + n, sizeof(text) - (size_t)n, "\n");
     }
-    ps5vk_flush_cpu_cache(g_vrcap_eye_map, g_vr_eye_bytes);
-    cal_write_file(VIVR_DIR "ps5-vrcap-eye.bin", g_vrcap_eye_map, g_vr_eye_bytes);
-    cal_write_file(VIVR_DIR "ps5-vrcap-index.txt", text, (size_t)n);
+    vrcap_write_file(VIVR_DIR "ps5-vrcap-eye.bin", g_vrcap_eye_map, g_vr_eye_bytes, true);
+    if (hist)
+    {
+        vrcap_write_file(VIVR_DIR "ps5-vrcap-hist.bin", g_vrcap_hmap, vrcap_hist_file_bytes(hist), true);
+        flog(VR_LOG, "vrcap: start history of block %llu: the history fill's %s, the depth steadying's %s, the outer "
+                     "fill's colours (%u copies)\n", (unsigned long long)g_vrcap_hseq,
+             (hist & VRCAP_HIST_FILL) ? (g_vrcap_hflags & 128u ? "(calm hold on)" : "(calm hold off)") : "not (off, or "
+             "starting again)", (hist & VRCAP_HIST_STAB) ? "too" : "not (off)", g_vrcap_hcopies);
+    }
+    vrcap_write_file(VIVR_DIR "ps5-vrcap-index.txt", text, (size_t)n, false);
     if (g_vrcap_gen)
         flog(VR_LOG, "vrcap: saved block %llu's pairs (generated%s%s, then the real one; render %ux%u) in %llu ms\n",
              (unsigned long long)g_vrcap[VRCAP_N - 1u].seq, have & 1u ? " 0" : "", have & 2u ? " 1" : "", g_vrcap_rw,

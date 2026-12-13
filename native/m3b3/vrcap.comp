@@ -12,6 +12,15 @@
 // and with pc.eye_n, the pair's eye texture (binding 5, slot words from pc.eye_base) into binding 7.
 // pc.parts picks what is copied (vrcap.inc, the switch file's words): 1 the frame, 2 the dilated and steadied depth,
 // 4 the snapshot, 8 the eye texture; the header always.
+// The start history (pc.parts bit 16; vrcap.inc vrcap_hist, a dispatch of its own before the history fill's pass of
+// the block that starts the capture): what the block's passes read from the blocks before it, into binding 6:
+//   words 0 .. 63     the header: [0] the block's seq (written last, as above), [1] rw, [2] rh, [3] pc.parts,
+//                     [16 .. 31] the history fill's 16 state words (binding 10; with bit 32)
+//   then 256 words    land's outer fill colours (vrstereo.comp outer_base, from pc.land_last): the last pair's
+//   then rw x rh x 2  with bit 64: the depth steadying's history PASS 1 read (binding 11, rg32f), float bits
+//                     (with bit 32 and not 64: zeros)
+//   then rw x 2rh x 2 with bit 32: the history fill's history (binding 9, rg32ui), its two halves' live rows one
+//                     after the other (rows 0 .. rh - 1, then pc.snap_base = half_h ..): the replay's rw x 2rh image
 // A thread per word index i (the grid is 4096 threads wide).
 #extension GL_EXT_samplerless_texture_functions : require
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -24,11 +33,11 @@ layout(push_constant) uniform PC
 {
     uint seq;
     uint rw, rh;    // the render size the generator ran at
-    uint snap_base; // B's ring slot, in texels (slot x the ring's g_fg_cap_w x g_fg_cap_h)
-    uint land_last; // the fovea word's index in land (2 x eye_w x eye_h)
+    uint snap_base; // B's ring slot, in texels (slot x the ring's g_fg_cap_w x g_fg_cap_h); the start history: half_h
+    uint land_last; // the fovea word's index in land (2 x eye_w x eye_h); the start history: outer_base
     uint eye_base;  // the pair's eye texture in binding 5, in words
     uint eye_n;     // its words; 0: not copied
-    uint parts;     // what is copied: 1 frame, 2 depth, 4 snapshot, 8 eye texture
+    uint parts;     // what is copied: 1 frame, 2 depth, 4 snapshot, 8 eye texture; 16 the start history (above)
 } pc;
 
 layout(set = 0, binding = 0) uniform sampler2D src;
@@ -40,10 +49,48 @@ layout(std430, set = 0, binding = 5) readonly buffer Eye { uint w[]; } eye;
 layout(std430, set = 0, binding = 6) writeonly buffer Out { uint w[]; } o;
 layout(std430, set = 0, binding = 7) writeonly buffer OutEye { uint w[]; } oe;
 layout(std430, set = 0, binding = 8) readonly buffer Tags { uint tag[4]; } tags;
+layout(set = 0, binding = 9, rg32ui) uniform readonly uimage2D hist;        // the start history only
+layout(std430, set = 0, binding = 10) readonly buffer HState { uint w[16]; } hstate;
+layout(set = 0, binding = 11, rg32f) uniform readonly image2D shist;
+
+const uint HIST_MODE = 16u, HIST_FILL = 32u, HIST_STAB = 64u, OUTER_WORDS = 256u;
+void start_history(const uint i)
+{
+    const uint rn = pc.rw * pc.rh, sb = HDR + OUTER_WORDS, fb = sb + 2u * rn;
+    if (i < OUTER_WORDS)
+        o.w[HDR + i] = land.v[pc.land_last + i];
+    if ((pc.parts & (HIST_STAB | HIST_FILL)) != 0u && i < rn)
+    { // without bit 64 (the fill's history after it): 0
+        const vec2 v = (pc.parts & HIST_STAB) != 0u ? imageLoad(shist, ivec2(int(i % pc.rw), int(i / pc.rw))).xy : vec2(0.0);
+        o.w[sb + 2u * i] = floatBitsToUint(v.x);
+        o.w[sb + 2u * i + 1u] = floatBitsToUint(v.y);
+    }
+    if ((pc.parts & HIST_FILL) != 0u && i < 2u * rn)
+    {
+        const uint h = i / rn, j = i - h * rn;
+        const uvec2 v = imageLoad(hist, ivec2(int(j % pc.rw), int(j / pc.rw + h * pc.snap_base))).xy;
+        o.w[fb + 2u * i] = v.x;
+        o.w[fb + 2u * i + 1u] = v.y;
+        if (i < 16u)
+            o.w[16u + i] = hstate.w[i];
+    }
+    if (i == 0u)
+    {
+        o.w[1] = pc.rw;
+        o.w[2] = pc.rh;
+        o.w[3] = pc.parts;
+        o.w[0] = pc.seq;
+    }
+}
 
 void main()
 {
     const uint i = gl_GlobalInvocationID.y * GRID_W + gl_GlobalInvocationID.x;
+    if ((pc.parts & HIST_MODE) != 0u)
+    {
+        start_history(i);
+        return;
+    }
     if ((pc.parts & 1u) != 0u && i < W4 * H4)
         o.w[HDR + i] = packUnorm4x8(texelFetch(src, ivec2(int(i % W4), int(i / W4)), 0));
     const uint rn = pc.rw * pc.rh;

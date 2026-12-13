@@ -56,8 +56,37 @@ For `check` (below) to match the console closely, capture with the UI out of the
 `/data/vivr/ps5-fg-vr-hud-off` and `/data/vivr/ps5-fg-vr-ui-depth-off`, no banner, menu closed. The UI layer is not
 captured.
 
-The capture files stay in `/data/vivr/` (`ps5-vrcap-0..2.bin`, `ps5-vrcap-eye.bin`, `ps5-vrcap-index.txt`). The next
-capture overwrites them; delete them when done.
+The capture files stay in `/data/vivr/` (`ps5-vrcap-0..2.bin`, `ps5-vrcap-eye.bin`, `ps5-vrcap-index.txt`, and
+`ps5-vrcap-hist.bin`). The next capture overwrites them; delete them when done.
+
+## Start history
+
+A replay used to start from nothing at the capture's first block: no history fill built up over many frames, no
+steadied depth from the block before, the outer fill's colours from the pair's own. Since 2026-12-13 the capture
+(`vrcap.inc vrcap_hist`, on with the switch's `all` or the word `hist`) also copies, just before the history fill's
+pass of the block that starts the capture, what that block's passes read from the blocks before it:
+
+- **`ps5-vrcap-hist.bin`** (40.3 MB at 1728x972, PSSR 45 % on a Pro; the plain capture 326.6 MB instead of 286.2):
+  64 header words (`[0]` the block's seq, `[1..2]` the render size, `[3]` the parts, `[16..31]` the history fill's
+  state words), the outer fill's 256 words, the depth steadying's history PASS 1 read (render size, rg32f, with
+  parts bit 64), the history fill's history (render width x 2 x height, rg32ui, with parts bit 32; the fill's part
+  only while its pass runs and does not start again that block). The index's first line has `hist <parts>` (0: not
+  saved) and `hist_flags` (the history pass's calm hold 128 / stored guess 8). At most 8 copies are made an arm (the
+  blocks that might start the capture); a capture whose first block is not the last one copied is saved without it.
+- **`prepare`** checks the header against the first block and writes `start.txt`, `start.outer`, `start.stabhist`,
+  `start.hist`, `start.hstate` beside `in/`. An older capture has none of them and replays as before.
+- **`run`** and **`check`**, with the history fill on (`--console`, `check`) or `--prep`, replay the real blocks from
+  the first one up to the selected one: the first from the console's start, each next one from the last one's replay
+  (its `<out>.hist`, `.hstate`, `.stabhist`). The steadied depth with `--prep` should then match the captured one
+  (not yet seen on a console capture). The outer colours are the ones before the block's first pair (a generated one in a plain
+  capture), so they are not applied by themselves: `run --outer native/m3b3/runs/vr-<name>/start.outer`.
+  `check` prints a line when the console's history pass settings differ from this replay's (`REPLAY_CALM`,
+  `REPLAY_SPRITE`).
+- **score.py** starts block 0's history fill from `start.hist` when present.
+- **`selftest-start <name>`** checks the round trip with no console: block A replayed from nothing with the history
+  fill and `--prep`, its outputs packed as the console saves `ps5-vrcap-hist.bin` and prepared back, then block A+1
+  from that start against block A+1 from A's replay: every output word for word (`PASS`), and how far a start from
+  nothing differs. It needs two consecutive real blocks with snapshots (a plain capture).
 
 ## Generated pairs
 
@@ -93,8 +122,8 @@ python3 -I $R/synth.py gencap gc-cap gc33 gc66      # the PC side's round trip o
 - **In the set**: `in/0`, `in/1` (generated: `gen.words`, `gendil.bin`, `stabz.bin`, `console-eye.words`, and links to
   the real pair's frame, depth and snapshot), `in/2` (real), `frame-<k>.png` (the generated images and the real frame),
   `console-<k>-L.png` / `-R.png` (`console-L.png` / `-R.png` for the real pair).
-- **`check`** differs from the console where it drew UI and, with the History fill on, in the gaps the history
-  filled (the replay's history starts from nothing at the captured block).
+- **`check`** differs from the console where it drew UI and, with the History fill on and no start history
+  (above), in the gaps the history filled (the replay's history starts from nothing at the captured block).
 - **`pairs`** takes `run`'s settings. Without `--console` the gap fill is reset to the blur and the band / edges /
   history are off, as in `run`. `--set fill=N`, `--set edges=N`, `--set band=N`, `--set thin=1` change one field of
   the captured words (with `--console`: the console's picture with only that changed).
@@ -186,8 +215,8 @@ How a run is set up:
   bit. `--prep` makes them instead with the generator's PASS 1 (`mvfg_classic.comp`, the module's SPIR-V) from the
   captured snapshot, and prints how many words match the capture:
   - the dilated depth matches 100 % (it uses no history);
-  - the steadied depth differs where the console's history held a depth step (the replay has no history). Synthetic
-    sets always use `--prep`.
+  - the steadied depth differs where the console's history held a depth step (the replay has no history), unless
+    the capture has its start history ("Start history" above). Synthetic sets always use `--prep`.
 - **Hole mask** (`-holes.png`, red): the eye pixels that took the hole branch. The replay runs a second copy of the
   pass with one side write (`build.sh` "probe"; its eye texture is checked word for word against the module's).
 - **Speed**: about 6 to 7 s per block. Runs are deterministic: byte-identical across runs and lavapipe thread counts.
@@ -351,7 +380,8 @@ decimals). The resolve is not checked against the console: no capture holds A, B
 - **Generated (in-between) frames' eye pairs**: only with `capture --gen` ("Generated pairs" above), and then one
   block. A third generated pair of a block (a game frame slower than 30 fps: `mvfg_record_extra`) is not taken.
   score.py reads a set's blocks as frames in a row, so it is not for a generated-pairs set.
-- **The steadied depth's history**: `--prep` starts without it (see Run). The captured depth is exact.
+- **The steadied depth's history**: `--prep` starts without it (see Run) unless the capture has its start
+  history. The captured depth is exact.
 - **Upstream's flat replays** (`replay_mvfg.cpp`'s MOTION / FSR3 paths) were not brought over. VIVR's generator
   shaders differ from upstream's, and this tool is for the eye pass.
 - **Lens matching**: `flicker` assumes flags bits 16-23 = 0, the default.

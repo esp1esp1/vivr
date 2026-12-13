@@ -12,6 +12,11 @@ at the eye pair and its holes. README.md next to this file has the whole workflo
   python3 -I native/tools/replay/replay.py pairs <name> --crop x,y,w,h   those pairs replayed: PNGs, a strip sheet
                                                             of the crop, the bar / pale / gap numbers per pair
   python3 -I native/tools/replay/replay.py list             captured and synthetic sets
+  python3 -I native/tools/replay/replay.py selftest-start <name>   the start history's round trip, no console needed
+
+A capture with the start history (vrcap.inc vrcap_hist: ps5-vrcap-hist.bin, "hist" in the index) is prepared into
+start.* beside in/: run and check then replay its first block from the console's history fill, depth steadying and
+outer colours as they were, and each next block from the last one's replay (score.py too: the history fill).
 
 Sets live in native/m3b3/runs/vr-<name>/ (gitignored). The console is reached over its FTP server (PS5_FTP_PORT or
 "ftp_port" in native/tools/local.json, default 2120); its address is PS5_HOST or "host" there.
@@ -44,6 +49,9 @@ GEN_SWITCH = f"{VIVR}/ps5-fg-vrcap-gen"  # vrcap.inc VRCAP_GEN_FLAG: one block's
 VR_LOG = f"{VIVR}/ps5-vr.txt"
 W4, H4 = 3840, 2160
 HDR_WORDS = 64  # vrcap.comp
+HIST_FILE = "ps5-vrcap-hist.bin"  # the start history (vrcap.inc vrcap_hist)
+HIST_MODE, HIST_FILL, HIST_STAB = 16, 32, 64  # its parts (the index's "hist", vrcap.comp pc.parts)
+OUTER_WORDS = 256  # vr.inc VR_OUTER_WORDS
 IMAGE = "vivr-replay"
 BUILD = "native/tools/replay/build"
 NATIVE = os.environ.get("REPLAY_NATIVE") == "1"
@@ -314,12 +322,105 @@ def prepare(d):
         rgb = eye_rgb(eye.reshape(eh, tw), last["vr"]["flags"] & 4)
         for side, img in zip("LR", split_eyes(rgb, last["vr"])):
             Image.fromarray(img).save(os.path.join(d, f"console-{side}.png"))
+    write_start(d, geo, blocks)
     b0 = blocks[0]
     if geo.get("gen"):
         print(f"generated-pairs capture: block {last['seq']}, pairs " +
               ", ".join(f"{b['i']} = {pair_name(b)}{'' if b['eye'] else ' (no console eye texture)'}" for b in blocks))
     print(f"prepared {d}: blocks {[b['seq'] for b in blocks]}, render {b0['rw']}x{b0['rh']}, eyes {ew}x{eh}, "
           f"hdr {b0['vr']['flags'] & 1}, frame image {b0['tex'][0]}x{b0['tex'][1]}")
+
+
+def repo_rel(p):
+    """a path relative to the repository, as the host's push.txt takes it"""
+    return os.path.relpath(os.path.abspath(p), REPO).replace(os.sep, "/")
+
+
+def write_start(d, geo, blocks):
+    """ps5-vrcap-hist.bin (vrcap.inc vrcap_hist: what the capture's first block's passes read from the blocks before
+    it) -> start.outer (256 words: the last pair's outer fill colours), with the depth steadying's start.stabhist
+    (rw x rh rg32f, the history PASS 1 read), with the history fill's start.hist (rw x 2 rh rg32ui: both halves) and
+    start.hstate (its 16 state words), and start.txt (the block's seq, the parts, the history pass's calm hold /
+    stored guess bits). A capture without it (an older one, or the copy missed): no start.*, as before"""
+    for f in ("start.txt", "start.outer", "start.stabhist", "start.hist", "start.hstate"):
+        if os.path.exists(os.path.join(d, f)):
+            os.remove(os.path.join(d, f))
+    parts = geo.get("hist", 0)
+    if not parts & HIST_MODE:
+        return
+    first = blocks[-1] if geo.get("gen") else blocks[0]  # a generated-pairs capture is one block
+    rw, rh, rn = first["rw"], first["rh"], first["rw"] * first["rh"]
+    w = np.fromfile(os.path.join(d, HIST_FILE), np.uint32)
+    want = HDR_WORDS + OUTER_WORDS + (6 * rn if parts & HIST_FILL else 2 * rn if parts & HIST_STAB else 0)
+    if w.size != want:
+        sys.exit(f"{HIST_FILE}: {w.size} words, expected {want} (render {rw}x{rh}, parts {parts})")
+    if (w[0], w[1], w[2], w[3]) != (first["seq"] & 0xffffffff, rw, rh, parts):
+        sys.exit(f"{HIST_FILE}: header seq {w[0]} {w[1]}x{w[2]} parts {w[3]}, the capture's first block "
+                 f"{first['seq']} {rw}x{rh} parts {parts}")
+    o = HDR_WORDS
+    w[o:o + OUTER_WORDS].tofile(os.path.join(d, "start.outer"))
+    o += OUTER_WORDS
+    if parts & HIST_STAB:
+        w[o:o + 2 * rn].tofile(os.path.join(d, "start.stabhist"))
+    if parts & HIST_FILL:
+        w[16:32].tofile(os.path.join(d, "start.hstate"))
+        w[o + 2 * rn:o + 6 * rn].tofile(os.path.join(d, "start.hist"))
+    flags = geo.get("hist_flags", 0)
+    with open(os.path.join(d, "start.txt"), "w") as f:
+        f.write(f"seq {first['seq']}\nparts {parts}\nflags {flags}\n")
+    print(f"start history of block {first['seq']}: the history fill's " +
+          (f"(calm hold {'on' if flags & 128 else 'off'})" if parts & HIST_FILL else "not (off, or starting again)") +
+          f", the depth steadying's {'too' if parts & HIST_STAB else 'not'}, the outer fill's colours")
+
+
+def read_start(d):
+    """prepare's start.txt -> {seq, parts, flags, prefix} (the console's history before the capture's first block), or
+    None"""
+    p = os.path.join(d, "start.txt")
+    if not os.path.exists(p):
+        return None
+    t = dict(ln.split(None, 1) for ln in open(p).read().splitlines() if ln.strip())
+    return {"seq": int(t["seq"]), "parts": int(t["parts"]), "flags": int(t["flags"]), "prefix": os.path.join(d, "start")}
+
+
+def chain_plan(d, blocks, sel, uses):
+    """the blocks to replay for the selected ones, in the set's order, and the start (read_start): with a start, a
+    selected block whose replay uses a history (uses(bd): the history fill on, or --prep) needs the real blocks from
+    the capture's first one up to it, replayed in turn as the console ran them. Without a start: sel, as before"""
+    st = read_start(d)
+    if not st or not any(uses(bd) for bd in sel):
+        return sel, None
+    seq = {bd: read_push(bd)["seq"] for bd in blocks}
+    top = max(seq[bd] for bd in sel)
+    need = set(sel) | {bd for bd in blocks if read_push(bd)["gen"] < 0 and st["seq"] <= seq[bd] < top}
+    return [bd for bd in blocks if bd in need], st
+
+
+def chain_inputs(st, b, done, prep):
+    """a block's history inputs with a start: (hist prefix or None, extra push.txt lines) - the console's for the
+    capture's first block, the last block's replay (done: seq -> its real pair's output prefix) for the next ones"""
+    if not st:
+        return None, []
+    if b["seq"] == st["seq"]:
+        src, fill, stab = st["prefix"], st["parts"] & HIST_FILL, st["parts"] & HIST_STAB
+    elif b["seq"] - 1 in done:
+        src = done[b["seq"] - 1]
+        fill, stab = os.path.exists(src + ".hist"), os.path.exists(src + ".stabhist")
+    else:
+        return None, []
+    hist = (src if fill else "-") if b["phase1"] & 4 else None
+    return hist, ([f"stabhist {repo_rel(src + '.stabhist')}"] if prep and stab else [])
+
+
+def calm_note(st):
+    """the start's history pass settings against this replay's (REPLAY_CALM, REPLAY_SPRITE): a line when they differ"""
+    con = "calm hold" if st["flags"] & 128 else "stored guess" if st["flags"] & 8 else "neither"
+    mine = "calm hold" if os.environ.get("REPLAY_CALM") else "stored guess" if os.environ.get("REPLAY_SPRITE") else \
+        "neither"
+    if con != mine:
+        return (f"check: the console's history pass ran with {con}, this replay's with {mine} (REPLAY_CALM / "
+                f"REPLAY_SPRITE): the start history is the console's own")
+    return None
 
 
 def cmd_capture(a):
@@ -355,9 +456,10 @@ def cmd_capture(a):
     print("saved; fetching", flush=True)
     index = con.read(f"{VIVR}/ps5-vrcap-index.txt")
     open(os.path.join(d, "ps5-vrcap-index.txt"), "w").write(index)
-    _, blocks = parse_index(index)
+    geo, blocks = parse_index(index)
     for f in [f"ps5-vrcap-{b['i']}.bin" for b in blocks] + ["ps5-vrcap-eye.bin"] + \
-            [f"ps5-vrcap-eye-{b['i']}.bin" for b in blocks if b["gen"] >= 0 and b["eye"]]:
+            [f"ps5-vrcap-eye-{b['i']}.bin" for b in blocks if b["gen"] >= 0 and b["eye"]] + \
+            ([HIST_FILE] if geo.get("hist", 0) & HIST_MODE else []):
         con.download(f"{VIVR}/{f}", os.path.join(d, f))
     prepare(d)
 
@@ -513,7 +615,12 @@ def cmd_run(a):
     spv = build(a.comp, quiet=True) if not a.no_build else stereo_spv(a.comp)[0]
     tag = a.tag or "base"
     os.makedirs(os.path.join(d, "out"), exist_ok=True)
-    for bd in sel:
+    uses = lambda bd: a.prep or settings(read_push(bd), a)["phase1"] & 4  # noqa: E731
+    plan, st = chain_plan(d, blocks, sel, uses)
+    if st and calm_note(st):
+        print(calm_note(st))
+    done = {}
+    for bd in plan:
         k = os.path.basename(bd)
         b = settings(read_push(bd), a)
         prep = a.prep or not os.path.exists(os.path.join(bd, "dil.bin"))
@@ -522,7 +629,12 @@ def cmd_run(a):
         extra = ui_layer(bd, out, a.ui, b["vr"]["flags"] & 1) if a.ui else None
         if a.outer:
             extra = (extra or []) + ["outer " + os.path.relpath(os.path.abspath(a.outer), REPO).replace(os.sep, "/")]
-        sys.stdout.write(replay_block(bd, b, out, spv, prep=prep, extra=extra))
+        hist, more = chain_inputs(st, b, done, prep)
+        if st:
+            extra = (extra or []) + more
+            if b["gen"] < 0:
+                done[b["seq"]] = out
+        sys.stdout.write(replay_block(bd, b, out, spv, prep=prep, hist_prev=hist, extra=extra))
         L, R, holes = load_eyes(out, b["vr"])
         Image.fromarray(L).save(out + "-L.png")
         Image.fromarray(R).save(out + "-R.png")
@@ -534,7 +646,7 @@ def cmd_run(a):
             x0, y0, w, h = map(int, a.crop.split(","))
             Image.fromarray(np.concatenate([L[y0:y0 + h, x0:x0 + w], R[y0:y0 + h, x0:x0 + w]], 1)).save(out + "-crop.png")
         if prep and os.path.exists(os.path.join(bd, "dil.bin")):
-            compare_prep(bd, out, b)
+            compare_prep(bd, out, b, bool(more) if st else False)
         print(f"block {k}: replayed in {time.time() - t0:.0f} s -> {out}-L.png, -R.png, -holes.png", flush=True)
 
 
@@ -564,15 +676,18 @@ def ui_layer(bd, out, png, hdr):
     return [f"frame {rel(out + '.frame.words')}", f"ui {rel(out + '.ui.words')}"]
 
 
-def compare_prep(bd, out, b):
+def compare_prep(bd, out, b, from_start=False):
     """--prep on a console set: PASS 1's dilated depth against the captured one (history-free: exact), its steadied
-    depth too (the console's had the last block's history, the replay's none: equal only where no depth step is)"""
+    depth too (the console's had the last block's history; the replay's none - equal only where no depth step is -
+    or, from_start, the console's start history or the replay of the block before from it)"""
     n = b["rw"] * b["rh"]
     for f, what in ((".dil", "dilated depth + motion"), (".stabz", "steadied depth")):
         cap = np.fromfile(os.path.join(bd, "dil.bin" if f == ".dil" else "stabz.bin"), np.uint32)
         mine = np.fromfile(out + f, np.uint32)
         same = np.mean(cap == mine) * 100
-        print(f"prep: {what}: {same:.3f} % of the words as captured ({n} texels)")
+        print(f"prep: {what}: {same:.3f} % of the words as captured ({n} texels)" +
+              (", its history chained from the console's start (start.stabhist)" if from_start and f == ".stabz"
+               else ""))
 
 
 def cmd_check(a):
@@ -585,11 +700,21 @@ def cmd_check(a):
     a.console, a.flags, a.not_flags, a.set, a.fovea = True, "0", "0", [], None
     spv = build(None, quiet=True)
     os.makedirs(os.path.join(d, "out"), exist_ok=True)
-    for bd in sel:
+    plan, st = chain_plan(d, block_dirs(d), sel, lambda bd: settings(read_push(bd), a)["phase1"] & 4)
+    if st and calm_note(st):
+        print(calm_note(st))
+    done = {}
+    for bd in plan:
         b = settings(read_push(bd), a)
         k = os.path.basename(bd)
-        out = os.path.join(d, "out", "check" if len(sel) == 1 else f"check-{k}")
-        sys.stdout.write(replay_block(bd, b, out, spv, probe=False))
+        out = os.path.join(d, "out", ("check" if len(sel) == 1 else f"check-{k}") if bd in sel else f"check-chain-{k}")
+        hist, _ = chain_inputs(st, b, done, False)
+        if st and b["gen"] < 0:
+            done[b["seq"]] = out
+        sys.stdout.write(replay_block(bd, b, out, spv, probe=False, hist_prev=hist))
+        if bd not in sel:
+            print(f"check: block {k} replayed for the history the next block starts from")
+            continue
         vr = b["vr"]
         ew, eh, gw, tw = geometry(vr)
         mine = np.fromfile(out + ".eye", np.uint32).reshape(eh, tw)
@@ -607,7 +732,13 @@ def cmd_check(a):
         if ui:
             print("check: on the console " + ", ".join(ui) + " - the game's UI layer, the banner and the panel are not "
                   "captured, so their pixels differ")
-        if b["phase1"] & 4:
+        if b["phase1"] & 4 and hist and hist != "-":
+            print(f"check: the history fill was on - the replay's history started from the console's before block "
+                  f"{st['seq']} (start.hist), each block after it from the replay of the one before")
+        elif b["phase1"] & 4 and hist == "-":
+            print("check: the history fill was on - its pass started again at this block on the console too (no "
+                  "history fill in the start), as the replay's")
+        elif b["phase1"] & 4:
             print("check: the history fill was on - the replay's history starts from nothing at this block, so the "
                   "gap pixels it filled on the console differ")
         Image.fromarray((np.clip(diff * 8, 0, 255)).astype(np.uint8)).save(out + "-diff.png")
@@ -742,6 +873,60 @@ def cmd_pairs(a):
     print("\n".join([head] + text))
 
 
+def cmd_selftest_start(a):
+    """the start history's round trip with no console: the set's first real block replayed with the history fill and
+    --prep from nothing, its outputs packed as vrcap.inc saves ps5-vrcap-hist.bin (header, outer colours, the depth
+    steadying's, the history fill's) and prepared back by write_start; the next block replayed from that start must
+    equal it replayed from the first one's replay word for word (.eye .hist .hstate .dil .stabz .stabhist .outer),
+    and differ from it replayed from nothing"""
+    d = run_dir(a.name)
+    a.console, a.flags, a.not_flags, a.set, a.fovea = True, "0", "0", [], None
+    real = [bd for bd in block_dirs(d) if read_push(bd)["gen"] < 0]
+    pair = next(((p, q) for p, q in zip(real, real[1:]) if read_push(q)["seq"] == read_push(p)["seq"] + 1), None)
+    if not pair or not os.path.exists(os.path.join(pair[0], "snap.bin")):
+        sys.exit(f"{d}: needs two consecutive real blocks with their snapshots (a console capture)")
+    spv = build(None, quiet=True)
+    t = os.path.join(d, "out", "selftest-start")
+    os.makedirs(t, exist_ok=True)
+    b0, b1 = (settings(read_push(bd), a) for bd in pair)
+    b0["phase1"] |= 4
+    b1["phase1"] |= 4
+    o0 = os.path.join(t, "first")
+    sys.stdout.write(replay_block(pair[0], b0, o0, spv, prep=True, probe=False, hist_prev="-"))
+    rw, rh, rn = b1["rw"], b1["rh"], b1["rw"] * b1["rh"]
+    w = np.zeros(HDR_WORDS + OUTER_WORDS + 6 * rn, np.uint32)
+    parts = HIST_MODE | HIST_FILL | HIST_STAB
+    w[:4] = (b1["seq"] & 0xffffffff, rw, rh, parts)
+    w[16:32] = np.fromfile(o0 + ".hstate", np.uint32)
+    o = HDR_WORDS
+    w[o:o + OUTER_WORDS] = np.fromfile(o0 + ".outer", np.uint32)
+    o += OUTER_WORDS
+    w[o:o + 2 * rn] = np.fromfile(o0 + ".stabhist", np.uint32)
+    w[o + 2 * rn:] = np.fromfile(o0 + ".hist", np.uint32)
+    w.tofile(os.path.join(t, HIST_FILE))
+    write_start(t, {"hist": parts, "hist_flags": 0, "gen": 0}, [{"seq": b1["seq"], "rw": rw, "rh": rh}])
+    st = read_start(t)
+    runs = {}
+    for name, src in (("from-start", st["prefix"]), ("from-replay", o0), ("from-nothing", None)):
+        out = os.path.join(t, name)
+        extra = [f"stabhist {repo_rel(src + '.stabhist')}", f"outer {repo_rel(src + '.outer')}"] if src else []
+        sys.stdout.write(replay_block(pair[1], b1, out, spv, prep=True, probe=False, hist_prev=src or "-",
+                                      extra=extra))
+        runs[name] = out
+    ok = True
+    for ext in (".eye", ".hist", ".hstate", ".dil", ".stabz", ".stabhist", ".outer"):
+        x, y = (np.fromfile(runs[n] + ext, np.uint32) for n in ("from-start", "from-replay"))
+        z = np.fromfile(runs["from-nothing"] + ext, np.uint32)
+        same = x.size == y.size and bool(np.all(x == y))
+        ok &= same
+        print(f"selftest-start: {ext[1:]}: from the start {'IDENTICAL to' if same else 'DIFFERS from'} the replay "
+              f"chain; {np.mean(x != z) * 100 if x.size == z.size else 100.0:.3f} % of its words differ from a start "
+              "from nothing")
+    print("selftest-start: " + ("PASS" if ok else "FAIL"))
+    if not ok:
+        sys.exit(1)
+
+
 def cmd_list(a):
     if not os.path.isdir(RUNS):
         return
@@ -817,6 +1002,9 @@ p.add_argument("name")
 p.set_defaults(fn=lambda a: prepare(run_dir(a.name)))
 p = sp.add_parser("list")
 p.set_defaults(fn=cmd_list)
+p = sp.add_parser("selftest-start", help="the start history's round trip (two consecutive real blocks of a capture)")
+p.add_argument("name")
+p.set_defaults(fn=cmd_selftest_start)
 if __name__ == "__main__":  # score.py and synth.py import the rest
     a = ap.parse_args()
     a.fn(a)

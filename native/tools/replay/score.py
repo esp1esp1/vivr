@@ -37,7 +37,8 @@ Per set and variant (means over the blocks; luma levels 0..255):
            mask stays the first variant's. line_ref: the same 8 px further out, in the real picture (every variant's)
   flicker_end  flicker (above) of the 3 real pixels past each end of the mask, moved with the gap's far surface
   flicker_last, truth_last  the same for the last frame pair / block only: a history fill (below) has no history in
-           block 0, so its steady state is the last block's
+           block 0 (unless the capture has the console's start history, replay.py's start.*), so its steady state is
+           the last block's
   truth    synthetic sets only: the mean error against the true eye image inside the mask, and the share over 24 (%).
            A synthetic set also gets a row "(truth)": the true eye images scored as a variant. Its flicker is the
            steadiest a fill can be there (not 0: edges' anti-aliasing, far surfaces at other depths than the one
@@ -45,7 +46,8 @@ Per set and variant (means over the blocks; luma levels 0..255):
            disoccluded): the ~8 % of the mask where the true image shows the nearer surface change with it, and the
            truth's flicker came out 27 there against 5 without them (synth-a, 2026-12-08)
 A variant with phase1-or bit 2 (4: the history fill, vr.inc vrhist.inc) is replayed with the history pass
-(native/m3b3/vrhist.comp) first: block 0 from nothing, each next block from the last one's.
+(native/m3b3/vrhist.comp) first: block 0 from nothing (from the console's history when the capture has its start
+history: replay.py's start.hist), each next block from the last one's.
 Writes <out-dir>/scores.csv and a sheet per set (the last block): per variant, the densest 384 x 384 eye px of holes,
 left eye then right eye, the mask (red) beside the first variant's row; a row per variant, in order.
 """
@@ -250,6 +252,7 @@ def densest(mask):
 def score_set(d, variants, out_dir, rows):
     name = os.path.basename(d)[3:]
     blocks = replay.block_dirs(d)
+    st = replay.read_start(d)  # the console's history before the first block (replay.py write_start), or None
     tmp = os.path.join(d, "out", "score")
     os.makedirs(tmp, exist_ok=True)
     eyes = {}  # (variant, k) -> luma of both eyes side by side, rgb
@@ -264,6 +267,8 @@ def score_set(d, variants, out_dir, rows):
             b["vr"]["eye_geom"] = (b["vr"]["eye_geom"] & 0x1fffffff) | (opts.band << 29)
             out = os.path.join(tmp, f"{vname}-{k}")
             last = os.path.join(tmp, f"{vname}-{k - 1}") if k else "-"
+            if not k and st and b["seq"] == st["seq"] and st["parts"] & replay.HIST_FILL:
+                last = st["prefix"]  # never removed below (k = 0)
             replay.replay_block(bd, b, out, spv, prep=not os.path.exists(os.path.join(bd, "dil.bin")), probe=vi == 0,
                                 hist_prev=last if hist else None)
             L, R, holes = replay.load_eyes(out, b["vr"])

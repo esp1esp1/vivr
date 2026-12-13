@@ -1892,6 +1892,14 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
         {
             stereo = true;
             uint32_t gi = 0;
+            if (!g_vr_freeze && vrcap_armed()) /* a capture's start history first: what the history pass will
+                                                * overwrite (vrcap.inc vrcap_hist); its fill part only while the pass
+                                                * runs and does not start again (vrhist_record's flags bit 2) */
+                vrcap_hist(cmd, seq,
+                           g_vrhist_want && !g_vrhist_failed && g_vrhist_was_on && !g_vr_paused ? g_vrhist_img
+                                                                                                 : VK_NULL_HANDLE,
+                           g_vrhist_state_map ? g_vrhist_state : VK_NULL_HANDLE, g_vrhist_w, g_vrhist_h,
+                           (g_vr_fill_sprite || g_vr_fill_calm ? 8u : 0u) | (g_vr_fill_calm ? 128u : 0u));
             if (!g_vr_freeze)
                 vrhist_record(cmd, seq); /* the history fill's pass, while switched on (vrhist.inc) */
             /* frozen (vr.inc VR_FREEZE_FLAG): a headset block without pairs - none queued, no slot written - so the VR
