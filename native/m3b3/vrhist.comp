@@ -79,7 +79,12 @@
 //    in an odd one; vrstereo.comp clears the next block's three, by [15]); CALM_CUT of them changed and CALM_CUT1
 //    each way, and the next block starts again (all one way is the light, which the held colour follows);
 //  - THE STORED GUESS is on with it;
-//  - st.w[8] tells vrstereo.comp to show the layer whole (the kept bilinear weight, no fade).
+//  - st.w[8] tells vrstereo.comp to show the layer whole (the kept bilinear weight, no fade);
+//  - THE LIGHT BY AGREEMENT (pc.flags bit 8, the switch's text "2"; a trial, off by default): the light's change is
+//    taken only where every visible texel went the same way and their sum by CALM_LIGHT or more, and a kept guess is
+//    made again by it instead of multiplied. Taken every frame, the ratio's noise (1-2 % a frame under a sub-texel
+//    sway) was a random walk of the held colour: 10 s of hold 10.6 -> 14.4 in error and 6 -> 10 % too bright (bench
+//    drift2, 2026-12-12; thresholds tuned on synthetic scenes only).
 // The reach rule stays (covered = a gap of the nearer surface can reach it): with every texel in front of something
 // farther counted as covered, a bush in front of a hedge no longer stored itself and the layer had nothing for the
 // gap of a bar in front of the bush (replay: the walk's error 7.0 -> 13.0).
@@ -137,6 +142,9 @@ const float CALM_INFO = 0.06, CALM_INFO1 = 0.16; // THE CALM HOLD: the visible b
 #ifndef CALM_ALIKE
 #define CALM_ALIKE 1.15 // the visible texels' luma ratios (now / last frame) within this of each other: the light
 #endif
+#ifndef CALM_LIGHT
+#define CALM_LIGHT 0.003 // THE LIGHT BY AGREEMENT: their sum changed by this share at least (and half their spread)
+#endif
 #ifndef SPRITE_KEEP
 #define SPRITE_KEEP 0.875 // the share of the kept guess a frame: 1 / (1 - keep) = 8 frames (0.27 s) to follow a change
 #endif
@@ -152,8 +160,10 @@ layout(push_constant) uniform PC
     float cap;     // largest disparity, eye px
     float e2s;     // 4K px per eye px (3840 / eye_w)
     uint flags;    // bit 0: the frame holds packed 2:10:10:10 words (HDR); bit 1: the eye pass's depth is the steadied
-                   // one (vrstereo.comp pc.stab bit 0); bit 2: start again; bit 3: THE STORED GUESS; bits 4-6: the gap band's width, eye px (vrstereo.comp eye_geom bits 29-31); bit 7: THE CALM HOLD
+                   // one (vrstereo.comp pc.stab bit 0); bit 2: start again; bit 3: THE STORED GUESS; bits 4-6: the gap band's width, eye px (vrstereo.comp eye_geom bits 29-31); bit 7: THE CALM HOLD;
+                   // bit 8: with it, THE LIGHT BY AGREEMENT
 } pc;
+bool calm_agree() { return (pc.flags & 256u) != 0u; }
 
 layout(set = 0, binding = 0) uniform sampler2D src;
 layout(std430, set = 0, binding = 1) readonly buffer Snap { uvec2 px[]; } snap; // mvfg_classic.comp PASS 0's ring
@@ -316,7 +326,10 @@ float calm_news(int y, int xe, int u, float far_p, ivec2 oq, uint sbase, out vec
         return -1.0;
     if (cnt >= 3.0 && rmax <= rmin * CALM_ALIKE)
     { // the light: one factor for the three channels (a factor each made colours of a chance likeness)
-        gain = vec3(clamp((sc + 0.02 * wn) / (sp + 0.02 * wn), 0.5, 2.0));
+        // (THE LIGHT BY AGREEMENT: only where every texel went the same way and their sum by CALM_LIGHT or more)
+        const float g = clamp((sc + 0.02 * wn) / (sp + 0.02 * wn), 0.5, 2.0);
+        if (!calm_agree() || ((rmin > 1.0 || rmax < 1.0) && abs(g - 1.0) >= max(CALM_LIGHT, 0.5 * (rmax / rmin - 1.0))))
+            gain = vec3(g);
         return 0.0;
     }
     return smoothstep(CALM_INFO, CALM_INFO1, dc / wn);
@@ -541,9 +554,13 @@ void main()
                          unpackHalf2x16(snap.px[sbase + uint(far_r.y) * MAX_RW + uint(clamp(far_r.x, 0, int(pc.rw) - 1))].x);
         const float keep = dot(rel, rel) < SPRITE_STATIC * SPRITE_STATIC ? 1.0 : SPRITE_KEEP;
 #else
-        // THE CALM HOLD: the guess takes the light's change and is made again by the news (the header)
-        const float keep = !calm ? SPRITE_KEEP : news < 0.0 ? 1.0 - 8.0 * CALM_GPULL : (1.0 - news) * (1.0 - CALM_GPULL);
-        if (calm && old.a > 0.0)
+        // THE CALM HOLD: the guess takes the light's change and is made again by the news (the header). THE LIGHT BY
+        // AGREEMENT: made again by the light's change instead (half of it from this frame at a small change, all of it
+        // from 10 % on: the new guess has the light as it is, a factor on the kept one adds up)
+        const bool agree = calm && calm_agree(), lit = agree && gain.r != 1.0;
+        const float keep = !calm ? SPRITE_KEEP : news < 0.0 ? 1.0 - 8.0 * CALM_GPULL
+                           : lit ? 0.5 - 0.5 * smoothstep(0.02, 0.1, abs(gain.r - 1.0)) : (1.0 - news) * (1.0 - CALM_GPULL);
+        if (calm && !agree && old.a > 0.0)
             old.rgb = min(old.rgb * gain, vec3(old.a));
 #endif
         // THE CALM HOLD: the news read and none - the kept guess stays as it is (no guess made: 9 frame reads and 18
@@ -551,7 +568,7 @@ void main()
         // no news to read - made again every 8th frame only (calm_turn)
         vec4 fresh = vec4(0.0);
 #ifndef SPRITE_STATIC
-        if (!(calm && old.a > 0.25 && (news == 0.0 || (news < 0.0 && !calm_turn(r)))))
+        if (!(calm && old.a > 0.25 && !lit && (news == 0.0 || (news < 0.0 && !calm_turn(r)))))
 #endif
             fresh = guess_at(r, float(u), r.x + u * hi, 0.5 * (pd + far_p));
         store_guess(r + o, old, fresh, depth_at(far_r), keep);

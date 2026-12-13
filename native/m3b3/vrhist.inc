@@ -39,9 +39,13 @@ static volatile bool g_vr_fill_sprite = false;
  * and, where no news can be read, turns into the guess after 2 s; a cut the game did not flag (half the visible
  * texels changed, both ways) starts it again, counted in state words 9 - 15 (the 64 bytes are all used). Age 0 in
  * generated pairs stays VR_FILL_NEXT_FLAG's. Live; off by default (replay 2026-12-11: the "raindrops in a puddle"
- * were the fill's change from frame to frame showing through the history; not yet judged in the headset) */
+ * were the fill's change from frame to frame showing through the history; not yet judged in the headset).
+ * The file's text "2": with THE LIGHT BY AGREEMENT (vrhist.comp, pc.flags bit 8; the drift fix, a trial: the light's
+ * change taken only where the visible background agrees, a kept guess made again by it); any other text or none: as
+ * before (calm3). Live too */
 #define VR_FILL_CALM_FLAG VIVR_DIR "ps5-fg-vr-fill-calm"
 static volatile bool g_vr_fill_calm = false;
+static volatile bool g_vr_fill_calm_agree = false;
 static volatile bool g_vr_fill_next = false;
 struct vrhist_push /* vrhist.comp's push constants */
 {
@@ -302,7 +306,8 @@ static void vrhist_record(VkCommandBuffer cmd, uint64_t seq)
     hp.cap = bp.cap;
     hp.e2s = (float)FG_OW / (float)g_vr_eye_w;
     hp.flags = (bp.flags & 1u) | ((bp.stab & 1u) << 1) | (!g_vrhist_was_on || g_vr_paused ? 4u : 0u) |
-               (g_vr_fill_sprite || g_vr_fill_calm ? 8u | ((g_vr_band & 7u) << 4) : 0u) | (g_vr_fill_calm ? 128u : 0u);
+               (g_vr_fill_sprite || g_vr_fill_calm ? 8u | ((g_vr_band & 7u) << 4) : 0u) |
+               (g_vr_fill_calm ? 128u | (g_vr_fill_calm_agree ? 256u : 0u) : 0u);
     if (g_vrhist_old_want && !g_vrhist_old_failed && !g_vrhist_old_pipe)
     { /* the old pass's first use */
         const uint64_t t0 = tsc();
@@ -366,13 +371,23 @@ static void vrhist_poll(void)
                     : "off");
     }
     const bool calm = sw_on(VR_FILL_CALM_FLAG);
-    if (calm != g_vr_fill_calm)
+    bool agree = false;
+    if (calm)
+    { /* the text the number 2: THE LIGHT BY AGREEMENT (as vr_band_width reads a number) */
+        char t[16], *end = nullptr;
+        agree = sw_text(VR_FILL_CALM_FLAG, t, sizeof(t)) > 0 && strtol(t, &end, 10) == 2 && end != t;
+    }
+    if (calm != g_vr_fill_calm || agree != g_vr_fill_calm_agree)
     {
         g_vr_fill_calm = calm;
+        g_vr_fill_calm_agree = agree;
         flog(VR_LOG, "history: the calm hold %s\n",
-             calm ? "on (one held layer: seen background kept until the place shows as far again and shown whole, the "
-                    "stored guess held; with the history fill on)"
-                  : "off");
+             !calm ? "off"
+             : agree ? "on with the drift fix, the switch's text being 2 (one held layer: seen background kept until the "
+                       "place shows as far again and shown whole, the stored guess held; the light's change taken only "
+                       "where the visible background agrees, a kept guess made again by it; with the history fill on)"
+                     : "on as calm3 (one held layer: seen background kept until the place shows as far again and shown "
+                       "whole, the stored guess held; with the history fill on)");
     }
     if (want != g_vrhist_want)
     {
