@@ -205,7 +205,16 @@ void main()
         float z = bd;
         if (hi > lo * 1.015 + 1e-5)
         {
-            nearer = (f - lo) / (hi - lo) > (nearer ? STAB_TO_FAR : STAB_TO_NEAR);
+            /* the raster's floor (with the hold on): a texel the game drew as the nearer surface this frame is that
+             * surface. The history read at the texel's place in A (nearest) lands a texel off a 1-2 texel wire in a
+             * head turn now and then, and a far side is kept (TO_NEAR): the steadied chain link strands thinned to 1
+             * texel and broke, the colour of the lost pieces warped with the sky's disparity (capture vr-hist-1213b:
+             * 11-12 % of the texels the game drew as wire came out far, 95 % of them with a far history at A's texel
+             * and 99 % with a near one within a texel of it; replay 2026-12-13). The steadied wire is now at least as
+             * wide as the game's raster, at most as wide as the dilated depth */
+            const float d0 = max(uintBitsToFloat(snap.px[base + uint(o.y) * MAX_RW + uint(o.x)].y), 0.0);
+            nearer = (hold > 0u && hi <= d0 * 1.015 + 1e-5) ||
+                     (f - lo) / (hi - lo) > (nearer ? STAB_TO_FAR : STAB_TO_NEAR);
             z = nearer ? hi : lo;
             nz = nearer ? hi : 0.0;
             held = 0u;
