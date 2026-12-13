@@ -288,6 +288,23 @@ what was tried before the opening.
   checkVideoModeForChangeOutput). The module asks through `/data/ps5-fg-vr-av` ("1") and reads
   `/data/ps5-fg-vr-av-ok`; nothing on disk changes. `EnableVrMode` then answers 0, `ConfigureOutput` 0, and the
   headset shows our output (the window's size follows the flag live).
+- **Other firmwares (2026-12-13, the T2 test build): rows by firmware range, picked by bytes** (`g_av_rows`). A row is
+  this console's when its first two sites both hold the service's own bytes (or ours); none matching = nothing
+  written, as before. The TV format test (the third site) goes in only where its 14 bytes are there; else the log
+  says it is not known and VR is refused while the TV runs a non-default format.
+  - Source of every row's first two sites: Ghost-VR (theghostonline, GPL-3.0-or-later,
+    `https://theghostonline.dev/theghostonline/Ghost-VR`, commit `7a4912d`, `core/fw/firmware.h`, `.av`): addresses
+    and bytes only, from its own firmware dumps. Rows: 13.00-13.60, 12.00-12.70, 11.00-11.60, 10.01-10.60, 9.00-9.60,
+    8.40, 7.20-7.61, 5.50. Only 13.60 has run with VIVR; the rest are from Ghost-VR, not tested by us.
+  - The TV format test on 12.70: read from a decrypted 12.70 `SceSysAvControl.elf` (third party, read only; sha256
+    `faaefcd8...`): `0x4173ba`, 0x40 before 13.60's, the same 14 bytes; its `jne` and our `jmp` both land on the 2port
+    call at `0x4175d1`. The other two sites there are Ghost-VR's (`0x41735b`, `0x431eb8`, the same bytes as on 13.60;
+    `0x431eb8`'s `xor eax, eax; jmp` lands on the epilogue at `0x431f44`). 11.x's is a guess at the first site + 0x5f
+    (as on 12.70 and 13.60); 10.60 and older have none known.
+  - Ghost-VR has no Hmd2 internals (the cmd fd, the device start that the late-headset retry and the ring release
+    use); those stay 13.60's only (`vr.inc` `k_vr_fw`).
+  - How a 12.70 console shows it: loader `PSVR2 gate (SceSysAvControl) patched -> ok (12.00-12.70 sites, firmware
+    12.70)`, then `EnableVrMode` 0 in `ps5-vr.txt` (before: `FAILED` and `0x80290019`).
 
 **2. Stereo, head-locked, true size. Done 2026-12-01, console-verified** (depth right, eyes not swapped, no side
 images at any head angle, scale feels true in first person).

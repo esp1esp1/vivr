@@ -6,10 +6,11 @@ MIRROR (`ps5-fg-vr-fill-mirror`, `pc.flags` bit 3); this work adds to them. This
 the PC replay (`native/tools/replay/README.md`), says what was ruled out and why, and documents what went into the
 module.
 
-**In the module now, every one off by default** (no switch files = BLUR fill, Gap edges HARD, Gap band OFF, History
-OFF, Gap AA OFF, Gap rows OFF: the look of `main`). All are live switch files in `/data/vivr/`, and all are rows on one
-menu page, VR 3D & head > Gaps (page title VR GAPS). Recommended: turn everything on (History, Gap AA, Gap rows, a Gap
-band) and pick a fill and a band width you like.
+**Defaults since the T2 test build (tester 2026-12-13)**: no switch files = MIX fill, Gap edges SOFTER, Gap band 2,
+History ON on a PS5 Pro (OFF on a base PS5: memory), Calm hold with the drift fix, Fill from next frame ON, Depth hold 3;
+Gap AA and Gap rows OFF. The look before (BLUR, HARD, the rest OFF) is a menu pick away, or by file: `fill-blur`,
+`fill-edges` `0`, `fill-band` `0`, `fill-history-off`, `fill-calm-off`, `fill-next-off` (`docs/SETTINGS.md`). All are
+live switch files in `/data/vivr/`, and all are rows on one menu page, VR 3D & head > Gaps (page title VR GAPS).
 
 | Row | Values | Switch file (`/data/vivr/`) | Push constant | Section |
 |---|---|---|---|---|
@@ -395,7 +396,7 @@ The flicker of a synthetic set counts only true holes; its truth error is over t
 
 ### Fill from the next frame (batch B8, 2026-12-09)
 
-`ps5-fg-vr-fill-next` (off by default; needs the History switch): in a generated pair (`pc.tg` < 1) the history fill
+`ps5-fg-vr-fill-next` (on by default since the T2 test build, off with `ps5-fg-vr-fill-next-off`; needs History): in a generated pair (`pc.tg` < 1) the history fill
 may also take a texel of age 0, frame B's own background, where until now only earlier frames' (age 1 or more) count.
 A generated pair is drawn at t between A and B, so B is "the next frame" and has seen background A had not.
 vrstereo.comp `extras()` bit 8 (in batch B `pc.stab` bit 15, moved off the HUD's word 2026-12-09); real pairs

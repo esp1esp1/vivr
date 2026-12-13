@@ -9,7 +9,9 @@ For AI coding agents (and people) helping someone install, operate, debug or cha
 A payload for a **jailbroken PS5 on firmware 13.60** (tested on a PS5 Pro) that adds frame generation (from
 [Swordpdf/ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg)) and **PS VR2 output** to the game PPSA38500 **v01.002.001**.
 Every game address and every system-library offset in the code is for that game version and that firmware. Other
-versions need new addresses: never "try" this on another version.
+versions need new addresses: never "try" this on another version. Exceptions that pick by what they find, so a wrong
+firmware fails with nothing written: the PS VR2 exports (bound by name), the PSVR2 gate's sites (`ps5fg.c` `g_av_rows`,
+picked by bytes; only 13.60 tested by us).
 
 Runtime pieces, in the order they run:
 
@@ -217,11 +219,19 @@ Log lines are written as sentences on purpose: grep them for the quoted text abo
   loader (auto log `ps5-mvfg's loader (pid N) paused`) and SIGCONTs it once the headset is gone, never while the game
   runs or within 20 s of it closing. The pausing is one-sided and not ideal: the proper fix is a shared "launch
   claimed" check in both projects, to be proposed upstream.
-- **Defaults v0.2.2 changed, with the switch that restores the old behaviour** (a regression after v0.2.1: flip
+- **Defaults changed since v0.2.2 (the T2 test build's at the top), with the switch that restores the old behaviour** (a regression after v0.2.1: flip
   these one at a time, the live ones first, before reading code):
 
   | Since | Change (upstream) | Old behaviour back | Live | Evidence / log |
   |---|---|---|---|---|
+  | T2 | VR gap fill MIX 50 (was BLUR) | `ps5-fg-vr-fill-blur` (menu Gaps > Fill BLUR) | yes | tester's set since 2026-12-12; VR log `fill: mix50 (the default), ...` |
+  | T2 | Gap edges SOFTER, 8 eye px (was HARD) | `ps5-fg-vr-fill-edges` = `0` (menu HARD) | yes | VR log `fill: ..., edges soft (8 eye px)` |
+  | T2 | Gap band 2 eye px (was off) | `ps5-fg-vr-fill-band` = `0` (menu OFF) | yes | VR log `fill band: 2 eye px ...` |
+  | T2 | History gap fill on, PS5 Pro only (base: memory) | `ps5-fg-vr-fill-history-off` (menu OFF) | yes | VR log `history: on` |
+  | T2 | Fill from next frame on | `ps5-fg-vr-fill-next-off` (menu OFF) | yes | tester 2026-12-12; VR log `history: generated pairs may take frame B's own background` |
+  | T2 | Calm hold on with the drift fix (was off; a `fill-calm` file or folder not holding `2` stays calm3) | `ps5-fg-vr-fill-calm-off` (menu OFF) | yes | cost A/B 2026-12-13 none measurable; VR log `history: the calm hold on with the drift fix` |
+  | T2 | Depth hold 3 frames with the steadied depth's floor (`dc58349`, `cbbb86b`) | `ps5-fg-vr-hold` = `0` (menu Depth hold OFF) | yes | VR log `stereo: a thin line's depth held through 3 missed frames` |
+  | T2 | PSVR2 gate: rows by firmware range picked by bytes (12.x's TV format test read from a 12.70 SceSysAvControl; other rows from Ghost-VR, untested) | none (code; no row matches = nothing written, as before) | - | loader `PSVR2 gate (SceSysAvControl) patched -> ok (<row> sites, firmware ...)` |
   | c117 | GPU frame copy-in (`a788fb3`, `copyin.inc`) | `ps5-fg-gpucopy-off` | yes | `docs/vr-tests.md` 2026-12-07; worker `live: frame copy-in on the ...` |
   | c116 | heat-haze input zeroed after resets, Heat haze AUTO stays on (#194, `haze_reset.inc`) | `ps5-fg-haze-reset-off` | yes | worker `haze reset:` |
   | c116 | UI layer search for HUD in view (`1b241ee` + 5N, `dcbprobe.inc` `uiauto_*`) | `ps5-fg-vr-uifind-off` | yes | VR log `hud:` |
