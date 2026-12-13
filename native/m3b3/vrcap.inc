@@ -143,17 +143,12 @@ static void vrcap_init(VkDevice device, VmaAllocator allocator) /* vr_stereo_ini
     g_vrcap_vma = allocator;
 }
 
-/* the direct memory's largest free run (2 MiB aligned) in MiB, -1 when it cannot be asked. The argument order is
- * m2r/dmsprobe.c's (size, then where), as the loader's "largest free run" line reads it */
-extern "C" int64_t sceKernelGetDirectMemorySize(void);
-extern "C" int sceKernelAvailableDirectMemorySize(int64_t start, int64_t end, uint64_t alignment, uint64_t *size,
-                                                  int64_t *phys) __attribute__((weak));
+/* the direct memory's largest free run (2 MiB aligned) in MiB, -1 when it cannot be asked. vr.inc's declaration and
+ * argument order (where, then size), as vr_log_free_dmem reads it */
 static long long vrcap_dmem_free_mib(void)
 {
-    uint64_t size = 0;
-    int64_t phys = -1;
-    if (!sceKernelAvailableDirectMemorySize ||
-        sceKernelAvailableDirectMemorySize(0, sceKernelGetDirectMemorySize(), 0x200000, &size, &phys) != 0)
+    uint64_t addr = 0, size = 0;
+    if (sceKernelAvailableDirectMemorySize(0, sceKernelGetDirectMemorySize(), 0x200000, &addr, &size) != 0)
         return -1;
     return (long long)(size >> 20);
 }
