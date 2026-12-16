@@ -125,24 +125,27 @@ layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D lvl0b;
 layout(set = 0, binding = 5, rg32f) uniform image2D hist0;
 layout(set = 0, binding = 6, rg32f) uniform image2D hist1;
 layout(set = 0, binding = 7, r32f) uniform writeonly image2D stabz;
-const uint STAB_ON = 1u, STAB_HIST = 2u, STAB_CUR1 = 4u; // bits 8..15: this frame's share x 255; 16..23: hold frames
-const float STAB_TO_NEAR = 0.6, STAB_TO_FAR = 0.2;
-void main()
+// The hold reads the history where this texel's surface was in A (its motion). Beside a near object moving across the
+// background (parallax), a background texel's place in A can be where the object's edge was, whose nearer depth the
+// history holds: the background then took the object's depth in hatched stripes along each wire, one parallax step
+// apart (capture vr-chain-1212-b, a chain link fence: ~42k texels a block at 4.5-9 texels a frame of parallax, the
+// game's own depth clean there; numpy and lavapipe replays 2026-12-12). So a depth is held only where A's nearest
+// surface at that place moved as this texel's does (within STAB_HOLD_MOVE texels): the held surface is the one
+// followed. A far thin line over the sky moves with it (that capture's power lines kept their holds).
+const float STAB_HOLD_MOVE = 2.0;
+/* the 5-tap nearest depth at p in the snapshot at base (a step over 1.5 % wins), its motion, and the taps' range */
+void taps5(uint base, ivec2 p, ivec2 lim, out float bd, out float lo, out float hi, out vec2 bm)
 {
-    const ivec2 o = ivec2(gl_GlobalInvocationID.xy);
-    if (o.x >= int(pc.rw) || o.y >= int(pc.rh))
-        return;
-    const uint base = slot_of(pc.seq) * RN;
-    const ivec2 lim = ivec2(int(pc.rw) - 1, int(pc.rh) - 1);
-    const uvec2 w0 = snap.px[base + uint(o.y) * MAX_RW + uint(o.x)];
+    const uvec2 w0 = snap.px[base + uint(p.y) * MAX_RW + uint(p.x)];
     const float d0 = uintBitsToFloat(w0.y);
-    float bd = (d0 > 0.0) ? d0 : 0.0;
-    float lo = bd, hi = bd;
-    vec2 bm = unpackHalf2x16(w0.x);
+    bd = (d0 > 0.0) ? d0 : 0.0;
+    lo = bd;
+    hi = bd;
+    bm = unpackHalf2x16(w0.x);
     const ivec2 offs[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
     for (int k = 0; k < 4; ++k)
     {
-        const ivec2 q = clamp(o + offs[k], ivec2(0), lim);
+        const ivec2 q = clamp(p + offs[k], ivec2(0), lim);
         const uvec2 w = snap.px[base + uint(q.y) * MAX_RW + uint(q.x)];
         const float d = uintBitsToFloat(w.y);
         lo = min(lo, max(d, 0.0));
@@ -153,6 +156,29 @@ void main()
             bm = unpackHalf2x16(w.x);
         }
     }
+}
+/* the hold's check: A's nearest surface at g (A's snapshot, ring slot seq - 1: this block's PASS 0 writes seq + 1) moved
+ * as this texel's (bm) */
+bool moved_alike(ivec2 g, ivec2 lim, vec2 bm)
+{
+    float bd, lo, hi;
+    vec2 am;
+    taps5(slot_of(pc.seq - 1u) * RN, g, lim, bd, lo, hi, am);
+    const vec2 d = am - bm;
+    return dot(d, d) <= STAB_HOLD_MOVE * STAB_HOLD_MOVE;
+}
+const uint STAB_ON = 1u, STAB_HIST = 2u, STAB_CUR1 = 4u; // bits 8..15: this frame's share x 255; 16..23: hold frames
+const float STAB_TO_NEAR = 0.6, STAB_TO_FAR = 0.2;
+void main()
+{
+    const ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+    if (o.x >= int(pc.rw) || o.y >= int(pc.rh))
+        return;
+    const uint base = slot_of(pc.seq) * RN;
+    const ivec2 lim = ivec2(int(pc.rw) - 1, int(pc.rh) - 1);
+    float bd, lo, hi;
+    vec2 bm;
+    taps5(base, o, lim, bd, lo, hi, bm);
     if ((pc.stab & STAB_ON) != 0u)
     {
         const uint hold = (pc.stab >> 16) & 255u;
@@ -173,12 +199,21 @@ void main()
         float z = bd;
         if (hi > lo * 1.015 + 1e-5)
         {
-            nearer = (f - lo) / (hi - lo) > (nearer ? STAB_TO_FAR : STAB_TO_NEAR);
+            /* the raster's floor (with the hold on): a texel the game drew as the nearer surface this frame is that
+             * surface. The history read at the texel's place in A (nearest) lands a texel off a 1-2 texel wire in a
+             * head turn now and then, and a far side is kept (TO_NEAR): the steadied chain link strands thinned to 1
+             * texel and broke, the colour of the lost pieces warped with the sky's disparity (capture vr-hist-1213b:
+             * 11-12 % of the texels the game drew as wire came out far, 95 % of them with a far history at A's texel
+             * and 99 % with a near one within a texel of it; replay 2026-12-13). The steadied wire is now at least as
+             * wide as the game's raster, at most as wide as the dilated depth */
+            const float d0 = max(uintBitsToFloat(snap.px[base + uint(o.y) * MAX_RW + uint(o.x)].y), 0.0);
+            nearer = (hold > 0u && hi <= d0 * 1.015 + 1e-5) ||
+                     (f - lo) / (hi - lo) > (nearer ? STAB_TO_FAR : STAB_TO_NEAR);
             z = nearer ? hi : lo;
             nz = nearer ? hi : 0.0;
             held = 0u;
         }
-        else if (nearer && held < hold && nz > hi * 1.015 + 1e-5)
+        else if (nearer && held < hold && nz > hi * 1.015 + 1e-5 && moved_alike(g, lim, bm))
         { // the raster missed the nearer surface this frame: keep it
             z = nz;
             f = was;
