@@ -6,22 +6,30 @@ MIRROR (`ps5-fg-vr-fill-mirror`, `pc.flags` bit 3); this work adds to them. This
 the PC replay (`native/tools/replay/README.md`), says what was ruled out and why, and documents what went into the
 module.
 
-**In the module now, every one off by default** (no switch files = BLUR fill, Gap edges HARD, Gap band OFF, History
-OFF, Gap AA OFF, Gap rows OFF: the look of `main`). All are live switch files in `/data/vivr/`, and all are rows on one
-menu page, VR 3D & head > Gaps (page title VR GAPS). Recommended: turn everything on (History, Gap AA, Gap rows, a Gap
-band) and pick a fill and a band width you like.
+**Defaults since the T2 test build (tester 2026-12-13)**: no switch files = MIX fill, Gap edges SOFTER, Gap band 2,
+History ON on a PS5 Pro (OFF on a base PS5: memory), Calm hold with the drift fix, Fill from next frame ON, Depth hold 3.
+The look before (BLUR, HARD, the rest OFF) is a menu pick away, or by file: `fill-blur`, `fill-edges` `0`, `fill-band`
+`0`, `fill-history-off`, `fill-calm-off`, `fill-next-off`, `hold` `0` (`docs/SETTINGS.md`). All are live switch files in
+`/data/vivr/`, and all are rows on one menu page, VR 3D & head > Gaps (page title VR GAPS).
+
+**Pruned 2026-12-16** (owner): of the five trial fills only the two the tester liked best stay, CONW and MIX (the
+tester's favourites of 2026-12-08; MIX the default since T2). Cone-xl, grade and cone-rot left the module, the menu and
+the switches (their `FILL_*` numbers 1, 3, 5 are kept free so captures replay as taken: a capture with one of them
+replays as MIX). Gap AA and Gap rows (a pass of their own, `vrgapaa.comp`) and the old history / AA passes behind
+`-old` switches are gone too. Their scores and findings stay below as the record.
 
 | Row | Values | Switch file (`/data/vivr/`) | Push constant | Section |
 |---|---|---|---|---|
-| Fill | BLUR MIRR CONW CONX CONR GRAD MIX | none = BLUR; `ps5-fg-vr-fill-mirror`; `-conewide`, `-conexl`, `-conerot`, `-grade`, `-mix50` | `pc.flags` bit 3 (mirror), `pc.phase` bits 8-10 (trial fill) | Scores, The trial fills in the module |
-| Gap edges | HARD SOFT SOFTER | `ps5-fg-vr-fill-edges`: absent or `0` = HARD, empty = 4, `1`-`15` that width (SOFTER writes 8) | `pc.phase` bits 11-14 | Gap edges |
-| Gap band | OFF 1 2 3 4 6 PX | `ps5-fg-vr-fill-band`: absent = off, empty = 2, `1`-`7` that width (over 7 = 7, 0 or less = off) | `pc.eye_geom` bits 29-31 | Gap band |
-| History | OFF ON | `ps5-fg-vr-fill-history` | `pc.phase` bits 2-3 | History fill |
-| Gap AA | OFF ON | `ps5-fg-vr-fill-aa` | `pc.eye_geom` bit 27 | Gap AA and Gap rows |
-| Gap rows | OFF ON | `ps5-fg-vr-fill-rows` | `pc.eye_geom` bit 28 | Gap AA and Gap rows |
+| Fill | BLUR MIRR CONW MIX | none = MIX; `ps5-fg-vr-fill-blur`, `-mirror`, `-conewide`, `-mix50` | `pc.flags` bit 3 (mirror), `pc.phase` bits 8-10 (CONW 2, MIX 4) | Scores, The fills in the module |
+| Gap edges | HARD SOFT SOFTER | `ps5-fg-vr-fill-edges`: absent = SOFTER (8), `0` = HARD, empty = 4, `1`-`15` that width | `pc.phase` bits 11-14 | Gap edges |
+| Gap band | OFF 1 2 3 4 6 PX | `ps5-fg-vr-fill-band`: absent or empty = 2, `1`-`7` that width (over 7 = 7, 0 or less = off) | `pc.eye_geom` bits 29-31 | Gap band |
+| History | OFF ON | `ps5-fg-vr-fill-history`, `-history-off` (default ON on a PS5 Pro) | `pc.phase` bits 2-3 | History fill |
+| Calm hold | OFF CALM3 DRIFT FIX | `ps5-fg-vr-fill-calm` (folder = CALM3), `-calm-off`; none = DRIFT FIX | vrhist.comp `pc.flags` bits 3, 7, 8 | Calm hold |
+| Fill from next | OFF ON | `ps5-fg-vr-fill-next`, `-next-off` (default ON) | `extras()` bit 8 | Fill from the next frame |
+| Depth hold | OFF 1 2 3 4 6 8 FR | `ps5-fg-vr-hold` (absent = 3) | mvfg_classic.comp PASS 1 | Depth hold |
 
-`pc.eye_geom`: bits 0-9 eye_w/32, 10-19 eye_h/8, 20-26 guard/32 (at most 4064 px), bit 27 Gap AA, bit 28 Gap rows,
-bits 29-31 the gap band's width in eye px (0-7). `pc.phase` and `pc.flags` have no bit left. Every capture taken so
+`pc.eye_geom`: bits 0-9 eye_w/32, 10-19 eye_h/8, 20-26 guard/32 (at most 4064 px), bits 27-28 free (Gap AA / Gap rows
+until 2026-12-16), bits 29-31 the gap band's width in eye px (0-7). `pc.phase` and `pc.flags` have no bit left (`pc.phase` bit 15, the last, went to the HDR hardware read: `packed()`). Every capture taken so
 far has bits 27-31 clear, so it replays the same under this layout as under the earlier ones.
 
 ## How to run it again
@@ -158,24 +166,24 @@ makes them again. Still images only: flicker has to be judged in the headset.
   where the fill meets the sharp background (spot4). Not wired.
 - In dark scenes (spot6, foliage at night) all variants look alike at this size.
 
-## The trial fills in the module (2026-12-08)
+## The fills in the module (2026-12-08, pruned 2026-12-16)
 
-Picked for the headset: cone-xl and cone-wide (background carried on, soft ghosts instead of sharp copies), grade-mb
-(a different look at similar flicker), mix50, and conerot (the lowest flicker of the texture-keeping fills). Each is a
-value of the Fill row. `vrstereo.comp` chooses them by `pc.phase` bits 8-10 in the eye phases 1 and 3; 0 = `pc.flags`
-bit 3's blur or mirror. `vr.inc` reads a switch file for each, live; the first present in this order wins:
+Picked for the headset on 2026-12-08: cone-xl and cone-wide (background carried on, soft ghosts instead of sharp
+copies), grade-mb (a different look at similar flicker), mix50, and conerot (the lowest flicker of the texture-keeping
+fills). The tester's favourites were MIX and CONW (2026-12-08); MIX became the default with T2 (2026-12-13), and the
+other three were dropped on 2026-12-16. Each kept one is a value of the Fill row. `vrstereo.comp` chooses them by
+`pc.phase` bits 8-10 in the eye phases 1 and 3; 0 = `pc.flags` bit 3's blur or mirror. `vr.inc` reads a switch file for
+each, live; the first present in this order wins:
 
 | order | switch (`/data/vivr/`) | fill | `FILL_*` | menu |
 |---|---|---|---|---|
-| 1 | `ps5-fg-vr-fill-conexl` | cone-xl | 1 | CONX |
-| 2 | `ps5-fg-vr-fill-conewide` | cone-wide | 2 | CONW |
-| 3 | `ps5-fg-vr-fill-grade` | grade (grade-mb) | 3 | GRAD |
-| 4 | `ps5-fg-vr-fill-mix50` | mix50 | 4 | MIX |
-| 5 | `ps5-fg-vr-fill-conerot` | cone-rot (conerot) | 5 | CONR |
+| 1 | `ps5-fg-vr-fill-conewide` | cone-wide | 2 | CONW |
+| 2 | `ps5-fg-vr-fill-mix50` | mix50 | 4 | MIX |
 | - | `ps5-fg-vr-fill-mirror` (none of the above) | mirror | 0, flags bit 3 | MIRR |
-| - | none | blur | 0 | BLUR |
+| - | `ps5-fg-vr-fill-blur` | blur | 0 | BLUR |
+| - | none | mix50 (the default) | 4 | MIX |
 
-- The Fill row writes its value's file and removes the other five. Reading back follows vr.inc's order, so files made
+- The Fill row writes its value's file and removes the others (MIX writes none). Reading back follows vr.inc's order, so files made
   by hand still work and the row shows the fill drawn.
 - `/data/vivr/ps5-vr.txt` logs `fill: <name>, edges hard` (or `edges soft (N eye px)`) at the start and on each change.
   A capture (`vrcap`) records the bits; `replay.py run --console` replays the fill that was on, without `--console`
@@ -393,6 +401,44 @@ The flicker of a synthetic set counts only true holes; its truth error is over t
 - **Resampling blur**: every frame is a bilinear resample of the last; 30 frames of it soften the history (a reason
   not to raise the age limit).
 
+### Fill from the next frame (batch B8, 2026-12-09)
+
+`ps5-fg-vr-fill-next` (on by default since the T2 test build, off with `ps5-fg-vr-fill-next-off`; needs History): in a generated pair (`pc.tg` < 1) the history fill
+may also take a texel of age 0, frame B's own background, where until now only earlier frames' (age 1 or more) count.
+A generated pair is drawn at t between A and B, so B is "the next frame" and has seen background A had not.
+vrstereo.comp `extras()` bit 8 (in batch B `pc.stab` bit 15, moved off the HUD's word 2026-12-09); real pairs
+(`tg` = 1) are unchanged, so the switch only moves generated pairs.
+
+Scored on the replay with an ideal generator (`synth.py make ... --gen T`, `native/tools/replay/README.md`): every
+block after the first is a generated pair at t = T drawn from the in-between camera, scored against the truth there.
+History fill on, Gap edges HARD, no band; flicker / truth error (means over the blocks; lower is better):
+
+| set (T) | history | + fill-next | CONE-XL + history | + fill-next | no history |
+|---|---|---|---|---|---|
+| synth-b walk, 1 cm a frame (1/3) | 16.14 / 28.41 | 16.69 / 28.01 | 17.48 / 25.36 | 17.61 / 25.10 | 18.84 / 36.06 |
+| synth-b walk (2/3) | 17.13 / 28.44 | same | 17.12 / 25.69 | same | 20.48 / 36.15 |
+| synth-c sway (1/3) | 15.72 / 26.04 | 14.55 / 24.58 | 16.25 / 24.55 | 15.41 / 23.16 | 18.16 / 36.71 |
+| synth-c sway (2/3) | 13.27 / 25.00 | 13.27 / 24.81 | 14.88 / 23.89 | 14.88 / 23.81 | 17.42 / 35.40 |
+| 4.7 cm a frame, 8 frames (1/3) | 28.62 / 29.96 | 32.31 / 20.29 | 36.18 / 26.68 | 36.44 / 17.15 | 28.62 / 36.80 |
+| 4.7 cm a frame (2/3) | 20.85 / 25.59 | 20.85 / 23.23 | 27.78 / 21.93 | 27.78 / 19.76 | 36.03 / 32.64 |
+
+- **The truth error drops or stays**, most at walking pace and early in the pair (t = 1/3: 29.96 -> 20.29, -32 %;
+  with CONE-XL 26.68 -> 17.15). At t = 2/3 the frame is already close to B and the history covers most of it anyway.
+- **Flicker is mixed**: up at walking pace, t = 1/3 (28.62 -> 32.31) and on synth-b 1/3 (16.14 -> 16.69), down on
+  synth-c 1/3 (15.72 -> 14.55), unchanged elsewhere. B's background shows in the generated pair, then the real pair
+  takes it from the history again: the gap can change between the two kinds of pair (a 30 Hz pulse is the risk to
+  look for in the headset).
+- Ideal generator: the replay's generated frames have exact motion and depth. On the console the generator's frame
+  has its own errors at the gap, so the gain may be smaller.
+- With the switch off the eye pass is the one before word for word on the capture sets (`stack` in batch B; gapopt2
+  in the eyepass branch, 2026-12-09).
+
+Re-checked on the eyepass branch (2026-12-09, the gapopt2 eye pass, the switch in `extras()` bit 8): the 4.7 cm set
+at t = 1/3 (`synth-wg33`), history on, the default fill, hard edges, no band: the true holes' error over blocks 1-7
+35.86 -> 25.09 with the switch on; the sampled share covered 0-22 % -> 15-47 %.
+
+Off until a headset A/B (TODO.md, Batch B).
+
 ## Gap band (2026-12-08)
 
 The tester in the headset (console 2026-12-08): a single very contrasty line along one edge of a gap beside a near
@@ -548,40 +594,37 @@ grid, not the steadying). Each eye row finds its gap from that grid on its own (
 nearest texel's), so the gap's ends jump 2-3 eye px every 20-50 eye rows. The small steps are the same grid on edges
 at a steeper slant.
 
-**What went in** (a separate pass, `vrgapaa.comp` / `vrgapaa.inc`, after each pair's phases 1 and 3):
+**What went in** (2026-12-08): a separate pass, `vrgapaa.comp` / `vrgapaa.inc`, after each pair's phases 1 and 3, that
+moved each gap's two ends to the tent-weighted mean of the matching ends in the rows around (+-3 rows, Gap AA, drawn by
+coverage; or +-24, Gap rows), from marks the eye pass set in the land buffer's tail. The tester used both in the headset
+(2026-12-09); off by default since, and **removed 2026-12-16** (owner) with the old passes behind
+`ps5-fg-vr-fill-aa-old` / `-history-old`. The fill's middle still changed at each step, which they never fixed.
 
-- The eye pass marks every gap pixel (`gap_mark`: one bit a pixel in the land buffer's tail, 1.9 MB at 2592x2920,
-  only while either switch is on: `pc.eye_geom` bit 27 Gap AA, bit 28 Gap rows).
-- The pass, a thread per mask word: each run of gap pixels along a row gets its two ends moved to the tent-weighted
-  mean of the matching ends (a start or an end within 4 px) in the rows around: +-3 rows (Gap AA alone) or +-24, every
-  2nd (Gap rows), at most 4 px. Gap AA draws a pixel a moved end crosses by coverage (the fill's colour and the real
-  picture's), else each pixel goes to the side its centre is on. A pixel that changes side takes the nearest pixel of
-  that side along its row. A second dispatch clears the marks.
-- No races: a run's thread reads and writes only its own row within 4 px of its ends, and leaves an end alone where
-  another run's end is within 8 px. The replay's probe run (the same pair twice) gave the same words.
-- Not done: the fill's middle still changes where its end jumped (the mirror's columns follow the found edge); only the
-  boundary is smoothed.
+## Calm hold (2026-12-11)
 
-Replay (mirror + band 2; spot5, show2, spot1): with both off the eye images were 8daa024's word for word (blur,
-mirror, cone-xl + band 2). Pixels changed: Gap AA 0.17-0.31 %, Gap rows 0.16-0.25 %, both 0.31-0.50 %. In the crops
-(not committed) the fence's 28-row steps on spot5 become a slanted line with Gap rows, and the palm trunk's 1-3 px
-steps on show2 go with Gap AA.
+`vrhist.comp` THE CALM HOLD (its header has the whole design): with the history fill on, the history is one held layer
+of background - a covered texel's background is held until the place shows something as far again (no age limit, no
+STABLE frames first) and the eye pass shows it whole (confidence = the kept bilinear weight, no fade toward the fill
+made again every frame: that change over the kept picture was the "raindrops in a puddle"). What is held follows the
+visible background beside the gap (THE NEWS); where nothing was seen a stored guess (the eye pass's MIX made once in
+the frame's space) is kept, the same in both eyes; a cut the game did not flag starts it again. THE LIGHT BY AGREEMENT
+(the drift fix, the default): the light's change is taken only where all the visible background beside a gap agrees.
+Tester 2026-12-12: "definitely an improvement"; 2026-12-13: the drift fix approved; cost A/B 2026-12-13: no measurable
+cost. The stored guess as a switch of its own (`ps5-fg-vr-fill-sprite`) and its replay-only trials stayed on the
+`sprite` branch.
 
-The tester used both in the headset (2026-12-09, the Gaps page's rows); their GPU time on the console is not measured.
+## Depth hold (2026-12-12)
 
-Cost: `vrgapaa.comp` 5560 SPIR-V words, compiled at the first switch-on in our arena. Lavapipe: the pair 2090 ms ->
-2220-2280 ms with the pass (+6-9 %, most of it the run threads' mask reads). Not measured on the console; if it scales
-like the eye pass (~2.9 ms a block) that is ~0.2 ms a block: read the VR log's `block:` times with the switches on and
-off. Off: one bool a pair, no dispatch.
-
-Switches `ps5-fg-vr-fill-aa`, `ps5-fg-vr-fill-rows` (live; menu VR 3D & head > Gaps > Gap AA / Gap rows); the VR log
-says `fill aa: Gap AA on, Gap rows off - each end placed from +-3 eye rows, drawn by coverage` on each change.
-`replay.py run ... --set gapaa=1|2|3`.
+`mvfg_classic.comp` PASS 1 (the steadied stereo depth, `ps5-fg-vr-hold`, 3 frames): a held depth only where A's 5-tap
+nearest motion at that place is within 2 texels of the texel's (beside a near object crossing the background, a
+background texel took the object's depth: hatched stripes along fence wires, warped into dashes), and a texel at a step
+whose own depth is the nearest of its 5 taps stays near (the steadied wire at least as wide as the game's raster).
+Lavapipe replay: dashes chain-1212-b 46295 -> 366 texels, now-1212 9047 -> 0; vr-hist-1213b wire texels where the game
+drew the wire 88-89 % -> 99.9 %. Hold 0 and flat: bit for bit as before.
 
 ## Known limitations
 
 - **Panning near objects still looks bad** (the tester). The history only helps where the near object moved against
   the background, and only on its leading side.
-- **The gap boundary's steps come from the game's depth grid** (Gap AA and Gap rows above). Gap rows smooths the
-  boundary only; the fill's middle still changes at each step.
+- **The gap boundary's steps come from the game's depth grid** (Gap AA and Gap rows above, removed).
 - SPIR-V: `vrstereo.comp` is 30637 words with all of the above (24909 before the trial fills).

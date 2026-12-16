@@ -204,11 +204,18 @@ Log lines are written as sentences on purpose: grep them for the quoted text abo
   keeps its own files in `/data`'s root under the same names, and the same process names (`ps5-mvfg.elf`,
   `auto-ps5-mvfg.elf`): VIVR never moves or reads root files (until c123 a migration took ps5-mvfg's Lossless.dll and
   switches, issue #2), and two launchers at once replace each other.
-- **Defaults v0.2.2 changed, with the switch that restores the old behaviour** (a regression after v0.2.1: flip
+- **Defaults changed since v0.2.2 (the VR gap defaults at the top), with the switch that restores the old behaviour** (a regression after v0.2.1: flip
   these one at a time, the live ones first, before reading code):
 
   | Since | Change (upstream) | Old behaviour back | Live | Evidence / log |
   |---|---|---|---|---|
+  | gaps | VR gap fill MIX 50 (was BLUR) | `ps5-fg-vr-fill-blur` (menu Gaps > Fill BLUR) | yes | tester's set since 2026-12-12; VR log `fill: mix50 (the default), ...` |
+  | gaps | Gap edges SOFTER, 8 eye px (was HARD) | `ps5-fg-vr-fill-edges` = `0` (menu HARD) | yes | VR log `fill: ..., edges soft (8 eye px)` |
+  | gaps | Gap band 2 eye px (was off) | `ps5-fg-vr-fill-band` = `0` (menu OFF) | yes | VR log `fill band: 2 eye px ...` |
+  | gaps | History gap fill on, PS5 Pro only (base: memory) | `ps5-fg-vr-fill-history-off` (menu OFF) | yes | VR log `history: on` |
+  | gaps | Fill from next frame on | `ps5-fg-vr-fill-next-off` (menu OFF) | yes | tester 2026-12-12; VR log `history: generated pairs may take frame B's own background` |
+  | gaps | Calm hold on with the drift fix (was off; a `fill-calm` file or folder not holding `2` stays calm3) | `ps5-fg-vr-fill-calm-off` (menu OFF) | yes | cost A/B 2026-12-13 none measurable; VR log `history: the calm hold on with the drift fix` |
+  | gaps | Depth hold 3 frames with the steadied depth's floor | `ps5-fg-vr-hold` = `0` (menu Depth hold OFF) | yes | VR log `stereo: a thin line's depth held through 3 missed frames` |
   | c117 | GPU frame copy-in (`a788fb3`, `copyin.inc`) | `ps5-fg-gpucopy-off` | yes | `docs/vr-tests.md` 2026-12-07; worker `live: frame copy-in on the ...` |
   | c116 | heat-haze input zeroed after resets, Heat haze AUTO stays on (#194, `haze_reset.inc`) | `ps5-fg-haze-reset-off` | yes | worker `haze reset:` |
   | c116 | UI layer search for HUD in view (`1b241ee` + 5N, `dcbprobe.inc` `uiauto_*`) | `ps5-fg-vr-uifind-off` | yes | VR log `hud:` |

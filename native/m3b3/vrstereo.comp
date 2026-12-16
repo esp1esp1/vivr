@@ -73,9 +73,9 @@ layout(push_constant) uniform PC
                   // the aiming eye's bias (eye_share); bits 8-15: the HUD's pull; bits 16-31: baseline()'s roll
     float tg;     // this pair's content time (1 = the real frame)
     uint eye_geom; // packed: bits 0-9 eye_w/32, 10-19 eye_h/8, 20-26 guard/32 (tex_w = 2*eye_w + 3*guard; at most
-                   // 4064); bits 27-28 (phases 1, 3): Gap AA (27) and Gap rows (28), vrgapaa.comp's - while either is
-                   // set the gap pixels are marked for it (gap_mark); bits 29-31 (phases 1, 3): the gap band's width in
-                   // eye px (0 = none, at most 7; main's step 4). pc.phase and pc.flags have no bit left
+                   // 4064); bits 27-28 free (Gap AA / Gap rows until 2026-12-16); bits 29-31 (phases 1, 3): the gap
+                   // band's width in eye px (0 = none, at most 7; main's step 4). pc.phase and pc.flags have no bit
+                   // left
 } pc;
 // the eye geometry, unpacked from pc.eye_geom (the source frame stays SRC_W x SRC_H)
 uint ew() { return (pc.eye_geom & 0x3ffu) * 32u; }         // per-eye width
@@ -110,9 +110,7 @@ layout(std430, set = 0, binding = 2) writeonly buffer Eye { uint w[]; } eye;
 layout(std430, set = 0, binding = 3) readonly buffer Tags { uint tag[4]; } tags;
 layout(std430, set = 0, binding = 4) buffer Land { uint v[]; } land; // phase 0's marks: 2 x eye_w x eye_h, the pair's
                                                                       // tag << 16 | disparity in 1/128 eye px; then
-                                                                      // the pair's fovea word (fovea_word); from
-                                                                      // word 2 x eye_w x eye_h + 64 the gap marks
-                                                                      // (gap_mark)
+                                                                      // the pair's fovea word (fovea_word)
 layout(set = 0, binding = 5, r32f) uniform readonly image2D stabz;
 layout(set = 0, binding = 6, r32f) uniform image2D dmap; // phase 0: each depth texel's disparity (eye px), for phase 1
 // the history fill's background history (pc.phase bit 2, vrhist.comp: two halves, bit 3 picks one) and its state words
@@ -628,27 +626,11 @@ void put(uvec2 o, bool blk, uint w)
     }
 }
 
-// THE GAP MARKS for vrgapaa.comp (pc.eye_geom bits 27-28, vr.inc vrgapaa.inc: Gap AA / Gap rows): one bit an eye pixel
-// (both eyes side by side, 2 eye_w / 32 words a row) after the marks and the fovea word in land, set where a pixel shows
-// a gap (hole != 0, the band's pixels too). vrgapaa.comp smooths the gaps' ends from them and clears them after each pair
-uint gap_mask_base() { return 2u * ew() * eh() + 64u; }
-void gap_mark(uvec2 o, bool blk)
-{
-    for (uint j = 0u; j < (blk ? 4u : 1u); j++)
-    {
-        const uvec2 p = o + uvec2(j & 1u, j >> 1u);
-        if (p.x < 2u * ew() && p.y < eh())
-            atomicOr(land.v[gap_mask_base() + p.y * (ew() / 16u) + (p.x >> 5u)], 1u << (p.x & 31u));
-    }
-}
-
-// THE GAP FILLS ON TRIAL (pc.phase bits 8-10, vr.inc VR_FILL_*_FLAG; docs/vr-gapfill.md: scored on 7 console captures
-// and a synthetic set, 2026-12-08). 0: flags bit 3 decides, blur or mirror
-#define FILL_CONE_XL 1u   // the mirror, softened by a 3 x 3 grid spaced 0.8 x hole_d (at most 20 eye px)
-#define FILL_CONE_WIDE 2u // the same at 0.6 x hole_d (at most 14)
-#define FILL_GRADE 3u     // the mirror beside the far surface, a light blur patch at the nearer one's edge
-#define FILL_MIX50 4u     // half the mirror, half the light blur patch
-#define FILL_CONE_ROT 5u  // FILL_CONE_XL's radius, 9 points on a golden-angle spiral (no diagonal streaks)
+// THE GAP FILLS (pc.phase bits 8-10, vr.inc VR_FILL_*_FLAG; docs/vr-gapfill.md: scored on 7 console captures and a
+// synthetic set, 2026-12-08, the two kept picked in the headset). 0: flags bit 3 decides, blur or mirror. 1, 3 and 5
+// were cone-xl, grade and cone-rot (dropped 2026-12-16); the numbers stay, so captures replay as they were taken
+#define FILL_CONE_WIDE 2u // the mirror, softened by a 3 x 3 grid spaced 0.6 x hole_d (at most 14 eye px)
+#define FILL_MIX50 4u     // half the mirror, half a light blur patch
 // THE GAP EDGES (pc.phase bits 11-14, vr.inc VR_FILL_EDGES_FLAG): blended toward the real pixels beside the gap
 #define EDGE_OBJ 1.0  // the near object's side's blend width, a share of the background side's (0: none)
 #define EDGE_FRAC 0.5 // each blend at most this share of the gap's width (0: no limit)
@@ -890,28 +872,23 @@ void main()
     vec4 c;
     if (hole != 0.0 && fill != 0u)
     {
-        // the mirror's sample (below), softened. The cones: a 3 x 3 grid (or a spiral) around it spaced by the
-        // distance from the edge, sharp where the gap meets the far surface, soft toward the nearer one, where the
-        // mirror's copies showed (a second pole beside a post, a shoreline folded in two: replay crops 2026-12-08).
-        // GRADE / MIX50: it
-        // and a light blur patch (3 and 10 eye px into the far surface x 4 rows, -12 .. 12) mixed by the place across
-        // the gap - 0 beside the far surface (the mirror, no seam there), 1 at the nearer surface's edge (the patch);
-        // the gap is fe x (near - far) wide, near = 2 cut - far - or half and half. Flicker on the captures: 2.8 /
-        // 2.9 / 2.9 / 2.8 / 2.7 (mirror 4.5, blur 2.0). 9 points, in one loop, kept a loop: copies grow the shader the
-        // game's heap compiles (main's comment)
-        const bool rot = fill == FILL_CONE_ROT, cone = fill <= FILL_CONE_WIDE || rot;
+        // the mirror's sample (below), softened. CONE WIDE: a 3 x 3 grid around it spaced by the distance from the
+        // edge, sharp where the gap meets the far surface, soft toward the nearer one, where the mirror's copies showed
+        // (a second pole beside a post, a shoreline folded in two: replay crops 2026-12-08). MIX50: it and a light blur
+        // patch (3 and 10 eye px into the far surface x 4 rows, -12 .. 12), half and half. Flicker on the captures:
+        // 2.9 / 2.8 (mirror 4.5, blur 2.0). 9 points, in one loop, kept a loop: copies grow the shader the game's heap
+        // compiles (main's comment)
+        const bool cone = fill == FILL_CONE_WIDE;
         const float m = mm + hole * (hole_d + 2.0);
-        const float rad = fill == FILL_CONE_WIDE ? min(0.6 * hole_d, 14.0) : min(0.8 * hole_d, 20.0);
+        const float rad = min(0.6 * hole_d, 14.0);
         const vec2 across = vec2(-dv.y, dv.x) / e2s; // 4K px, unit: the baseline's normal
         vec4 sa = vec4(0.0), sb = vec4(0.0);         // the mirror's side (all of a cone), the patch
         float na = 0.0, nb = 0.0;
         [[dont_unroll]] for (int k = 0; k < 9; ++k) // not 9 copies in the compiled shader
         {
-            // the grid's point (i, j), or the spiral's k-th (radius sqrt((k + 0.5) / 9), the golden angle apart: no
-            // two points on a line through the middle, whose sheared copies drew diagonal streaks in wide gaps)
+            // the grid's point (i, j)
             const int i = k % 3 - 1, j = k / 3 - 1;
-            const float ang = float(k) * 2.39996, rk = rad * sqrt((float(k) + 0.5) / 9.0);
-            const vec2 g = rot ? rk * vec2(cos(ang), sin(ang)) : rad * vec2(float(i), float(j));
+            const vec2 g = rad * vec2(float(i), float(j));
             const bool a = cone || k == 0;
             const float pm = cone ? m + g.x : k == 0 ? m : mm + hole * ((k & 1) != 0 ? 3.0 : 10.0);
             const float pr = cone ? g.y * e2s : k == 0 ? 0.0 : -12.0 + 8.0 * float((k - 1) / 2);
@@ -921,7 +898,7 @@ void main()
             // slower, docs/vr-tests.md 2026-12-08)
             if (imageLoad(dmap, texel_at(qs)).x <= hole_cut)
             {
-                const float w = cone && !rot ? (i == 0 ? 2.0 : 1.0) * (j == 0 ? 2.0 : 1.0) : 1.0;
+                const float w = cone ? (i == 0 ? 2.0 : 1.0) * (j == 0 ? 2.0 : 1.0) : 1.0;
                 const vec4 fs = frame_at(qs);
                 if (a)
                 {
@@ -935,8 +912,7 @@ void main()
                 }
             }
         }
-        const float r = cone ? 0.0 : fill == FILL_MIX50 ? 0.5
-                                   : clamp(hole_d / max(abs(fe) * 2.0 * (hole_cut - shown), 1.0), 0.0, 1.0);
+        const float r = cone ? 0.0 : 0.5;
         const vec4 cq = frame_at(q);
         c = mix(na > 0.0 ? sa / na : cq, nb > 0.0 ? sb / nb : cq, r);
     }
@@ -1091,8 +1067,6 @@ void main()
         if (a > 0.02 && !ui_menu())
             c.rgb *= 1.0 - smoothstep(0.02, 0.3, a);
     }
-    if (hole != 0.0 && (pc.eye_geom & 0x18000000u) != 0u)
-        gap_mark(o, blk);
     if ((pc.flags & 1u) != 0u)
         c.rgb = hdr_to_sdr(c.rgb);
     // GTA's SDR dusk and interiors are very dark in the headset (console 2026-12-05: "really hard to see in the darker

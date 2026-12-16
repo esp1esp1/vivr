@@ -90,12 +90,10 @@
 // gap of a bar in front of the bush (replay: the walk's error 7.0 -> 13.0).
 #extension GL_EXT_samplerless_texture_functions : require
 #extension GL_EXT_control_flow_attributes : require
-#ifndef VRHIST_PERTEXEL
 // THE TILE (the default since 2026-12-09: 0.37 ms a block less on the console, 22:37, the same history word for word
 // on the replay): the depth's disparity read once a texel into shared memory for a 64 x 1 tile (a 64 x 4 one until 2026-12-11) and the reach of the
 // searches below (45 across, 2 along), not 24 depth reads (48 with the steadied depth) a texel from the image. The
-// pass before it, a texel a thread with its own reads, is -DVRHIST_PERTEXEL (gen_vrhist_spv_h.sh ->
-// g_vrhist_pertexel_spv; vrhist.inc runs it while /data/vivr/ps5-fg-vr-fill-history-old exists)
+// pass before it, a texel a thread with its own reads, was -DVRHIST_PERTEXEL (removed 2026-12-16)
 // 64 threads a group and gl_LocalInvocationID, as the shaders with shared memory proven on the console (fsr3/of_*.comp):
 // the 64 x 4 tile (256 threads, gl_LocalInvocationIndex) gave the same history on the replay but covered ~0 % of gap
 // pixels on the console, where the pass before it covered 30-60 % (2026-12-11, the tester's fence)
@@ -105,10 +103,6 @@ const int SH_W = TILE_W + 2 * REACH_X, SH_H = TILE_H + 2 * REACH_Y;
 shared float s_disp[SH_W * SH_H];
 ivec2 g_sh0; // the shared tile's first texel
 #define DISP_NEAR(t) s_disp[((t).y - g_sh0.y) * SH_W + (t).x - g_sh0.x]
-#else
-layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
-#define DISP_NEAR(t) disp_at(t)
-#endif
 
 const uint SRC_W = 3840u, SRC_H = 2160u, MAX_RW = 2560u, MAX_RH = 1440u, CUT_STALE = 0xc0000000u;
 const float HIST_AGE = 30.0; // frames (1 s at 30): every frame resamples the history; vrstereo.comp's HIST_AGE
@@ -338,7 +332,6 @@ void main()
         if (reset)
             st.w[4]++;
     }
-#ifndef VRHIST_PERTEXEL
     // a fixed count of reads a thread, no branch round them (a branch, or depth_at's stabz read after dep's, would
     // keep them one after the other): what disp_at gives, which clamps to the render as the reads below
     g_sh0 = ivec2(gl_WorkGroupID.xy) * ivec2(TILE_W, TILE_H) - ivec2(REACH_X, REACH_Y);
@@ -352,7 +345,6 @@ void main()
         s_disp[i] = disp(v.w < 0.5 || v.z <= 0.0 ? 0.0 : (pc.flags & 2u) != 0u ? z : v.z);
     }
     barrier();
-#endif
     if (r.x >= int(pc.rw) || r.y >= int(pc.rh))
         return;
     const ivec2 o = ivec2(0, int(p * pc.half_h));

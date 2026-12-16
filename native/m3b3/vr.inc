@@ -74,32 +74,35 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_STEADY_DEFAULT 0.05f /* console 2026-12-05: 0.25 -> 0.1 -> 0.05 each calmed thin lines, motion fine */
 #define VR_HOLD_FLAG VIVR_DIR "ps5-fg-vr-hold" /* frames a thin line's stereo depth is held when the raster misses it, live */
 #define VR_HOLD_DEFAULT 3u
-#define VR_FILL_MIRROR_FLAG VIVR_DIR "ps5-fg-vr-fill-mirror" /* exists: holes beside near objects mirror the background (else blur it: the default since v0.2.0, owner 2026-12-06), live */
-/* the gap fills on trial (vrstereo.comp FILL_*, pc.phase bits 8-10 in phases 1 and 3; docs/vr-gapfill.md), live. The
- * first present in this order wins; none = VR_FILL_MIRROR_FLAG decides (blur or mirror) */
-#define VR_FILL_CONEXL_FLAG VIVR_DIR "ps5-fg-vr-fill-conexl"
+#define VR_FILL_MIRROR_FLAG VIVR_DIR "ps5-fg-vr-fill-mirror" /* exists: holes beside near objects mirror the background, live */
+/* exists: holes beside near objects blur the background (v0.2.0's default, owner 2026-12-06), live. Neither it nor
+ * VR_FILL_MIRROR_FLAG nor a fill below: MIX 50 (VR_FILL_MIX50_FLAG's fill; the default since the T2 test build,
+ * tester 2026-12-13: the set tested since 2026-12-12) */
+#define VR_FILL_BLUR_FLAG VIVR_DIR "ps5-fg-vr-fill-blur"
+/* the two gap fills of the eye pass's loop (vrstereo.comp FILL_*, pc.phase bits 8-10 in phases 1 and 3;
+ * docs/vr-gapfill.md), live. The first present wins; none = VR_FILL_MIRROR_FLAG (mirror), then VR_FILL_BLUR_FLAG
+ * (blur), else MIX 50. The tester's two picks of five (2026-12-08); cone-xl, grade and cone-rot were dropped
+ * 2026-12-16 */
 #define VR_FILL_CONEWIDE_FLAG VIVR_DIR "ps5-fg-vr-fill-conewide"
-#define VR_FILL_GRADE_FLAG VIVR_DIR "ps5-fg-vr-fill-grade"
 #define VR_FILL_MIX50_FLAG VIVR_DIR "ps5-fg-vr-fill-mix50"
-#define VR_FILL_CONEROT_FLAG VIVR_DIR "ps5-fg-vr-fill-conerot"
 /* the gap edges blended into the real picture beside them (vrstereo.comp, pc.phase bits 11-14: the width in eye px;
- * bit 15 is HDR's), live: absent or 0 = HARD (no blend), empty = SOFT, a number = that width (1 .. 15 eye px; the
- * menu's SOFTER writes VR_FILL_EDGES_SOFTER), anything else (over 15, negative, not a number) = SOFT. vr_edges_width
- * reads it for both the eye pass and the menu, so the two agree */
+ * bit 15 is HDR's), live: absent = SOFTER (VR_FILL_EDGES_SOFTER, the default since the T2 test build; HARD before),
+ * 0 = HARD (no blend), empty = SOFT, a number = that width (1 .. 15 eye px), anything else (over 15, negative, not a
+ * number) = SOFT. vr_edges_width reads it for both the eye pass and the menu, so the two agree */
 #define VR_FILL_EDGES_FLAG VIVR_DIR "ps5-fg-vr-fill-edges"
 #define VR_FILL_EDGES_SOFT 4u
 #define VR_FILL_EDGES_SOFTER 8u
 /* the gap band (vrstereo.comp main step 4, pc.eye_geom bits 29-31: the eye px beside a depth step whose gap opens in
- * that eye are filled with the gap, so no line of the edge's mixed colour is left at its ends), live: absent = off,
- * empty = VR_FILL_BAND_DEFAULT, a number 1 .. 7 = that width (0 or less = off, over 7 = 7; the menu offers 1, 2, 3, 4
- * and 6). docs/vr-gapfill.md "Gap band" */
+ * that eye are filled with the gap, so no line of the edge's mixed colour is left at its ends), live: absent or empty
+ * = VR_FILL_BAND_DEFAULT (absent: off before the T2 test build), a number 1 .. 7 = that width (0 or less = off, over
+ * 7 = 7; the menu offers 1, 2, 3, 4 and 6). docs/vr-gapfill.md "Gap band" */
 #define VR_FILL_BAND_FLAG VIVR_DIR "ps5-fg-vr-fill-band"
 #define VR_FILL_BAND_DEFAULT 2u
 /* the width (eye px, 0 = HARD) from VR_FILL_EDGES_FLAG's text: n = sw_text's result (< 0: no file), t its text */
 static uint32_t vr_edges_width(int n, const char *t)
 {
     if (n < 0)
-        return 0u;
+        return VR_FILL_EDGES_SOFTER;
     char *end = nullptr;
     const long v = n > 0 ? strtol(t, &end, 10) : 0;
     if (n == 0 || end == t) /* empty, or no number */
@@ -110,7 +113,7 @@ static uint32_t vr_edges_width(int n, const char *t)
 static uint32_t vr_band_width(int n, const char *t)
 {
     if (n < 0)
-        return 0u;
+        return VR_FILL_BAND_DEFAULT;
     char *end = nullptr;
     const long v = n > 0 ? strtol(t, &end, 10) : 0;
     return n == 0 || end == t ? VR_FILL_BAND_DEFAULT : v < 1 ? 0u : v > 7 ? 7u : (uint32_t)v;
@@ -624,8 +627,7 @@ struct vr_stereo_push
     uint32_t stab; // bit 0: the block's steadied depth (mvfg.inc g_fg_stab_z) is read
     float tg;                            // the pair's content time (1 = the real frame)
     uint32_t eye_geom; // packed eye geometry: bits 0-9 eye_w/32, 10-19 eye_h/8, 20-26 guard/32 (tex_w = 2*eye_w + 3*guard);
-                       // bits 27-28 Gap AA / Gap rows (vrgapaa.inc, per pair); bits 29-31 the gap band (g_vr_band;
-                       // pc.phase has no bit left)
+                       // bits 27-28 free; bits 29-31 the gap band (g_vr_band; pc.phase has no bit left)
 };
 /* this block's push constants (vr_record_begin), shared by its pairs (vr_record_pair) and the history pass (vrhist.inc) */
 static vr_stereo_push g_vr_block_pc;
@@ -1202,8 +1204,8 @@ static void vr_compute_eye_geom(float s)
         g_vr_tex_w = 2u * g_vr_eye_w + 3u * g_vr_guard;
     }
     g_vr_eye_bytes = (size_t)g_vr_tex_w * g_vr_eye_h * 4u;
-    /* + the pair's fovea word, room to word 64, the gap marks (vrstereo.comp gap_mark, vrgapaa.inc; 1.9 MB at 2592x2920) */
-    g_vr_land_bytes = ((size_t)2u * g_vr_eye_w * g_vr_eye_h + 64u + (size_t)2u * g_vr_eye_w * g_vr_eye_h / 32u) * 4u;
+    /* + the pair's fovea word, room to word 64 */
+    g_vr_land_bytes = ((size_t)2u * g_vr_eye_w * g_vr_eye_h + 64u) * 4u;
 }
 
 /* log the free direct memory: the sum of all free extents and the largest, 2 MiB aligned. sceKernelAvailableDirectMemorySize
@@ -1239,7 +1241,6 @@ static uint64_t vr_log_free_dmem(const char *when)
 
 /* the eye-pair pass, its buffer and its descriptor sets (after mvfg_init: it reads the generator's images) */
 #include "vrhist.inc" /* the history gap fill (/data/vivr/ps5-fg-vr-fill-history; docs/vr-gapfill.md) */
-#include "vrgapaa.inc" /* Gap AA / Gap rows (/data/vivr/ps5-fg-vr-fill-aa, -rows; docs/vr-gapfill.md) */
 static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
 {
     if (!g_fg_ready)
@@ -1469,7 +1470,6 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     }
     if (ok) /* bindings 11 and 12: a stand-in image and the state words; failing, other valid ones (history off) */
         vrhist_init(device, allocator, g_fg_stab_z, g_fg_tags);
-    vrgapaa_init(device);
     VkDescriptorPool pool = VK_NULL_HANDLE;
     if (ok)
     {
@@ -3765,7 +3765,6 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
         memcpy(tq.quat, g_vr_turn_q, sizeof(tq.quat));
         vr_quat_matrix(vr_pose_lerp(id, tq, 1.0f - t).quat, pc.rot);
     }
-    pc.eye_geom |= vrgapaa_begin(cmd, pc.slot, pc.eye_geom); /* Gap AA / Gap rows: its marks (binds its own pipeline) */
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vr_st_pipe);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vr_st_layout, 0, 1, &set, 0, nullptr);
     /* the marks are this frame's by their tag: written (one thread per depth texel), read by the warp */
@@ -3785,7 +3784,6 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
     vr_pair_phase(cmd, pc, 3u | turned | guide | show | (tag << 16), (g_vr_eye_w + 7u) / 8u, ((g_vr_eye_h + 1u) / 2u + 7u) / 8u, BLK_PAIR);
     if (tag > VR_LAND_TAGS - VR_LAND_CLEAR_RUN)
         vr_pair_phase(cmd, pc, 2u | (tag << 16), eye_gx, eye_gy, BLK_CLEAR);
-    vrgapaa_end(cmd, pc.slot, pc.eye_geom, pc.flags); /* the gaps' ends smoothed, its marks cleared (after the eye pass) */
     if (gen < 0) /* the replay capture (vrcap.inc), only while armed: this pair's inputs and push constants */
         vrcap_record(cmd, pc, ui_front | (tag << 16), 1u | turned | guide | show | (tag << 16));
     if (hw >= 0)
@@ -5848,16 +5846,12 @@ static bool vr_poll_flag(void)
         g_vr_fill_mirror = mirror;
         flog(VR_LOG, "stereo: holes beside near objects %s\n", mirror ? "mirror the background" : "blur the background");
     }
-    { /* the gap fill on trial: the first switch present (VR_FILL_CONEXL_FLAG's comment) */
+    { /* the gap fill: the first switch present (VR_FILL_CONEWIDE_FLAG's comment) */
         static const struct
         {
             const char *path, *name;
             uint32_t fill;
-        } fills[] = {{VR_FILL_CONEXL_FLAG, "cone-xl", 1u},
-                     {VR_FILL_CONEWIDE_FLAG, "cone-wide", 2u},
-                     {VR_FILL_GRADE_FLAG, "grade", 3u},
-                     {VR_FILL_MIX50_FLAG, "mix50", 4u},
-                     {VR_FILL_CONEROT_FLAG, "cone-rot", 5u}};
+        } fills[] = {{VR_FILL_CONEWIDE_FLAG, "cone-wide", 2u}, {VR_FILL_MIX50_FLAG, "mix50", 4u}};
         static int logged = -1;
         uint32_t fill = 0u;
         const char *name = mirror ? "mirror" : "blur";
@@ -5868,6 +5862,11 @@ static bool vr_poll_flag(void)
                 name = f.name;
                 break;
             }
+        if (fill == 0u && !mirror && !sw_on(VR_FILL_BLUR_FLAG))
+        {
+            fill = 4u; /* MIX 50, the default (VR_FILL_BLUR_FLAG) */
+            name = "mix50 (the default)";
+        }
         char et[SW_TEXT_MAX];
         const uint32_t edges = vr_edges_width(vr_read_text(VR_FILL_EDGES_FLAG, et, sizeof(et)), et);
         const uint32_t band = vr_band_width(vr_read_text(VR_FILL_BAND_FLAG, et, sizeof(et)), et);
@@ -5893,7 +5892,6 @@ static bool vr_poll_flag(void)
         }
     }
     vrhist_poll();
-    vrgapaa_poll();
     if (!g_vr_grab_armed && sw_on(VR_GRAB_FLAG))
         vr_grab_arm();
     char lt[16];
