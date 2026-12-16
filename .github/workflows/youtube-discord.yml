@@ -1,0 +1,55 @@
+name: post YouTube videos to Discord
+
+# Every 15 minutes: new VIVR videos from the FPV Ryan YouTube channel go to the Discord server's #videos
+# (pinging the Video pings role) and #general. Webhooks: secrets DISCORD_VIDEOS_WEBHOOK and
+# DISCORD_GENERAL_WEBHOOK; the role: repository variable VIDEO_PING_ROLE_ID.
+# The videos already seen are kept in the Actions cache (.yt-state); see .github/scripts/youtube_to_discord.py.
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      post_latest:
+        description: Post the N newest matching videos again (0 = only new ones)
+        default: "0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: youtube-discord
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+
+      - name: Restore the videos already seen
+        uses: actions/cache/restore@v4
+        with:
+          path: .yt-state
+          key: youtube-seen-${{ github.run_id }}
+          restore-keys: youtube-seen-
+
+      - name: Post new videos
+        id: post
+        env:
+          YOUTUBE_CHANNEL_ID: UCMFAhIlmeSkOTY_KK1Rgp5Q
+          # The channel also has FPV drone videos: only VIVR / GTA / VR ones go to the server.
+          YOUTUBE_MATCH: "(?i)vivr|gta|psvr|\\bvr\\b"
+          DISCORD_VIDEOS_WEBHOOK: ${{ secrets.DISCORD_VIDEOS_WEBHOOK }}
+          DISCORD_GENERAL_WEBHOOK: ${{ secrets.DISCORD_GENERAL_WEBHOOK }}
+          VIDEO_PING_ROLE_ID: ${{ vars.VIDEO_PING_ROLE_ID }}
+          POST_LATEST: ${{ inputs.post_latest }}
+        run: python3 .github/scripts/youtube_to_discord.py
+
+      - name: Save the videos seen
+        if: always() && steps.post.outputs.changed == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .yt-state
+          key: youtube-seen-${{ github.run_id }}-${{ github.run_attempt }}
