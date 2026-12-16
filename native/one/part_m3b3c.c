@@ -5,8 +5,8 @@
 #define M3B3C_LOG one_log_module  /* ps5fg.c */
 #define M3B3C_CAVE one_cave_thread /* ps5fg.c (cave.inc): the threadblob's place, around other mods (v0.6) */
 uintptr_t one_cave_thread(int pid, uintptr_t base);
-#define M3B3C_BASE_PS5 one_base_ps5 /* ps5fg.c (patches.inc): 1 on a base PS5 - no device-memory pool for the flip hook */
-int one_base_ps5(void);
+#define M3B3C_NO_POOL one_no_pool /* ps5fg.c (patches.inc): why the late pool is left out (base PS5, VR launch), or NULL */
+const char *one_no_pool(void);
 #define main m3b3c_main
 int m3b3c_main(void);
 #include "m3b3c.c"
