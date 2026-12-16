@@ -216,6 +216,9 @@ Log lines are written as sentences on purpose: grep them for the quoted text abo
   | gaps | Fill from next frame on | `ps5-fg-vr-fill-next-off` (menu OFF) | yes | tester 2026-12-12; VR log `history: generated pairs may take frame B's own background` |
   | gaps | Calm hold on with the drift fix (was off; a `fill-calm` file or folder not holding `2` stays calm3) | `ps5-fg-vr-fill-calm-off` (menu OFF) | yes | cost A/B 2026-12-13 none measurable; VR log `history: the calm hold on with the drift fix` |
   | gaps | Depth hold 3 frames with the steadied depth's floor | `ps5-fg-vr-hold` = `0` (menu Depth hold OFF) | yes | VR log `stereo: a thin line's depth held through 3 missed frames` |
+  | memory-fixes | the generator's buffers sized for the render at bring-up (upstream #250, `mvfg.inc` `fg_spv_sized`); ~160 MB less pool in VR at PSSR 45 % | `ps5-fg-fullring` | next launch | worker `mvfg: render size at bring-up WxH -> the ring WxH` |
+  | memory-fixes | VMA blocks of 64 MiB at a VR launch on a PS5 Pro (`lsfg_test.cpp`) | none (code) | - | worker `vma: block size ...` |
+  | memory-fixes | shader compiles past the 32 MiB arena go to extra 16 MiB arenas of our own memory, not the game's heap (`heap.cpp`) | none (code) | - | worker `heap: arena ...` (`0 to the game's heap`) |
   | c117 | GPU frame copy-in (`a788fb3`, `copyin.inc`) | `ps5-fg-gpucopy-off` | yes | `docs/vr-tests.md` 2026-12-07; worker `live: frame copy-in on the ...` |
   | c116 | heat-haze input zeroed after resets, Heat haze AUTO stays on (#194, `haze_reset.inc`) | `ps5-fg-haze-reset-off` | yes | worker `haze reset:` |
   | c116 | UI layer search for HUD in view (`1b241ee` + 5N, `dcbprobe.inc` `uiauto_*`) | `ps5-fg-vr-uifind-off` | yes | VR log `hud:` |
