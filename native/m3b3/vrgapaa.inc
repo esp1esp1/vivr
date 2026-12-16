@@ -26,6 +26,13 @@ static VkPipelineLayout g_vrgapaa_layout = VK_NULL_HANDLE;
 static VkDescriptorSetLayout g_vrgapaa_dsl = VK_NULL_HANDLE;
 static VkDescriptorSet g_vrgapaa_set = VK_NULL_HANDLE;
 static VkDevice g_vrgapaa_dev = VK_NULL_HANDLE;
+/* the pass before the rows read together (vrgapaa.comp -DGAPAA_ROWLOOP, the same ends word for word; the default since
+ * 2026-12-09, 0.48 ms a block less) while this switch exists; its pipeline compiled at the first use with the pass on,
+ * kept until the game closes. A failure leaves the default running */
+#define VR_FILL_AA_OLD_FLAG VIVR_DIR "ps5-fg-vr-fill-aa-old"
+static volatile bool g_vrgapaa_old_want = false;
+static bool g_vrgapaa_old_failed = false;
+static VkPipeline g_vrgapaa_old_pipe = VK_NULL_HANDLE;
 
 /* vr_stereo_init: the device, for the first switch-on */
 static void vrgapaa_init(VkDevice device)
@@ -126,7 +133,9 @@ static bool vrgapaa_setup(void)
 static void vrgapaa_dispatch(VkCommandBuffer cmd, uint32_t slot, uint32_t eye_geom, uint32_t flags)
 {
     const vrgapaa_push p = {slot, eye_geom, flags};
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vrgapaa_pipe);
+    /* the clears (flags bit 0) are the same in both */
+    const bool old = (flags & 1u) == 0u && g_vrgapaa_old_want && g_vrgapaa_old_pipe;
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, old ? g_vrgapaa_old_pipe : g_vrgapaa_pipe);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vrgapaa_layout, 0, 1, &g_vrgapaa_set, 0, nullptr);
     vkCmdPushConstants(cmd, g_vrgapaa_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(p), &p);
     vkCmdDispatch(cmd, (g_vr_eye_w / 16u + 7u) / 8u, (g_vr_eye_h + 7u) / 8u, 1);
@@ -153,6 +162,16 @@ static uint32_t vrgapaa_begin(VkCommandBuffer cmd, uint32_t slot, uint32_t eye_g
         g_vrgapaa_failed = true;
         return 0u;
     }
+    if (g_vrgapaa_old_want && !g_vrgapaa_old_failed && !g_vrgapaa_old_pipe)
+    { /* the old pass's first use */
+        const uint64_t t0 = tsc();
+        g_vrgapaa_old_pipe =
+            vr_trial_pipe(g_vrgapaa_dev, g_vrgapaa_layout, g_vrgapaa_rowloop_spv, g_vrgapaa_rowloop_spv_words);
+        g_vrgapaa_old_failed = !g_vrgapaa_old_pipe;
+        flog(VR_LOG, "fill aa: the old pass (a row at a time) made in %llu ms -> %s\n",
+             (unsigned long long)(TSC_NS(t0, tsc()) / 1000000ull),
+             g_vrgapaa_old_pipe ? "ready" : "FAILED: the default pass stays");
+    }
     if (!g_vrgapaa_was_on)
         vrgapaa_dispatch(cmd, slot, eye_geom, 1u); /* the tail from nothing */
     g_vrgapaa_was_on = true;
@@ -173,6 +192,13 @@ static void vrgapaa_end(VkCommandBuffer cmd, uint32_t slot, uint32_t eye_geom, u
 static void vrgapaa_poll(void)
 {
     const uint32_t want = g_vrgapaa_failed ? 0u : (sw_on(VR_FILL_AA_FLAG) ? 1u : 0u) | (sw_on(VR_FILL_ROWS_FLAG) ? 2u : 0u);
+    const bool old = sw_on(VR_FILL_AA_OLD_FLAG);
+    if (old != g_vrgapaa_old_want)
+    {
+        g_vrgapaa_old_want = old;
+        flog(VR_LOG, "fill aa: %s\n", old ? "the old pass (a row at a time, the same ends)"
+                                         : "the rows read together (the default pass)");
+    }
     if (want == g_vrgapaa_want)
         return;
     g_vrgapaa_want = want;
