@@ -26,8 +26,7 @@
 // ("hist <prev prefix>" in push.txt: <prev>.hist + <prev>.hstate; none or "-": from nothing, a reset), into <out>.hist
 // (rw x 2 rh, 8 bytes a texel) and <out>.hstate (the 8 state words after the pair); phase1 bit 3 = seq & 1 (its half).
 // B's snapshot tag (tags[seq % 3]) is set to seq: the captures hold no camera cuts' tags.
-// With eye_geom bits 27-28 (Gap AA / Gap rows, vr.inc vrgapaa.inc): vrgapaa.comp (vrgapaa.spv) after phases 1 and 3,
-// as vrgapaa_end runs it: the gaps' ends smoothed, then its marks cleared.
+// REPLAY_CALM=1 / 2 in the environment: the history pass with the calm hold (calm3 / the drift fix) and its stored guess.
 //
 // usage: replay_vrstereo <in-dir> <push.txt> <spv-dir> <out-prefix> [probe]
 //   in-dir:  frame.words (3840x2160 uint32); dil.bin (rw x rh half4) + stabz.bin (rw x rh float), or with prep:
@@ -35,8 +34,7 @@
 //   push.txt "rw <rw> rh <rh>", "src <w> <h>" (the frame image's size: its rows past 2160 are 0), "vr <32 hex words>"
 //            (vr_stereo_push), "phase0 <hex>", "phase1 <hex>", "fovea <hex>", "hud <hex>",
 //            "prep <0|1> [<26 hex words> (fg_push_c)]"
-//   spv-dir: vrstereo.spv, with probe vrstereo_probe.spv, with prep mvfgc1.spv, with the history vrhist.spv, with
-//            Gap AA / Gap rows vrgapaa.spv
+//   spv-dir: vrstereo.spv, with probe vrstereo_probe.spv, with prep mvfgc1.spv, with the history vrhist.spv
 //   writes:  <out>.eye (the eye texture), with probe <out>.holes (2 eye_w x eye_h words, both eyes side by side: 0, or
 //            for a pixel that took the hole branch 0x80000000 | y << 16 | x, where it looks into the frame, 4K px),
 //            with prep <out>.dil, <out>.stabz (what PASS 1 made, rw x rh), with the history <out>.hist, <out>.hstate
@@ -273,6 +271,7 @@ struct Pass
     VkPipelineLayout pl;
     VkPipeline p;
     std::vector<VkDescriptorType> types;
+    uint32_t lx, ly; // the shader's workgroup size (OpExecutionMode LocalSize): a variant may tile otherwise
 };
 static Pass make_pass(const std::string &spv, std::vector<VkDescriptorType> types, uint32_t push_bytes)
 {
@@ -293,6 +292,11 @@ static Pass make_pass(const std::string &spv, std::vector<VkDescriptorType> type
     pci.pPushConstantRanges = &pr;
     CK(vkCreatePipelineLayout(dev, &pci, nullptr, &r.pl));
     std::vector<char> code = read_file(spv);
+    r.lx = r.ly = 8u;
+    const uint32_t *cw = (const uint32_t *)code.data();
+    for (size_t i = 5, n = code.size() / 4; i < n && (cw[i] >> 16) != 0u; i += cw[i] >> 16)
+        if ((cw[i] & 0xffffu) == 16u /* OpExecutionMode */ && i + 4 < n && cw[i + 2] == 17u /* LocalSize */)
+            r.lx = cw[i + 3], r.ly = cw[i + 4];
     VkShaderModuleCreateInfo sci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     sci.codeSize = code.size();
     sci.pCode = (const uint32_t *)code.data();
@@ -555,14 +559,11 @@ int main(int argc, char **argv)
         upload(stabz, read_file(in + "/stabz.bin", (size_t)rw * rh * 4).data(), rw, rh);
     }
 
-    const size_t eye_words = (size_t)tex_w * eh, cells = 2u * (size_t)ew * eh, land_words = cells + 64u + cells / 32u;
+    const size_t eye_words = (size_t)tex_w * eh, cells = 2u * (size_t)ew * eh, land_words = cells + 64u;
     Buf eye = make_buf(eye_words * 4), tags = make_buf(64), land = make_buf(land_words * 4);
     Buf say = make_buf(4096), panel = make_buf(4096), hands = make_buf(4096), holes = make_buf(cells * 4);
-    /* Gap AA / Gap rows (eye_geom bits 27-28): vrgapaa.comp after the pair (vrgapaa_end) */
-    const uint32_t eye_geom = vr[31];
-    const bool gapaa = (eye_geom & 0x18000000u) != 0u;
-    Pass aa_pass = gapaa ? make_pass(spv + "/vrgapaa.spv", {SB, SB}, 12) : Pass{};
-    VkDescriptorSet aa_set = gapaa ? make_set(aa_pass, {{nullptr, &eye}, {nullptr, &land}}) : VK_NULL_HANDLE;
+    const bool warm = getenv("REPLAY_WARM") != nullptr; /* the timed passes run once before (lavapipe compiles a
+                                                          * pipeline at its first dispatch): the times are the runs' */
     ((uint32_t *)say.p)[7] = fovea; /* vr_gaze_poll's word: phase 0 copies it for the pair */
     ((uint32_t *)tags.p)[3] = hud;  /* mvfg_classic.comp PASS 7's answer: the minimap / compass boxes up */
 
@@ -583,13 +584,6 @@ int main(int argc, char **argv)
         run(cb, ps, set, pc, sizeof(pc), eye_gx, eye_gy);
         pc[10] = (phase1 & ~3u) | 3u;
         run(cb, ps, set, pc, sizeof(pc), (ew + 7u) / 8u, ((eh + 1u) / 2u + 7u) / 8u);
-        if (gapaa)
-        {
-            uint32_t apc[3] = {pc[1], eye_geom, vr[9] & 4u}; /* slot, eye_geom, flags: smooth (the layer's format) */
-            run(cb, aa_pass, aa_set, apc, sizeof(apc), (ew / 16u + 7u) / 8u, (eh + 7u) / 8u);
-            apc[2] = 1u; /* then clear the marks */
-            run(cb, aa_pass, aa_set, apc, sizeof(apc), (ew / 16u + 7u) / 8u, (eh + 7u) / 8u);
-        }
         submit(cb);
         return std::vector<uint32_t>((uint32_t *)eye.p, (uint32_t *)eye.p + eye_words);
     };
@@ -627,12 +621,26 @@ int main(int argc, char **argv)
         memcpy(&hpc[4], &vr[4], 5 * 4); /* sx sy near_z k cap */
         memcpy(&hpc[9], &e2s, 4);
         hpc[10] = (vr[9] & 1u) | ((vr[29] & 1u) << 1) | (reset ? 4u : 0u); /* HDR, steadied depth, start again */
+        if (const char *calm = getenv("REPLAY_CALM")) /* the calm hold (ps5-fg-vr-fill-calm): the stored guess with it; */
+            hpc[10] |= 128u | 8u | ((vr[31] >> 29) << 4) | (!strcmp(calm, "2") ? 256u : 0u); /* "2": the light by agreement */
         VkDescriptorSet hs = make_set(hpass, {{&src}, {nullptr, &snapb}, {nullptr, &tags}, {nullptr, &hstate}, {&hist},
                                               {&dep}, {&stabz}});
+        if (warm)
+        { /* into a scratch history and state */
+            Img hist2 = make_img(VK_FORMAT_R32G32_UINT, rw, 2u * rh, 8);
+            to_general(hist2);
+            Buf hstate2 = make_buf(64);
+            memcpy(hstate2.p, hstate.p, 64);
+            VkDescriptorSet hs2 = make_set(hpass, {{&src}, {nullptr, &snapb}, {nullptr, &tags}, {nullptr, &hstate2},
+                                                   {&hist2}, {&dep}, {&stabz}});
+            VkCommandBuffer cb = begin();
+            run(cb, hpass, hs2, hpc, sizeof(hpc), (rw + hpass.lx - 1u) / hpass.lx, (rh + hpass.ly - 1u) / hpass.ly);
+            submit(cb);
+        }
         const uint32_t resets0 = ((uint32_t *)hstate.p)[4];
         const auto t0 = std::chrono::steady_clock::now();
         VkCommandBuffer cb = begin();
-        run(cb, hpass, hs, hpc, sizeof(hpc), (rw + 7u) / 8u, (rh + 7u) / 8u);
+        run(cb, hpass, hs, hpc, sizeof(hpc), (rw + hpass.lx - 1u) / hpass.lx, (rh + hpass.ly - 1u) / hpass.ly);
         submit(cb);
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         const std::vector<char> hc = download(hist, rw, 2u * rh);

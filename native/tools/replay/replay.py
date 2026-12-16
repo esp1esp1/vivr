@@ -303,6 +303,16 @@ def docker(*cmd, env=None):
         return subprocess.run(list(cmd), cwd=REPO, env={**os.environ, "REPLAY_ROOT": REPO, **(env or {})},
                               capture_output=True, text=True)
     e = [x for k, v in (env or {}).items() for x in ("-e", f"{k}={v}")]
+    if os.environ.get("REPLAY_GPU") == "1":
+        # this PC's NVIDIA GPU instead of lavapipe (docker --gpus all with NVIDIA's container toolkit; 2026-12-11).
+        # Faster; lavapipe stays the reference: a GPU run's pictures are not promised bit for bit the same
+        # NVIDIA's own manifest names libGLX_nvidia, which gives no Vulkan without X: its EGL library does
+        icd = os.path.join(REPO, BUILD, "nvidia_egl_icd.json")
+        os.makedirs(os.path.dirname(icd), exist_ok=True)
+        with open(icd, "w") as f:
+            f.write('{"file_format_version":"1.0.1","ICD":{"library_path":"libEGL_nvidia.so.0","api_version":"1.3.0"}}\n')
+        e = ["--gpus", "all", "-e", "NVIDIA_DRIVER_CAPABILITIES=all",
+             "-e", f"VK_ICD_FILENAMES=/work/{os.path.relpath(icd, REPO)}", *e]
     return subprocess.run(["docker", "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}", "-v", f"{REPO}:/work",
                            "-w", "/work", *e, IMAGE, *cmd], capture_output=True, text=True)
 
@@ -343,8 +353,7 @@ def settings(b, a):
     transparent), no HUD boxes, no banner / panel (flags bits 1, 6; phase0 bit 6; phase1 bits 4, 7; stab bit 1), no
     history fill (phase1 bits 2, 3: it needs the blocks before; score.py's phase1-or 4 runs it over the set),
     the console's gap fill back to the default blur (flags bit 3 mirror, phase1 bits 8-14 fill and edges, bit 15 HDR's
-    kept: a variant's bits are OR'd onto these; Gap AA / Gap rows off, eye_geom bits 27-28, --set gapaa=1/2/3 puts them
-    on), the head pose fixed (rot = identity, no roll: stab bits 16-31, no aiming eye: stab
+    kept: a variant's bits are OR'd onto these), the head pose fixed (rot = identity, no roll: stab bits 16-31, no aiming eye: stab
     bits 2-7) and foveation off (fovea word 0) unless --fovea."""
     b = {**b, "vr": dict(b["vr"]), "prep": dict(b["prep"])}
     vr = b["vr"]
@@ -352,7 +361,6 @@ def settings(b, a):
         vr["flags"] &= ~(2 | 8 | 64)
         b["phase0"] &= ~64
         b["phase1"] &= ~(4 | 8 | 16 | 128 | 0x7f00)
-        vr["eye_geom"] &= ~0x18000000
         vr["stab"] &= 0xff01  # keeps bit 0 (steadied depth) and 8-15 (HUD pull, unused without bit 1)
         for i in range(9):
             vr[f"rot{i}"] = 1.0 if i % 4 == 0 else 0.0
@@ -364,8 +372,9 @@ def settings(b, a):
         k, v = s.split("=", 1)
         if k in ("phase0", "phase1", "fovea", "hud"):
             b[k] = int(v, 0)
-        elif k == "gapaa":  # vrgapaa.comp: 1 Gap AA, 2 Gap rows, 3 both (eye_geom bits 27-28)
-            vr["eye_geom"] = (vr["eye_geom"] & ~0x18000000) | ((int(v, 0) & 3) << 27)
+        elif k == "fillnext":  # vrstereo.comp extras() bit 8 (ps5-fg-vr-fill-next): XOR'd into fov3 against fov1
+            x = (f2w(vr["fov3"]) ^ f2w(vr["fov1"])) & ~256 | (256 if int(v, 0) else 0)
+            vr["fov3"] = w2f(f2w(vr["fov1"]) ^ x)
         elif k in vr:
             vr[k] = float(v) if k in VR_FLOATS else int(v, 0)
         elif k.startswith("prep.") and k[5:] in b["prep"]:
@@ -502,7 +511,7 @@ def add_settings(p):
                    "background instead of blurring it)")
     p.add_argument("--not", dest="not_flags", default="0", help="hex, cleared from flags")
     p.add_argument("--set", action="append", help="<field>=<value>: any push constant (replay.VR_FIELDS), phase0, "
-                   "phase1, fovea, hud, gapaa (1 Gap AA, 2 Gap rows, 3 both), or prep.<field>; ints take 0x..")
+                   "phase1, fovea, hud, fillnext (0 / 1), or prep.<field>; ints take 0x..")
     p.add_argument("--fovea", help="the fovea word: 'console' (the capture's), or hex (default 0: off)")
     p.add_argument("--console", action="store_true", help="the console's push constants as they were (UI bits, head "
                    "pose, foveation); the UI layer itself stays transparent")

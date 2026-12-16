@@ -78,15 +78,15 @@ How a run is set up:
     `stab` bit 1);
   - the console's gap fill: back to the default blur (`flags` bit 3 mirror, `phase1` bits 8-14 fill and edges), so
     `--flags`, `--set phase1=...` and score.py's variant bits pick the fill whatever the capture had;
-  - Gap AA and Gap rows off (`eye_geom` bits 27-28; `--set gapaa=1` / `2` / `3` puts Gap AA, Gap rows or both on, and
-    the replay runs `vrgapaa.comp` after each pair as the module does);
   - the head pose is fixed: rotation identity, no head roll and no aiming eye (`stab` bits 2-7 and 16-31);
   - foveation is off (fovea word 0).
 - **Options**:
   - `--console` keeps all of them as captured;
   - `--fovea console|hex`, `--flags` / `--not` (hex OR / clear);
-  - `--set field=value` for any push constant (`replay.VR_FIELDS`), `phase0`, `phase1`, `fovea`, `hud`, or
-    `prep.<field>`.
+  - `--set field=value` for any push constant (`replay.VR_FIELDS`), `phase0`, `phase1`, `fovea`, `hud`,
+    `fillnext` (0 / 1: `extras()` bit 8, Fill from next frame) or `prep.<field>`;
+  - `REPLAY_CALM=1` (calm3) or `REPLAY_CALM=2` (the drift fix, the module's default) in the environment runs the
+    history pass with the calm hold (and its stored guess), as `vrhist_record` does with `ps5-fg-vr-fill-calm`.
 - **Phases**: one pair runs as on the console: 2 (clear), 0 (marks, disparity map), 1 (eye pair), 3 (periphery).
   Bindings are as `vr_record_pair` sets them; overlay, panel, hands and UI images are empty.
 - **Depth**: by default the replay uses the VR generator's dilated depth and steadied depth as captured, bit for
@@ -98,6 +98,10 @@ How a run is set up:
 - **Hole mask** (`-holes.png`, red): the eye pixels that took the hole branch. The replay runs a second copy of the
   pass with one side write (`build.sh` "probe"; its eye texture is checked word for word against the module's).
 - **Speed**: about 6 to 7 s per block. Runs are deterministic: byte-identical across runs and lavapipe thread counts.
+- **Pass times**: the host prints `history: ... pass N ms` (lavapipe: compare variants with each
+  other only). lavapipe compiles a pipeline at its first dispatch, so with `REPLAY_WARM=1` in the environment each timed
+  pass runs once before (into scratch: the outputs stay the same) and the times are the runs' alone. A pass's
+  workgroup size is read from its SPIR-V, so a variant may tile otherwise.
 - `--stereo` is accepted and changes nothing: every run is stereo.
 
 `check` replays the last block with the console's push constants and compares it with the eye texture the console
@@ -147,16 +151,38 @@ on the captures: `docs/vr-gapfill.md`. The captures were taken with MIRROR on; s
 so `tree` is the blur (`tree:0:8` also works). Scores made before `4ac4dec` replayed the capture's mirror for `tree`.
 
 The gap band (`ps5-fg-vr-fill-band`, `docs/vr-gapfill.md` "Gap band") is in the push constants' `eye_geom` bits
-29-31 (bits 20-26 the guard band, 27-28 Gap AA / Gap rows): a capture keeps the band it was taken with
+29-31 (bits 20-26 the guard band, 27-28 free: Gap AA / Gap rows until 2026-12-16): a capture keeps the band it was taken with
 (`replay.py run --set eye_geom=...` changes it). Every capture so far has bits 27-31 clear (taken with the band off),
 so captures made before the band moved from bits 30-31 replay the same.
 
 The history fill (`ps5-fg-vr-fill-history`, the module's `vrhist.comp`; docs/vr-gapfill.md "History fill"): a variant
-with phase1-or bit 2 (`tree:0:0:104` = CONE-XL + history) is replayed with `vrhist.comp` run before each block's eye
+with phase1-or bit 2 (`tree:0:0:404` = MIX + history) is replayed with `vrhist.comp` run before each block's eye
 pass, as `vrhist_record` runs it, block 0 from nothing and each next block from the last one's history (`push.txt`
 `hist`, `<out>.hist` + `.hstate`); the host prints the share of the sampled hole pixels it covered, as the VR log's
 `history:` line. `replay.py run` clears phase1 bits 2 and 3 unless `--console`. The probe's hole marks are binding 13
 (11 and 12 are the history's).
+
+## Compare two variants (A / B videos)
+
+`compare.py <set> --a <variant> --b <variant> [--name N] [--eye L|R] [--crop x,y,w,h] [--zoom N] [--seconds 10]`
+replays every block of a set with two of `score.py`'s variants (without the name: `tree`, `tree:8`,
+`tree:0:0:404`, another branch's `vrstereo.comp`...) and writes, in `<set>/out/cmp-<name>/`:
+
+- `A.mp4`, `B.mp4`: one eye, lossless H.265, the blocks played forward and back so the loop has no jump;
+- `sbs.mp4` (A | B at half size) and `diff.mp4` (|A - B| x 8) for any player;
+- `change.png`: per variant, how much each pixel changes from block to block (camera motion not taken out: read it
+  as A against B);
+- `<name>.compare.json`: the project file of the slider viewer in [apex-compute/ANR](https://github.com/apex-compute/ANR)
+  (`renderer --compare --project FILE`). That viewer is an external, optional tool with no licence: build it yourself,
+  never copy its code or ship its binaries here. It needs a real GPU; with Intel's driver (Mesa, 2026-12-11) its
+  pictures came out colour-negative, with NVIDIA's they are right
+  (`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/nvidia_icd.json`);
+- `provenance.json`: both variants, the shaders' and every input file's sha256.
+
+Needs `ffmpeg` on the PC. A full-eye compare of a 3-block capture takes about a minute and 250 MB; `--crop` with
+`--zoom` keeps it small. `REPLAY_GPU=1` runs the replays on the PC's NVIDIA GPU (docker `--gpus all`, NVIDIA's
+container toolkit): faster, but not bit for bit lavapipe's pictures, so never compare a GPU replay with a lavapipe
+one, and keep lavapipe for identity checks.
 
 ## Synthetic set
 
