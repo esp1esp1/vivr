@@ -548,8 +548,7 @@ dyn_done:
     s.run = 1;
     /* 13.00: the SetFlip hook (a_sf, the game's flip thread) allocates this device-memory pool late,
      * where a big map works and does not starve the game; the module hands it to the driver. 1.25 GiB.
-     * 0 = no pool (one/build.sh SF_POOL_BYTES=0): the driver maps its own device memory; a base PS5 has no room
-     * for a 1.25 GiB pool next to the game (docs/base-ps5-11.40). */
+     * 0 = no pool (one/build.sh SF_POOL_BYTES=0, or M3B3C_NO_POOL below): the driver maps its own device memory. */
 #ifndef M3B3C_SF_POOL_BYTES
 #define M3B3C_SF_POOL_BYTES 0x50000000ULL
 #endif
@@ -606,6 +605,20 @@ dyn_done:
             out("  no reg_shared (magic %#lx) -> late alloc with fallback range\n", (unsigned long)rs.magic);
         }
     }
+#ifdef M3B3C_NO_POOL
+    /* The late pool fits itself into what the game left, less 80 MiB (threadblob.c): nothing is left for the VR
+     * thread's eye images and the headset's buffers, and on a base PS5 nothing much for anything. The game then died
+     * after module start-up step 7 - base PS5s on 13.00, 13.42, 13.60 (issues #3, #5) and a Pro on 13.40 with the
+     * generic recipe (#3, 2026-12-08: ~910 MiB pool of 1020 free). The one payload says when to leave it out (NULL =
+     * keep it); an early pool (13.60's native recipe, pool_base set above) stays. */
+    if (s.pool_base == 0 && s.pool_bytes) {
+        const char *no_pool = M3B3C_NO_POOL();
+        if (no_pool) {
+            s.pool_bytes = 0;
+            out("  no device-memory pool for the flip hook (%s): the driver maps its own memory\n", no_pool);
+        }
+    }
+#endif
     if (wr(pid, data, &s, sizeof(s), "shared struct") != 0 ||
         wr(pid, cave, blob, threadblob_blob_len, "threadblob") != 0) {
         out("ABORT: install writes failed\nm3b2c: done\n");

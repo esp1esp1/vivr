@@ -1,11 +1,10 @@
-<p align="center"><a href="https://buymeacoffee.com/thenayr"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy me a coffee" height="48"></a></p>
+<p align="center"><a href="https://buymeacoffee.com/thenayr"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy me a coffee" height="48"></a>&nbsp;&nbsp;<a href="https://discord.gg/VaUjGK9N9A"><img src="https://img.shields.io/badge/Discord-Join_the_server-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord: join the server" height="48"></a></p>
 <p align="center"><img src="docs/vivr-logo.png" alt="VIVR" width="520"></p>
 <p align="center">
   <a href="https://github.com/thenayr/vivr/releases/latest"><img src="https://img.shields.io/github/v/release/thenayr/vivr?include_prereleases&sort=semver&label=release&color=d63fb5" alt="Latest release"></a>
   <a href="#known-issues"><img src="https://img.shields.io/badge/status-experimental-e8590c" alt="Status: experimental"></a>
   <a href="#requirements"><img src="https://img.shields.io/badge/PS5_Pro-supported-2ea043" alt="PS5 Pro: supported"></a>
   <a href="#requirements"><img src="https://img.shields.io/badge/base_PS5-experimental-e8590c" alt="base PS5: experimental"></a>
-  <a href="https://discord.gg/VaUjGK9N9A"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Discord: join"></a>
 </p>
 
 # VIVR — VR for VI
@@ -26,6 +25,7 @@ patches.
 - [Controls](#controls)
 - [Customization](#customization)
 - [Tips for the best picture](#tips-for-the-best-picture)
+- [FAQ](#faq)
 - [Troubleshooting](#troubleshooting)
 - [Known issues](#known-issues)
 - [Logs](#logs)
@@ -154,6 +154,26 @@ does not support. Outside an aircraft it only recentres.
 | Stick press (L3) | Recentre the VR view, anywhere |
 | Other buttons | Passed on to the game |
 
+### PS VR2 Sense controllers *(experimental, VR)*
+
+In VR the Sense controllers play alongside the DualSense: their sticks, triggers and buttons reach the game as the
+DualSense's would. Start the game with the DualSense (the game needs one to start), switch the Sense controllers on
+whenever you like, and switch the DualSense off once you're playing if you want.
+
+The Sense controllers have no D-pad, touchpad or PS button the game sees:
+
+| Sense | Does |
+|---|---|
+| Hold both stick presses (L3 + R3) | The right stick is the D-pad while held. Let go quickly without tilting: a touchpad tap (the map). Hold 0.6 s: open / close the menu |
+| Right stick left / right, on foot | Snap turn: 30° a push (let the stick back towards the middle before the next) |
+| Either stick, menu open | Moves through the menu like the D-pad |
+| Hold Options 0.6 s | Recentre the view (a tap still pauses) |
+
+In vehicles, the menu and Fly like Superman, the right stick is the game's as usual. `ps5-fg-vr-snap` sets the
+degrees a step (`0` turns smoothly instead). The controllers show in the headset as a ball with a pointer each, an
+early marker for the hands to come (`ps5-fg-sense-hands-off` hides them); aiming with the controllers is not in yet.
+`ps5-fg-sense-off` ignores the Sense controllers.
+
 ### Steering wheel (Logitech G29)
 
 The PlayStation version of the G29, its switch on **PS4**, with its power brick (a G923 should work the same,
@@ -239,8 +259,8 @@ base PS5 has no presets: it renders at 1116p with TAA, with volumetrics low and 
 | Force push to start | default ON: an engine turned off with R2 stays off until R2 |
 | Windows (unstable) | default OFF: L3 rolls the windows |
 
-Switches with no menu row: `ps5-fg-wheel-range` (degrees lock to lock, default `360`), `ps5-fg-wheel-off` and
-`ps5-fg-hotas-off` (ignore the device).
+Switches with no menu row: `ps5-fg-wheel-range` (degrees lock to lock, default `360`), `ps5-fg-wheel-off`,
+`ps5-fg-hotas-off` and `ps5-fg-sense-off` (ignore the device).
 
 ### More settings
 
@@ -277,6 +297,47 @@ These are the game's settings (its pause menu), not VIVR's menu:
 - **Gameplay > Auto drive:** unrestricted.
 - **Simplified mini games:** on.
 
+## FAQ
+
+The full technical breakdown, with the timings: [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md).
+
+### Is it real stereo 3D?
+
+Real depth, one viewpoint. The game renders once; VIVR builds both eye images from that picture and the game's own
+depth buffer. Distances are right, but each eye can't see behind near objects (the Gaps setting fills those areas),
+and effects without depth, like glass, smoke and particles, sit at the depth of what's behind them.
+
+### What makes the frame generation? DLSS? FSR?
+
+Neither. VIVR's default generator (MOTION, from [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg)) uses the game's
+own motion vectors and depth to make two frames between every pair of real ones: 30 fps in, 90 Hz out. DLSS can't run
+on the PS5's AMD GPU. FSR 3.1 is available as a TV-only alternative. The PS5 Pro has no frame generation of its own:
+PSSR only upscales.
+
+### Is this just reprojection? Isn't reprojection choppy?
+
+No to both. The choppiness people know comes from *repeated frames*: a game that misses the refresh rate has each
+frame shown several times, rotated to your head, so the world judders while head turns stay smooth. VIVR shows a new
+frame on every 90 Hz refresh. The headset's reprojection still runs, as in every PS VR2 game, but only to correct your
+head's rotation at the last moment (~7 ms before display), which is why looking around feels immediate.
+
+### Why does turning with the right stick smear more than turning my head?
+
+Head turns go to the headset's reprojection, which rotates finished images exactly. A stick turn moves the game's
+camera, so it goes through frame generation like any other motion. In first person, VR 3D & head > Stick turns >
+ROTATE turns the generated frames exactly, which reduces the smear.
+
+### Does frame generation add input lag?
+
+Yes, for what the game draws, not for head rotation. Each real frame is held back while its in-between frames are made
+and shown first: roughly 55–65 ms from render to full display *(estimate, from the frame schedule)*. Compared with the
+game flat on a fast TV, controller actions feel roughly 40–60 ms later; looking around is faster than any flat screen.
+
+### Why 30 fps and not 45 or 60?
+
+GPU time. The game, the stereo eye images and frame generation all share one GPU at 90 Hz. A 120 Hz mode with the
+game at 40 fps exists (`ps5-fg-vr-hz`), but it goes over budget in busy places.
+
 ## Troubleshooting
 
 - **The headset shows the game as a flat screen and the menu never opens.** That is the PS VR2's cinematic mode: VIVR
@@ -285,6 +346,15 @@ These are the game's settings (its pause menu), not VIVR's menu:
   `ps5-vi-vr-auto.elf` said *VIVR is running* before you started the game. Then send `ps5-fg-loader.txt`,
   **`ps5-fg-loader-prev.txt`** and `ps5-fg-auto.txt` (see [Logs](#logs)): once the game closes, the launcher arms
   again and moves the session's report to `ps5-fg-loader-prev.txt`.
+- **"VIVR could not load: other patches fill the space its code needs"** (a notification listing patches). VIVR's
+  code goes into a small free area at the end of the game's code (11.5 KB), and patches that add code use the same
+  area: in the PS Patch System's XML, entries such as FOV / Ultrawide, Weather fix, Freecam, First person, No Bloom and
+  Dismemberment. They are written at every launch while switched on, even when the mod they came from (such as
+  VI-Patch) is not running. Switch some of the listed ones off in the PS Patch System, or move its XML
+  (`/data/user/patches/xml_prospero/PPSA38500.xml`) out of that folder, and launch again. VIVR applies its own first
+  person, no vignette and the rest of its VR set itself, and its *Your XML patches* page can apply XML patches
+  without the PS Patch System, placing its code around them. `ps5-fg-loader.txt`'s `code area:` lines say what uses
+  each part of the area.
 - **Rainbow colours in the headset** (blue, cyan and magenta speckle; the HUD looks right). The game outputs HDR and
   VIVR read it as SDR. Turn HDR off (Settings > Screen and Video > Video Output > HDR). To keep HDR on, create
   `/data/vivr/ps5-fg-hdr` instead (applies at once). The headset shows a hint when it can't tell.

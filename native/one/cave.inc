@@ -17,6 +17,45 @@ static uint8_t g_cl_pad = 0; /* the padding byte of this game process (cl_pad_by
 /* the three frame generation needs, then the VR camera stub (reg_shared.h VR_CAM_STUB_PREF): placed last, so no room
  * for it only turns head tracking off */
 static struct cl_piece g_cl[4];
+/* the no-room reason, by name, for the why: line and the notification (ps5fg.c); empty when there was room */
+static char g_cl_why[320];
+
+/* what wrote a used run of the padding: a switched-on PS Patch System entry, an entry of the Your XML patches page, a
+ * built-in patch, a known VI-Patch piece (its payload, or an XML entry with the same code under another name) - or
+ * nothing known. *name: the short form for the no-room reason. */
+static void cl_run_who(uint32_t va, uint32_t len, char *who, size_t cap, char *name, size_t ncap) {
+    const char *s;
+    if (up_psp_touches(va, va + len, name, ncap)) {
+        snprintf(who, cap, "\"%s\" (switched on in the PS Patch System)", name);
+        return;
+    }
+    if ((s = up_written_at(va, va + len))) {
+        snprintf(name, ncap, "%s", s);
+        snprintf(who, cap, "\"%s\" (your XML patches page)", s);
+        return;
+    }
+    if ((s = gp_written_at(va, va + len))) {
+        snprintf(name, ncap, "%s", s);
+        snprintf(who, cap, "\"%s\" (VIVR's game patches)", s);
+        return;
+    }
+    for (size_t k = 0; k < CL_NKNOWN; k++)
+        if (CL_KNOWN[k].va < va + len && CL_KNOWN[k].va + CL_KNOWN[k].len > va) {
+            snprintf(name, ncap, "%s", CL_KNOWN[k].who);
+            snprintf(who, cap, "%s (VI-Patch's payload, or a patch XML entry with the same code)", CL_KNOWN[k].who);
+            return;
+        }
+    snprintf(name, ncap, "a patch not known here");
+    snprintf(who, cap, "not known (another mod, or patches built into the game package)");
+}
+/* name into g_cl_why's list unless it is there already */
+static void cl_why_add(const char *name, int *n) {
+    if (strstr(g_cl_why, name))
+        return;
+    const size_t used = strlen(g_cl_why);
+    snprintf(g_cl_why + used, sizeof(g_cl_why) - used, "%s%s", *n ? ", " : "", name);
+    (*n)++;
+}
 
 /* 1 = every piece has a place in this game process (computed once a pid); 0 = no room, or the code is not readable
  * yet (then not remembered: asked again at the next try) */
@@ -28,10 +67,9 @@ static int one_cave_compute(pid_t pid, uintptr_t base) {
         return 0;
     g_cl_pid = (int)pid;
     static struct cl_range extra[CL_MAX_EXTRA];
-    const char *who[CL_NKNOWN];
     const uint8_t pad = cl_pad_byte(area);
     g_cl_pad = pad;
-    const int nk = cl_known_present(area, pad, extra, (int)CL_NKNOWN, who);
+    const int nk = cl_known_present(area, pad, extra, (int)CL_NKNOWN, NULL);
     int ne = nk;
     {
         static uint32_t va[CL_MAX_EXTRA], len[CL_MAX_EXTRA];
@@ -60,19 +98,40 @@ static int one_cave_compute(pid_t pid, uintptr_t base) {
     g_cl[1] = (struct cl_piece){"the module loader (m3b3c)", 0x8f6b000u, one_threadblob_len(), 0};
     g_cl[2] = (struct cl_piece){"the world-wait counters", VA_STUB, CL_STUBS_LEN, 0};
     g_cl[3] = (struct cl_piece){"the VR camera stub", VR_CAM_STUB_PREF, VR_CAM_STUB_LEN, 0};
-    /* what already uses the padding: the used runs as fwprobe reports them, named when they are a known VI-Patch piece */
+    /* what already uses the padding: the used runs as fwprobe reports them, each with what wrote it */
     uint32_t used = 0;
     for (uint32_t i = 0; i < sizeof(area); i++)
         used += area[i] != pad;
+    char who_s[192], name[96];
     if (used) {
         out("code area: %u bytes of the game's code padding are already in use (other patches)\n", used);
-        for (int k = 0; k < nk; k++)
-            out("  %#x..%#x = %s\n", extra[k].va, extra[k].va + extra[k].len, who[k]);
+        uint32_t at = 0, rva, rlen;
+        while (cl_next_run(area, pad, &at, &rva, &rlen)) {
+            cl_run_who(rva, rlen, who_s, sizeof(who_s), name, sizeof(name));
+            out("  %#x..%#x = %s\n", rva, rva + rlen, who_s);
+        }
     }
     const int bad = cl_place(area, pad, extra, ne, g_cl, 4);
     if (bad >= 0 && bad < 3) {
+        /* the reason by name: the PS Patch System's entries in the padding (written already or after us), then
+         * whatever else wrote a used run */
+        snprintf(g_cl_why, sizeof(g_cl_why), "no room for its code at the end of the game's code - switch some of these "
+                                             "off: ");
+        int n = 0;
+        char psp[256];
+        if (up_psp_names(CL_LO, CL_HI, psp, sizeof(psp)))
+            cl_why_add(psp, &n);
+        uint32_t at = 0, rva, rlen;
+        while (cl_next_run(area, pad, &at, &rva, &rlen)) {
+            cl_run_who(rva, rlen, who_s, sizeof(who_s), name, sizeof(name));
+            char quoted[100];
+            snprintf(quoted, sizeof(quoted), "\"%s\"", name);
+            if (!strstr(g_cl_why, quoted))
+                cl_why_add(name, &n);
+        }
         out("code area: NO ROOM for frame generation's %s (%u bytes) between the other patches in the game's code "
-            "padding. Turn one of them off (your XML patches page, or the mod that added it) and launch again.\n",
+            "padding. Turn some of them off (the PS Patch System, your XML patches page, or the mod that added them) "
+            "and launch again.\n",
             g_cl[bad].name, g_cl[bad].len);
         g_cl_ok = 0;
         return 0;

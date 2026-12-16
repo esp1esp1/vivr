@@ -539,6 +539,19 @@ static void test_psp_ranges(void) {
           "touches: Weather cycle's 0x04373ef3 line (\"%s\")", who);
     CHECK(up_psp_touches(0x3f73ef5u, 0x3f73f00u, who, sizeof(who)) == 0, "touches: just past that line");
     CHECK(up_psp_touches(0x8f6a400u, 0x8f6a401u, who, sizeof(who)) == 0, "touches: Weather fix is switched off");
+    /* up_psp_names (cave.inc's no-room reason): every switched-on entry with a line in the padding, quoted, once each,
+     * in file order; the switched-off Weather fix never; a full list cut at cap, never overrun */
+    char names[160];
+    CHECK(up_psp_names(0x8f69300u, 0x8f6c000u, names, sizeof(names)) == 2 &&
+              strcmp(names, "\"First person\", \"Weather cycle + menu (R3 + D-pad Left)\"") == 0,
+          "names in the padding: %s", names);
+    CHECK(up_psp_names(0x8f6a400u, 0x8f6a401u, names, sizeof(names)) == 0 && names[0] == 0,
+          "names: none at the switched-off Weather fix");
+    char small[12];
+    CHECK(up_psp_names(0x8f69300u, 0x8f6c000u, small, sizeof(small)) == 2 && strlen(small) == sizeof(small) - 1,
+          "names: cut at cap (\"%s\")", small);
+    /* up_written_at: only entries this payload wrote or found in place - none here (the PS Patch System's are its own) */
+    CHECK(up_written_at(0x8f69300u, 0x8f6c000u) == NULL, "written_at: the PS Patch System's entries are not ours");
     /* the list (the menu's): the entries switched on there are the PS Patch System's - listed "psp" with their switch,
      * never applied by the payload, even with our own switch on; one switched off there is ours to switch */
     struct up_ent *fp = NULL, *wc = NULL, *wf = NULL;

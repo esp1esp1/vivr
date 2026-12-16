@@ -5,6 +5,7 @@
 #define M2INJ_LOG one_log_line       /* ps5fg.c: m2inj's lines in the loader log too (players read that file) */
 #define M2INJ_CAVE one_cave_reghook  /* ps5fg.c (cave.inc): the reghook blob's place, around other mods (v0.6) */
 uintptr_t one_cave_reghook(int pid, uintptr_t base);
+#define M2INJ_BASE_PS5 one_base_ps5  /* ps5fg.c (patches.inc): 1 on a base PS5 - never 13.60's native (Pro) recipe */
 #define main m2inj_main
 int m2inj_main(void);
 #include "m2inj.c"

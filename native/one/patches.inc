@@ -40,6 +40,25 @@ static int gp_model(int64_t *mib) {
     *mib = dms >> 20;
     return dms < GP_DMS_PLAUSIBLE ? GP_MODEL_UNKNOWN : dms < GP_DMS_BASE_MAX ? GP_MODEL_BASE : GP_MODEL_PRO;
 }
+/* the base PS5's memory recipe at run time (part_m2inj.c): never 13.60's native (Pro) recipe. Releases are one build for
+ * both consoles; up to v0.2.2 only a SF_POOL_BYTES=0 build was a base PS5's */
+int one_base_ps5(void);
+int one_base_ps5(void) {
+    int64_t mib = 0;
+    return gp_model(&mib) == GP_MODEL_BASE;
+}
+/* why the module loader leaves the flip hook's late device-memory pool out (part_m3b3c.c), NULL = it makes it: on a
+ * base PS5 (no room for it next to the game, docs/base-ps5-11.40) and at a VR launch (the VR thread's eye images and
+ * the headset's buffers need what it would take). Up to v0.2.3 the pool went in at VR launches on every recipe but
+ * 13.60's native one, and the game died after module start-up step 7 (issues #3, #5) */
+const char *one_no_pool(void);
+const char *one_no_pool(void) {
+    if (one_base_ps5())
+        return "a base PS5";
+    if (g_gp_vr)
+        return "a VR launch: the headset needs that memory";
+    return 0;
+}
 
 /* PSSR ON (/data/vivr/ps5-fg-keep-pssr - experimental, no menu item in v0.5: not yet confirmed on a copy that keeps PSSR;
  * the owner's 13.00 backport took it out, see below): the game keeps its PSSR upscaler and frame generation reads
@@ -135,6 +154,17 @@ static int gp_written_ranges(uint32_t *va, uint32_t *len, int cap) {
             len[m] = GP_PATCHES[i].lines[l].len;
         }
     return m;
+}
+/* a built-in patch in the game at this launch with a line inside [lo, hi) (VA): its name, NULL when none (cave.inc
+ * names what uses the code padding) */
+static const char *gp_written_at(uint32_t lo, uint32_t hi) {
+    for (int i = 0; i < GP_COUNT; i++)
+        for (uint32_t l = 0; g_gp_in[i] && l < GP_PATCHES[i].nlines; l++) {
+            const uint32_t va = GP_PATCHES[i].lines[l].addr - GP_BASE;
+            if (va < hi && va + GP_PATCHES[i].lines[l].len > lo)
+                return GP_PATCHES[i].name;
+        }
+    return NULL;
 }
 /* the built-in patches in the game at this launch, an id a line, for the module (m3b3/vr.inc vr_fp_tick: the "First
  * person" toggle is there). The module cannot check the code itself: a game's code pages are execute-only, and its
@@ -468,6 +498,7 @@ int one_patch_game(int pid) {
     const int vr_pssr = vr && gp_vr_res(model, vr_res, sizeof(vr_res), !said);
     const int keep = gp_keep_pssr() || vr_pssr;
     g_gp_keep_pssr = keep && model != GP_MODEL_BASE; /* the game check's (checks.inc) */
+    g_gp_vr = vr;                                    /* the game check's TileHeap and the late pool (checks.inc) */
     /* PSSR ON: whether PSSR can really be live decides "PSSR off" and the GPU memory below (read-only here) */
     int pssr = GP_PSSR_NO;
     if (keep && model != GP_MODEL_BASE) {
