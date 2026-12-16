@@ -1,10 +1,13 @@
 /* vrhist.inc - the history gap fill (docs/vr-gapfill.md "History fill"; prototyped on the replay 2026-12-08,
  * AI-assisted). Included by vr.inc before vr_stereo_init.
  *
- * While VR_FILL_HISTORY_FLAG exists, each headset block runs vrhist.comp before its eye pairs: a history of the
+ * While the history fill is on (vrhist_history_on), each headset block runs vrhist.comp before its eye pairs: a history of the
  * background in the game frame's space, moved with the game's motion, and the pairs (pc.phase bit 2, bit 3 the half)
  * fill a gap from it where it has the background the frame showed there earlier, over the Gaps row's fill.
- *  - Off (no switch, the default): one cached switch look per VR poll (0.5 s) and one bool per block; no dispatch,
+ *  - On by default on a PS5 Pro since the T2 test build (VR_FILL_HISTORY_OFF_FLAG turns it off); off by default on a
+ *    base PS5, where its memory (2 x ~17.7 MB at 1984x1116) is not spared next to the headset library's 96 MiB
+ *    (base-mem review 2026-12-10: ~184 MiB free after setup, a floor of ~55): VR_FILL_HISTORY_FLAG turns it on there.
+ *  - Off: one cached switch look per VR poll (0.5 s) and one bool per block; no dispatch,
  *    no history memory. The stereo sets' binding 11 holds an 8x8 stand-in image (never read) and binding 12 a 64-byte
  *    state buffer, both made at VR start. If either can't be made, the history fill is off for the session and the
  *    stereo sets get other valid objects there (never read either: pc.phase bit 2 stays clear), so the eye pairs run.
@@ -22,11 +25,64 @@
  *    share of gap pixels the history covered (every 64th gap pixel of the eye images counted on the GPU). */
 #include "vrhist_spv.h"
 #define VR_FILL_HISTORY_FLAG VIVR_DIR "ps5-fg-vr-fill-history" /* exists: the history gap fill on, live */
+#define VR_FILL_HISTORY_OFF_FLAG VIVR_DIR "ps5-fg-vr-fill-history-off" /* exists: off (wins over the one above), live */
 /* with the history fill: a generated pair (t < 1) may also take the history's age-0 texels, frame B's own, where the
  * hidden point moved to B's time is plainly visible in B (batch B8, vr-research 2026-12-09 item 5: B holds most of the
- * trailing side's gap while walking sideways). vrstereo.comp extras() bit 8 (vr.inc vr_record_begin). Live */
+ * trailing side's gap while walking sideways). vrstereo.comp extras() bit 8 (vr.inc vr_record_begin). Live; on by
+ * default since the T2 test build (tester 2026-12-12: "fill from next frame works good in motion"), off with
+ * VR_FILL_NEXT_OFF_FLAG */
 #define VR_FILL_NEXT_FLAG VIVR_DIR "ps5-fg-vr-fill-next"
+#define VR_FILL_NEXT_OFF_FLAG VIVR_DIR "ps5-fg-vr-fill-next-off"
+/* exists (with the history fill on): the calm hold - one held layer of background for the gaps (vrhist.comp THE CALM
+ * HOLD, pc.flags bit 7; the pass tells the eye pass in its state word 8): the background a gap covers is held until
+ * the place shows something as far again (no 1 s age limit, no fade toward the fill made again each frame), shown
+ * whole, and the stored guess is on with it. What is held follows the visible background beside the gap (vrhist.comp
+ * THE NEWS: the light's change put on it, made again where something moved there or a nearer layer, a car, has left)
+ * and, where no news can be read, turns into the guess after 2 s; a cut the game did not flag (half the visible
+ * texels changed, both ways) starts it again, counted in state words 9 - 15 (the 64 bytes are all used). Age 0 in
+ * generated pairs stays VR_FILL_NEXT_FLAG's. Live (replay 2026-12-11: the "raindrops in a puddle" were the fill's
+ * change from frame to frame showing through the history; tester 2026-12-12: "definitely an improvement").
+ * With THE LIGHT BY AGREEMENT (vrhist.comp, pc.flags bit 8; the drift fix: the light's change taken only where the
+ * visible background agrees, a kept guess made again by it) when the file's text is "2" or there is no file: on with
+ * the drift fix by default since the T2 test build (cost A/B 2026-12-13: no measurable cost). The file with any other
+ * text, or a folder: calm3 (no drift fix); VR_FILL_CALM_OFF_FLAG: off (wins). Live too (vrhist_calm_mode) */
+#define VR_FILL_CALM_FLAG VIVR_DIR "ps5-fg-vr-fill-calm"
+#define VR_FILL_CALM_OFF_FLAG VIVR_DIR "ps5-fg-vr-fill-calm-off"
+static volatile bool g_vr_fill_calm = false;
+static volatile bool g_vr_fill_calm_agree = false;
 static volatile bool g_vr_fill_next = false;
+/* a switch on by default with its own -off switch: the -off one there = off, else the switch there = on, else dflt.
+ * Read the same way by the menu (menu.inc MVR_DFLT) */
+static bool vr_sw_default(const char *on, const char *off, bool dflt)
+{
+    return sw_on(off) ? false : sw_on(on) ? true : dflt;
+}
+/* a PS5 Pro, by the game's direct memory (12438 MiB base, 13654 MiB Pro; the line native/one/patches.inc draws) */
+static bool vr_console_pro(void)
+{
+    static int pro = -1;
+    if (pro < 0)
+        pro = sceKernelGetDirectMemorySize() >= (INT64_C(13056) << 20) ? 1 : 0;
+    return pro != 0;
+}
+static bool vrhist_history_on(void)
+{
+    return vr_sw_default(VR_FILL_HISTORY_FLAG, VR_FILL_HISTORY_OFF_FLAG, vr_console_pro());
+}
+static bool vrhist_next_on(void)
+{
+    return vr_sw_default(VR_FILL_NEXT_FLAG, VR_FILL_NEXT_OFF_FLAG, true);
+}
+/* the calm hold: 0 off, 1 calm3, 2 with the drift fix (VR_FILL_CALM_FLAG's comment) */
+static int vrhist_calm_mode(void)
+{
+    if (sw_on(VR_FILL_CALM_OFF_FLAG))
+        return 0;
+    if (!sw_on(VR_FILL_CALM_FLAG))
+        return 2;
+    char t[16], *end = nullptr; /* the text the number 2 (as vr_band_width reads a number) */
+    return sw_text(VR_FILL_CALM_FLAG, t, sizeof(t)) > 0 && strtol(t, &end, 10) == 2 && end != t ? 2 : 1;
+}
 struct vrhist_push /* vrhist.comp's push constants */
 {
     uint32_t seq, rw, rh, half_h;
@@ -283,7 +339,9 @@ static void vrhist_record(VkCommandBuffer cmd, uint64_t seq)
     hp.k = bp.k;
     hp.cap = bp.cap;
     hp.e2s = (float)FG_OW / (float)g_vr_eye_w;
-    hp.flags = (bp.flags & 1u) | ((bp.stab & 1u) << 1) | (!g_vrhist_was_on || g_vr_paused ? 4u : 0u);
+    hp.flags = (bp.flags & 1u) | ((bp.stab & 1u) << 1) | (!g_vrhist_was_on || g_vr_paused ? 4u : 0u) |
+               (g_vr_fill_calm ? 8u | ((g_vr_band & 7u) << 4) : 0u) |
+               (g_vr_fill_calm ? 128u | (g_vr_fill_calm_agree ? 256u : 0u) : 0u);
     if (g_vrhist_old_want && !g_vrhist_old_failed && !g_vrhist_old_pipe)
     { /* the old pass's first use */
         const uint64_t t0 = tsc();
@@ -320,7 +378,7 @@ static void vrhist_record(VkCommandBuffer cmd, uint64_t seq)
 /* vr_poll_flag (the VR thread, every 0.5 s): the switch, and while on, the log every second */
 static void vrhist_poll(void)
 {
-    const bool want = !g_vrhist_failed && sw_on(VR_FILL_HISTORY_FLAG);
+    const bool want = !g_vrhist_failed && vrhist_history_on();
     const bool old = sw_on(VR_FILL_HISTORY_OLD_FLAG);
     if (old != g_vrhist_old_want)
     {
@@ -328,15 +386,29 @@ static void vrhist_poll(void)
         flog(VR_LOG, "history: %s\n", old ? "the old pass (a texel a thread, the same history)"
                                          : "the tiled pass (the depth read once a texel)");
     }
-    static uint32_t s_last[3] = {}, s_ticks = 0, s_skips = 0;
+    static uint32_t s_last[4] = {}, s_ticks = 0, s_skips = 0;
     static bool s_base = false;
-    const bool next = sw_on(VR_FILL_NEXT_FLAG);
+    const bool next = vrhist_next_on();
     if (next != g_vr_fill_next)
     {
         g_vr_fill_next = next;
         flog(VR_LOG, "history: generated pairs %s\n",
              next ? "may take frame B's own background (age 0; with the history fill on)"
                   : "take earlier frames' only");
+    }
+    const int calm_mode = vrhist_calm_mode();
+    const bool calm = calm_mode != 0, agree = calm_mode == 2;
+    if (calm != g_vr_fill_calm || agree != g_vr_fill_calm_agree)
+    {
+        g_vr_fill_calm = calm;
+        g_vr_fill_calm_agree = agree;
+        flog(VR_LOG, "history: the calm hold %s\n",
+             !calm ? "off"
+             : agree ? "on with the drift fix (the default, or the switch's text 2; one held layer: seen background kept until the "
+                       "place shows as far again and shown whole, the stored guess held; the light's change taken only "
+                       "where the visible background agrees, a kept guess made again by it; with the history fill on)"
+                     : "on as calm3 (one held layer: seen background kept until the place shows as far again and shown "
+                       "whole, the stored guess held; with the history fill on)");
     }
     if (want != g_vrhist_want)
     {
@@ -348,7 +420,8 @@ static void vrhist_poll(void)
     if (!want || !g_vrhist_ready || !g_vrhist_state_map || (++s_ticks & 1u) != 0u)
         return;
     ps5vk_flush_cpu_cache(g_vrhist_state_map, 64); /* the GPU wrote it */
-    const uint32_t now[3] = {g_vrhist_state_map[4], g_vrhist_state_map[5], g_vrhist_state_map[6]};
+    const uint32_t now[4] = {g_vrhist_state_map[4], g_vrhist_state_map[5], g_vrhist_state_map[6],
+                             g_vrhist_state_map[7]};
     const uint32_t skips = g_vrhist_skips;
     if (s_base)
     {
@@ -358,8 +431,10 @@ static void vrhist_poll(void)
                          "buffers' %ux%u)\n",
                  skips - s_skips, g_vrhist_w, g_vrhist_h);
         else
-            flog(VR_LOG, "history: on, %u resets, covered %.1f %% of hole pixels (%u sampled) in the last second\n",
-                 resets, holes ? 100.0 * (double)covered / (double)holes : 0.0, holes);
+            flog(VR_LOG, "history: on, %u resets, covered %.1f %% of hole pixels (%u sampled) in the last second, a "
+                         "stored guess %.1f %%\n",
+                 resets, holes ? 100.0 * (double)covered / (double)holes : 0.0, holes,
+                 holes ? 100.0 * (double)(now[3] - s_last[3]) / (double)holes : 0.0);
     }
     s_skips = skips;
     memcpy(s_last, now, sizeof(s_last));
