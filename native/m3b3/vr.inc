@@ -3593,6 +3593,14 @@ static bool vr_record_begin(uint64_t seq)
     pc.fov[1] = g_vr_fov[1];
     pc.fov[2] = g_vr_fov[0]; /* the right eye's temple is on its image's right */
     pc.fov[3] = g_vr_fov[1]; /* and its nose on the left */
+    { /* and the extras XOR'd into its low 23 bits (vrstereo.comp extras(): the shader reads the nose from fov[1]):
+       * bit 8 the history fill's age 0 (VR_FILL_NEXT_FLAG) */
+        const uint32_t x = g_vr_fill_next ? 256u : 0u;
+        uint32_t w;
+        memcpy(&w, &pc.fov[3], sizeof(w));
+        w ^= x;
+        memcpy(&pc.fov[3], &w, sizeof(w));
+    }
     pc.fov[4] = g_vr_fov[2];
     pc.fov[5] = g_vr_fov[3];
     pc.sharp = g_vr_sharp;

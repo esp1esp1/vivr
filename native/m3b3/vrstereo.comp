@@ -92,6 +92,16 @@ uint eye_px(vec4 c)
     return q.r | (q.g << 10u) | (q.b << 20u) | (3u << 30u);
 }
 // black in either format (the guard bands' 0xc0000000 is black in both)
+// THE EXTRAS (vr.inc vr_record_begin: switches with no push-constant bit left). Their bits ride in pc.in_r, the right
+// eye's nose tangent, which is the left's (pc.in_l): XOR'd into its low 23 bits, so 0 = in_r == in_l, as every frame
+// and capture before them; the geometry reads in_l. Bit 8: a generated pair's history fill may take age 0
+// (ps5-fg-vr-fill-next). The other bits are other branches' (projection, outer fill, fovea box, test switches): keep
+// them free here
+uint extras()
+{
+    const uint x = floatBitsToUint(pc.in_r) ^ floatBitsToUint(pc.in_l);
+    return x < 0x800000u ? x : 0u;
+}
 uint black_px() { return (pc.flags & 4u) != 0u ? 0xc0000000u : 0xff000000u; }
 
 layout(set = 0, binding = 0) uniform sampler2D src;                 // the frame, 3840x2176 tiled
@@ -298,14 +308,14 @@ float hud_pull()
 {
     const uint pull_c = (pc.stab >> 8u) & 0xffu;
     const float pull = pull_c != 0u ? float(pull_c) * 0.01 : 0.85;
-    return pc.tw > pull * min(pc.in_l, pc.in_r) ? pull : 0.0;
+    return pc.tw > pull * pc.in_l ? pull : 0.0;
 }
 vec4 hud_at(vec2 f, float th)
 {
     const float pull = hud_pull();
     if (pull == 0.0)
         return vec4(0.0); // the sides are in view
-    const float v = pull * min(pc.in_l, pc.in_r);
+    const float v = pull * pc.in_l;
     const float sc = min(1.0, 0.82 * pull * min(pc.top, pc.bottom) / th);
     const vec2 t = (f / vec2(0.5 * float(SRC_W), 0.5 * float(SRC_H)) - 1.0) * vec2(pc.tw, th); // window tangents, y down
     const float ty = t.y / sc;
@@ -596,7 +606,7 @@ bool block_full(uvec2 o0)
         return true;
     const int e = o0.x < ew() ? 0 : 1;
     const uint ox = o0.x - uint(e) * ew();
-    const float left_t = e == 0 ? pc.out_l : pc.in_r, right_t = e == 0 ? pc.in_l : pc.out_r;
+    const float left_t = e == 0 ? pc.out_l : pc.in_l, right_t = e == 0 ? pc.in_l : pc.out_r;
     const float ws = float((pc.flags >> 16u) & 0xffu) * 0.01;
     const vec2 w0 = vec2((float(ox) + 0.5) / float(ew()), (float(o0.y) + 0.5) / float(eh()));
     const vec2 wu = ws > 0.0 ? vec2(warp_u(w0.x, left_t, right_t, ws), warp_u(w0.y, pc.top, pc.bottom, ws)) : w0;
@@ -685,7 +695,7 @@ void main()
     // this eye pixel's ray in the head's frame: the image spans [-left, right] x [top, -bottom] in tangents, the left
     // eye's left edge its temple, the right eye's its nose. Lens matching stores pixel w at rectilinear position wu
     // (Hmd2 looks it up in the tables), and one stored pixel spans wfp rectilinear ones
-    const float left_t = e == 0 ? pc.out_l : pc.in_r, right_t = e == 0 ? pc.in_l : pc.out_r;
+    const float left_t = e == 0 ? pc.out_l : pc.in_l, right_t = e == 0 ? pc.in_l : pc.out_r;
     const float ws = float((pc.flags >> 16u) & 0xffu) * 0.01;
     const vec2 w0 = vec2((float(ox) + 0.5) / float(ew()), (float(o.y) + 0.5) / float(eh()));
     const vec2 wu = ws > 0.0 ? vec2(warp_u(w0.x, left_t, right_t, ws), warp_u(w0.y, pc.top, pc.bottom, ws)) : w0;
@@ -976,8 +986,9 @@ void main()
     // earlier frames (vrhist.comp), where it holds a surface at the far surface's disparity (within a quarter of the
     // step to the nearer one), not this frame's (age 0 there is the edge's own pixel), blended in by its confidence
     // (the kept bilinear weight x (1 - age / HIST_AGE)). A generated frame looks at B's time: the point moved by the
-    // background's motion (dep.xy at the mirror's sample, as depth_at moves the steadied depth). Every 8th pixel each
-    // way of phase 1 counts into hst.w[5] / [6] for the log. 4 texel loads
+    // background's motion (dep.xy at the mirror's sample, as depth_at moves the steadied depth); with extras() bit 8
+    // (VR_FILL_NEXT_FLAG) it may take age 0 too, B's own background, which a generated frame's gap may show plainly
+    // (batch B8). Every 8th pixel each way of phase 1 counts into hst.w[5] / [6] for the log. 4 texel loads
     if (hole != 0.0 && (pc.phase & 4u) != 0u)
     {
         vec2 qh = q0 + (mm - hole * hole_d - ex) * dv;
@@ -989,6 +1000,7 @@ void main()
         const ivec2 half_o = ivec2(0, (pc.phase & 8u) != 0u ? imageSize(hist).y / 2 : 0);
         const vec2 f = g - vec2(i0);
         const float tol = 0.5 * (hole_cut - shown) + 1.0;
+        const float age_min = (extras() & 256u) != 0u && pc.tg < 1.0 ? 0.0 : 1.0; // VR_FILL_NEXT_FLAG
         vec3 hsum = vec3(0.0);
         float hn = 0.0, conf = 0.0;
         [[dont_unroll]] for (int j = 0; j < 4; ++j)
@@ -997,7 +1009,7 @@ void main()
             const float age = float(v.y & 255u), hz = uintBitsToFloat(v.y & ~4095u); // vrhist.comp ZMASK
             const float hd = hz > 0.0 ? min(pc.k * hz / pc.near_z, pc.cap) : 0.0;
             const float w = ((j & 1) != 0 ? f.x : 1.0 - f.x) * ((j >> 1) != 0 ? f.y : 1.0 - f.y) *
-                            (age >= 1.0 && age < HIST_AGE && hd <= hole_cut && abs(hd - shown) <= tol ? 1.0 : 0.0);
+                            (age >= age_min && age < HIST_AGE && hd <= hole_cut && abs(hd - shown) <= tol ? 1.0 : 0.0);
             hsum += vec3(uvec3(v.x, v.x >> 10u, v.x >> 20u) & 1023u) * (w / 1023.0);
             hn += w;
             conf += w * (1.0 - age / HIST_AGE);
