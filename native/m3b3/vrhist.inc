@@ -156,20 +156,27 @@ static bool vrhist_setup(uint32_t rw, uint32_t rh)
     }
     if (ok)
     { /* the stereo sets' binding 11: the blocks in flight never read it (their pc.phase bit 2 is clear) */
-        VkDescriptorSet sets[7] = {g_vr_st_gen[0][0], g_vr_st_gen[0][1], g_vr_st_gen[1][0], g_vr_st_gen[1][1],
-                                   g_vr_st_real[0], g_vr_st_real[1], g_vr_st_real[2]};
+        /* and the HDR hardware read's three (vr.inc g_vr_st_hw), which replace them in HDR pairs; null when it is
+         * unavailable */
+        VkDescriptorSet sets[10] = {g_vr_st_gen[0][0], g_vr_st_gen[0][1], g_vr_st_gen[1][0], g_vr_st_gen[1][1],
+                                    g_vr_st_real[0],   g_vr_st_real[1],   g_vr_st_real[2],   g_vr_st_hw[0],
+                                    g_vr_st_hw[1],     g_vr_st_hw[2]};
         VkDescriptorImageInfo ii = {VK_NULL_HANDLE, img, VK_IMAGE_LAYOUT_GENERAL};
-        VkWriteDescriptorSet wr[7] = {};
-        for (uint32_t i = 0; i < 7; i++)
+        VkWriteDescriptorSet wr[10] = {};
+        uint32_t nw = 0;
+        for (uint32_t i = 0; i < 10; i++)
         {
-            wr[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            wr[i].dstSet = sets[i];
-            wr[i].dstBinding = 11;
-            wr[i].descriptorCount = 1;
-            wr[i].descriptorType = ST;
-            wr[i].pImageInfo = &ii;
+            if (!sets[i])
+                continue;
+            wr[nw].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            wr[nw].dstSet = sets[i];
+            wr[nw].dstBinding = 11;
+            wr[nw].descriptorCount = 1;
+            wr[nw].descriptorType = ST;
+            wr[nw].pImageInfo = &ii;
+            nw++;
         }
-        vkUpdateDescriptorSets(g_vrhist_dev, 7, wr, 0, nullptr);
+        vkUpdateDescriptorSets(g_vrhist_dev, nw, wr, 0, nullptr);
         g_vrhist_img = img;
         g_vrhist_w = rw;
         g_vrhist_h = rh;
