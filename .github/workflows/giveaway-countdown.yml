@@ -1,0 +1,32 @@
+name: giveaway countdown
+
+# Updates the subscriber countdown on the Discord #giveaway message (FPV Ryan, goal 2,000).
+# Webhook: secret DISCORD_GIVEAWAY_WEBHOOK; message and rules link: variables GIVEAWAY_MESSAGE_ID, GIVEAWAY_RULES_URL.
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: giveaway-countdown
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+
+      - name: Update the countdown
+        env:
+          YOUTUBE_CHANNEL_ID: UCMFAhIlmeSkOTY_KK1Rgp5Q
+          GIVEAWAY_GOAL: "2000"
+          DISCORD_GIVEAWAY_WEBHOOK: ${{ secrets.DISCORD_GIVEAWAY_WEBHOOK }}
+          GIVEAWAY_MESSAGE_ID: ${{ vars.GIVEAWAY_MESSAGE_ID }}
+          GIVEAWAY_RULES_URL: ${{ vars.GIVEAWAY_RULES_URL }}
+        run: python3 .github/scripts/giveaway_countdown.py
